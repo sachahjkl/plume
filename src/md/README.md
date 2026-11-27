@@ -50,6 +50,8 @@ shape. The plan is [ROADMAP.md](../../ROADMAP.md); the developer's how-to is [do
 - A block's cache is keyed by its address and checked by its serial: a freed block's address can come back for another.
 - The cells: the editor draws on a monospace grid; a tab goes to its stop, a wide character takes two cells. A
   character outside ASCII is drawn alone at its cell, so a face's advance never moves the grid.
+- A path has one form (`path_clean`: the system's separators, no `.` nor `..`), taken where it comes in; on Windows
+  the case does not count (`paths_same`). An 8.3 folder name is not resolved: that reads the disk.
 - Positions are bytes of a line. Find, wrap, folds and brackets read lines, never the whole text.
 - Each test writes its own files; the window is headless and draws on the software renderer.
 

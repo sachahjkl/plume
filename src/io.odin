@@ -250,8 +250,8 @@ Save :: struct {
 save_ask :: proc(app: ^App, d: ^Doc, path: string, quiet := false, over := false) {
 	context.allocator = runtime.heap_allocator()
 	s := new(Save)
-	mine := !over && path == d.path
-	s^ = {app = app, id = d.id, path = strings.clone(path), version = text.retain(d.version), encoding = d.encoding, ending = d.ending,
+	mine := !over && paths_same(path_clean(path), d.path)
+	s^ = {app = app, id = d.id, path = path_clean(path, context.allocator), version = text.retain(d.version), encoding = d.encoding, ending = d.ending,
 		trim = app.settings.trim_whitespace, final = app.settings.final_newline, expect = mine ? d.stamp : 0, absent = mine && d.stamp == 0, quiet = quiet}
 	doc_break_group(d)
 	app.saving += 1
@@ -368,7 +368,7 @@ save_done :: proc(data: rawptr, _: u64) {
 		host.host_settle(&app.main)
 		return
 	}
-	first_name := d.path != s.path
+	first_name := !paths_same(d.path, s.path)
 	if first_name {
 		delete(d.path, runtime.heap_allocator())
 		d.path = strings.clone(s.path, runtime.heap_allocator())

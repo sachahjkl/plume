@@ -136,7 +136,8 @@ parse_place :: proc(a: string) -> Open_Request {
 		case 2: r.path, r.line, r.col = rest, nums[1], nums[0]
 		}
 	}
-	if abs, err := os.get_absolute_path(r.path, context.allocator); err == nil { r.path = abs }
+	if abs, err := os.get_absolute_path(r.path, context.temp_allocator); err == nil { r.path = abs }
+	r.path = path_clean(r.path, context.allocator)
 	return r
 }
 

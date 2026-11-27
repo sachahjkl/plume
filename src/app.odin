@@ -350,10 +350,22 @@ doc_by_id :: proc(app: ^App, id: u32) -> ^Doc {
 	return nil
 }
 
+// The document of a file. Its path and the one asked are both in their one form (path_clean); on Windows the case does
+// not count (a string step: an 8.3 name of a folder is not resolved here, it reads the disk).
 doc_by_path :: proc(app: ^App, path: string) -> ^Doc {
 	if path == "" { return nil }
-	for d in app.docs { if d.path == path { return d } }
+	p := path_clean(path)
+	for d in app.docs { if paths_same(d.path, p) { return d } }
 	return nil
+}
+
+// A path in one form: the system's separators, no "." nor "..", no doubled separator. Every path that comes in (the
+// command line, a second start, a drop, a dialog, the tree, find in files, the session) takes it: "C:\a/b.txt" and
+// "C:\a\b.txt" were two tabs of one file. A string step: no disk.
+path_clean :: proc(p: string, allocator := context.temp_allocator) -> string {
+	if p == "" { return strings.clone("", allocator) }
+	c, err := filepath.clean(p, allocator)
+	return err == nil ? c : strings.clone(p, allocator)
 }
 
 current_doc :: proc(app: ^App) -> ^Doc { return doc_by_id(app, app.current) }
@@ -364,7 +376,7 @@ doc_new :: proc(app: ^App, path: string) -> ^Doc {
 	d := new(Doc)
 	d.id = app.next_id
 	app.next_id += 1
-	d.path = strings.clone(path)
+	d.path = path_clean(path, context.allocator)
 	d.primary = 0
 	d.view.hover_mark = -1
 	d.marks.line = -1

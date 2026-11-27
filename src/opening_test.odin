@@ -5,6 +5,7 @@ package plume
 
 import "core:fmt"
 import "core:os"
+import "core:path/filepath"
 import "core:strings"
 import "core:testing"
 import "core:time"
@@ -109,13 +110,13 @@ places_are_read_from_the_command_line :: proc(t: ^testing.T) {
 	_ = os.write_entire_file(plain, transmute([]u8)string("x"))
 	_ = os.write_entire_file(odd, transmute([]u8)string("x"))
 	r := parse_place(fmt.tprintf("%s:12:5", plain))
-	testing.expect_value(t, r.path, plain)
+	testing.expect_value(t, r.path, path_clean(plain))
 	testing.expect_value(t, r.line, 12)
 	testing.expect_value(t, r.col, 5)
 	r = parse_place(fmt.tprintf("%s:7", plain))
 	testing.expect_value(t, r.line, 7)
 	r = parse_place(odd)
-	testing.expect_value(t, r.path, odd)   // (a file whose name ends with ":2" is that file)
+	testing.expect_value(t, r.path, path_clean(odd))   // (a file whose name ends with ":2" is that file)
 	testing.expect_value(t, r.line, 0)
 	line, col, ok := parse_line_col(":120:5")
 	testing.expect(t, ok && line == 120 && col == 5, "the palette's place")
@@ -144,4 +145,20 @@ a_second_open_is_quick :: proc(t: ^testing.T) {
 	shown := time.tick_since(t0)
 	fmt.printfln("second open: handed over in %.2f ms, its text drawn %.2f ms after the second start (%d frames)", time.duration_milliseconds(handed), time.duration_milliseconds(shown), frames)
 	testing.expect(t, time.duration_milliseconds(shown) < OPENING_BUDGET_MS, "the second open is within the budget")
+}
+
+// A path in two forms is one file: one tab (on Windows "C:\\a/b.txt" and "C:\\a\\b.txt", a test's folder and a listing).
+@(test)
+a_path_in_two_forms_is_one_tab :: proc(t: ^testing.T) {
+	path := write_file(t, "one.txt", transmute([]u8)string("one\n"))
+	dir := filepath.dir(path)
+	other := strings.concatenate({dir, "/./", "one.txt"}, context.allocator)
+	defer delete(other)
+	s, app := start(t, {{path = path}})
+	session.wait_until(s, app, doc_ready, "the file")
+	open_request(app, {path = other})
+	when ODIN_OS == .Windows { open_request(app, {path = strings.to_upper(path, context.temp_allocator)}) }
+	session.frames(s, 2)
+	testing.expect_value(t, len(app.docs), 1)
+	testing.expect_value(t, current_doc(app).path, path_clean(path))
 }

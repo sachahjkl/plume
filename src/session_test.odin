@@ -117,7 +117,7 @@ the_session_keeps_every_byte_and_the_encoding :: proc(t: ^testing.T) {
 	})
 	_ = s
 	u, l: ^Doc
-	for d in app.docs { if d.path == utf { u = d } else if d.path == latin { l = d } }
+	u, l = doc_by_path(app, utf), doc_by_path(app, latin)
 	if !testing.expect(t, u != nil && l != nil, "both files are back") { return }
 	testing.expect_value(t, u.encoding, text.Encoding.Utf8)
 	testing.expect_value(t, l.encoding, text.Encoding.Latin1)

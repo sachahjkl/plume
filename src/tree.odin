@@ -75,9 +75,10 @@ folder_set :: proc(app: ^App, path: string) {
 	context.allocator = runtime.heap_allocator()
 	tree_destroy(&app.tree)
 	app.tree = {}
+	clean := path_clean(path)
 	delete(app.folder)
-	app.folder = strings.clone(path)
-	app.tree.open[strings.clone(path)] = true
+	app.folder = strings.clone(clean)
+	app.tree.open[strings.clone(clean)] = true
 	app.tree.stale = true
 	if !ui.dock_has(&app.dock, u32(Panel.Files)) { files_show(app) }
 	session_dirty(app)

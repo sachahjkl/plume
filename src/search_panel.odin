@@ -214,23 +214,28 @@ batch_free :: proc(b: ^Search_Batch) {
 }
 
 // The files of a folder: git's list when it is a repository's (the files it tracks and those it does not ignore), else
-// a walk that skips hidden folders. (heap)
+// (no repository, or git lists nothing) a walk that skips hidden folders. (heap)
 search_files :: proc(folder: string) -> [dynamic]string {
 	out := make([dynamic]string)
 	state, stdout, _, err := os.process_exec({working_dir = folder, command = {"git", GIT_SAFE[0], GIT_SAFE[1], "ls-files", "-co", "--exclude-standard"}}, context.temp_allocator)
 	if err == nil && state.success {
 		for line in strings.split_lines(string(stdout), context.temp_allocator) {
-			if line == "" { continue }
-			append(&out, path_join({folder, line}, context.allocator))
+			// (git writes '/' on every system, and "\r\n" may end its lines on Windows: the path made the system's)
+			name := strings.trim_right(line, "\r")
+			if name == "" { continue }
+			append(&out, path_join({folder, name}, context.allocator))
 		}
-		return out
+		// (no file at all: a repository above the folder that leaves it out, as a home folder kept in git with "*"
+		// ignored; the folder's own files are walked)
+		if len(out) > 0 { return out }
 	}
 	walk :: proc(dir: string, out: ^[dynamic]string, depth: int) {
 		if depth > 32 { return }
 		entries, rerr := fsx.read_folder(dir, context.temp_allocator)
 		if rerr != nil { return }
 		for e in entries {
-			if e.hidden || e.name == "node_modules" { continue }
+			// (a name that starts with a dot is hidden on every system: Windows marks only by an attribute)
+			if e.hidden || strings.has_prefix(e.name, ".") || e.name == "node_modules" { continue }
 			path := path_join({dir, e.name}, context.allocator)
 			#partial switch e.kind {
 			case .Directory: walk(path, out, depth + 1); delete(path)

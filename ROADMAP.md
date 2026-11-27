@@ -27,8 +27,8 @@
 
 ## Later
 
-- **The live test.** The real program in a sway nobody sees, driven over the DevTools protocol: open, type, save, quit
-  and start again with the session.
+- **The live test.** The real program (a -debug build: a release has no DevTools endpoint) in a sway nobody sees,
+  driven over the DevTools protocol: open, type, save, quit and start again with the session.
 - **Snippets and abbreviations.** A word typed and Tab gives its text, per language.
 - **Sticky scroll.** The lines of the blocks the view is in, kept at its top.
 - **Print and export.** The text as a PDF, in its colours.

@@ -27,9 +27,9 @@ project :: proc() -> toolbox.Project {
 		version_file = "src/main.odin", version_line = "APP_VERSION :: ", program = PROGRAM,
 		title = "Plume", description = "Write code and prose in a window that never waits.",
 		publisher = "Froment Software", copyright = "Copyright (c) 2026 sachahjkl",
-		// (only the icons plume names are compiled in; the DevTools endpoint in a release too, for the live test;
-		// screen readers on Windows through AccessKit)
-		features = {.Lucide_Subset, .Devtools, .Accessibility},
+		// (only the icons plume names are compiled in; screen readers on Windows through AccessKit. No .Devtools: the
+		// debug window and the DevTools endpoint stay out of a release; a -debug build and the tests have them)
+		features = {.Lucide_Subset, .Accessibility},
 		// (plume.com, the console launcher: files, or none, open a window and give the prompt back; the install's
 		// commands, the probe and the help wait and give their output and exit code through)
 		launcher = {default_rule = "detach", others = "install,--install,uninstall,--uninstall,status,--status,version,--version,help,-h,--help,--probe-start"},

@@ -127,6 +127,7 @@ App :: struct {
 	text_built:    bool,         // a frame built the current document's text (its draw follows in the same frame)
 	open_with:     ui.Open_With, // the applications that open the file, for the menus' "Open with"
 	watch_in_tests: bool,        // a test follows the files on the disk (no test does by default: no thread of its own)
+	writable:      proc(path: string) -> bool,   // a test gives whether a file can be written (nil: the system says, io.writable)
 }
 
 // The steps of the opening, measured (src/md/features/opening.md).

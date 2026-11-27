@@ -86,7 +86,7 @@ load_run :: proc(data: rawptr) {
 		if read_ok {
 			l.version = text.from_text(string(bytes))
 			guess(l, string(bytes[:min(len(bytes), GUESS_BYTES)]))
-			l.read_only = ok && !writable(l.path)
+			l.read_only = ok && !can_write(l)
 			post_load(l)
 			return
 		}
@@ -101,7 +101,7 @@ load_run :: proc(data: rawptr) {
 		post_load(l)
 		return
 	}
-	l.read_only = !writable(l.path)
+	l.read_only = !can_write(l)
 	if size > PARTIAL_FROM {
 		// the first screen at once: the start of the file, cut at its last whole line
 		head := make([]u8, PARTIAL_BYTES, context.temp_allocator)
@@ -155,13 +155,17 @@ guess :: proc(l: ^Load, decoded: string) {
 	if lang, ok := syntax.guess(head); ok && lang.highlight { l.language, l.has_language = lang, true }
 }
 
-// Whether the file can be written: opened for writing (nothing written).
+// Whether the person can write the file: opened for writing (nothing written), what the system says for this user. Root
+// can write a file of mode 444: it is not read-only for root. A test sets App.writable to give the fact.
 writable :: proc(path: string) -> bool {
 	f, err := os.open(path, {.Write})
 	if err != nil { return false }
 	os.close(f)
 	return true
 }
+
+@(private = "file")
+can_write :: proc(l: ^Load) -> bool { return l.app.writable != nil ? l.app.writable(l.path) : writable(l.path) }
 
 // The answer posted once the window is there (a file asked on the command line is read while the window opens).
 @(private = "file")

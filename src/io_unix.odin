@@ -4,6 +4,9 @@ package plume
 import "core:strings"
 import "core:sys/posix"
 
+// The process runs as root: the system lets it write whatever the modes say (a release built in a container).
+running_as_root :: proc() -> bool { return posix.geteuid() == 0 }
+
 // The owner and the group of "target" given to "tmp" before it takes its place: a file another user owns, written by its
 // group, stays theirs. The system refuses what this user may not give (another owner): the file is then this user's, as
 // any editor that writes a new file leaves it.

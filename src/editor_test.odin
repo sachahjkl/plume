@@ -2,6 +2,7 @@ package plume
 
 // The editor's commands on a document: several carets, a column, the lines, the comments, find and replace.
 
+import "core:log"
 import "core:os"
 import "core:testing"
 import session "gt:testkit/session"
@@ -108,11 +109,14 @@ a_find_inside_the_selection_stays_there :: proc(t: ^testing.T) {
 	testing.expect_value(t, d.find.ranges[0].from.line, 1)
 }
 
+// A file the person cannot write opens read-only and takes no edit. The fact is given: whoever runs the tests (root in
+// the release's container writes a file of mode 444).
 @(test)
 a_read_only_file_takes_no_edit :: proc(t: ^testing.T) {
 	path := write_file(t, "locked.txt", transmute([]u8)string("keep\n"))
-	_ = os.chmod(path, {.Read_User, .Read_Group, .Read_Other})
-	s, app := start(t, {{path = path}})
+	s, app := start(t)
+	app.writable = proc(path: string) -> bool { return false }
+	open_request(app, {path = path})
 	session.wait_until(s, app, doc_ready, "the file")
 	d := current_doc(app)
 	testing.expect(t, d.read_only, "it is read-only")
@@ -120,6 +124,22 @@ a_read_only_file_takes_no_edit :: proc(t: ^testing.T) {
 	session.type_text(s, "nope")
 	testing.expect_value(t, whole(d), "keep\n")
 	session.wait_text(s, "Read-only")
+}
+
+// The system's answer: a file of mode 444 (Windows: marked read-only) is one the person cannot write, unless the
+// person is root, whom the system lets write it.
+@(test)
+the_system_says_what_cannot_be_written :: proc(t: ^testing.T) {
+	path := write_file(t, "locked.txt", transmute([]u8)string("keep\n"))
+	testing.expect(t, writable(path), "a file of the test's is writable")
+	_ = os.chmod(path, {.Read_User, .Read_Group, .Read_Other})
+	if running_as_root() {
+		log.info("as root, a file of mode 444 is writable: its read-only case is not checked here")
+		testing.expect(t, writable(path), "root writes it")
+	} else {
+		testing.expect(t, !writable(path), "mode 444 is read-only")
+	}
+	_ = os.chmod(path, {.Read_User, .Write_User})
 }
 
 @(test)

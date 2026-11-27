@@ -50,7 +50,8 @@ Editor_Draw :: struct {
 	gutter_w:  f32,
 	digits:    int,
 	g:         Gutter_Layout,
-	margin_hot: bool,   // the pointer on the margin: the open folds' chevrons shown (a folded line's always)
+	margin_hot: bool,
+	map_hot:    bool,   // the pointer on the minimap: the view's place shown on it (as VS Code's slider on mouse over)   // the pointer on the margin: the open folds' chevrons shown (a folded line's always)
 	bracket:   [2]text.Pos,
 	has_bracket: bool,
 	scroll:    ^ui.Box,   // the text's scroll box (its offset)
@@ -74,13 +75,15 @@ editor_build :: proc(app: ^App, d: ^Doc) {
 
 	// the wrap: the view's width as the last layout found it, or the column
 	tab := d_tab(app, d)
+	// (the minimap lies over the text's right edge: the text keeps clear of it)
+	mm_w := f32(es.minimap ? MINIMAP_W : 0)
 	wrap := 0
 	switch es.wrap {
 	case .Off:
 	case .Column: wrap = es.wrap_column
 	case .Window:
 		if sb := ui.box_from_key(ui.Key(v.box_key)); sb != nil && sb.size.x > 0 {
-			wrap = max(int((sb.size.x - 2 * pad - ui.scrollbar_gutter()) / cell), 20)
+			wrap = max(int((sb.size.x - 2 * pad - ui.scrollbar_gutter() - mm_w) / cell), 20)
 		} else {
 			wrap = 80
 		}
@@ -121,14 +124,14 @@ editor_build :: proc(app: ^App, d: ^Doc) {
 		draw_data.scroll = sb
 		v.box_key = u64(sb.key)
 		_ = ui.signal(sb)
-		view := [2]f32{sb.size.x, sb.size.y}
+		view := [2]f32{sb.size.x - mm_w, sb.size.y}
 		if view.x <= 0 { view = {800, 600} }
 		editor_follow(app, d, sb, view)
 		d.scroll = sb.view_off
 		if ui.parent(sb) {
 			past := es.scroll_past_end ? max(view.y - lh * 2, 0) : 0
-			w := view.x
-			if wrap == 0 { w = max(view.x - ui.scrollbar_room(sb, .Y), 2 * pad + f32(v.max_cells + 4) * cell) }
+			w := view.x + mm_w
+			if wrap == 0 { w = max(view.x + mm_w - ui.scrollbar_room(sb, .Y), 2 * pad + f32(v.max_cells + 4) * cell + mm_w) }
 			h := f32(v.visible) * lh + 2 * pad + past
 			ui.next({width = ui.px(w), height = ui.px(h)})
 			c := ui.custom(fmt.tprintf("###content%d", d.id), content_draw, draw_data, {.Clickable, .Focusable, .Text_Input})
@@ -142,8 +145,13 @@ editor_build :: proc(app: ^App, d: ^Doc) {
 			}
 		}
 		overview_build(app, d, sb, draw_data)
-		if es.minimap {
-			ui.next({width = ui.px(MINIMAP_W), height = ui.fill()})
+		// (the minimap inside the editor, as in VS Code: over the text's right edge, left of the scroll bar, on the
+		// text's ground; not a lane of its own beside the bar)
+		if es.minimap && sb.size.x > MINIMAP_W {
+			row := ui.parent_box()
+			bar_x := ui.scrollbar_room(sb, .Y)
+			bar_y := ui.scrollbar_room(sb, .X)
+			ui.next({fixed_x = sb.rect.max.x - row.rect.min.x - bar_x - MINIMAP_W, fixed_y = sb.rect.min.y - row.rect.min.y, width = ui.px(MINIMAP_W), height = ui.px(max(sb.size.y - bar_y, 0))})
 			mm := ui.custom(fmt.tprintf("###minimap%d", d.id), minimap_draw, draw_data, {.Clickable})
 			minimap_input(app, d, mm, draw_data)
 		}
@@ -794,15 +802,17 @@ minimap_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	first, rows, view_rows := minimap_window(d, b, sb, e.lh)
 	// the view's band
 	top := b.rect.min.y + f32(vrow_top(sb, e) - first) * MINIMAP_ROW
-	// (the view's place: a faint wash and a hairline at its ends; a hairline between the text and the map)
-	band := e.pal.text
-	band.a = 0.06
-	draw.rect(dc, {{b.rect.min.x, top}, {b.rect.max.x, top + f32(view_rows) * MINIMAP_ROW}}, band)
-	edge := e.pal.text
-	edge.a = 0.18
-	draw.rect(dc, {{b.rect.min.x, top}, {b.rect.max.x, top + 1}}, edge)
-	draw.rect(dc, {{b.rect.min.x, top + f32(view_rows) * MINIMAP_ROW - 1}, {b.rect.max.x, top + f32(view_rows) * MINIMAP_ROW}}, edge)
-	draw.rect(dc, {{b.rect.min.x, b.rect.min.y}, {b.rect.min.x + 1, b.rect.max.y}}, e.pal.guide)
+	// (the view's place, while the pointer is on the map: a faint wash and a hairline at its ends; no line between
+	// the text and the map: it is the editor's own, on its ground)
+	if e.map_hot {
+		band := e.pal.text
+		band.a = 0.06
+		draw.rect(dc, {{b.rect.min.x, top}, {b.rect.max.x, top + f32(view_rows) * MINIMAP_ROW}}, band)
+		edge := e.pal.text
+		edge.a = 0.18
+		draw.rect(dc, {{b.rect.min.x, top}, {b.rect.max.x, top + 1}}, edge)
+		draw.rect(dc, {{b.rect.min.x, top + f32(view_rows) * MINIMAP_ROW - 1}, {b.rect.max.x, top + f32(view_rows) * MINIMAP_ROW}}, edge)
+	}
 	cw: f32 = 1
 	line, sub := line_of_vrow(d, first)
 	n := text.line_count(d.version)
@@ -866,6 +876,7 @@ minimap_window :: proc(d: ^Doc, b: ^ui.Box, sb: ^ui.Box, lh: f32) -> (first, row
 @(private = "file")
 minimap_input :: proc(app: ^App, d: ^Doc, mm: ^ui.Box, e: ^Editor_Draw) {
 	sig := ui.signal(mm)
+	e.map_hot = sig.hovering || sig.dragging
 	sb := ui.box_from_key(ui.Key(d.view.box_key))
 	if sb == nil || !(sig.pressed || sig.dragging) { return }
 	first, _, view_rows := minimap_window(d, mm, sb, e.lh)

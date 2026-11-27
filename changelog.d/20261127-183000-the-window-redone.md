@@ -7,4 +7,4 @@ type: Changed
   - A change's old lines open between the lines, under it, with Put it back, the previous and the next change: nothing of the text is covered any more.
   - The find bar starts at the text's column, its switches inside the field, a readable "3 of 17", a tooltip on every button.
   - A dense status bar with separators: the git branch, the place, the indentation, the encoding, the line ending and the language, each a button.
-  - The scroll bar shows the find's matches and the changes as ticks; the minimap shows the view's place with an edge.
+  - The scroll bar shows the find's matches and the changes as ticks; the minimap sits inside the editor, on the text's ground, and shows the view's place under the pointer.

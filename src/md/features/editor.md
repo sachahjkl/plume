@@ -6,7 +6,7 @@ one caret: fine for a field, not for a 100 MB file nor for several carets.
 ## The boxes
 
 A row: the margin (a box plume draws), the text (a scroll box of the toolkit around one box plume draws, as high as the
-rows shown), the minimap (a box plume draws). The scroll box gives the wheel, the glide of the settings, the bar and
+rows shown), and the minimap (a box plume draws) laid over the text's right edge, left of the scroll bar. The scroll box gives the wheel, the glide of the settings, the bar and
 its autohide. The margin and the minimap read the scroll box's offset when they draw.
 
 ## Rows
@@ -68,6 +68,11 @@ takes no press, so the bar keeps its own. The ticks are made again only when the
 - Refused: the toolkit's `scroll_marks`. It brings a find of its own, and plume's find has its own bar.
 
 ## The minimap
+
+Inside the editor, as in VS Code: over the text's right edge, on the text's ground, left of the scroll bar. The text
+keeps clear of it (the wrap, the follow of the caret and the content's width count its width). Refused: a lane of its
+own beside the scroll bar, which read as a panel apart from the editor. The view's place shows on it only while the
+pointer is on it.
 
 Each row two pixels high, each word a bar of its class's colour. It follows the view by the share scrolled; a press or a
 drag moves the view.

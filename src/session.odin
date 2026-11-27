@@ -134,12 +134,8 @@ session_job_make :: proc(app: ^App) -> ^Session_Job {
 	return j
 }
 
-// A panel's name in the session's layout: a document's id, or the panel's own.
+// A document's name in the session's layout: its id. (The side panels are views: the views keep their own places.)
 session_panel_name :: proc(user: rawptr, panel: u32) -> string {
-	switch panel {
-	case u32(Panel.Files):  return "files"
-	case u32(Panel.Search): return "search"
-	}
 	return fmt.tprintf("d%d", panel)
 }
 
@@ -168,13 +164,13 @@ session_write_run :: proc(data: rawptr) {
 	for &t in j.tabs {
 		if t.unsaved != nil && t.write {
 			bytes := text.whole_text(t.unsaved, "\n", context.temp_allocator)
-			t.written = fsx.write_atomic(path_join({unsaved_dir, t.name}, context.temp_allocator), bytes, flush = true, private = true)
+			t.written = fsx.write_atomic(path_join({unsaved_dir, t.name}, context.temp_allocator), bytes, {flush = true, private = true})
 			if !t.written { j.failed = true }
 		}
 		if t.name != "" { kept[t.name] = true }
 		fmt.sbprintf(&b, "tab\t%d\t%s\t%d\t%d\t%d\t%s\t%d\t%d\t%d\n", t.id, t.path, t.caret.line, t.caret.col, int(t.scroll), t.name, int(t.encoding), int(t.ending), t.stamp)
 	}
-	if !fsx.write_atomic(path_join({j.dir, "session.txt"}, context.temp_allocator), transmute([]u8)strings.to_string(b), flush = true, private = true) {
+	if !fsx.write_atomic(path_join({j.dir, "session.txt"}, context.temp_allocator), transmute([]u8)strings.to_string(b), {flush = true, private = true}) {
 		j.failed = true
 	} else if !j.failed {
 		// (the texts of tabs gone or saved since: only once the list that no longer names them is on the disk)
@@ -324,10 +320,6 @@ session_read_done :: proc(data: rawptr, _: u64) {
 		m := Mapping{app, ids}
 		id_of :: proc(user: rawptr, name: string) -> (u32, bool) {
 			m := (^Mapping)(user)
-			switch name {
-			case "files":  return u32(Panel.Files), true
-			case "search": return u32(Panel.Search), true
-			}
 			if len(name) > 1 && name[0] == 'd' {
 				n, ok := strconv.parse_int(name[1:])
 				if ok { if id, has := m.ids[u32(n)]; has { return id, true } }

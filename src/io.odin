@@ -6,7 +6,6 @@ package plume
 // reads the rest (src/md/features/opening.md).
 
 import "base:runtime"
-import "core:fmt"
 import "core:os"
 import "core:path/filepath"
 import "core:strings"
@@ -317,31 +316,10 @@ save_run :: proc(data: rawptr) {
 	if !ui.post(&s.app.main.state, save_done, s) { save_free(s) }
 }
 
-// The file written whole, never half: a temporary file beside it, readable by its user alone while it is written, on
-// the disk (a full disk fails here, the file untouched), given the file's permissions and, where the system lets, its
-// owner and group, then renamed over it. A link is written through, to the file it names at the end of its chain.
+// The file written whole, never half (fsx.DOCUMENT): a temporary file beside it, on the disk, given what the file had
+// (its mode, owner and group; on Windows its access list), then put in its place; a link is written through.
 write_keeping :: proc(path: string, bytes: []u8) -> bool {
-	target := path
-	for _ in 0 ..< 40 {
-		if fsx.path_kind(target) != .Link { break }
-		resolved, err := os.read_link(target, context.temp_allocator)
-		if err != nil { break }
-		target = filepath.is_abs(resolved) ? resolved : path_join({filepath.dir(target), resolved}, context.temp_allocator)
-	}
-	fi, serr := os.stat(target, context.temp_allocator)
-	had := serr == nil
-	tmp := fmt.tprintf("%s.%d.%d.plume.tmp", target, os.get_pid(), os.get_current_thread_id())
-	parts := [1][]u8{bytes}
-	// (a new file takes the system's mode for a new file; one written over keeps its own, never wider meanwhile)
-	ok := fsx.write_parts(tmp, parts[:], flush = true, private = had)
-	if ok && had {
-		// (a mode the system refuses leaves the file its user's alone: narrower, never the text lost)
-		_ = os.chmod(tmp, fi.mode)
-		keep_owner(target, tmp)
-	}
-	if ok { ok = fsx.replace(tmp, target, true) }
-	if !ok { fsx.delete_file(tmp) }
-	return ok
+	return fsx.write_atomic(path, bytes, fsx.DOCUMENT)
 }
 
 @(private = "file")

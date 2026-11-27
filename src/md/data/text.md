@@ -27,8 +27,11 @@ so a line is found by a binary search over the blocks (O(log n)) and a slice of 
 `replace(v, from, to, text)` makes a new version: the blocks before and after the change are shared, the lines of the
 blocks it touches are cut into new blocks. A block left smaller than `BLOCK_MERGE` takes its next block in, so deletions
 leave no dust of tiny blocks. `replace_many` makes several replacements on one version's places (one per caret, every
-match of a find): it applies them in the text's order, moving each one's places by the lines and the columns the ones
-before it changed, and gives the place after each text put in.
+match of a find) in one pass: the edits are taken in the text's order, those whose blocks meet make one run of new
+blocks, and every other block is shared. Its cost is the bytes of the blocks the edits touch, whatever their number:
+200 000 carets typing a letter make one version, not 200 000 (a version per edit took minutes there). Two edits at one
+place go in their order; one that starts inside the one before it starts at its end. `replace` is `replace_many` of
+one edit. The test compares it, over random edits, with the same edits made on a plain string.
 
 ## Encodings and endings
 
@@ -37,9 +40,28 @@ character) and the ending (CRLF when most lines end so, else LF), and gives the 
 `encode` writes it back: the same bytes for a file that was not edited. A NUL byte in the first 8 KB of a file with no
 UTF-16 mark says it is not text.
 
+Nothing read is written back changed:
+
+- UTF-16 that does not decode (an odd byte at the end, a surrogate alone) is refused (`Invalid`): its replacement
+  characters, written back, would not be its bytes.
+- `encode` says when a character cannot be held (`exact` false: Latin-1 past U+00FF, a byte that is not UTF-8 in a text
+  written as UTF-16). The save then writes nothing and says so; a '?' in its place was a silent loss.
+- Bytes that are not UTF-8 in a UTF-8 text (after a byte order mark, or past the first 8 KB) stay as they are: the model
+  holds bytes, and writes them back.
+- Mixed endings: with LF the most, a CRLF line keeps its '\r' in the text, so the file comes back the same. With CRLF
+  the most, the LF lines are written CRLF: `decode` says the file is `mixed` and the person is told when it opens.
+  Refused: keeping each line's own ending (a per-line flag the editor would carry through every edit).
+
 ## Find
 
 `finder_make` compiles a needle (plain, or a pattern of Odin's `core:text/regex`); `find_in_line` finds in a line, its
 passing memory in an arena let go after each line; `find_all` goes over a version's lines and stops when asked. A match
-spans one line. Without "match case", a plain needle is compared in small ASCII letters (the byte offsets stay the
+spans one line.
+
+A pattern runs on the regex package's machine over the whole line, from a byte on: `^`, `\b` and `\B` see the line
+around the match. (`regex.match` on the rest of the line took the rest's start for the line's: `^a` matched every "a"
+of "aaa".) The groups keep their numbers: `regex.match` packs the groups that took part, so `$2` of `(a)?(b)` was
+empty. `replacement` runs the pattern again on the line from the match's start. The machine is Thompson's and Pike's:
+no backtracking, a time in proportion to the line and the pattern, never exponential; a line is not cut short, so a
+pattern over a line of 30 MB takes the seconds that line takes, on the worker, and a newer find waits for it. Without "match case", a plain needle is compared in small ASCII letters (the byte offsets stay the
 text's). At most `FIND_MAX` matches are kept.

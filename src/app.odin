@@ -65,6 +65,7 @@ App :: struct {
 	first_text_frame: time.Duration,   // from the start to the first frame that drew a file's text (0: not yet)
 	probe:         bool,     // --probe-start: the numbers printed once the text is drawn, then the end
 	first_build:   time.Duration,   // the first frame's build alone (its draw is the renderer's)
+	last_build:    time.Duration,   // the last frame's build alone (the debug panel, the opt-in tests of large files)
 	phases:        [Phase]time.Duration,   // when each step of the opening ended, from the start (the probe prints them)
 
 	// the settings and what follows them

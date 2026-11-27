@@ -20,7 +20,13 @@ Doc_State :: enum u8 {
 	Failed,    // the file cannot be read (Doc.failure says why)
 }
 
-Failure :: enum u8 { None, Missing, Unreadable, Binary }
+Failure :: enum u8 {
+	None,
+	Unreadable,
+	Binary,      // a NUL byte: not a text
+	Not_Exact,   // UTF-16 that does not decode: written back, its bytes would change
+	Not_File,    // a pipe, a device, a folder: never read, never written over
+}
 
 // A selection: from its anchor to its head (the caret). Empty when they are the same place.
 Sel :: struct {
@@ -58,6 +64,7 @@ Doc :: struct {
 	stamp:         i64,          // the file's time as last read or written (0: none)
 	size:          i64,          // its bytes as read
 	disk_changed:  bool,         // the file changed on the disk while the document holds edits: the person chooses
+	disk_stamp:    i64,          // the file's time the change found (kept as the document's when the edits are kept)
 	language:      syntax.Language,
 	has_language:  bool,
 	revision:      u64,          // moves with each new version (the jobs and the caches key on it)

@@ -32,6 +32,14 @@ It reads the rows in view: their lines, their colours if the cache has them, the
 (the matches by a binary search). It asks a worker for the colours of the blocks in view that have none. It never goes
 over the text.
 
+- A row is read as far as the view's right edge (`visible_end`): a line of 30 MB costs the bytes in view, not its
+  length. The content's width without wrap is the widest line of the blocks seen, each block measured once
+  (`view_measure_blocks`), not the rows drawn. The minimap reads a line as far as its width. What is left: a view
+  scrolled to the far right of a line of megabytes counts its cells from the line's start.
+- The caret's bracket and its pair are found when the text, the caret or the colours change (`doc_bracket`), within
+  `text.SCAN_LINES` and `text.SCAN_BYTES`. Brackets in strings and comments are left out, by the colours of the lines
+  that have them; a line not coloured yet counts all of its brackets.
+
 ## Selections and carets
 
 Several selections, each an anchor and a head. Typing, deleting and every command act on each one and are one undo step.

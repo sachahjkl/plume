@@ -127,6 +127,7 @@ disk_changed :: proc(app: ^App, path: string, stamp: i64) {
 	name := filepath.base(path)
 	if doc_edited(d) {
 		d.disk_changed = true
+		d.disk_stamp = stamp
 	} else {
 		load_ask(app, d)
 		say(app, tr("%s changed on the disk and is read again"), name)
@@ -143,7 +144,8 @@ disk_bar_build :: proc(app: ^App, d: ^Doc) {
 		ui.next({width = ui.fill()})
 		if ui.tags("warn") { ui.label(tr("The file changed on the disk while this tab holds edits.")) }
 		if ui.button("disk_read", tr("Read it again")).clicked { d.disk_changed = false; load_ask(app, d) }
-		if ui.button("disk_keep", tr("Keep my edits")).clicked { d.disk_changed = false; d.stamp = -1 }
+		// (the file as it is now becomes the one the edits write over: the next save writes, the next change asks again)
+		if ui.button("disk_keep", tr("Keep my edits")).clicked { d.disk_changed = false; d.stamp = d.disk_stamp; doc_watch_follow(app) }
 		ui.space(ui.SPACE_2)
 	}
 }

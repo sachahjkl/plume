@@ -5,6 +5,7 @@ package plume
 // names (actions.odin) is run there; this file reads the keys a text field reads.
 
 import "base:runtime"
+import "core:slice"
 import "core:strings"
 import "core:unicode/utf8"
 import "gt:platform"
@@ -125,15 +126,15 @@ column_select :: proc(d: ^Doc, from, to: text.Pos, x: f32) {
 	c0 := text.cells_at(l0, from.col, v.tab)
 	c1 := max(int((x - v.pad) / v.cell + 0.5), 0)
 	clear(&d.sels)
-	step := to.line >= from.line ? 1 : -1
-	for line := from.line; ; line += step {
+	// (in the text's order whichever way the drag goes: the view finds a line's selections by a binary search)
+	first, last := min(from.line, to.line), max(from.line, to.line)
+	for line in first ..= last {
 		l := text.line(d.version, line)
 		a, _ := text.col_at_cells(l, c0, v.tab)
 		b, _ := text.col_at_cells(l, c1, v.tab)
 		append(&d.sels, Sel{anchor = {line, a}, head = {line, b}, cells = c1})
-		if line == to.line { break }
 	}
-	d.primary = len(d.sels) - 1
+	d.primary = to.line - first
 }
 
 // Whole lines selected, from the start of the first to the start of the line after the last.
@@ -341,17 +342,20 @@ back_target :: proc(app: ^App, d: ^Doc, h: text.Pos) -> text.Pos {
 	return step_left(d, h)
 }
 
-// Edits that start at the same place made one (two carets side by side deleting the same character).
+// Edits that overlap or start at the same place made one (two carets side by side deleting the same character). In the
+// text's order, each compared with the last one kept: a pass, whatever the carets.
 @(private = "file")
 edits_unique :: proc(edits: ^[dynamic]text.Edit) {
+	slice.stable_sort_by(edits[:], proc(a, b: text.Edit) -> bool { return text.pos_less(a.from, b.from) })
 	out := 0
 	for i in 0 ..< len(edits) {
-		dup := false
-		for j in 0 ..< out {
-			a, b := edits[j], edits[i]
-			if !(text.pos_less(b.to, a.from) || text.pos_less(a.to, b.from) || b.to == a.from || a.to == b.from) || a.from == b.from { dup = true }
+		b := edits[i]
+		if out > 0 {
+			a := edits[out - 1]
+			if a.from == b.from || text.pos_less(b.from, a.to) { continue }
 		}
-		if !dup { edits[out] = edits[i]; out += 1 }
+		edits[out] = b
+		out += 1
 	}
 	resize(edits, out)
 }

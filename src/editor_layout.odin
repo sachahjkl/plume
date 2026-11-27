@@ -18,6 +18,8 @@ Block_Info :: struct {
 	rows:   []u32,            // the rows up to and with each line (wrapped); nil: not counted, one row per line
 	spans:  [][]syntax.Span,  // the colours of each line; nil: not coloured yet
 	asked:  bool,             // a worker colours it
+	widest: int,              // the cells of its widest line (measured: once, when it first comes into view)
+	measured: bool,
 }
 
 // A fold: the lines after "line" up to "end" are hidden.
@@ -48,6 +50,16 @@ Doc_View :: struct {
 	blink_from: f64,          // the caret shows from this time on, then blinks
 	drag:       Drag,         // a press of the pointer in the text, until its release
 	hover_mark: int,          // the line whose change the margin's preview shows (-1: none)
+	colours:    u64,          // moves when colours come or go (what reads them, the bracket's pair, is found again)
+	bracket:    Bracket_Found,   // the caret's bracket and its pair, found once per text, caret and colours
+}
+
+Bracket_Found :: struct {
+	revision:  u64,
+	head:      text.Pos,
+	colours:   u64,
+	at, pair:  text.Pos,
+	ok:        bool,
 }
 
 Drag :: enum u8 { None, Text, Word, Line, Column }
@@ -95,7 +107,8 @@ view_prepare :: proc(d: ^Doc, wrap, tab: int) {
 	context.allocator = runtime.heap_allocator()
 	if v.wrap != wrap || v.tab != tab {
 		v.wrap, v.tab = wrap, tab
-		for _, info in v.cache { delete(info.rows); info.rows = nil }
+		v.max_cells = 0
+		for _, info in v.cache { delete(info.rows); info.rows = nil; info.measured, info.widest = false, 0 }
 		v.dirty = true
 	}
 	label := d.has_language ? d.language.label : ""
@@ -103,6 +116,7 @@ view_prepare :: proc(d: ^Doc, wrap, tab: int) {
 		delete(v.language)
 		v.language = string_clone(label)
 		for _, info in v.cache { spans_free(info.spans); info.spans = nil; info.asked = false }
+		v.colours += 1
 	}
 	if v.made_for != d.revision || v.dirty || len(v.prefix) == 0 { view_count(d) }
 }
@@ -257,6 +271,23 @@ view_count_blocks :: proc(d: ^Doc, first, last: int) -> bool {
 	}
 	if counted { v.dirty = true }
 	return counted
+}
+
+// The widest line of the blocks from line "first" to "last", measured once per block: the width the text scrolls to
+// when lines do not wrap (a frame draws a row only as far as the view's edge).
+view_measure_blocks :: proc(d: ^Doc, first, last: int) {
+	v := &d.view
+	ver := d.version
+	bf, _ := text.block_of(ver, first)
+	bl, _ := text.block_of(ver, last)
+	for b in bf ..= bl {
+		info := info_of(v, ver.blocks[b])
+		if !info.measured {
+			for k in 0 ..< len(info.block.starts) { info.widest = max(info.widest, text.line_cells(text.block_line(info.block, k), v.tab)) }
+			info.measured = true
+		}
+		v.max_cells = max(v.max_cells, info.widest)
+	}
 }
 
 // The byte where each row of a line starts (the first is 0), for the line drawn or a place found.

@@ -15,7 +15,7 @@
 | Command | |
 |---|---|
 | `plume` | the last session: its tabs, their unsaved text |
-| `plume a.txt b.md` | the files in tabs |
+| `plume a.txt b.md` | the files in tabs; a name with no file opens empty, and the save makes the file |
 | `plume main.odin:120:5` | the file, the caret at line 120, column 5 (a terminal's link to a compiler's message) |
 | `plume +120 main.odin` | the file at line 120 |
 | `plume --probe-start file` | the opening's times, with no window of the system |

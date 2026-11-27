@@ -217,7 +217,7 @@ batch_free :: proc(b: ^Search_Batch) {
 // a walk that skips hidden folders. (heap)
 search_files :: proc(folder: string) -> [dynamic]string {
 	out := make([dynamic]string)
-	state, stdout, _, err := os.process_exec({working_dir = folder, command = {"git", "ls-files", "-co", "--exclude-standard"}}, context.temp_allocator)
+	state, stdout, _, err := os.process_exec({working_dir = folder, command = {"git", GIT_SAFE[0], GIT_SAFE[1], "ls-files", "-co", "--exclude-standard"}}, context.temp_allocator)
 	if err == nil && state.success {
 		for line in strings.split_lines(string(stdout), context.temp_allocator) {
 			if line == "" { continue }

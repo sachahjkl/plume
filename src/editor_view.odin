@@ -125,10 +125,34 @@ editor_build :: proc(app: ^App, d: ^Doc) {
 	}
 	caret_blink(app, d, draw_data)
 	if es.brackets && len(d.sels) == 1 {
-		at, pair, ok := text.match_bracket(d.version, doc_primary(d).head)
+		at, pair, ok := doc_bracket(d)
 		draw_data.bracket, draw_data.has_bracket = {at, pair}, ok
 	}
 	editor_ask(app, d, draw_data)
+}
+
+// The bracket at the caret and its pair, brackets in strings and comments left out (by the colours, where a line has
+// them). Found when the text, the caret or the colours change, not at each frame: a scan reads up to text.SCAN_BYTES.
+doc_bracket :: proc(d: ^Doc) -> (at, pair: text.Pos, ok: bool) {
+	b := &d.view.bracket
+	head := doc_primary(d).head
+	if b.revision != d.revision || b.head != head || b.colours != d.view.colours {
+		b.at, b.pair, b.ok = text.match_bracket(d.version, head, in_string_or_comment, d)
+		b.revision, b.head, b.colours = d.revision, head, d.view.colours
+	}
+	return b.at, b.pair, b.ok
+}
+
+// Whether a byte of a line is in a string or a comment, by the line's colours (a line not coloured yet: code).
+@(private = "file")
+in_string_or_comment :: proc(user: rawptr, line, col: int) -> bool {
+	spans := line_spans((^Doc)(user), line)
+	lo, hi := 0, len(spans)
+	for lo < hi {
+		mid := (lo + hi) / 2
+		if spans[mid].end <= col { lo = mid + 1 } else { hi = mid }
+	}
+	return lo < len(spans) && spans[lo].start <= col && (spans[lo].class == .Str || spans[lo].class == .Comment)
 }
 
 // Files past this size do not wrap: a wrap counts rows of blocks the view reaches, and a reach of the whole file would
@@ -161,6 +185,7 @@ editor_ask :: proc(app: ^App, d: ^Doc, e: ^Editor_Draw) {
 	last, _ := line_of_vrow(d, last_v)
 	n := text.line_count(d.version)
 	if view_count_blocks(d, first, min(last + COUNT_AHEAD_LINES, n - 1)) { host.host_settle(&app.main) }
+	if d.view.wrap == 0 { view_measure_blocks(d, first, min(last, n - 1)) }
 	minimap_lines := app.settings.editor.minimap ? int(max(sb.size.y, 600) / MINIMAP_ROW) : 0
 	highlight_ask(app, d, max(first - minimap_lines / 2, 0), min(last + minimap_lines, n - 1))
 }
@@ -278,8 +303,16 @@ content_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 			z := sub + 1 < len(starts) ? starts[sub + 1] : len(l)
 			last_row := sub == len(starts) - 1
 			base := text.cells_at(l, a, v.tab)
-			x_of := proc(e: ^Editor_Draw, l: string, col, base: int, x0: f32) -> f32 {
-				return x0 + e.pad + f32(text.cells_at(l, col, e.d.view.tab) - base) * e.cell
+			// (the row's bytes in view: a line of megabytes is read as far as the view's right edge, and nothing left of
+			// the view is drawn: millions of marks there were past what a frame's buffer holds)
+			rv := row_view(e, l, a, z, base, origin.x, vx0, vx1)
+			zv := rv.zv
+			x_of := proc(e: ^Editor_Draw, l: string, col, base: int, x0: f32, rv: Row_View) -> f32 {
+				switch {
+				case col < rv.av: return x0 + e.pad + f32(rv.cells_av - base - 1) * e.cell
+				case col > rv.zv: return x0 + e.pad + f32(rv.cells_zv - base + 1) * e.cell
+				}
+				return x0 + e.pad + f32(cells_from(l, rv.av, rv.cells_av, col, e.d.view.tab) - base) * e.cell
 			}
 			// the caret's line
 			if es.current_line && primary.head.line == line && sel_empty(primary) {
@@ -289,28 +322,29 @@ content_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 			for matches >= 0 && matches < len(d.find.ranges) && d.find.ranges[matches].to.line < line { matches += 1 }
 			for i := matches; i >= 0 && i < len(d.find.ranges); i += 1 {
 				m := d.find.ranges[i]
-				if m.from.line > line { break }
-				if m.from.line != line || m.to.col < a || m.from.col > z { continue }
+				if m.from.line > line || (m.from.line == line && m.from.col > zv) { break }
+				if m.from.line != line || m.to.col < max(a, rv.av) || m.from.col > z { continue }
 				c0, c1 := max(m.from.col, a), min(m.to.col, z)
 				// (a light tint under the letters and an edge around them: the text keeps its own colour and reads on it;
 				// the current match has a stronger edge)
-				x0, x1 := x_of(e, l, c0, base, origin.x), x_of(e, l, c1, base, origin.x)
+				x0, x1 := x_of(e, l, c0, base, origin.x, rv), x_of(e, l, c1, base, origin.x, rv)
 				r := ui.Rect{{x0, y + 1}, {max(x1, x0 + 2), y + e.lh - 1}}
 				draw.rect(dc, r, e.pal.match, radius = 2)
 				edge := e.pal.match_current
 				if i != d.find.current { edge.a *= 0.55 }
 				draw.rect(dc, r, edge, radius = 2, border = i == d.find.current ? 2 : 1)
 			}
-			// the selections
-			for s in d.sels {
-				if sel_empty(s) { continue }
+			// the selections (from the first that reaches this line: 200 000 carets cost the ones on it)
+			for k := sels_from_line(d, line); k < len(d.sels); k += 1 {
+				s := d.sels[k]
 				lo, hi := sel_lo(s), sel_hi(s)
-				if line < lo.line || line > hi.line { continue }
+				if lo.line > line { break }
+				if sel_empty(s) || line > hi.line { continue }
 				c0 := line == lo.line ? lo.col : 0
 				c1 := line == hi.line ? hi.col : len(l)
 				c0, c1 = max(c0, a), min(c1, z)
 				if c1 < c0 { continue }
-				x0, x1 := x_of(e, l, c0, base, origin.x), x_of(e, l, c1, base, origin.x)
+				x0, x1 := x_of(e, l, c0, base, origin.x, rv), x_of(e, l, c1, base, origin.x, rv)
 				if hi.line > line && last_row { x1 += e.cell * 0.5 }   // (the line break, selected)
 				draw.rect(dc, {{x0, y}, {x1, y + e.lh}}, e.pal.selection)
 			}
@@ -318,7 +352,7 @@ content_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 			if e.has_bracket {
 				for p in e.bracket {
 					if p.line != line || p.col < a || p.col >= z { continue }
-					x0, x1 := x_of(e, l, p.col, base, origin.x), x_of(e, l, p.col + 1, base, origin.x)
+					x0, x1 := x_of(e, l, p.col, base, origin.x, rv), x_of(e, l, p.col + 1, base, origin.x, rv)
 					draw.rect(dc, {{x0, y}, {x1, y + e.lh}}, e.pal.bracket, radius = 2)
 				}
 			}
@@ -326,27 +360,32 @@ content_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 			if es.indent_guides && sub == 0 {
 				ind, _ := text.indent_of(l, v.tab)
 				if text.blank(l) { ind = 0 }
-				for k := v.tab; k < ind; k += v.tab {
+				// (the stops in view only: a line indented by a million spaces is one more row)
+				k0 := max(int((vx0 - origin.x - e.pad) / e.cell) / v.tab * v.tab, v.tab)
+				k1 := min(ind, int((vx1 - origin.x - e.pad) / e.cell) + 1)
+				for k := k0; k < k1; k += v.tab {
 					x := math.round(origin.x + e.pad + f32(k) * e.cell)
 					draw.rect(dc, {{x, y}, {x + 1, y + e.lh}}, e.pal.guide)
 				}
 			}
 			// the text, its colours
 			spans := line_spans(d, line)
-			draw_row_text(dc, e, fonts, l, a, z, base, {origin.x, y + e.baseline}, spans, vx0, vx1)
-			if es.whitespace != .Off { draw_whitespace(dc, e, fonts, l, line, a, z, base, {origin.x, y + e.baseline}) }
+			draw_row_text(dc, e, fonts, l, rv.av, zv, base, rv.cells_av, {origin.x, y + e.baseline}, spans, vx0, vx1)
+			if es.whitespace != .Off { draw_whitespace(dc, e, fonts, l, line, rv.av, zv, base, rv.cells_av, {origin.x, y + e.baseline}) }
 			// a fold's mark at its line's end
 			if last_row && fold_at(d, line) >= 0 {
-				x := x_of(e, l, len(l), base, origin.x) + e.cell
+				x := x_of(e, l, len(l), base, origin.x, rv) + e.cell
 				draw.rect(dc, {{x, y + e.lh * 0.2}, {x + e.cell * 3, y + e.lh * 0.8}}, e.pal.guide, radius = 3)
 				draw.text(dc, e.mono, e.size, {x + e.cell * 0.5, y + e.baseline}, e.pal.gutter_text, "...")
 			}
 			// the carets
 			if e.caret_on {
-				for s in d.sels {
+				for k := sels_from_line(d, line); k < len(d.sels); k += 1 {
+					s := d.sels[k]
+					if sel_lo(s).line > line { break }
 					h := s.head
-					if h.line != line || h.col < a || h.col > z || (h.col == z && !last_row) { continue }
-					x := x_of(e, l, h.col, base, origin.x)
+					if h.line != line || h.col < max(a, rv.av) || h.col > min(z, zv) || (h.col == z && !last_row) { continue }
+					x := x_of(e, l, h.col, base, origin.x, rv)
 					caret_draw(dc, e, x, y, l, h.col)
 				}
 			}
@@ -378,11 +417,11 @@ caret_draw :: proc(dc: ^draw.Context, e: ^Editor_Draw, x, y: f32, l: string, col
 // The bytes [a, z) of a line, from its cell "base" on, coloured by its spans: each piece at its cell, so that the grid
 // holds whatever the face's advances (a character outside ASCII is drawn alone at its own place).
 @(private = "file")
-draw_row_text :: proc(dc: ^draw.Context, e: ^Editor_Draw, fonts: ^font.State, l: string, a, z, base: int, at: [2]f32, spans: []syntax.Span, vx0, vx1: f32) {
+draw_row_text :: proc(dc: ^draw.Context, e: ^Editor_Draw, fonts: ^font.State, l: string, a, z, base, a_cells: int, at: [2]f32, spans: []syntax.Span, vx0, vx1: f32) {
 	tab := e.d.view.tab
-	cells := base
+	cells := a_cells
 	piece_start := a
-	piece_cells := base
+	piece_cells := a_cells
 	color_of :: proc(e: ^Editor_Draw, spans: []syntax.Span, col: int, k: ^int) -> (ui.Color, int) {
 		for k^ < len(spans) && spans[k^].end <= col { k^ += 1 }
 		if k^ < len(spans) && spans[k^].start <= col { return e.pal.classes[int(spans[k^].class)], spans[k^].end }
@@ -418,17 +457,54 @@ draw_row_text :: proc(dc: ^draw.Context, e: ^Editor_Draw, fonts: ^font.State, l:
 		i += size
 	}
 	flush(dc, e, l, piece_start, z, piece_cells, base, at, color, vx0, vx1)
-	if cells > e.d.view.max_cells { e.d.view.max_cells = cells }
+}
+
+// The bytes of a row [a, z) in view: the first whose right edge is past the view's left edge, and the one where its
+// right edge falls (z when the row ends before it), with their cells.
+@(private = "file")
+Row_View :: struct {
+	av, zv:             int,
+	cells_av, cells_zv: int,
+}
+
+@(private = "file")
+row_view :: proc(e: ^Editor_Draw, l: string, a, z, base: int, x0, vx0, vx1: f32) -> (rv: Row_View) {
+	tab := e.d.view.tab
+	cells := base
+	rv.av, rv.cells_av = -1, base
+	i := a
+	for i < z {
+		if x0 + e.pad + f32(cells - base) * e.cell > vx1 { break }
+		r, size := utf8.decode_rune_in_string(l[i:])
+		next := r == '\t' ? (cells / tab + 1) * tab : cells + text.rune_cells(r)
+		if rv.av < 0 && x0 + e.pad + f32(next - base) * e.cell >= vx0 { rv.av, rv.cells_av = i, cells }
+		cells = next
+		i += size
+	}
+	if rv.av < 0 { rv.av, rv.cells_av = i, cells }
+	rv.zv, rv.cells_zv = i, cells
+	return
+}
+
+// The cells at byte "col" of a line, counted from byte "from" whose cells are known.
+@(private = "file")
+cells_from :: proc(l: string, from, from_cells, col, tab: int) -> int {
+	cells := from_cells
+	for r, i in l[from:] {
+		if from + i >= col { break }
+		cells = r == '\t' ? (cells / tab + 1) * tab : cells + text.rune_cells(r)
+	}
+	return cells
 }
 
 // Spaces as dots and tabs as arrows, where the settings show them.
 @(private = "file")
-draw_whitespace :: proc(dc: ^draw.Context, e: ^Editor_Draw, fonts: ^font.State, l: string, line, a, z, base: int, at: [2]f32) {
+draw_whitespace :: proc(dc: ^draw.Context, e: ^Editor_Draw, fonts: ^font.State, l: string, line, a, z, base, a_cells: int, at: [2]f32) {
 	mode := e.app.settings.editor.whitespace
 	trailing := len(l)
 	for trailing > 0 && (l[trailing - 1] == ' ' || l[trailing - 1] == '\t') { trailing -= 1 }
 	tab := e.d.view.tab
-	cells := base
+	cells := a_cells
 	for i := a; i < z; {
 		r, size := utf8.decode_rune_in_string(l[i:])
 		next := r == '\t' ? (cells / tab + 1) * tab : cells + text.rune_cells(r)
@@ -459,10 +535,23 @@ draw_whitespace :: proc(dc: ^draw.Context, e: ^Editor_Draw, fonts: ^font.State, 
 
 @(private = "file")
 in_selection :: proc(d: ^Doc, p: text.Pos) -> bool {
-	for s in d.sels {
-		if !sel_empty(s) && !text.pos_less(p, sel_lo(s)) && text.pos_less(p, sel_hi(s)) { return true }
+	for k := sels_from_line(d, p.line); k < len(d.sels); k += 1 {
+		s := d.sels[k]
+		if text.pos_less(p, sel_lo(s)) { break }
+		if !sel_empty(s) && text.pos_less(p, sel_hi(s)) { return true }
 	}
 	return false
+}
+
+// The first selection that ends on this line or after it. The selections are in the text's order and do not overlap
+// (sels_normalize; a column is made in order), so their ends are in order too: a binary search.
+sels_from_line :: proc(d: ^Doc, line: int) -> int {
+	lo, hi := 0, len(d.sels)
+	for lo < hi {
+		mid := (lo + hi) / 2
+		if sel_hi(d.sels[mid]).line < line { lo = mid + 1 } else { hi = mid }
+	}
+	return lo
 }
 
 // The colours of a line when its block has them ("": none yet).
@@ -607,8 +696,10 @@ minimap_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 			// runs of characters as bars, in their class's colour
 			k := 0
 			run_start := at
-			for i := at; i <= len(l); i += 1 {
-				gap := i == len(l) || l[i] == ' ' || l[i] == '\t'
+			// (the map is MINIMAP_W cells wide: past that, a line of megabytes is not read)
+			end := min(len(l), at + 4 * MINIMAP_W)
+			for i := at; i <= end; i += 1 {
+				gap := i == end || l[i] == ' ' || l[i] == '\t'
 				if !gap { continue }
 				if i > run_start {
 					for k < len(spans) && spans[k].end <= run_start { k += 1 }

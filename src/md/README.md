@@ -24,7 +24,8 @@ shape. The plan is [ROADMAP.md](../../ROADMAP.md); the developer's how-to is [do
 ## State machines
 
 - A document: Lazy (a tab of the session, not read) → Loading → Partial (a large file's start shown, the rest read; no
-  edit) → Ready, or → Failed (missing, unreadable, not text). Ready → Loading again when the file is read again (a
+  edit) → Ready, or → Failed (unreadable, not text, UTF-16 that would not come back the same, not a regular file). A
+  name with no file is Ready at once: an empty text the save makes. Ready → Loading again when the file is read again (a
   change on the disk, Reload). Its edits: saved (version == saved) or edited; an encoding or a line ending switched is an
   edit until the next save.
 - A change on the disk: Ready and not edited → read again; edited → the bar asks (read it again, or keep the edits and

@@ -378,7 +378,7 @@ confirms_follow :: proc(app: ^App) {
 	case .Cancelled, .None:
 	}
 	switch ui.confirm_answer("overwrite") {
-	case .Confirmed: if d := doc_by_id(app, app.after_doc); d != nil { d.disk_changed = false; save_ask(app, d, d.path) }
+	case .Confirmed: if d := doc_by_id(app, app.after_doc); d != nil { d.disk_changed = false; save_ask(app, d, d.path, over = true) }
 	case .Cancelled, .None:
 	}
 }

@@ -5,6 +5,7 @@
 package plume_text
 
 import "base:runtime"
+import "core:slice"
 import "core:strings"
 import "core:sync"
 
@@ -213,35 +214,9 @@ whole_text :: proc(v: ^Version, ending: string, allocator := context.allocator) 
 // A new version: the text between two places replaced by `text` ('\n' breaks its lines), and the place after the
 // text put in. `v` stays as it was; the new version shares its blocks outside the change. Held once.
 replace :: proc(v: ^Version, from, to: Pos, text: string) -> (out: ^Version, after: Pos) {
-	a, z := clamp_pos(v, pos_min(from, to)), clamp_pos(v, pos_max(from, to))
-	ba, _ := block_of(v, a.line)
-	bz, _ := block_of(v, z.line)
-	// (a small block after the change is taken in: the blocks stay of a size)
-	size := len(text)
-	for i in ba ..= bz { size += len(v.blocks[i].text) }
-	for size < BLOCK_MERGE && bz + 1 < len(v.blocks) {
-		bz += 1
-		size += len(v.blocks[bz].text)
-	}
-	first := v.first_line[ba]
-	last := v.first_line[bz + 1]   // (one past)
-
-	lines := make([dynamic]string, context.temp_allocator)
-	for l in first ..< a.line { append(&lines, line(v, l)) }
-	joined := strings.concatenate({line(v, a.line)[:a.col], text, line(v, z.line)[z.col:]}, context.temp_allocator)
-	put := strings.split(joined, "\n", context.temp_allocator)
-	append(&lines, ..put)
-	for l in z.line + 1 ..< last { append(&lines, line(v, l)) }
-
-	nl := strings.count(text, "\n")
-	after.line = a.line + nl
-	after.col = nl == 0 ? a.col + len(text) : len(text) - strings.last_index_byte(text, '\n') - 1
-
-	blocks := make([dynamic]^Block, 0, len(v.blocks) + 4, context.temp_allocator)
-	for b in v.blocks[:ba] { sync.atomic_add(&b.refs, 1); append(&blocks, b) }
-	blocks_of(lines[:], &blocks)
-	for b in v.blocks[bz + 1:] { sync.atomic_add(&b.refs, 1); append(&blocks, b) }
-	return version_make(blocks[:]), after
+	afters: [1]Pos
+	out = replace_many(v, {{from, to, text}}, afters[:])
+	return out, afters[0]
 }
 
 // One replacement of a multi-edit.
@@ -251,32 +226,111 @@ Edit :: struct {
 }
 
 // Several replacements at once (one per cursor, every match of a find), all on `v`'s places, in any order; they must
-// not overlap. The place after each text put in, in the edits' order, is written to `afters` when it is given.
+// not overlap (one that starts inside the one before it starts at that one's end). The place after each text put in,
+// in the edits' order, is written to `afters` when it is given. One pass: the edits whose blocks meet make one run of new
+// blocks, every other block is shared, so 200 000 carets cost the bytes of the blocks they touch, not 200 000 versions.
 replace_many :: proc(v: ^Version, edits: []Edit, afters: []Pos = nil) -> ^Version {
-	order := make([]int, len(edits), context.temp_allocator)
-	for i in 0 ..< len(order) { order[i] = i }
-	for i in 1 ..< len(order) {
-		for j := i; j > 0 && pos_less(edits[order[j]].from, edits[order[j - 1]].from); j -= 1 { order[j], order[j - 1] = order[j - 1], order[j] }
+	n := len(edits)
+	if n == 0 { return retain(v) }
+	from := make([]Pos, n, context.temp_allocator)
+	to := make([]Pos, n, context.temp_allocator)
+	order := make([]int, n, context.temp_allocator)
+	for e, i in edits {
+		from[i], to[i] = clamp_pos(v, pos_min(e.from, e.to)), clamp_pos(v, pos_max(e.from, e.to))
+		order[i] = i
 	}
-	// In the text's order: each edit's places moved by the ones before it. Lines move by the lines they added; on the
-	// line an edit ended on, the columns after its end move to after its text.
-	cur := retain(v)
-	line_shift := 0
-	shift_line, col_shift := -1, 0   // (shift_line: the original line whose columns move; col_shift: by how much)
-	for i in order {
-		e := edits[i]
-		from, to := pos_min(e.from, e.to), pos_max(e.from, e.to)
-		moved_from, moved_to := from, to
-		if from.line == shift_line { moved_from.col += col_shift }
-		if to.line == shift_line { moved_to.col += col_shift }
-		moved_from.line += line_shift
-		moved_to.line += line_shift
-		next, after := replace(cur, moved_from, moved_to, e.text)
-		release(cur)
-		cur = next
-		if afters != nil { afters[i] = after }
-		line_shift += strings.count(e.text, "\n") - (to.line - from.line)
-		shift_line, col_shift = to.line, after.col - to.col
+	// (stable: two edits at one place go in the edits' order; the carets give them sorted, so this is a pass)
+	sorted := true
+	for i in 1 ..< n { if pos_less(from[i], from[i - 1]) { sorted = false; break } }
+	if !sorted {
+		Order :: struct { from: []Pos }
+		context.user_ptr = &Order{from}
+		slice.stable_sort_by(order, proc(a, b: int) -> bool { o := (^Order)(context.user_ptr); return pos_less(o.from[a], o.from[b]) })
 	}
-	return cur
+
+	blocks := make([dynamic]^Block, 0, len(v.blocks) + 4, context.temp_allocator)
+	nb := len(v.blocks)
+	shared_upto := 0   // the blocks before it are in "blocks" already
+	line_shift := 0    // the lines the runs made so far added (or took)
+	k := 0
+	for k < n {
+		ba, _ := block_of(v, from[order[k]].line)
+		ba = max(ba, shared_upto)
+		for b in v.blocks[shared_upto:ba] { block_retain(b); append(&blocks, b) }
+		bz, _ := block_of(v, to[order[k]].line)
+		bz = max(bz, ba)
+		kz := k + 1
+		for {
+			for kz < n {
+				b, _ := block_of(v, from[order[kz]].line)
+				if b > bz { break }
+				e, _ := block_of(v, to[order[kz]].line)
+				bz = max(bz, e)
+				kz += 1
+			}
+			// (a small run takes the next block in: deletions leave no dust of tiny blocks)
+			size := 0
+			for b in ba ..= bz { size += len(v.blocks[b].text) }
+			for j in k ..< kz { size += len(edits[order[j]].text) }
+			if size >= BLOCK_MERGE || bz + 1 >= nb { break }
+			bz += 1
+		}
+
+		// the run's text: the blocks' lines with the edits made, then cut into lines and blocks
+		run := Run_Writer{b = strings.builder_make(context.temp_allocator)}
+		cur := Pos{v.first_line[ba], 0}
+		first_new := v.first_line[ba] + line_shift
+		for j in k ..< kz {
+			i := order[j]
+			a, z := from[i], to[i]
+			if pos_less(a, cur) { a = cur }
+			if pos_less(z, a) { z = a }
+			run_between(&run, v, cur, a)
+			run_write(&run, edits[i].text)
+			if afters != nil { afters[i] = {first_new + run.lines, run.col} }
+			cur = z
+		}
+		last := v.first_line[bz + 1] - 1
+		run_between(&run, v, cur, {last, len(line(v, last))})
+		lines := strings.split(strings.to_string(run.b), "\n", context.temp_allocator)
+		blocks_of(lines, &blocks)
+		line_shift += len(lines) - (v.first_line[bz + 1] - v.first_line[ba])
+		shared_upto = bz + 1
+		k = kz
+	}
+	for b in v.blocks[shared_upto:] { block_retain(b); append(&blocks, b) }
+	return version_make(blocks[:])
+}
+
+// A run of new text, with the lines it holds and the bytes since its last line break (the place after a text put in).
+@(private = "file")
+Run_Writer :: struct {
+	b:     strings.Builder,
+	lines: int,
+	col:   int,
+}
+
+@(private = "file")
+run_write :: proc(w: ^Run_Writer, s: string) {
+	strings.write_string(&w.b, s)
+	if i := strings.last_index_byte(s, '\n'); i >= 0 {
+		w.lines += strings.count(s, "\n")
+		w.col = len(s) - i - 1
+	} else {
+		w.col += len(s)
+	}
+}
+
+// The text of `v` from "a" to "z" (a before z), its lines joined by '\n'.
+@(private = "file")
+run_between :: proc(w: ^Run_Writer, v: ^Version, a, z: Pos) {
+	if !pos_less(a, z) { return }
+	if a.line == z.line { run_write(w, line(v, a.line)[a.col:z.col]); return }
+	run_write(w, line(v, a.line)[a.col:])
+	for l in a.line + 1 ..< z.line {
+		run_write(w, "\n")
+		run_write(w, line(v, l))
+	}
+	run_write(w, "\n")
+	run_write(w, line(v, z.line)[:z.col])
 }

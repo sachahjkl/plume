@@ -22,7 +22,10 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 	app := (^App)(h.user)
 	app.frames += 1
 	build_start := time.tick_now()
-	defer if app.frames == 1 { app.first_build = time.tick_since(build_start) }
+	defer {
+		app.last_build = time.tick_since(build_start)
+		if app.frames == 1 { app.first_build = app.last_build }
+	}
 	em := ui.font_size()
 	if prefs_page.themes_file_poll(&app.themes_file, &h.state) { host.host_settle(h) }
 	git_follow(app)
@@ -224,9 +227,10 @@ doc_build :: proc(app: ^App, d: ^Doc, em: f32) {
 failure_text :: proc(f: Failure) -> string {
 	switch f {
 	case .None:       return ""
-	case .Missing:    return tr("The file is not there.")
 	case .Unreadable: return tr("The file cannot be read.")
 	case .Binary:     return tr("It is not text: it holds bytes no text has.")
+	case .Not_Exact:  return tr("Its bytes are not whole UTF-16: written back, they would change.")
+	case .Not_File:   return tr("It is not a file: a folder, a pipe or a device.")
 	}
 	return ""
 }

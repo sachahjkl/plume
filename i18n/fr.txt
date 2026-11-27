@@ -325,6 +325,9 @@ fr Le fichier a changé sur le disque alors que cet onglet contient des modifica
 en Keep my edits
 fr Garder mes modifications
 
+en The matches are being found again: replace once they are
+fr Les correspondances sont recherchées à nouveau : remplacez une fois trouvées
+
 en The text changed meanwhile: nothing was replaced
 fr Le texte a changé entre-temps : rien n'a été remplacé
 
@@ -379,8 +382,17 @@ fr Ouvrir les fichiers texte avec Plume (dans « Ouvrir avec »)
 en Plume opens text files by default
 fr Plume ouvre les fichiers texte par défaut
 
-en %s cannot be written
-fr %s ne peut pas être écrit
+en %s is new: saving makes it
+fr %s est nouveau : l'enregistrement le crée
+
+en %s ends its lines in two ways: saved, they all end in %s
+fr %s termine ses lignes de deux façons : à l'enregistrement, toutes finissent en %s
+
+en %s cannot be written: the file is as it was
+fr %s ne peut pas être écrit : le fichier est resté tel quel
+
+en %s holds characters %s cannot write: choose another encoding in the status bar
+fr %s contient des caractères que %s ne peut pas écrire : choisissez un autre encodage dans la barre d'état
 
 en Saved %s
 fr %s enregistré
@@ -483,6 +495,9 @@ fr %d trouvés pour l'instant…
 
 en %d in %d files
 fr %d dans %d fichiers
+
+en The session cannot be written: if plume stops now, the unsaved text is lost
+fr La session ne peut pas être écrite : si plume s'arrête maintenant, le texte non enregistré est perdu
 
 en Restore the last session
 fr Rétablir la dernière session
@@ -679,14 +694,17 @@ fr Rechercher dans les fichiers
 en %s cannot be opened
 fr %s ne peut pas être ouvert
 
-en The file is not there.
-fr Le fichier n'existe pas.
-
 en The file cannot be read.
 fr Le fichier ne peut pas être lu.
 
 en It is not text: it holds bytes no text has.
 fr Ce n'est pas du texte : il contient des octets qu'aucun texte n'a.
+
+en Its bytes are not whole UTF-16: written back, they would change.
+fr Ses octets ne sont pas de l'UTF-16 complet : réécrits, ils changeraient.
+
+en It is not a file: a folder, a pipe or a device.
+fr Ce n'est pas un fichier : un dossier, un tube ou un périphérique.
 
 en Drop files here, or open one.
 fr Déposez des fichiers ici, ou ouvrez-en un.

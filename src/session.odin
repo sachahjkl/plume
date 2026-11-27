@@ -2,23 +2,25 @@ package plume
 
 // The session (src/md/features/session.md): the tabs, where each one's caret and view were, the panes, the folder, and
 // the text of every tab that holds unsaved edits. A worker writes it a moment after a change rests and when plume ends:
-// "session.txt" in the state folder, and the unsaved texts beside it in "unsaved/" (UTF-8, one file per tab). With no
+// "session.txt" in the state folder, and the unsaved texts beside it in "unsaved/" (the model's lines byte for byte, one
+// file per tab; their encoding, their ending and the file's time in the list). With no
 // file given at the start, a worker reads it while the window opens; the shown tab is read first, the others after the
 // first frame. Quitting with unsaved edits loses nothing: they come back at the next start.
 
 import "base:runtime"
 import "core:fmt"
-import "core:os"
+import "core:path/filepath"
 import "core:strconv"
 import "core:strings"
 import "core:sync"
+import "core:time"
 import fsx "gt:fsx"
 import host "gt:host"
 import tasks "gt:tasks"
 import "gt:ui"
 import text "text"
 
-SESSION_VERSION :: "plume-session 1"
+SESSION_VERSION :: "plume-session 2"
 // The rest before the session is written after a change.
 SESSION_REST_MS :: 1500
 
@@ -28,9 +30,17 @@ Session :: struct {
 	writing: bool,
 	lazy:    bool,   // tabs of the session still to read after the first frame
 	dir:     string, // where it is written (heap; "": the state folder; a test's folder)
+	run:     i64,    // this run's mark in the names of the unsaved texts: a name of an earlier run is never taken again
+	kept:    map[u32]^text.Version,   // each tab's unsaved text as last written (held): the same text is not written again
+	failed:  bool,   // the last write failed (said once)
 }
 
-session_destroy :: proc(s: ^Session) { delete(s.dir, runtime.heap_allocator()) }
+session_destroy :: proc(s: ^Session) {
+	context.allocator = runtime.heap_allocator()
+	for _, v in s.kept { text.release(v) }
+	delete(s.kept)
+	delete(s.dir)
+}
 
 @(private = "file")
 session_folder :: proc(app: ^App, allocator := context.temp_allocator) -> string {
@@ -72,7 +82,12 @@ Session_Tab :: struct {
 	caret:    text.Pos,
 	scroll:   f32,
 	unsaved:  ^text.Version,   // the text, when it holds edits (held)
+	write:    bool,            // the text changed since it was last written
+	name:     string,          // its file in unsaved/ ("": none; heap)
+	encoding: text.Encoding,
 	ending:   text.Ending,
+	stamp:    i64,             // the file's time the edits were made on
+	written:  bool,            // (the answer) the text is on the disk
 }
 
 Session_Job :: struct {
@@ -83,6 +98,14 @@ Session_Job :: struct {
 	dir:    string,
 	tabs:   [dynamic]Session_Tab,
 	post:   bool,
+	failed: bool,   // (the answer) a file of the session could not be written
+}
+
+// The name of a tab's unsaved text: this run's mark and its id.
+@(private = "file")
+unsaved_name :: proc(app: ^App, id: u32, allocator: runtime.Allocator) -> string {
+	if app.session.run == 0 { app.session.run = time.time_to_unix_nano(time.now()) }
+	return fmt.aprintf("%x-%d.txt", app.session.run, id, allocator = allocator)
 }
 
 @(private = "file")
@@ -92,16 +115,20 @@ session_job_make :: proc(app: ^App) -> ^Session_Job {
 	j^ = {app = app, folder = strings.clone(app.folder), active = app.current, dir = session_folder(app, context.allocator), post = true}
 	j.dock = ui.dock_format(&app.dock, session_panel_name, app, context.allocator)
 	for d in app.docs {
-		t := Session_Tab{id = d.id, path = strings.clone(d.path), ending = d.ending}
+		t := Session_Tab{id = d.id, path = strings.clone(d.path), encoding = d.encoding, ending = d.ending, stamp = d.stamp}
 		if d.version != nil {
 			t.caret = doc_primary(d).head
-			if doc_edited(d) || d.path == "" { t.unsaved = text.retain(d.version) }
+			if doc_edited(d) || d.path == "" {
+				t.unsaved = text.retain(d.version)
+				t.name = unsaved_name(app, d.id, context.allocator)
+				t.write = app.session.kept[d.id] != d.version
+			}
 		} else if len(d.sels) > 0 {
 			t.caret = d.sels[0].head
 		}
 		t.scroll = d.scroll.y
-		// (a tab not read yet keeps the unsaved text it came with)
-		if d.version == nil && d.restore != "" { t.path = strings.concatenate({t.path, "\x00", d.restore}) }
+		// (a tab not read yet keeps the unsaved text it came with: its file, not written again)
+		if d.version == nil && d.restore != "" { t.name = strings.clone(filepath.base(d.restore)) }
 		append(&j.tabs, t)
 	}
 	return j
@@ -119,7 +146,7 @@ session_panel_name :: proc(user: rawptr, panel: u32) -> string {
 @(private = "file")
 session_job_free :: proc(j: ^Session_Job) {
 	context.allocator = runtime.heap_allocator()
-	for t in j.tabs { delete(t.path); text.release(t.unsaved) }
+	for t in j.tabs { delete(t.path); delete(t.name); text.release(t.unsaved) }
 	delete(j.tabs)
 	delete(j.folder)
 	delete(j.dock)
@@ -127,30 +154,32 @@ session_job_free :: proc(j: ^Session_Job) {
 	free(j)
 }
 
+// The unsaved texts first (each the model's lines joined by '\n', byte for byte, on the disk before the list names it),
+// then the list, then the texts no tab names any more.
 @(private = "file")
 session_write_run :: proc(data: rawptr) {
 	j := (^Session_Job)(data)
 	context.allocator = runtime.heap_allocator()
 	unsaved_dir := path_join({j.dir, "unsaved"}, context.temp_allocator)
-	fsx.make_dirs(unsaved_dir)
+	if !fsx.make_dirs(unsaved_dir) { j.failed = true }
 	b := strings.builder_make(context.temp_allocator)
 	fmt.sbprintf(&b, "%s\nfolder\t%s\nactive\t%d\ndock\t%s\n", SESSION_VERSION, j.folder, j.active, j.dock)
 	kept := make(map[string]bool, context.temp_allocator)
-	for t in j.tabs {
-		unsaved := ""
-		path := t.path
-		if i := strings.index_byte(path, 0); i >= 0 { unsaved = path[i + 1:]; path = path[:i] }
-		if t.unsaved != nil {
-			unsaved = fmt.tprintf("%d.txt", t.id)
-			bytes := text.whole_text(t.unsaved, text.ending_text(t.ending), context.temp_allocator)
-			fsx.write_atomic(path_join({unsaved_dir, unsaved}, context.temp_allocator), bytes, private = true)
+	for &t in j.tabs {
+		if t.unsaved != nil && t.write {
+			bytes := text.whole_text(t.unsaved, "\n", context.temp_allocator)
+			t.written = fsx.write_atomic(path_join({unsaved_dir, t.name}, context.temp_allocator), bytes, flush = true, private = true)
+			if !t.written { j.failed = true }
 		}
-		if unsaved != "" { kept[unsaved] = true }
-		fmt.sbprintf(&b, "tab\t%d\t%s\t%d\t%d\t%d\t%s\n", t.id, path, t.caret.line, t.caret.col, int(t.scroll), unsaved)
+		if t.name != "" { kept[t.name] = true }
+		fmt.sbprintf(&b, "tab\t%d\t%s\t%d\t%d\t%d\t%s\t%d\t%d\t%d\n", t.id, t.path, t.caret.line, t.caret.col, int(t.scroll), t.name, int(t.encoding), int(t.ending), t.stamp)
 	}
-	fsx.write_atomic(path_join({j.dir, "session.txt"}, context.temp_allocator), transmute([]u8)strings.to_string(b), private = true)
-	// (the texts of tabs gone or saved since)
-	for f in fsx.list_files(unsaved_dir) { if !kept[f.name] { fsx.delete_file(path_join({unsaved_dir, f.name}, context.temp_allocator)) } }
+	if !fsx.write_atomic(path_join({j.dir, "session.txt"}, context.temp_allocator), transmute([]u8)strings.to_string(b), flush = true, private = true) {
+		j.failed = true
+	} else if !j.failed {
+		// (the texts of tabs gone or saved since: only once the list that no longer names them is on the disk)
+		for f in fsx.list_files(unsaved_dir) { if !kept[f.name] { fsx.delete_file(path_join({unsaved_dir, f.name}, context.temp_allocator)) } }
+	}
 	if !j.post || !ui.post(&j.app.main.state, session_written, j) { session_job_free(j) }
 }
 
@@ -158,7 +187,26 @@ session_write_run :: proc(data: rawptr) {
 session_written :: proc(data: rawptr, _: u64) {
 	j := (^Session_Job)(data)
 	defer session_job_free(j)
-	j.app.session.writing = false
+	app := j.app
+	s := &app.session
+	s.writing = false
+	context.allocator = runtime.heap_allocator()
+	// (what is on the disk now: the same text is not written again)
+	gone := make([dynamic]u32, context.temp_allocator)
+	for id in s.kept { append(&gone, id) }
+	for id in gone {
+		still := false
+		for t in j.tabs { if t.id == id && t.unsaved != nil { still = true } }
+		if !still { text.release(s.kept[id]); delete_key(&s.kept, id) }
+	}
+	for t in j.tabs {
+		if !t.written { continue }
+		text.release(s.kept[t.id])
+		s.kept[t.id] = text.retain(t.unsaved)
+	}
+	if j.failed && !s.failed { say(app, tr("The session cannot be written: if plume stops now, the unsaved text is lost")) }
+	s.failed = j.failed
+	// (a failed write tries again at the next change)
 }
 
 ////////////////////////////////
@@ -168,17 +216,21 @@ Session_Read :: struct {
 	app:    ^App,
 	dir:    string,
 	folder: string,
+	folder_there: bool,
 	dock:   string,
 	active: u32,
 	tabs:   [dynamic]Session_Entry,
 }
 
 Session_Entry :: struct {
-	id:      u32,
-	path:    string,
-	caret:   text.Pos,
-	scroll:  f32,
-	unsaved: string,   // the full path of its unsaved text ("": none)
+	id:       u32,
+	path:     string,
+	caret:    text.Pos,
+	scroll:   f32,
+	unsaved:  string,   // the full path of its unsaved text ("": none)
+	encoding: text.Encoding,
+	ending:   text.Ending,
+	stamp:    i64,
 }
 
 session_read_ask :: proc(app: ^App) {
@@ -205,6 +257,7 @@ session_read_run :: proc(data: rawptr) {
 	context.allocator = runtime.heap_allocator()
 	bytes, ok := fsx.read_all(path_join({r.dir, "session.txt"}, context.temp_allocator), context.temp_allocator)
 	if ok { session_parse(r, string(bytes)) }
+	r.folder_there = r.folder != "" && fsx.path_kind(r.folder) == .Directory
 	// (the window opens meanwhile: its posts wait for it)
 	sync.one_shot_event_wait(&r.app.ready)
 	if !ui.post(&r.app.main.state, session_read_done, r) { session_read_free(r) }
@@ -221,17 +274,23 @@ session_parse :: proc(r: ^Session_Read, s: string) {
 		case "dock":   if len(parts) > 1 { r.dock = strings.clone(parts[1]) }
 		case "active": if len(parts) > 1 { n, _ := strconv.parse_int(parts[1]); r.active = u32(n) }
 		case "tab":
-			if len(parts) < 7 { continue }
+			if len(parts) < 10 { continue }
 			e: Session_Entry
 			n, _ := strconv.parse_int(parts[1])
 			e.id = u32(n)
-			e.path = strings.clone(parts[2])
 			e.caret.line, _ = strconv.parse_int(parts[3])
 			e.caret.col, _ = strconv.parse_int(parts[4])
 			sc, _ := strconv.parse_int(parts[5])
 			e.scroll = f32(sc)
-			if parts[6] != "" { e.unsaved = path_join({r.dir, "unsaved", parts[6]}, context.allocator) }
-			if e.path == "" && e.unsaved == "" { delete(e.path); continue }
+			enc, _ := strconv.parse_int(parts[7])
+			ending, _ := strconv.parse_int(parts[8])
+			e.encoding = text.Encoding(clamp(enc, 0, len(text.Encoding) - 1))
+			e.ending = text.Ending(clamp(ending, 0, len(text.Ending) - 1))
+			e.stamp, _ = strconv.parse_i64(parts[9])
+			// (a name of the folder alone: the list cannot point a read elsewhere)
+			if parts[6] != "" && parts[6] == filepath.base(parts[6]) { e.unsaved = path_join({r.dir, "unsaved", parts[6]}, context.allocator) }
+			if parts[2] == "" && e.unsaved == "" { continue }
+			e.path = strings.clone(parts[2])
 			append(&r.tabs, e)
 		}
 	}
@@ -245,7 +304,7 @@ session_read_done :: proc(data: rawptr, _: u64) {
 	app := r.app
 	context.allocator = runtime.heap_allocator()
 	if len(app.docs) > 0 || len(r.tabs) == 0 { return }   // (a file opened meanwhile: the session waits for another start)
-	if r.folder != "" && os.exists(r.folder) { folder_set(app, r.folder) }
+	if r.folder_there { folder_set(app, r.folder) }
 	ids := make(map[u32]u32, context.temp_allocator)   // the session's ids to the new ones
 	active: ^Doc
 	for e in r.tabs {
@@ -253,6 +312,8 @@ session_read_done :: proc(data: rawptr, _: u64) {
 		d.state = .Lazy
 		delete(d.restore)
 		d.restore = strings.clone(e.unsaved)
+		// (the format and the file's time the unsaved text was kept with: load_run takes them)
+		d.encoding, d.ending, d.stamp = e.encoding, e.ending, e.stamp
 		append(&d.sels, Sel{anchor = e.caret, head = e.caret, cells = -1})
 		d.go_to = e.caret
 		ids[e.id] = d.id

@@ -6,6 +6,7 @@ package plume
 // reads the rest (src/md/features/opening.md).
 
 import "base:runtime"
+import "core:fmt"
 import "core:os"
 import "core:path/filepath"
 import "core:strings"
@@ -28,14 +29,18 @@ Load :: struct {
 	id:        u32,
 	path:      string,    // (heap)
 	restore:   string,    // the session's copy of the text, read instead of the file ("": none; heap)
+	// (with "restore": the encoding and the ending the text is written in, and the file's time when the session kept it)
+	encoding:  text.Encoding,
+	ending:    text.Ending,
+	kept_stamp: i64,
 	// the answer
 	version:   ^text.Version,
 	partial:   bool,
-	encoding:  text.Encoding,
-	ending:    text.Ending,
+	mixed:     bool,      // its lines end in both ways (written with the ending most have)
 	read_only: bool,
 	stamp:     i64,
 	size:      i64,
+	new_file:  bool,      // no file has the name: an empty text, the save makes it
 	failure:   Failure,
 	language:  syntax.Language,
 	has_language: bool,
@@ -47,7 +52,7 @@ load_ask :: proc(app: ^App, d: ^Doc) {
 	d.state = .Loading
 	d.opened_ms = ui.now_ms()
 	l := new(Load)
-	l^ = {app = app, id = d.id, path = strings.clone(d.path), restore = strings.clone(d.restore)}
+	l^ = {app = app, id = d.id, path = strings.clone(d.path), restore = strings.clone(d.restore), encoding = d.encoding, ending = d.ending, kept_stamp = d.stamp}
 	if !tasks.add(&app.io, load_run, l, {urgent = true}) { load_free(l) }
 }
 
@@ -67,27 +72,32 @@ load_run :: proc(data: rawptr) {
 	l.language, l.has_language = syntax.language_of_file(filepath.base(l.path))
 	size, stamp, ok := fsx.stat(l.path)
 	l.stamp, l.size = stamp, size
+	// (a name that is there but is no regular file, a pipe or a device: never read, never written over)
+	there := ok || (l.path != "" && os.exists(l.path))
+	if there && !ok {
+		l.failure = .Not_File
+		post_load(l)
+		return
+	}
 	if l.restore != "" {
-		// (unsaved text the session kept: the document as it was left, the file's time kept to see a change on the disk)
+		// (unsaved text the session kept, as the model's lines: the document as it was left, in the encoding and the ending
+		// the session kept; the file's time is compared with the one the session kept by load_done)
 		bytes, read_ok := fsx.read_all(l.restore, context.temp_allocator)
 		if read_ok {
-			decoded, enc, ending, _ := text.decode(bytes, context.temp_allocator)
-			l.version = text.from_text(decoded)
-			l.encoding, l.ending = enc, ending
-			if ok {
-				// (the file's own encoding and ending, when it is there)
-				head := make([]u8, min(size, GUESS_BYTES), context.temp_allocator)
-				n, _ := fsx.read_at(l.path, 0, head)
-				_, l.encoding, l.ending, _ = text.decode(head[:n], context.temp_allocator)
-			}
-			guess(l, decoded)
+			l.version = text.from_text(string(bytes))
+			guess(l, string(bytes[:min(len(bytes), GUESS_BYTES)]))
 			l.read_only = ok && !writable(l.path)
 			post_load(l)
 			return
 		}
+		delete(l.restore)
+		l.restore = ""
 	}
 	if !ok {
-		l.failure = .Missing
+		// (a name with no file: an empty text the save makes, as a terminal's "plume new.txt" asks)
+		l.new_file = true
+		l.version = text.from_text("")
+		l.encoding, l.ending = .Utf8, .Lf
 		post_load(l)
 		return
 	}
@@ -100,16 +110,21 @@ load_run :: proc(data: rawptr) {
 			cut := n
 			for cut > 0 && head[cut - 1] != '\n' { cut -= 1 }
 			if cut == 0 { cut = n }
-			// (a cut inside a UTF-16 pair or a character is harmless: this text is shown, never written)
+			// (UTF-16 little endian: a line break is 0A 00, its second byte taken too)
+			if cut % 2 == 1 && cut < n && head[0] == 0xff && head[1] == 0xfe { cut += 1 }
+			// (a cut inside a character is harmless: this text is shown, never written)
 			decoded, enc, ending, err := text.decode(head[:cut], context.temp_allocator)
 			if err == .Binary { l.failure = .Binary; post_load(l); return }
-			first := new(Load)
-			first^ = l^
-			first.path, first.restore = strings.clone(l.path), ""
-			first.version = text.from_text(decoded)
-			first.encoding, first.ending, first.partial = enc, ending, true
-			guess(first, decoded)
-			post_load(first)
+			// (UTF-16 cut inside a pair: no start shown, the whole file says whether it is whole)
+			if err == .None {
+				first := new(Load)
+				first^ = l^
+				first.path, first.restore = strings.clone(l.path), ""
+				first.version = text.from_text(decoded)
+				first.encoding, first.ending, first.partial = enc, ending, true
+				guess(first, decoded)
+				post_load(first)
+			}
 		}
 	}
 	bytes, read_ok := fsx.read_all(l.path, context.allocator)
@@ -119,12 +134,12 @@ load_run :: proc(data: rawptr) {
 		return
 	}
 	defer delete(bytes)
-	decoded, enc, ending, err := text.decode(bytes, context.allocator)
+	decoded, enc, ending, err := text.decode(bytes, context.allocator, &l.mixed)
 	defer delete(decoded)
-	if err == .Binary {
-		l.failure = .Binary
-		post_load(l)
-		return
+	switch err {
+	case .None:
+	case .Binary:  l.failure = .Binary; post_load(l); return
+	case .Invalid: l.failure = .Not_Exact; post_load(l); return
 	}
 	l.version = text.from_text(decoded)
 	l.encoding, l.ending = enc, ending
@@ -174,14 +189,21 @@ load_done :: proc(data: rawptr, _: u64) {
 	d.language, d.has_language = l.language, l.has_language
 	restored := l.restore != ""
 	doc_set_version(d, l.version, !restored)
+	doc_clear_history(d)
+	d.state = l.partial ? .Partial : .Ready
+	d.disk_changed = false
 	if restored {
 		// (the text the session kept is unsaved: the file's version is what is saved, read when it is asked)
 		text.release(d.saved)
 		d.saved = nil
+		// (the file changed since the session kept the text: the edits are on another text, the person chooses, and a
+		// save asks before it writes over it)
+		if l.kept_stamp != 0 && l.stamp != 0 && l.stamp != l.kept_stamp {
+			d.stamp, d.disk_stamp, d.disk_changed = l.kept_stamp, l.stamp, true
+		}
 	}
-	doc_clear_history(d)
-	d.state = l.partial ? .Partial : .Ready
-	d.disk_changed = false
+	if l.new_file && !l.partial { say(app, tr("%s is new: saving makes it"), d.title) }
+	if l.mixed { say(app, tr("%s ends its lines in two ways: saved, they all end in %s"), d.title, text.ENDING_NAMES[d.ending]) }
 	if !l.partial {
 		d.loaded_ms = ui.now_ms()
 		delete(d.restore, runtime.heap_allocator())
@@ -197,6 +219,14 @@ load_done :: proc(data: rawptr, _: u64) {
 ////////////////////////////////
 // Saving
 
+// What a save did.
+Save_Result :: enum u8 {
+	Written,
+	Failed,      // the system refused (no room, no right, no folder): the file is as it was
+	Not_Held,    // a character the encoding cannot hold: nothing written
+	Changed,     // another program wrote the file since it was read: nothing written, the person chooses
+}
+
 Save :: struct {
 	app:      ^App,
 	id:       u32,
@@ -206,18 +236,23 @@ Save :: struct {
 	ending:   text.Ending,
 	trim:     bool,     // the lines' trailing spaces and tabs taken away
 	final:    bool,     // the text ends with a line break
+	expect:   i64,      // the file's time it must still have (0: none checked: a new name, or the person said write over it)
+	absent:   bool,     // the document's file was not there when it was opened: another program's file is not written over
+	quiet:    bool,     // an autosave: nothing said when it works
 	// the answer
 	written:  ^text.Version,   // the version written, after trim and final (held)
-	ok:       bool,
+	result:   Save_Result,
 	stamp:    i64,
-	quiet:    bool,     // an autosave: nothing said when it works
 }
 
-save_ask :: proc(app: ^App, d: ^Doc, path: string, quiet := false) {
+// The document written to "path" by a worker. Its own file is checked first: a change another program made since it was
+// read is not written over unless "over" (the person said so).
+save_ask :: proc(app: ^App, d: ^Doc, path: string, quiet := false, over := false) {
 	context.allocator = runtime.heap_allocator()
 	s := new(Save)
+	mine := !over && path == d.path
 	s^ = {app = app, id = d.id, path = strings.clone(path), version = text.retain(d.version), encoding = d.encoding, ending = d.ending,
-		trim = app.settings.trim_whitespace, final = app.settings.final_newline, quiet = quiet}
+		trim = app.settings.trim_whitespace, final = app.settings.final_newline, expect = mine ? d.stamp : 0, absent = mine && d.stamp == 0, quiet = quiet}
 	doc_break_group(d)
 	app.saving += 1
 	if !tasks.add(&app.io, save_run, s, {urgent = true}) { save_free(s) }
@@ -264,29 +299,45 @@ save_run :: proc(data: rawptr) {
 	s.written = v
 	joined := text.whole_text(v, text.ending_text(s.ending), context.allocator)
 	defer delete(joined)
-	bytes := text.encode(joined, s.encoding, context.allocator)
+	bytes, exact := text.encode(joined, s.encoding, context.allocator)
 	defer delete(bytes)
-	s.ok = write_keeping(s.path, bytes)
+	_, now, there := fsx.stat(s.path)
+	switch {
+	case !exact:                              s.result = .Not_Held
+	case s.expect != 0 && there && now != s.expect: s.result = .Changed
+	case s.absent && there:                   s.result = .Changed
+	case write_keeping(s.path, bytes):        s.result = .Written
+	case:                                     s.result = .Failed
+	}
 	_, s.stamp, _ = fsx.stat(s.path)
 	if !ui.post(&s.app.main.state, save_done, s) { save_free(s) }
 }
 
-// The file written whole (a temporary file beside it, renamed over it), its permissions kept; a link is written
-// through, to the file it names.
+// The file written whole, never half: a temporary file beside it, readable by its user alone while it is written, on
+// the disk (a full disk fails here, the file untouched), given the file's permissions and, where the system lets, its
+// owner and group, then renamed over it. A link is written through, to the file it names at the end of its chain.
 write_keeping :: proc(path: string, bytes: []u8) -> bool {
 	target := path
-	if fsx.path_kind(path) == .Link {
-		if real, err := os.get_absolute_path(path, context.temp_allocator); err == nil {
-			if resolved, rerr := os.read_link(path, context.temp_allocator); rerr == nil {
-				target = filepath.is_abs(resolved) ? resolved : path_join({filepath.dir(real), resolved}, context.temp_allocator)
-			}
-		}
+	for _ in 0 ..< 40 {
+		if fsx.path_kind(target) != .Link { break }
+		resolved, err := os.read_link(target, context.temp_allocator)
+		if err != nil { break }
+		target = filepath.is_abs(resolved) ? resolved : path_join({filepath.dir(target), resolved}, context.temp_allocator)
 	}
-	mode, had := os.Permissions{}, false
-	if fi, err := os.stat(target, context.temp_allocator); err == nil { mode, had = fi.mode, true }
-	if !fsx.write_atomic(target, bytes) { return false }
-	if had { _ = os.chmod(target, mode) }
-	return true
+	fi, serr := os.stat(target, context.temp_allocator)
+	had := serr == nil
+	tmp := fmt.tprintf("%s.%d.%d.plume.tmp", target, os.get_pid(), os.get_current_thread_id())
+	parts := [1][]u8{bytes}
+	// (a new file takes the system's mode for a new file; one written over keeps its own, never wider meanwhile)
+	ok := fsx.write_parts(tmp, parts[:], flush = true, private = had)
+	if ok && had {
+		// (a mode the system refuses leaves the file its user's alone: narrower, never the text lost)
+		_ = os.chmod(tmp, fi.mode)
+		keep_owner(target, tmp)
+	}
+	if ok { ok = fsx.replace(tmp, target, true) }
+	if !ok { fsx.delete_file(tmp) }
+	return ok
 }
 
 @(private = "file")
@@ -297,8 +348,23 @@ save_done :: proc(data: rawptr, _: u64) {
 	app.saving -= 1
 	d := doc_by_id(app, s.id)
 	if d == nil { return }
-	if !s.ok {
-		say(app, tr("%s cannot be written"), filepath.base(s.path))
+	switch s.result {
+	case .Written:
+	case .Failed:
+		say(app, tr("%s cannot be written: the file is as it was"), filepath.base(s.path))
+		app.after_save = .None
+		host.host_settle(&app.main)
+		return
+	case .Not_Held:
+		say(app, tr("%s holds characters %s cannot write: choose another encoding in the status bar"), filepath.base(s.path), text.ENCODING_NAMES[s.encoding])
+		app.after_save = .None
+		host.host_settle(&app.main)
+		return
+	case .Changed:
+		// (the person chooses: the bar over the text, and with Ctrl+S the question)
+		d.disk_changed, d.disk_stamp = true, s.stamp
+		if !s.quiet { save_doc(app, d, false) }
+		app.after_save = .None
 		host.host_settle(&app.main)
 		return
 	}
@@ -413,5 +479,6 @@ highlight_done :: proc(data: rawptr, _: u64) {
 		h.spans[b - h.first] = nil
 		info.asked = false
 	}
+	d.view.colours += 1
 	host.host_settle(&h.app.main)
 }

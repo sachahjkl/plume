@@ -269,9 +269,8 @@ open_line :: proc(app: ^App, d: ^Doc, above: bool) {
 }
 
 go_to_bracket :: proc(app: ^App, d: ^Doc) {
-	at, pair, ok := text.match_bracket(d.version, doc_primary(d).head)
+	_, pair, ok := doc_bracket(d)
 	if !ok { return }
-	_ = at
 	doc_caret(d, pair)
 	app.follow_caret = true
 }

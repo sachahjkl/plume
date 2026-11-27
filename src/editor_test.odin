@@ -5,6 +5,7 @@ package plume
 import "core:os"
 import "core:testing"
 import session "gt:testkit/session"
+import "gt:ui"
 import text "text"
 
 @(private = "file")
@@ -207,4 +208,30 @@ whole_text_commands_run_on_a_worker :: proc(t: ^testing.T) {
 	doc_caret(d, {0, 1})
 	action_run(app, .Select_All_Matches)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return len(current_doc(app).sels) == 1 && !sel_empty(current_doc(app).sels[0]) }, "the word")
+}
+
+// A replace acts on matches of the text shown: after an edit, until the find answers again, the matches are places of
+// the text before it.
+@(test)
+a_replace_waits_for_the_matches_of_the_text_shown :: proc(t: ^testing.T) {
+	path := write_file(t, "r.txt", transmute([]u8)string("aaa bbb\naaa\n"))
+	s, app := start(t, {{path = path}})
+	session.wait_until(s, app, doc_ready, "the file is read")
+	d := current_doc(app)
+	find_open(app, true)
+	ui.line_edit_set(&app.find.needle, "aaa")
+	ui.line_edit_set(&app.find.with, "Z")
+	app.find.asked_rev = 0
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { r := &current_doc(app).find; return !r.busy && len(r.ranges) == 2 }, "two matches")
+	// an edit, and the replace in the same turn: the matches are of the text before it
+	doc_caret(d, {0, 0})
+	insert_text(app, d, "xy", .Insert)
+	find_replace_all(app)
+	session.frames(s, 3)
+	testing.expect_value(t, text.line(d.version, 0), "xyaaa bbb")
+	// once found again, it replaces
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { d := current_doc(app); return d.find.revision == d.revision && !d.find.busy }, "found again")
+	find_replace_all(app)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return text.line(current_doc(app).version, 1) == "Z" }, "replaced")
+	testing.expect_value(t, text.line(d.version, 0), "xyZ bbb")
 }

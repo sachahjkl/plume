@@ -1,7 +1,7 @@
 package plume_text
 
 // Folds and brackets, read from the text alone: a fold is a line and the lines indented under it; a bracket's pair is
-// found by counting, within a bound (no parse: a bracket in a string counts).
+// found by counting, within a bound (no parse: the caller says which places are strings and comments, when it knows).
 
 // The lines a scan for a fold's end or a bracket reads at most: a frame or a key never waits on a whole large file.
 SCAN_LINES :: 20_000
@@ -39,10 +39,17 @@ fold_starts :: proc(v: ^Version, line_index, tab: int) -> bool {
 	return false
 }
 
-// The bracket at "p" (or just before it) and its pair. ok false: none there, or no pair within SCAN_LINES.
-match_bracket :: proc(v: ^Version, p: Pos) -> (at, pair: Pos, ok: bool) {
+// The bytes a scan for a bracket's pair reads at most: a line of 30 MB (a minified file) stops it as SCAN_LINES does.
+SCAN_BYTES :: 1024 * 1024
+
+// Whether the byte "col" of line "line" is outside the code (in a string, in a comment): its brackets do not count.
+Skip :: proc(user: rawptr, line, col: int) -> bool
+
+// The bracket at "p" (or just before it) and its pair. ok false: none there, one that "skip" leaves out, or no pair within
+// SCAN_LINES and SCAN_BYTES.
+match_bracket :: proc(v: ^Version, p: Pos, skip: Skip = nil, user: rawptr = nil) -> (at, pair: Pos, ok: bool) {
 	l := line(v, p.line)
-	try :: proc(v: ^Version, l: string, line_index, col: int) -> (Pos, bool) {
+	try :: proc(v: ^Version, l: string, line_index, col: int, skip: Skip, user: rawptr) -> (Pos, bool) {
 		if col < 0 || col >= len(l) { return {}, false }
 		c := l[col]
 		open, close: u8
@@ -56,23 +63,31 @@ match_bracket :: proc(v: ^Version, p: Pos) -> (at, pair: Pos, ok: bool) {
 		case '}': open, close, forward = '}', '{', false
 		case: return {}, false
 		}
+		if skip != nil && skip(user, line_index, col) { return {}, false }
 		depth := 0
 		n := line_count(v)
 		li := line_index
 		s := l
 		i := col
-		for steps := 0; steps < SCAN_LINES; steps += 1 {
+		bytes := 0
+		for steps := 0; steps < SCAN_LINES && bytes < SCAN_BYTES; steps += 1 {
 			if forward {
-				for ; i < len(s); i += 1 {
-					if s[i] == open { depth += 1 } else if s[i] == close { depth -= 1; if depth == 0 { return {li, i}, true } }
+				for ; i < len(s) && bytes < SCAN_BYTES; i += 1 {
+					bytes += 1
+					if s[i] != open && s[i] != close { continue }
+					if skip != nil && skip(user, li, i) { continue }
+					if s[i] == open { depth += 1 } else { depth -= 1; if depth == 0 { return {li, i}, true } }
 				}
 				li += 1
 				if li >= n { break }
 				s = line(v, li)
 				i = 0
 			} else {
-				for ; i >= 0; i -= 1 {
-					if s[i] == open { depth += 1 } else if s[i] == close { depth -= 1; if depth == 0 { return {li, i}, true } }
+				for ; i >= 0 && bytes < SCAN_BYTES; i -= 1 {
+					bytes += 1
+					if s[i] != open && s[i] != close { continue }
+					if skip != nil && skip(user, li, i) { continue }
+					if s[i] == open { depth += 1 } else { depth -= 1; if depth == 0 { return {li, i}, true } }
 				}
 				li -= 1
 				if li < 0 { break }
@@ -82,7 +97,7 @@ match_bracket :: proc(v: ^Version, p: Pos) -> (at, pair: Pos, ok: bool) {
 		}
 		return {}, false
 	}
-	if q, found := try(v, l, p.line, p.col); found { return {p.line, p.col}, q, true }
-	if q, found := try(v, l, p.line, p.col - 1); found { return {p.line, p.col - 1}, q, true }
+	if q, found := try(v, l, p.line, p.col, skip, user); found { return {p.line, p.col}, q, true }
+	if q, found := try(v, l, p.line, p.col - 1, skip, user); found { return {p.line, p.col - 1}, q, true }
 	return {}, {}, false
 }

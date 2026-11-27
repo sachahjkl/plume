@@ -34,6 +34,7 @@ Find_Bar :: struct {
 
 Find_Result :: struct {
 	ranges:   [dynamic]text.Range,
+	revision: u64,    // the version the ranges are places of (a replace acts only on that one)
 	current:  int,    // -1: none
 	busy:     bool,
 	full:     bool,   // text.FIND_MAX reached
@@ -51,7 +52,11 @@ find_destroy :: proc(f: ^Find_Bar) {
 	delete(f.asked, runtime.heap_allocator())
 }
 
-// Ctrl+F, Ctrl+H: the bar over the current document, its needle the selection's text (one line) and selected.
+// The longest selection Ctrl+F takes as its needle: a selection of a line of megabytes put in the field ran out of
+// memory.
+FIND_SEED_MAX :: 1024
+
+// Ctrl+F, Ctrl+H: the bar over the current document, its needle the selection's text (one line, short) and selected.
 find_open :: proc(app: ^App, replace: bool) {
 	d := current_doc(app)
 	if d == nil { return }
@@ -60,7 +65,7 @@ find_open :: proc(app: ^App, replace: bool) {
 	f.replace = f.replace || replace
 	if replace && !f.replace { f.replace = true }
 	p := doc_primary(d)
-	if !sel_empty(p) && sel_lo(p).line == sel_hi(p).line {
+	if !sel_empty(p) && sel_lo(p).line == sel_hi(p).line && sel_hi(p).col - sel_lo(p).col <= FIND_SEED_MAX {
 		ui.line_edit_set(&f.needle, text.text_between(d.version, sel_lo(p), sel_hi(p), context.temp_allocator))
 	}
 	ui.line_edit_select_all(&f.needle)
@@ -96,7 +101,7 @@ find_refresh :: proc(app: ^App, d: ^Doc) {
 		return
 	}
 	j := new(Find_Job)
-	j^ = {app = app, id = d.id, serial = f.serial, version = text.retain(d.version), options = {needle = strings.clone(needle), regex = f.regex, match_case = f.match_case, whole_word = f.whole_word}}
+	j^ = {app = app, id = d.id, serial = f.serial, revision = d.revision, version = text.retain(d.version), options = {needle = strings.clone(needle), regex = f.regex, match_case = f.match_case, whole_word = f.whole_word}}
 	j.stop = new(bool)
 	f.stop = j.stop
 	if f.in_selection { append(&j.scope, ..f.scope[:]) }
@@ -108,6 +113,7 @@ Find_Job :: struct {
 	app:     ^App,
 	id:      u32,
 	serial:  u64,
+	revision: u64,
 	version: ^text.Version,
 	options: text.Find_Options,   // (its needle: heap)
 	scope:   [dynamic]text.Range,
@@ -165,6 +171,7 @@ find_done :: proc(data: rawptr, _: u64) {
 	clear(&r.ranges)
 	append(&r.ranges, ..j.ranges[:])
 	r.busy = false
+	r.revision = j.revision
 	r.full = len(r.ranges) >= text.FIND_MAX
 	// the current match: the first at or after the caret
 	r.current = -1
@@ -223,7 +230,8 @@ find_select :: proc(app: ^App, d: ^Doc, i: int) {
 find_replace_one :: proc(app: ^App) {
 	d := current_doc(app)
 	f := &app.find
-	if d == nil || len(d.find.ranges) == 0 { return }
+	// (matches of a version before this one are places of another text: the find under way gives this one's)
+	if d == nil || len(d.find.ranges) == 0 || d.find.revision != d.revision { return }
 	i := d.find.current
 	if i < 0 { find_step(app, 1); return }
 	m := d.find.ranges[i]
@@ -232,8 +240,7 @@ find_replace_one :: proc(app: ^App) {
 	finder, err := text.finder_make({needle = ui.line_edit_string(&f.needle), regex = f.regex, match_case = f.match_case, whole_word = f.whole_word})
 	defer text.finder_destroy(&finder)
 	if err != .None { return }
-	matched := text.text_between(d.version, m.from, m.to, context.temp_allocator)
-	with := text.replacement(&finder, matched, ui.line_edit_string(&f.with), context.temp_allocator)
+	with := text.replacement(&finder, text.line(d.version, m.from.line), m.from.col, m.to.col, ui.line_edit_string(&f.with), context.temp_allocator)
 	if doc_apply(d, {{m.from, m.to, with}}, .Other) {
 		after_command(app, d)
 		d.find.current = i
@@ -245,6 +252,7 @@ find_replace_all :: proc(app: ^App) {
 	d := current_doc(app)
 	f := &app.find
 	if d == nil || len(d.find.ranges) == 0 || !doc_writable(d) { return }
+	if d.find.revision != d.revision { say(app, tr("The matches are being found again: replace once they are")); return }
 	context.allocator = runtime.heap_allocator()
 	j := new(Replace_Job)
 	j^ = {app = app, id = d.id, revision = d.revision, version = text.retain(d.version), with = strings.clone(ui.line_edit_string(&f.with)),
@@ -283,8 +291,7 @@ replace_run :: proc(data: rawptr) {
 	if err == .None {
 		edits := make([]text.Edit, len(j.ranges), context.temp_allocator)
 		for r, i in j.ranges {
-			matched := text.text_between(j.version, r.from, r.to, context.temp_allocator)
-			edits[i] = {r.from, r.to, text.replacement(&f, matched, j.with, context.temp_allocator)}
+			edits[i] = {r.from, r.to, text.replacement(&f, text.line(j.version, r.from.line), r.from.col, r.to.col, j.with, context.temp_allocator)}
 		}
 		j.result = text.replace_many(j.version, edits)
 		text.finder_destroy(&f)

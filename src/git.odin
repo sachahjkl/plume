@@ -122,6 +122,10 @@ git_run :: proc(data: rawptr) {
 	if !ui.post(&j.app.main.state, git_done, j) { git_job_free(j) }
 }
 
+// Given to every git plume runs: a repository's own settings can name a program git starts to watch the files (an
+// fsmonitor); a file opened from a repository someone else made must not start it.
+GIT_SAFE :: [2]string{"-c", "core.fsmonitor=false"}
+
 // The repository's root (a folder that holds ".git", from the file's up) and the file's path in it.
 repo_of :: proc(path: string, allocator := context.temp_allocator) -> (root, rel: string, ok: bool) {
 	dir := filepath.dir(path)
@@ -143,7 +147,7 @@ git_read_base :: proc(j: ^Git_Job) {
 	root, rel, ok := repo_of(j.path)
 	if !ok { return }
 	j.tracked = true
-	state, out, _, err := os.process_exec({working_dir = root, command = {"git", "show", fmt.tprintf("HEAD:%s", rel)}}, context.temp_allocator)
+	state, out, _, err := os.process_exec({working_dir = root, command = {"git", GIT_SAFE[0], GIT_SAFE[1], "show", fmt.tprintf("HEAD:%s", rel)}}, context.temp_allocator)
 	if err != nil || !state.success { return }
 	decoded, _, _, derr := text.decode(out, runtime.heap_allocator())
 	if derr != .None { delete(decoded, runtime.heap_allocator()); return }

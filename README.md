@@ -38,9 +38,9 @@ One small native program, written in [Odin](https://odin-lang.org) on
 - **Changes since the last commit** in the margin; a click shows what was there and puts it back.
 - **Tabs and panes**: drag a tab to split; the folder's tree (Ctrl+B).
 - **Nothing lost**: the session keeps the tabs, the carets and the unsaved text; a file changed on the disk is read
-  again, or you choose.
-- **Files as they are**: UTF-8 with or without its mark, UTF-16, Latin-1; LF or CRLF; kept, and switched from the status
-  bar. A file you cannot write opens read-only.
+  again, or you choose, and a save never writes over it unasked; a save is whole or not at all.
+- **Files as they are**: UTF-8 with or without its mark, UTF-16, Latin-1; LF or CRLF; kept byte for byte, and switched
+  from the status bar. A file you cannot write opens read-only.
 - **Your way**: colour schemes dark and light, wrap, rulers, guides, spaces shown, relative numbers, folding, minimap,
   the caret's shape, autosave, trim on save: in the settings (Ctrl+,), every key in the palette (Ctrl+K).
 - **Open at a line**: `plume file:120:5` from a terminal; a second start opens its files in the running window.

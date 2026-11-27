@@ -6,6 +6,14 @@
   not only the first; it needs the toolkit's lexer to carry its state from line to line.
 - **Find in files that replaces.** Replace a match, or every match of the list, across the folder's files, one undo step
   per file.
+- **The far end of a line of megabytes at once.** A view scrolled to the end of a minified file of 50 MB counts the
+  cells from the line's start at each frame (about a second in a debug build); kept cells every few kilobytes of a long
+  line make it a frame like any other (src/md/features/editor.md).
+- **One tab per file, whatever its name.** A file opened by a link and by its own path, or on Windows with another case,
+  is two tabs today, and two tabs of one file write over each other; a file's identity (device and inode, the volume's
+  file id) makes it one.
+- **Hard links, extended attributes and access lists kept.** A save writes a new file in the name's place: a hard link's
+  other names keep the old text, and Linux's extended attributes and access lists go (src/md/features/desktop.md).
 
 ## Next
 

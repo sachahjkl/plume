@@ -12,7 +12,6 @@ import instance "gt:instance"
 import "gt:platform"
 import prefs_page "gt:prefs_page"
 import "gt:process"
-import "gt:render"
 import setup "gt:setup"
 
 APP_VERSION :: "0.2.1"
@@ -86,10 +85,8 @@ run :: proc(given: []string, started: time.Tick) -> cli.Exit {
 	message := app_message_make(platform.activation_token_from_env(context.temp_allocator), paths[:], setup_asked)
 	outcome, owner := instance.acquire({name = app_instance_name()}, transmute([]u8)message)
 	if outcome == .Forwarded { return .Done }
-	// (the graphics driver, the longest step of the window's start, loads on a thread while the settings and the files
-	// are read: src/md/features/opening.md)
-	render.preload_device()
 
+	// (host.program_start restricts DLL search and preloads the graphics device on a thread: src/md/features/opening.md)
 	p := host.program_start({name = APP_NAME, folder = APP_FOLDER, version = APP_VERSION})
 	context.logger = p.logger
 	defer host.program_end(&p)

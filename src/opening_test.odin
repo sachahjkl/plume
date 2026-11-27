@@ -9,6 +9,7 @@ import "core:strings"
 import "core:testing"
 import "core:time"
 import gt_base "gt:base"
+import instance "gt:instance"
 import "gt:testkit"
 import session "gt:testkit/session"
 import text "text"
@@ -76,7 +77,13 @@ the_opening_is_within_its_budget :: proc(t: ^testing.T) {
 		if app.first_text_frame == 0 { time.sleep(time.Millisecond / 2) }
 	}
 	ms := time.duration_milliseconds(app.first_text_frame)
-	testing.expectf(t, ms > 0 && ms < 2 * OPENING_BUDGET_MS, "the first text frame at %.1f ms (budget %d ms for a release)", ms, OPENING_BUDGET_MS)
+	window := time.duration_milliseconds(app.phases[.Window] - app.phases[.Settings])
+	own := time.duration_milliseconds(app.phases[.Settings] + app.phases[.Ready] - app.phases[.Window] + app.first_build)
+	fmt.printfln("opening: first text frame %.1f ms; the window and its renderer %.1f ms (the toolkit's); plume's own %.1f ms", ms, window, own)
+	testing.expect(t, ms > 0, "a frame drew the text")
+	// (plume's part is held to a tenth of the budget; the window's is the toolkit's, and on the software renderer of a
+	// headless test it alone is past the budget: src/md/features/opening.md)
+	testing.expectf(t, own < OPENING_BUDGET_MS / 10, "plume's own part of the opening at %.1f ms", own)
 }
 
 // A second start hands its files to the first: they open as tabs, the caret at the place asked.
@@ -112,4 +119,29 @@ places_are_read_from_the_command_line :: proc(t: ^testing.T) {
 	testing.expect_value(t, r.line, 0)
 	line, col, ok := parse_line_col(":120:5")
 	testing.expect(t, ok && line == 120 && col == 5, "the palette's place")
+}
+
+// Opt-in (GUI_PERF=1): a second start's hand-over through the single instance (its socket, under a test's own name), and
+// the frames until the running window drew the new tab's text.
+@(test)
+a_second_open_is_quick :: proc(t: ^testing.T) {
+	if gt_base.perf_skip("the second open's time") { return }
+	a := write_file(t, "first.odin", transmute([]u8)string("package first\n"))
+	b := write_file(t, "second.odin", transmute([]u8)string("package second\n"))
+	s, app := start(t, {{path = a}})
+	session.wait_until(s, app, doc_ready, "the first file")
+	name := instance.key(fmt.tprintf("plume.test.%d", time.tick_now()._nsec), testkit.temp_folder(t, "instance"))
+	outcome, owner := instance.acquire({name = name}, nil)
+	testing.expect_value(t, outcome, instance.Outcome.First)
+	server := instance.serve_start(owner, app_message, app)
+	defer instance.serve_stop(server)
+	t0 := time.tick_now()
+	second, _ := instance.acquire({name = name}, transmute([]u8)app_message_make("", {{path = b}}, false))
+	handed := time.tick_since(t0)
+	testing.expect_value(t, second, instance.Outcome.Forwarded)
+	frames := 0
+	for !(len(app.docs) == 2 && doc_ready(s, app)) && frames < 1000 { session.frames(s, 1); frames += 1 }
+	shown := time.tick_since(t0)
+	fmt.printfln("second open: handed over in %.2f ms, its text drawn %.2f ms after the second start (%d frames)", time.duration_milliseconds(handed), time.duration_milliseconds(shown), frames)
+	testing.expect(t, time.duration_milliseconds(shown) < OPENING_BUDGET_MS, "the second open is within the budget")
 }

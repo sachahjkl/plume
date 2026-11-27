@@ -7,7 +7,6 @@ package plume
 
 import "base:runtime"
 import "core:slice"
-import "core:strings"
 import syntax "gt:syntax"
 import "gt:ui"
 import text "text"
@@ -266,28 +265,8 @@ doc_set_ending :: proc(app: ^App, d: ^Doc, e: text.Ending) {
 	session_dirty(app)
 }
 
-// The indentation of every line made spaces (or tabs), at the tab's width.
+// The indentation of every line made spaces (or tabs), at the tab's width, by a worker (transform.odin).
 convert_indentation :: proc(app: ^App, d: ^Doc, to_spaces: bool) {
 	if !doc_writable(d) { return }
-	tab := d_tab(app, d)
-	edits := make([dynamic]text.Edit, context.temp_allocator)
-	n := text.line_count(d.version)
-	for i in 0 ..< n {
-		l := text.line(d.version, i)
-		cells, bytes := text.indent_of(l, tab)
-		if bytes == 0 { continue }
-		want: string
-		if to_spaces {
-			want = strings.repeat(" ", cells, context.temp_allocator)
-		} else {
-			want = strings.concatenate({strings.repeat("\t", cells / tab, context.temp_allocator), strings.repeat(" ", cells % tab, context.temp_allocator)}, context.temp_allocator)
-		}
-		if want != l[:bytes] { append(&edits, text.Edit{{i, 0}, {i, bytes}, want}) }
-	}
-	keep := slice.clone(d.sels[:], context.temp_allocator)
-	if doc_apply(d, edits[:], .Other) {
-		clear(&d.sels)
-		for s in keep { append(&d.sels, Sel{anchor = text.clamp_pos(d.version, s.anchor), head = text.clamp_pos(d.version, s.head), cells = -1}) }
-		after_command(app, d)
-	}
+	transform_ask(app, d, to_spaces ? .Indent_Spaces : .Indent_Tabs)
 }

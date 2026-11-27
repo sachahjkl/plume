@@ -25,20 +25,26 @@ to the first frame that drew the file's text, for a file of a usual length and a
 - `the_text_shows_before_anything_optional` (always): the colours, git and the tree held back (`App.hold_optional`), the
   first frame draws the text all the same.
 - `a_large_file_shows_its_start_at_once` (always): 30 MB, the first screen before the whole, the view's cache small.
-- `the_opening_is_within_its_budget` (opt-in, `GUI_PERF=1`): headless, twice the budget for a debug build.
+- `the_opening_is_within_its_budget` (opt-in, `GUI_PERF=1`): plume's own part under a tenth of the budget; the whole printed.
+- `a_second_open_is_quick` (opt-in): the hand-over through the instance and the frames to the new tab's text, under the budget.
 - `plumetool startup [file] [runs]` runs the release build's `--probe-start` and prints the medians;
   `--probe-start` prints each step (Settings, Window, Ready, First_Frame) and the first frame's build alone.
 
-## The numbers (2026-11-27, this machine, headless, software Vulkan, loaded by another build)
+## The numbers (2026-11-27, this machine, headless, software Vulkan, a load average of 6 from another build)
 
-| Step | Release |
+Release build, medians:
+
+| What | Time |
 |---|---|
-| the settings registered and read | 7 ms |
-| the window and its renderer open (the toolkit's) | 140–155 ms |
-| the first frame's build (plume's) | 0.3 ms |
-| the first frame drawn (the software driver compiles its pipelines) | 200 ms more |
+| plume's own part before the first frame (settings, the first build) | 8 ms |
+| the window and its renderer open (the toolkit's) | 121–145 ms |
+| cold start to the first frame that drew a usual file's text | 324–350 ms |
+| the same with a 30 MB file (its first 256 KB shown) | 462 ms |
+| a second open: the hand-over through the instance | 0.07 ms |
+| a second open: the running window drew the new tab's text | 8.6 ms (2 frames) |
+| a second start's process (start and end, no window) | under 10 ms |
 
-plume's own work before the first frame is under 10 ms. The rest is the window's: on the software driver the window and
-its first draw take 350 ms; a window of the system on a graphics card opens faster, and is not measured here (no test
-opens one). The budget is met by plume's part; the toolkit's part is work for gui_toolkit (its roadmap: the pipelines
-made at the device's start, on its thread).
+plume's part meets the budget; the cold start does not, on this renderer: the window, and its first draw on the software
+driver (its pipelines compiled at first use, about 200 ms), are the toolkit's. A window of the system on a graphics card
+is not measured (no test opens one). The opt-in test holds plume's part to a tenth of the budget and prints the whole;
+the work left is the toolkit's (its renderer's pipelines made on the device's thread at the start).

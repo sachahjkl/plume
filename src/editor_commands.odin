@@ -50,23 +50,12 @@ find_after :: proc(d: ^Doc, needle: string, from: text.Pos) -> (text.Range, bool
 	return {}, false
 }
 
-// Every place with the selection's text selected (or the word at the caret's).
+// Every place with the selection's text selected (or the word at the caret's): found by a worker (transform.odin).
 select_all_matches :: proc(app: ^App, d: ^Doc) {
 	p := doc_primary(d)
 	if sel_empty(p) { select_next(app, d); p = doc_primary(d) }
-	if sel_empty(p) { return }
-	needle := text.text_between(d.version, sel_lo(p), sel_hi(p), context.temp_allocator)
-	f, err := text.finder_make({needle = needle, match_case = true})
-	defer text.finder_destroy(&f)
-	if err != .None { return }
-	found := make([dynamic]text.Range, context.temp_allocator)
-	text.find_all(d.version, &f, &found)
-	if len(found) == 0 { return }
-	clear(&d.sels)
-	for r in found { append(&d.sels, Sel{anchor = r.from, head = r.to, cells = -1}) }
-	d.primary = 0
-	sels_normalize(d)
-	app.follow_caret = true
+	if sel_empty(p) || sel_lo(p).line != sel_hi(p).line { return }
+	transform_ask(app, d, .Matches, needle = text.text_between(d.version, sel_lo(p), sel_hi(p), context.temp_allocator))
 }
 
 // A caret at the end of each line a selection covers.
@@ -307,24 +296,16 @@ change_case :: proc(app: ^App, d: ^Doc, upper: bool) {
 	after_command(app, d)
 }
 
-// The selected lines sorted (by their text; the whole text with no selection).
+// The selected lines sorted (by their text; the whole text with no selection), by a worker (transform.odin).
 sort_lines :: proc(app: ^App, d: ^Doc) {
+	if !doc_writable(d) { return }
 	p := doc_primary(d)
 	first, last := 0, text.line_count(d.version) - 1
 	if !sel_empty(p) {
 		first, last = sel_lo(p).line, sel_hi(p).line
 		if sel_hi(p).col == 0 && last > first { last -= 1 }
 	}
-	if last - first > 1_000_000 { return }
-	lines := make([]string, last - first + 1, context.temp_allocator)
-	for i in first ..= last { lines[i - first] = text.line(d.version, i) }
-	slice.sort(lines)
-	joined := strings.join(lines, "\n", context.temp_allocator)
-	edit := text.Edit{{first, 0}, {last, len(text.line(d.version, last))}, joined}
-	if doc_apply(d, {edit}, .Other) {
-		d.sels[0] = {anchor = {first, 0}, head = {last, len(text.line(d.version, last))}, cells = -1}
-		after_command(app, d)
-	}
+	transform_ask(app, d, .Sort, first, last)
 }
 
 // The block the caret is in folded (by the nearest line above it that starts a fold), or the fold there opened.

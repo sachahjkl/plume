@@ -192,3 +192,19 @@ folds_hide_their_lines :: proc(t: ^testing.T) {
 	session.frames(s, 2)
 	testing.expect_value(t, d.view.visible, 5)
 }
+
+// The commands that read the whole text answer from a worker, as one undo step.
+@(test)
+whole_text_commands_run_on_a_worker :: proc(t: ^testing.T) {
+	s, app, d := open_text(t, "pear\napple\n\tfig\n")
+	select_lines(d, 0, 1, {})
+	action_run(app, .Sort_Lines)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return text.line(current_doc(app).version, 0) == "apple" }, "sorted")
+	convert_indentation(app, d, true)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return text.line(current_doc(app).version, 2) == "    fig" }, "spaces")
+	action_run(app, .Undo)
+	testing.expect_value(t, text.line(d.version, 2), "\tfig")
+	doc_caret(d, {0, 1})
+	action_run(app, .Select_All_Matches)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return len(current_doc(app).sels) == 1 && !sel_empty(current_doc(app).sels[0]) }, "the word")
+}

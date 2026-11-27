@@ -28,7 +28,8 @@ project :: proc() -> toolbox.Project {
 		title = "Plume", description = "Write code and prose in a window that never waits.",
 		publisher = "Froment Software", copyright = "Copyright (c) 2026 sachahjkl",
 		// (only the icons plume names are compiled in; screen readers on Windows through AccessKit. No .Devtools: the
-		// debug window and the DevTools endpoint stay out of a release; a -debug build and the tests have them)
+		// DevTools endpoint stays out of a release; the debug window, Ctrl+Alt+Shift+D, is in every build from the
+		// toolkit's v0.368.0 on, TOOLKIT_DEBUG_WINDOW)
 		features = {.Lucide_Subset, .Accessibility},
 		// (plume.com, the console launcher: files, or none, open a window and give the prompt back; the install's
 		// commands, the probe and the help wait and give their output and exit code through)

@@ -7,6 +7,7 @@ import "base:runtime"
 import "core:fmt"
 import "core:os"
 import "core:testing"
+import config "gt:config"
 import "gt:testkit"
 import session "gt:testkit/session"
 import "gt:ui"
@@ -64,6 +65,17 @@ a_file_opens_edits_saves_and_reopens :: proc(t: ^testing.T) {
 	session.key(s, .Z, {.Ctrl, .Shift})
 	testing.expect(t, !doc_edited(d), "a redo back to the saved text is not")
 	session.save_png(s, "edited.png")
+}
+
+@(test)
+compact_rows_toggles_with_ctrl_shift_alt_r :: proc(t: ^testing.T) {
+	s, app := start(t)
+	session.frames(s, 2)
+	testing.expect(t, config.float_of(&app.prefs, "appearance.density") >= 1, "starts at default density")
+	session.key(s, .R, {.Ctrl, .Shift, .Alt})
+	testing.expect(t, config.float_of(&app.prefs, "appearance.density") < 1, "Ctrl+Shift+Alt+R enables compact rows")
+	session.key(s, .R, {.Ctrl, .Shift, .Alt})
+	testing.expect(t, config.float_of(&app.prefs, "appearance.density") >= 1, "Ctrl+Shift+Alt+R restores default density")
 }
 
 ui_Box :: ui.Box

@@ -15,7 +15,7 @@ import text "text"
 SHOTS :: #config(PLUME_SHOTS, "")
 
 @(private = "file")
-SHOT_SIZE :: [2]int{1280, 800}
+SHOT_SIZE :: [2]int{#config(PLUME_SHOT_W, 1280), #config(PLUME_SHOT_H, 800)}
 
 @(private = "file")
 save :: proc(s: ^session.Session, name: string) {
@@ -67,9 +67,10 @@ shots :: proc(t: ^testing.T) {
 	{
 		s, app := start(t, {{path = main_path, line = 14, col = 9}}, SHOT_SIZE)
 		folder_set(app, dir)
+		ui.file_tree_reveal(&app.files, main_path)
 		session.wait_until(s, app, coloured, "the text is coloured")
 		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return len(current_doc(app).marks.runs) > 0 }, "the changes are marked")
-		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return len(app.tree.rows) > 2 }, "the folder is read")
+		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return len(app.files.file_rows) > 4 && len(app.git_status.letters) > 0 }, "the folder is read, its git letters")
 		save(s, "main.png")
 		// several carets: the word at the caret and the next ones
 		session.key(s, .D, {.Ctrl})
@@ -109,8 +110,9 @@ shots :: proc(t: ^testing.T) {
 	{
 		s, app := start(t, {{path = main_path, line = 30}}, SHOT_SIZE, {"--pref", "appearance.mode=light", "--pref", "editor.scheme=harbour"})
 		folder_set(app, dir)
+		ui.file_tree_reveal(&app.files, main_path)
 		session.wait_until(s, app, coloured, "the text is coloured, light")
-		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return len(app.tree.rows) > 2 }, "the folder is read")
+		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return len(app.files.file_rows) > 2 }, "the folder is read")
 		save(s, "light.png")
 	}
 	{

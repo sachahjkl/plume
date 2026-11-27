@@ -5,7 +5,6 @@ package plume
 // the disk asks a worker, as the program's own commands do. Tools reach the same paths through the devtools
 // ("Plume Document/Read again"). The tests press and set them on a headless window (debug_panel_test.odin).
 
-import "base:runtime"
 import "core:strings"
 import "core:time"
 import debug "gt:debug"
@@ -137,7 +136,7 @@ panel_editor :: proc(app: ^App) {
 // A document's view emptied: its rows counted and its colours asked again.
 view_drop :: proc(d: ^Doc) {
 	view_destroy(&d.view)
-	d.view = {hover_mark = -1}
+	d.view = {hover_mark = -1, peek_at = -1}
 	d.revision += 1
 }
 
@@ -208,13 +207,13 @@ panel_session :: proc(app: ^App) {
 @(private = "file")
 panel_folder :: proc(app: ^App) {
 	debug.watch("folder", app.folder)
-	t := &app.tree
-	debug.watch("rows", len(t.rows))
-	debug.watch("folders read", len(t.read))
+	t := &app.files
+	debug.watch("rows", len(t.file_rows))
+	debug.watch("folders read", len(t.folders))
+	debug.watch("git letters", len(app.git_status.letters))
 	if app.folder != "" && debug.act("Read the tree again") {
-		folder := strings.clone(app.folder, runtime.heap_allocator())
-		folder_set(app, folder)
-		delete(folder, runtime.heap_allocator())
+		ui.file_tree_refresh(t)
+		git_status_ask(app)
 	}
 	if debug.section("Find in files") {
 		s := &app.search

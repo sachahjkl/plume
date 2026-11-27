@@ -8,6 +8,7 @@ package plume
 
 import "base:runtime"
 import "core:fmt"
+import "core:math"
 import "core:os"
 import "core:path/filepath"
 import "core:slice"
@@ -229,19 +230,20 @@ run_at :: proc(d: ^Doc, line: int) -> (Mark_Run, bool) {
 	return {}, false
 }
 
-// The mark at the margin's left edge, on a row of a line.
+// The mark of a line in the margin's own column (between the numbers and the chevrons, clear of the text): a thin bar
+// for added and changed lines, a small wedge pointing at the gap where lines were removed.
 git_mark_draw :: proc(dc: ^draw.Context, e: ^Editor_Draw, d: ^Doc, line, sub: int, at: [2]f32) {
 	r, ok := run_at(d, line)
 	if !ok { return }
-	w := max(3, e.size * 0.22)
+	w := e.g.mark_w
 	switch r.kind {
 	case .None:
-	case .Added:   draw.rect(dc, {at, {at.x + w, at.y + e.lh}}, e.pal.added)
-	case .Changed: draw.rect(dc, {at, {at.x + w, at.y + e.lh}}, e.pal.changed)
+	case .Added:   draw.rect(dc, {{at.x, at.y}, {at.x + w, at.y + e.lh}}, e.pal.added)
+	case .Changed: draw.rect(dc, {{at.x, at.y}, {at.x + w, at.y + e.lh}}, e.pal.changed)
 	case .Removed:
 		if sub == 0 {
-			s := e.size * 0.35
-			draw.rect(dc, {{at.x, at.y - s * 0.5}, {at.x + w * 1.6, at.y + s * 0.5}}, e.pal.removed, radius = 1)
+			s := math.round(e.size * 0.3)
+			draw.rect(dc, {{at.x - 1, at.y - s * 0.5}, {at.x + w + s * 0.6, at.y + s * 0.5}}, e.pal.removed, radius = s * 0.25)
 		}
 	}
 }
@@ -274,6 +276,8 @@ Git_Preview :: struct {
 	old:  string,   // the lines that were there (heap)
 }
 
+// The change at a line shown in a peek between the lines, under it (its rows pushed down: nothing of the text is
+// covered), the view brought to it.
 git_preview_open :: proc(app: ^App, d: ^Doc, line: int) {
 	r, ok := run_at(d, line)
 	if !ok { return }
@@ -281,43 +285,64 @@ git_preview_open :: proc(app: ^App, d: ^Doc, line: int) {
 	lines := strings.split(d.marks.base, "\n", context.temp_allocator)
 	old := strings.join(lines[min(r.old_lo, len(lines)):min(r.old_hi, len(lines))], "\n", runtime.heap_allocator())
 	app.git_preview = {open = true, doc = d.id, run = r, old = old}
+	v := &d.view
+	v.peek_at = r.kind == .Removed ? r.line : r.line + r.count
+	shown := len(peek_lines(old))
+	v.peek_rows = 1 + shown + (len(lines[min(r.old_lo, len(lines)):min(r.old_hi, len(lines))]) > shown ? 1 : 0)
+	v.dirty = true
+	d.revision += 1
+	d.go_to = text.Pos{min(v.peek_at, text.line_count(d.version) - 1), 0}
 	host.host_settle(&app.main)
 }
 
 git_preview_close :: proc(app: ^App) {
+	if d := doc_by_id(app, app.git_preview.doc); d != nil && d.view.peek_rows > 0 {
+		d.view.peek_rows, d.view.peek_at = 0, -1
+		d.view.dirty = true
+		d.revision += 1
+	}
 	delete(app.git_preview.old, runtime.heap_allocator())
 	app.git_preview = {}
 }
 
-// The preview, beside the margin of its document: the lines that were there, and the act that puts them back.
-git_preview_build :: proc(app: ^App, d: ^Doc, anchor: ui.Rect) {
+// The peek's first row, over its band (editor_view.odin draws the rest): what the change is, then its acts, each with
+// its words or its tooltip. Kept in the view's width whatever the horizontal scroll.
+peek_header :: proc(app: ^App, d: ^Doc, sb: ^ui.Box, view: [2]f32, e: ^Editor_Draw) {
 	p := &app.git_preview
-	if !p.open || p.doc != d.id { return }
+	v := &d.view
 	em := ui.font_size()
-	if ui.popover("###git_preview", anchor, em * 34, .Below, align_right = false) {
-		ui.next({width = ui.fill(), height = ui.children_sum()})
-		if ui.row(.Center) {
-			title: string
-			switch p.run.kind {
-			case .Added:   title = tr("Added since the last commit")
-			case .Changed: title = tr("Before the change")
-			case .Removed: title = tr("Removed since the last commit")
-			case .None:
-			}
-			ui.next({width = ui.fill()})
-			ui.label(fmt.tprintf("%s###git_title", title))
-			if p.run.kind != .Added || p.run.count > 0 {
-				if ui.button("git_revert", tr("Put it back"), icon = lucide.UNDO_2, o = {icon_font = ui.lucide_icons()}).clicked { git_revert(app, d); return }
-			}
-			if ui.button("git_close", icon = lucide.X, o = {icon_font = ui.lucide_icons()}).clicked { git_preview_close(app); return }
+	ui.next({fixed_x = sb.view_off.x + e.pad, fixed_y = e.pad + f32(v.peek_v) * e.lh, width = ui.px(max(view.x - 2 * e.pad - ui.scrollbar_room(sb, .Y), em * 10)), height = ui.px(e.lh)})
+	if ui.row(.Center, id = "###peek") {
+		title: string
+		switch p.run.kind {
+		case .Added:   title = tr("Added since the last commit")
+		case .Changed: title = tr("Before the change")
+		case .Removed: title = tr("Removed since the last commit")
+		case .None:
 		}
-		if p.old != "" {
-			ui.space(ui.SPACE_1)
-			ui.next({width = ui.fill(), font = ui.text_face(.Mono), bg = ui.color("diff_removed background")})
-			ui.paragraph(fmt.tprintf("%s###git_old", p.old))
-		}
+		ui.next({width = ui.fill(), font_size = em * 0.9})
+		if ui.tags("weak") { ui.label(fmt.tprintf("%s###peek_title", title)) }
+		bh := ui.px(max(e.lh - 2, em * 1.4))
+		ui.next({height = bh, radius = em * 0.3, font_size = em * 0.9})
+		if ui.button("peek_revert", tr("Put it back"), icon = lucide.UNDO_2, o = {face = .Ghost, icon_font = ui.lucide_icons(), tip = tr("The lines of the last commit in place of these")}).clicked { git_revert(app, d); return }
+		ui.next({width = bh, height = bh, radius = em * 0.3})
+		if ui.button("peek_prev", icon = lucide.ARROW_UP, o = {face = .Ghost, icon_font = ui.lucide_icons(), tip = ui.command_tip(ACTIONS[.Previous_Change])}).clicked { peek_step(app, d, -1); return }
+		ui.next({width = bh, height = bh, radius = em * 0.3})
+		if ui.button("peek_next", icon = lucide.ARROW_DOWN, o = {face = .Ghost, icon_font = ui.lucide_icons(), tip = ui.command_tip(ACTIONS[.Next_Change])}).clicked { peek_step(app, d, 1); return }
+		ui.next({width = bh, height = bh, radius = em * 0.3})
+		if ui.button("peek_close", icon = lucide.X, o = {face = .Ghost, icon_font = ui.lucide_icons(), tip = ui.key_tip(tr("Close"), {.Escape, {}})}).clicked { git_preview_close(app); return }
 	}
 	if ui.key_press(.Escape) { git_preview_close(app) }
+}
+
+// The next or the previous change, in the peek.
+@(private = "file")
+peek_step :: proc(app: ^App, d: ^Doc, dir: int) {
+	line := app.git_preview.run.line
+	git_preview_close(app)
+	doc_caret(d, {line, 0})
+	change_step(app, d, dir)
+	git_preview_open(app, d, doc_primary(d).head.line)
 }
 
 // The change undone: the commit's lines in place of the run's (one undo step).

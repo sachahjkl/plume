@@ -49,9 +49,23 @@ while the window has the keyboard (the window wakes at each change of it, and on
 
 ## The margin
 
-Line numbers (absolute or relative), fold markers (a chevron where a fold can start, a press folds or unfolds), and the
-changes since the last commit (features/git-gutter.md): a bar for added and changed lines, a tick where lines were
-removed.
+Left to right: a little room, the line numbers right-aligned (0.9 of the text's size; the caret's line in the text's
+colour, the others weak), the changes since the last commit in their own thin column (features/git-gutter.md), the fold
+chevrons. Each part takes room only when its setting shows it. The positions are made once per build
+(`Gutter_Layout`) and shared by the draw and the presses.
+
+- The open folds' chevrons show while the pointer is on the margin; a folded line's chevron always shows. Every
+  foldable line marked at rest is noise next to the numbers.
+- The find bar starts at the text's column: `view.gutter_w` is the margin's width as last built.
+
+## The scroll bar's ticks
+
+The find's matches and the git changes are ticks over the text's scroll bar, at their share of the rows: changes at the
+bar's left in their colours, matches at its right, the current match brighter. A box over the track draws them; it
+takes no press, so the bar keeps its own. The ticks are made again only when the rows, the matches or the changes move
+(`ticks_for`), and a find of thousands of matches ticks a sample of `TICKS_MAX`.
+
+- Refused: the toolkit's `scroll_marks`. It brings a find of its own, and plume's find has its own bar.
 
 ## The minimap
 

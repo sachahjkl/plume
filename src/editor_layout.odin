@@ -44,6 +44,13 @@ Doc_View :: struct {
 	visible:    int,          // the rows shown: the total less what the folds hide
 	max_cells:  int,          // the widest line drawn so far (the width of the content without wrap)
 	box_key:    u64,          // the scroll box of the text, as last built (its offset is the gutter's)
+	// a change's peek (git.odin): rows put between the lines before line peek_at (-1: none), at the row shown peek_v
+	peek_at:    int,
+	peek_rows:  int,
+	peek_v:     int,
+	gutter_w:   f32,          // the margin's width, as last built (the find bar starts at the text's column)
+	ticks:      [dynamic]Tick,   // the matches' and the changes' places on the scroll bar (made when they move)
+	ticks_for:  [4]u64,
 	cell:       f32,          // a cell's width and a row's height in pixels, as last built
 	line_h:     f32,
 	pad:        f32,
@@ -70,6 +77,7 @@ view_destroy :: proc(v: ^Doc_View) {
 	delete(v.cache)
 	delete(v.prefix)
 	delete(v.folds)
+	delete(v.ticks)
 	delete(v.language)
 }
 
@@ -160,6 +168,11 @@ view_count :: proc(d: ^Doc) {
 		}
 	}
 	v.visible = max(total - hidden, 1)
+	if v.peek_rows > 0 {
+		n := text.line_count(ver)
+		v.peek_v = folded_vrow(d, v.peek_at >= n ? total : urow_of_line(d, v.peek_at))
+		v.visible += v.peek_rows
+	}
 	v.made_for, v.dirty = d.revision, false
 }
 
@@ -225,6 +238,14 @@ slice_last_le :: proc(a: []int, x: int) -> int {
 
 // The row shown of a row of the text with no fold (a row a fold hides: its fold's line's last row).
 vrow_of_urow :: proc(d: ^Doc, urow: int) -> int {
+	out := folded_vrow(d, urow)
+	if v := &d.view; v.peek_rows > 0 && out >= v.peek_v { out += v.peek_rows }
+	return out
+}
+
+// The row of a row of the text with no fold, folds counted, a peek not.
+@(private = "file")
+folded_vrow :: proc(d: ^Doc, urow: int) -> int {
 	out := urow
 	for f in d.view.folds {
 		if urow >= f.start + f.count { out -= f.count; continue }
@@ -236,6 +257,10 @@ vrow_of_urow :: proc(d: ^Doc, urow: int) -> int {
 
 urow_of_vrow :: proc(d: ^Doc, vrow: int) -> int {
 	u := vrow
+	// (a row of a peek is the row before it: a press there goes to the line it follows)
+	if v := &d.view; v.peek_rows > 0 && u >= v.peek_v {
+		u = u < v.peek_v + v.peek_rows ? max(v.peek_v - 1, 0) : u - v.peek_rows
+	}
 	for f in d.view.folds {
 		if f.start <= u { u += f.count } else { break }
 	}

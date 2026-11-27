@@ -4,6 +4,7 @@ package plume
 // right click on a tab the dock's own. Their items are the actions of the table (actions.odin): their labels, keys and
 // icons.
 
+import "core:fmt"
 import i18n "gt:i18n"
 import "gt:ui"
 
@@ -43,7 +44,6 @@ menus_build :: proc(app: ^App, em: f32) {
 	if ui.menu(OPEN_WITH_MENU, em * MENU_WIDTH_EM) { open_with_items(app) }
 }
 
-@(private = "file")
 item :: proc(app: ^App, a: Action) {
 	c := ACTIONS[a]
 	sig := ui.menu_item(i18n.tr(c.label), ui.command_shortcut(c), disabled = !action_enabled(app, a), icon = c.icon)
@@ -69,4 +69,71 @@ clip_item :: proc(app: ^App, label, id: string, cut: bool) {
 open_with_items :: proc(app: ^App) {
 	if !ui.open_with_items(&app.open_with, "ow") { return }
 	if h, ok := ui.open_with_chosen(&app.open_with); ok { launch(app, .Open_With, app.open_with.path, h.id, h.name) }
+}
+
+// The menu bar of the title bar: File, Edit, Selection, View, Go, Find, Help. Each line is an action of the table
+// (its words, its keys, its icon), greyed when it cannot act.
+menus_bar :: proc(app: ^App, em: f32) {
+	file := ui.menu_bar_button(fmt.tprintf("%s###menu_file", i18n.tr("File")))
+	edit := ui.menu_bar_button(fmt.tprintf("%s###menu_edit", i18n.tr("Edit")))
+	sel  := ui.menu_bar_button(fmt.tprintf("%s###menu_selection", i18n.tr("Selection")))
+	view := ui.menu_bar_button(fmt.tprintf("%s###menu_view", i18n.tr("View")))
+	go   := ui.menu_bar_button(fmt.tprintf("%s###menu_go", i18n.tr("Go")))
+	find := ui.menu_bar_button(fmt.tprintf("%s###menu_find", i18n.tr("Find")))
+	help := ui.menu_bar_button(fmt.tprintf("%s###menu_help", i18n.tr("Help")))
+	w := em * MENU_WIDTH_EM
+	if ui.menu(file, w) {
+		item(app, .New); item(app, .Open); item(app, .Open_Folder); item(app, .Recent)
+		ui.menu_separator()
+		item(app, .Save); item(app, .Save_As); item(app, .Save_All); item(app, .Reload)
+		ui.menu_separator()
+		item(app, .Close_Tab); item(app, .New_Window)
+		ui.menu_separator()
+		item(app, .Settings); item(app, .Quit)
+	}
+	if ui.menu(edit, w) {
+		item(app, .Undo); item(app, .Redo)
+		ui.menu_separator()
+		if d := current_doc(app); d != nil && d.version != nil {
+			clip_item(app, i18n.tr("Cut"), "cut", true)
+			clip_item(app, i18n.tr("Copy"), "copy", false)
+			clip_item(app, i18n.tr("Paste"), "paste", false)
+			ui.menu_separator()
+		}
+		item(app, .Toggle_Comment); item(app, .Duplicate_Line); item(app, .Delete_Line); item(app, .Join_Lines)
+		item(app, .Upper_Case); item(app, .Lower_Case); item(app, .Sort_Lines)
+		ui.menu_separator()
+		item(app, .Encoding); item(app, .Line_Ending); item(app, .Indentation); item(app, .Language)
+	}
+	if ui.menu(sel, w) {
+		item(app, .Select_Line); item(app, .Select_Next); item(app, .Select_All_Matches); item(app, .Split_Lines)
+		ui.menu_separator()
+		item(app, .Move_Line_Up); item(app, .Move_Line_Down); item(app, .Line_Below); item(app, .Line_Above)
+	}
+	if ui.menu(view, w) {
+		item(app, .Files); item(app, .Wrap); item(app, .Minimap); item(app, .Whitespace)
+		ui.menu_separator()
+		item(app, .Split_Right); item(app, .Split_Left)
+		ui.menu_separator()
+		item(app, .Fold); item(app, .Unfold); item(app, .Fold_All); item(app, .Unfold_All)
+		ui.menu_separator()
+		item(app, .Theme_Next); item(app, .Text_Bigger); item(app, .Text_Smaller); item(app, .Full_Screen)
+	}
+	if ui.menu(go, w) {
+		item(app, .Go_To_Line); item(app, .Go_To_Bracket)
+		ui.menu_separator()
+		item(app, .Next_Change); item(app, .Previous_Change); item(app, .Show_Change)
+		ui.menu_separator()
+		item(app, .Recent)
+	}
+	if ui.menu(find, w) {
+		item(app, .Find); item(app, .Replace); item(app, .Find_Next); item(app, .Find_Previous)
+		ui.menu_separator()
+		item(app, .Find_In_Files)
+	}
+	if ui.menu(help, w) {
+		item(app, .Shortcuts); item(app, .Changelog); item(app, .Website); item(app, .Report)
+		ui.menu_separator()
+		item(app, .Check_Updates); item(app, .About)
+	}
 }

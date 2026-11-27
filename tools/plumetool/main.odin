@@ -63,7 +63,7 @@ commands :: proc() -> []toolbox.Command {
 	list := make([dynamic]toolbox.Command, context.temp_allocator)
 	append(&list,
 		b[0], b[1], b[2],
-		toolbox.Command{name = "shots", usage = "[--out folder]: the pictures of the README and the site, the program's own frames, headless", run = run_shots},
+		toolbox.Command{name = "shots", usage = "[--out folder] [--size WxH]: the pictures of the README and the site, the program's own frames, headless", run = run_shots},
 		toolbox.Command{name = "startup", usage = "[file] [runs]: the opening's times of the release build (--probe-start), their median", run = run_startup},
 		toolbox.logo_command(logo()),
 		r[0], r[1], r[2],

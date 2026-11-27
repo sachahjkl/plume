@@ -144,7 +144,7 @@ action_enabled :: proc(app: ^App, a: Action) -> bool {
 // Whether a switch of the table is on.
 action_on :: proc(app: ^App, a: Action) -> bool {
 	#partial switch a {
-	case .Files:      return ui.dock_has(&app.dock, u32(Panel.Files))
+	case .Files:      return files_shown(app)
 	case .Wrap:       return app.settings.editor.wrap != .Off
 	case .Minimap:    return app.settings.editor.minimap
 	case .Whitespace: return app.settings.editor.whitespace == .All

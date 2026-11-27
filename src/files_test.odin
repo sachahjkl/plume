@@ -20,7 +20,7 @@ find_in_files_lists_each_match :: proc(t: ^testing.T) {
 	_ = os.write_entire_file(fmt.tprintf("%s/.hidden/c.txt", dir), transmute([]u8)string("needle\n"))
 	s, app := start(t)
 	folder_set(app, strings.clone(dir, context.temp_allocator))
-	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return len(app.tree.rows) >= 2 }, "the tree")
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return len(app.files.file_rows) >= 2 }, "the tree")
 	search_open(app)
 	ui_line_set(&app.search.needle, "needle")
 	search_start(app)

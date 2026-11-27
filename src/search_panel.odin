@@ -78,11 +78,7 @@ search_open :: proc(app: ^App) {
 	if app.folder == "" {
 		if d := current_doc(app); d != nil && d.path != "" { folder_set(app, filepath.dir(d.path)) }
 	}
-	if !ui.dock_has(&app.dock, u32(Panel.Search)) {
-		target := ui.dock_has(&app.dock, u32(Panel.Files)) ? ui.dock_with(&app.dock, u32(Panel.Files)) : (app.current != 0 ? ui.dock_beside(&app.dock, app.current, .Left) : ui.dock_with(&app.dock, 0))
-		ui.dock_add(&app.dock, u32(Panel.Search), target)
-	}
-	ui.dock_activate(&app.dock, u32(Panel.Search))
+	ui.view_open(&app.views, VIEW_SEARCH, app)
 	if d := current_doc(app); d != nil && d.version != nil {
 		p := doc_primary(d)
 		if !sel_empty(p) && sel_lo(p).line == sel_hi(p).line {
@@ -273,13 +269,18 @@ search_batch_done :: proc(data: rawptr, _: u64) {
 	host.host_settle(&app.main)
 }
 
-// The panel: the field, its switches, what was found.
-search_build :: proc(app: ^App) {
+// The panel: its title row, the field and its switches, what was found.
+search_view :: proc(v: ^ui.View, app: ^App) {
 	s := &app.search
 	em := ui.font_size()
 	ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
 	if ui.column(id = "###search") {
-		ui.space(ui.SPACE_1)
+		if side_header("###search_head", tr("Find in files")) {
+			if s.busy && side_act("search_stop", lucide.SQUARE, tr("Stop")) { search_stop(app) }
+			if side_act("search_again", lucide.REFRESH_CW, tr("Find again")) { search_start(app) }
+			if side_act("search_clear", lucide.X, tr("Clear")) { ui.line_edit_clear(&s.needle); search_start(app) }
+		}
+		side_header_end()
 		ui.next({width = ui.fill(), height = ui.children_sum()})
 		if ui.row(.Center) {
 			ui.space(ui.SPACE_2)
@@ -328,7 +329,7 @@ search_build :: proc(app: ^App) {
 							if ui.tags("weak") { ui.label(fmt.tprintf("%d###sc%d", h.count, i)) }
 							ui.space(ui.SPACE_2)
 						} else {
-							ui.space(em * 1.4)
+							ui.spacer(ui.px(em * 1.4), exact = true)
 							ui.next({width = ui.px(em * 3), text_align = .Right})
 							if ui.tags("weak") { ui.label(fmt.tprintf("%d###sl%d", h.line + 1, i)) }
 							ui.space(ui.SPACE_1)

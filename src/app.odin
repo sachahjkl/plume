@@ -39,8 +39,6 @@ tr :: i18n.tr
 // length, a release build (src/md/features/opening.md).
 OPENING_BUDGET_MS :: 100
 
-// The dock's panels that are not documents; a document's panel is its id (DOC_FIRST_ID and on).
-Panel :: enum u32 { Files = 1, Search = 2 }
 DOC_FIRST_ID :: 100
 
 // What waits for a save to end (Save, then close the tab or quit).
@@ -102,7 +100,8 @@ App :: struct {
 	current:       u32,          // the document the keys and the find act on (0: none)
 	dock:          ui.Dock,
 	folder:        string,       // the folder of the tree and of find in files (owned; "": none)
-	tree:          Tree,
+	files:         ui.File_Tree,   // the folder's files (tree.odin)
+	git_status:    Git_Status,     // the folder's git letters
 	search:        Search_Panel,
 	find:          Find_Bar,
 	doc_watch:     Doc_Watch,
@@ -201,6 +200,7 @@ app_open :: proc(o: App_Options) -> ^App {
 	ui.views_init(&app.views, o.headless ? {} : {path = state_path("views.txt")})
 	ui.set_views(&h.state, &app.views)
 	ui.views_set_windows(&app.views, host.view_windows(h.shared))
+	side_views_register(app)
 	ui.keymap_known(&app.keymap, slice.enumerated_array(&ACTIONS))
 	ui.keymap_use(&h.state, &app.keymap)
 	app.announcer = {mode = announce_mode(app), window = h.win, state = &h.state}
@@ -288,13 +288,14 @@ app_close :: proc(app: ^App) {
 
 @(private = "file")
 app_free :: proc(app: ^App) {
+	// (the peek first: closing it reaches its document)
+	git_preview_close(app)
 	for d in app.docs { view_destroy(&d.view); doc_destroy(d) }
 	delete(app.docs)
 	ui.dock_destroy(&app.dock)
-	tree_destroy(&app.tree)
+	side_destroy(app)
 	search_destroy(&app.search)
 	find_destroy(&app.find)
-	git_preview_close(app)
 	session_destroy(&app.session)
 	delete(app.folder)
 	delete(app.exe)
@@ -381,6 +382,7 @@ doc_new :: proc(app: ^App, path: string) -> ^Doc {
 	d.path = path_clean(path, context.allocator)
 	d.primary = 0
 	d.view.hover_mark = -1
+	d.view.peek_at = -1
 	d.marks.line = -1
 	append(&app.docs, d)
 	target := app.current != 0 && ui.dock_has(&app.dock, app.current) ? ui.dock_with(&app.dock, app.current) : ui.dock_with(&app.dock, 0)
@@ -453,6 +455,7 @@ doc_titles :: proc(app: ^App) {
 // Something changed in a document's text: what follows it (the session's copy, the save by itself, the margin's
 // changes, the find's matches).
 doc_changed :: proc(app: ^App, d: ^Doc) {
+	if app.git_preview.open && app.git_preview.doc == d.id { git_preview_close(app) }
 	session_dirty(app)
 	git_diff_ask(app, d)
 	find_refresh(app, d)
@@ -461,6 +464,7 @@ doc_changed :: proc(app: ^App, d: ^Doc) {
 
 // Removes a document (its tab is closed): nothing is asked here (close_tab asks first).
 doc_remove :: proc(app: ^App, d: ^Doc) {
+	if app.git_preview.open && app.git_preview.doc == d.id { git_preview_close(app) }
 	ui.dock_close(&app.dock, d.id)
 	for x, i in app.docs { if x == d { ordered_remove(&app.docs, i); break } }
 	if app.current == d.id {

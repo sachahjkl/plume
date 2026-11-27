@@ -76,12 +76,15 @@ build_page :: proc(app: ^App, em: f32) {
 	ui.hline(ui.fill())
 	crash_bar.bar(&app.crash_bar, {name = APP_TITLE, version = APP_VERSION, repository = "sachahjkl/plume"})
 	ui.next({width = ui.fill(), height = ui.fill()})
-	if ui.row() {
-		if app.settings_open {
-			ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
-			if ui.column() { settings_build(app) }
-		} else {
-			dock_build(app, em)
+	if app.settings_open {
+		ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
+		if ui.column() { settings_build(app) }
+	} else {
+		// (the side panels' space: its centre the documents)
+		ui.next({width = ui.fill(), height = ui.fill()})
+		if ui.views_dock(&app.views, BODY_SPACE, {content = true}) {
+			ui.next({width = ui.fill(), height = ui.fill()})
+			if ui.row(id = "###body") { dock_build(app, em) }
 		}
 	}
 	ui.hline(ui.fill())
@@ -103,33 +106,48 @@ tool :: proc(app: ^App, a: Action, em: f32) {
 	if sig.clicked { action_run(app, a) }
 }
 
+// The title bar: the mark, the menus (every command with its words and its keys, as other editors have them: nothing
+// is a glyph without words), the file's name and folder at the middle, the window's buttons. Its free part moves the
+// window.
 @(private = "file")
 build_title :: proc(app: ^App, em: f32) {
 	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * TOOL_EM) + 2 * (ui.MACHINED_OVERFLOW_PX + HALO_ROOM_PX) * ui.scale())})
 	if ui.title_bar("###titlebar") {
 		ui.space(ui.SPACE_2)
-		glyph(lucide.FEATHER, em * 1.8, ui.color("accent"), em * 1.3)
-		ui.space(ui.ICON_GAP)
-		title := APP_TITLE
+		glyph(lucide.FEATHER, em * 1.6, ui.color("accent"), em * 1.1)
+		ui.space(ui.SPACE_1)
+		menus_bar(app, em)
+		// the title, at the middle of the bar: the file's name, then its folder, weak
 		d := current_doc(app)
+		bar := ui.parent_box().rect
+		// (no document: the empty page says the program's name; the bar says nothing)
+		name, folder := "", ""
 		switch {
-		case app.settings_open: title = tr("Settings")
+		case app.settings_open: name = tr("Settings")
 		case d != nil:
-			title = d.title
-			if d.path != "" { title = fmt.tprintf("%s — %s", filepath.base(d.path), filepath.base(filepath.dir(d.path))) }
+			name = d.title
+			if doc_edited(d) { name = fmt.tprintf("%s ●", d.title) }
+			if d.path != "" { folder = filepath.base(filepath.dir(d.path)) }
 		}
 		ui.next({width = ui.fill(), height = ui.pct(1)})
-		ui.label(fmt.tprintf("%s###title", title))
+		if ui.row(.Center, id = "###title_row") {
+			// (centred on the window, not on the room the menus leave: the side with less beside it gets the
+			// difference, measured on the last frame's layout)
+			r := ui.parent_box().rect
+			lean := (r.min.x - bar.min.x) - (bar.max.x - r.max.x)
+			if lean < 0 { ui.spacer(ui.px(-lean), exact = true) }
+			ui.spacer(ui.fill())
+			ui.label(fmt.tprintf("%s###title", name))
+			if folder != "" {
+				ui.space(ui.SPACE_1)
+				if ui.tags("weak") { ui.label(fmt.tprintf("— %s###title_folder", folder)) }
+			}
+			ui.spacer(ui.fill())
+			if lean > 0 { ui.spacer(ui.px(lean), exact = true) }
+		}
 		if app.settings_open {
-			ui.next({width = ui.px(em * TOOL_EM), height = ui.px(em * TOOL_EM), radius = em * 0.4})
-			if ui.button("back", icon = lucide.ARROW_LEFT, o = {tip = ui.key_tip(tr("Back to the text"), {.Escape, {}}), icon_font = ui.lucide_icons()}).clicked { app.settings_open = false }
-		} else {
-			tool(app, .Files, em)
-			tool(app, .New, em)
-			tool(app, .Open, em)
-			tool(app, .Save, em)
-			tool(app, .Find_In_Files, em)
-			tool(app, .Settings, em)
+			ui.next({height = ui.px(em * 1.8), radius = em * 0.3})
+			if ui.button("back", tr("Back to the text"), icon = lucide.ARROW_LEFT, o = {face = .Ghost, tip = ui.key_tip(tr("Back to the text"), {.Escape, {}}), icon_font = ui.lucide_icons()}).clicked { app.settings_open = false }
 		}
 		if app.settings.system_title {
 			ui.space(ui.SPACE_2)
@@ -143,15 +161,13 @@ build_title :: proc(app: ^App, em: f32) {
 // The dock: the documents and the panels, each in its stack of tabs.
 @(private = "file")
 dock_build :: proc(app: ^App, em: f32) {
-	if len(app.docs) == 0 && !ui.dock_has(&app.dock, u32(Panel.Files)) && !ui.dock_has(&app.dock, u32(Panel.Search)) {
+	if len(app.docs) == 0 {
 		ui.next({width = ui.fill(), height = ui.fill()})
 		if ui.column() { empty_view(app) }
 		return
 	}
 	ui.next({width = ui.fill(), height = ui.fill()})
 	ui.dock_begin(&app.dock, "###dock", {title = dock_title, user = app, close_buttons = true, on_save = proc(user: rawptr, d: ^ui.Dock) { session_dirty((^App)(user)) }})
-	if ui.dock_panel(&app.dock, u32(Panel.Files)) { files_build(app) }
-	if ui.dock_panel(&app.dock, u32(Panel.Search)) { search_build(app) }
 	for d in app.docs {
 		if ui.dock_panel(&app.dock, d.id) { doc_build(app, d, em) }
 	}
@@ -168,16 +184,12 @@ dock_build :: proc(app: ^App, em: f32) {
 			}
 		}
 	}
-	if len(app.docs) == 0 && ui.dock_has(&app.dock, u32(Panel.Files)) == false && ui.dock_has(&app.dock, u32(Panel.Search)) == false { app.current = 0 }
+	if len(app.docs) == 0 { app.current = 0 }
 }
 
 @(private = "file")
 dock_title :: proc(user: rawptr, panel: u32) -> string {
 	app := (^App)(user)
-	switch panel {
-	case u32(Panel.Files):  return tr("Files")
-	case u32(Panel.Search): return tr("Find in files")
-	}
 	// (a dot after the name while it holds edits; a lock when it cannot be written)
 	if d := doc_by_id(app, panel); d != nil {
 		switch {
@@ -207,15 +219,6 @@ doc_build :: proc(app: ^App, d: ^Doc, em: f32) {
 				app.focus_editor = false
 			}
 			if ui.focus_key() == app.editor_key && app.editor_key != 0 { app.current = d.id }
-			if app.git_preview.open && app.git_preview.doc == d.id {
-				// (under the change's last row, at the text's left)
-				if sb := ui.box_from_key(ui.Key(d.view.box_key)); sb != nil {
-					r := app.git_preview.run
-					last := r.line + max(r.count, 1) - 1
-					y := sb.rect.min.y + d.view.pad + f32(vrow_of_line(d, min(last, text.line_count(d.version) - 1)) + 1) * d.view.line_h - sb.view_off.y
-					git_preview_build(app, d, {{sb.rect.min.x, y}, {sb.rect.min.x + em * 4, y + 1}})
-				}
-			}
 		case d.state == .Failed:
 			ui.next({width = ui.fill(), height = ui.fill()})
 			if ui.empty_state(fmt.tprintf("###failed%d", d.id), {icon = lucide.FILE_X, title = fmt.tprintf(tr("%s cannot be opened"), d.title), note = failure_text(d.failure)}) == 0 {}
@@ -252,16 +255,20 @@ empty_view :: proc(app: ^App) {
 // changes it.
 @(private = "file")
 build_status :: proc(app: ^App, em: f32) {
-	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * STATUS_EM))})
+	h := ui.dense(em * STATUS_EM)
+	ui.next({width = ui.fill(), height = ui.px(h)})
 	ui.a11y({role = .Status, live = .Polite})
 	if ui.row(.Center) {
-		ui.space(ui.SPACE_3)
-		ui.next({height = ui.px(ui.dense(em * (STATUS_EM - 0.45)))})
+		ui.space(ui.SPACE_1)
+		ui.next({height = ui.px(h - 4)})
 		if b := prefs_page.update_badge(app.updates.updater, proc(user: rawptr) { app_restart((^App)(user)) }, app); b != nil {
 			ui.space(ui.CONTROL_GAP)
 		}
-		if ui.style({font_size = em * 0.88}) {
+		if ui.style({font_size = em * 0.85}) {
 			d := current_doc(app)
+			if app.git_status.branch != "" && !app.settings_open {
+				status_item(app, "st_branch", lucide.GIT_BRANCH, app.git_status.branch, .Files, h)
+			}
 			msg := ui.status_text(&app.status)
 			if msg == "" && d != nil && !app.settings_open {
 				switch d.state {
@@ -270,33 +277,48 @@ build_status :: proc(app: ^App, em: f32) {
 				case .Failed, .Ready:
 				}
 			}
+			ui.space(ui.SPACE_2)
 			ui.next({width = ui.fill(), flags = {.Selectable}})
 			if ui.tags("weak") { ui.label(fmt.tprintf("%s###status", msg)) }
 			if d != nil && d.version != nil && !app.settings_open {
 				p := doc_primary(d)
 				place := fmt.tprintf(tr("Ln %d, Col %d"), p.head.line + 1, text.cells_at(text.line(d.version, p.head.line), p.head.col, d_tab(app, d)) + 1)
 				if len(d.sels) > 1 { place = fmt.tprintf(tr("%s · %d selections"), place, len(d.sels)) }
-				status_button(app, "st_place", place, .Go_To_Line)
-				if d.read_only { status_button(app, "st_ro", tr("Read-only"), .Reload) }
-				status_button(app, "st_indent", doc_uses_spaces(app, d) ? fmt.tprintf(tr("Spaces: %d"), d_tab(app, d)) : fmt.tprintf(tr("Tabs: %d"), d_tab(app, d)), .Indentation)
-				status_button(app, "st_enc", text.ENCODING_NAMES[d.encoding], .Encoding)
-				status_button(app, "st_eol", text.ENDING_NAMES[d.ending], .Line_Ending)
-				status_button(app, "st_lang", d.has_language ? d.language.label : tr("Plain text"), .Language)
-			}
-			ui.space(ui.SPACE_2)
-			if ui.tags("weak") {
-				ui.kbd("Ctrl+K")
-				ui.space(ui.SPACE_1)
-				ui.label(fmt.tprintf("%s###palette_hint", tr("Commands")))
+				if d.read_only {
+					status_item(app, "st_ro", lucide.LOCK, tr("Read-only"), .Reload, h)
+					status_rule(h)
+				}
+				status_item(app, "st_place", "", place, .Go_To_Line, h)
+				status_rule(h)
+				status_item(app, "st_indent", "", doc_uses_spaces(app, d) ? fmt.tprintf(tr("Spaces: %d"), d_tab(app, d)) : fmt.tprintf(tr("Tabs: %d"), d_tab(app, d)), .Indentation, h)
+				status_rule(h)
+				status_item(app, "st_enc", "", text.ENCODING_NAMES[d.encoding], .Encoding, h)
+				status_rule(h)
+				status_item(app, "st_eol", "", text.ENDING_NAMES[d.ending], .Line_Ending, h)
+				status_rule(h)
+				status_item(app, "st_lang", "", d.has_language ? d.language.label : tr("Plain text"), .Language, h)
 			}
 		}
-		ui.space(ui.SPACE_3)
+		ui.space(ui.SPACE_1)
 	}
 }
 
+// An item of the status bar: its words (an icon before them), a press runs its action; the action's words and keys are
+// its tooltip.
 @(private = "file")
-status_button :: proc(app: ^App, id, words: string, a: Action) {
-	ui.next({height = ui.pct(1)})
-	sig := ui.button(id, words, o = {face = .Ghost, tip = ui.command_tip(ACTIONS[a])})
+status_item :: proc(app: ^App, id, icon, words: string, a: Action, h: f32) {
+	em := ui.font_size()
+	ui.next({height = ui.px(h - 2), radius = em * 0.25, text_pad = em * 0.55})
+	sig := ui.button(id, words, icon = icon, o = {face = .Ghost, tip = ui.command_tip(ACTIONS[a]), icon_font = icon != "" ? ui.lucide_icons() : {}})
 	if sig.clicked { action_run(app, a) }
+}
+
+// A thin rule between two items.
+@(private = "file")
+status_rule :: proc(h: f32) {
+	line := max(1, ui.scale()) / ui.scale()
+	c := ui.color("weak text")
+	c.a *= 0.45
+	ui.next({width = ui.px(line), height = ui.px(h * 0.55), bg = c})
+	ui.build_box({.Draw_Background}, "")
 }

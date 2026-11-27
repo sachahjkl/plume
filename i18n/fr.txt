@@ -334,6 +334,12 @@ fr Le texte a changé entre-temps : rien n'a été remplacé
 en %d replaced
 fr %d remplacés
 
+en Hide the replacement
+fr Masquer le remplacement
+
+en Replace (Ctrl+H)
+fr Remplacer (Ctrl+H)
+
 en Match the case (Alt+C)
 fr Respecter la casse (Alt+C)
 
@@ -352,14 +358,26 @@ fr Motif invalide
 en No results
 fr Aucun résultat
 
+en %d of %d%s
+fr %d sur %d%s
+
 en Close
 fr Fermer
+
+en Replace with ($1 a group)
+fr Remplacer par ($1 : un groupe)
 
 en Replace with
 fr Remplacer par
 
+en The current match, then the next (Enter)
+fr La correspondance actuelle, puis la suivante (Entrée)
+
 en Replace all
 fr Tout remplacer
+
+en Every match, as one undo step
+fr Toutes les correspondances, en une seule annulation
 
 en Added since the last commit
 fr Ajouté depuis le dernier commit
@@ -372,6 +390,9 @@ fr Supprimé depuis le dernier commit
 
 en Put it back
 fr Le remettre
+
+en The lines of the last commit in place of these
+fr Les lignes du dernier commit à la place de celles-ci
 
 en Plume in the terminal (on the PATH)
 fr Plume dans le terminal (dans le PATH)
@@ -424,11 +445,14 @@ fr Coller
 en Open with
 fr Ouvrir avec
 
-en Go to
-fr Aller à
-
 en Go
 fr Aller
+
+en Help
+fr Aide
+
+en Go to
+fr Aller à
 
 en Recent files
 fr Fichiers récents
@@ -480,6 +504,18 @@ fr Taille du texte : %v
 
 en The path is copied
 fr Le chemin est copié
+
+en Find in files
+fr Rechercher dans les fichiers
+
+en Stop
+fr Arrêter
+
+en Find again
+fr Rechercher à nouveau
+
+en Clear
+fr Effacer
 
 en Match the case
 fr Respecter la casse
@@ -682,14 +718,23 @@ fr Rendu
 en The text changed meanwhile: nothing was done
 fr Le texte a changé entre-temps : rien n'a été fait
 
+en New file
+fr Nouveau fichier
+
+en New folder
+fr Nouveau dossier
+
+en Read the folder again
+fr Relire le dossier
+
+en Close every folder
+fr Replier tous les dossiers
+
 en No folder
 fr Aucun dossier
 
 en Back to the text
 fr Retour au texte
-
-en Find in files
-fr Rechercher dans les fichiers
 
 en %s cannot be opened
 fr %s ne peut pas être ouvert
@@ -729,6 +774,3 @@ fr Espaces : %d
 
 en Tabs: %d
 fr Tabulations : %d
-
-en Commands
-fr Commandes

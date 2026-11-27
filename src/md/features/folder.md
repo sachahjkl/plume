@@ -1,6 +1,17 @@
 # The folder's tree
 
-A panel of the dock at the documents' left (Ctrl+B), a fifth of the room. A worker reads a folder when it is opened
-(`fsx.read_folder`): folders first, then files, by name; `.git` left out. The rows are made again only when a folder is
-opened, closed or read: a pass over the rows shown, never per frame; the list builds only the rows in view. The folder
-is the session's.
+The toolkit's `ui.file_tree` in a side panel (Ctrl+B): indentation guides, icons by kind, a type-ahead search, new
+file and new folder, rename and delete, drag and drop to move, a folder read again when the disk changes. plume adds
+git's letter at each changed file's right (M, A, U, D, R; their colours the toolkit's warn, good and bad).
+
+- The side panels (the tree, find in files) are toolkit views docked at the left edge of the body space
+  (`BODY_SPACE`: between the title bar and the status bar, so both bars go across the whole window). They are not
+  documents: the dock in the middle holds only documents, and a lone side view has no tab strip.
+- Each panel's top is a dense row: its title, uppercase and weak, then its acts, shown while the pointer is on the row.
+  An act is an icon with a tooltip that says its words and its key.
+- Git's letters: a worker runs `git rev-parse --show-toplevel`, `git branch --show-current`, then
+  `git status --porcelain=v1 -uall`, when the folder is set, after a save, and when the tree is read again. The letters
+  are kept by path relative to the repository's top; the branch is the status bar's first item. An answer for an older
+  ask (`serial`) is dropped.
+- Refused: plume's own tree. Its first version had a large indent, no guides and no file acts; every program of the
+  toolkit wants the same tree, so it lives there.

@@ -19,7 +19,11 @@ shape. The plan is [ROADMAP.md](../../ROADMAP.md); the developer's how-to is [do
   with `ui.post` and find their document by its id.
 - The editor is plume's own: the toolkit's `text_edit` lays out the whole text at each frame (features/editor.md).
   The editor sits in a scroll box of the toolkit (its wheel, its glide, its bar) around one box drawn by plume.
-- The tabs and the panes are the toolkit's dock: a document is a panel; a drag splits, joins and floats them.
+- The tabs and the panes are the toolkit's dock: a document is a panel; a drag splits, joins and floats them. The side
+  panels (the tree, find in files) are toolkit views at the body's left edge, not documents.
+- The window's frame: a title bar with the menus (File … Help, each command with its words and its key), the file's name
+  and folder centred on the window, the window's buttons; a dense status bar whose every item is a button that runs its
+  command (branch, place, indentation, encoding, ending, language).
 
 ## State machines
 
@@ -65,7 +69,7 @@ shape. The plan is [ROADMAP.md](../../ROADMAP.md); the developer's how-to is [do
   margin, the minimap, the carets and the selections
 - [features/find.md](features/find.md): find and replace in a document, patterns, in the selection
 - [features/find-in-files.md](features/find-in-files.md): find in a folder's files, which files, the list
-- [features/folder.md](features/folder.md): the folder's tree in the dock
+- [features/folder.md](features/folder.md): the folder's tree and the side panels, git's letters
 - [features/git-gutter.md](features/git-gutter.md): the lines changed since the last commit, the preview, put back
 - [features/session.md](features/session.md): the session, the unsaved text kept, the restore
 - [features/file-watch.md](features/file-watch.md): a file changed on the disk

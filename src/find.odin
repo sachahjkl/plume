@@ -315,72 +315,97 @@ replace_done :: proc(data: rawptr, _: u64) {
 ////////////////////////////////
 // The bar
 
-// The bar over the current document's text (at its top right, above the text).
+// The bar over the current document's text. Its fields start at the text's column (the margin's width less the
+// replace's chevron): what is found reads under what is typed. The switches are inside the field, as small toggles.
 find_bar_build :: proc(app: ^App, d: ^Doc) {
 	f := &app.find
 	if !f.open { return }
 	em := ui.font_size()
 	before := ui.line_edit_string(&f.needle)
+	h := ui.dense(em * 2.0)
+	btn := em * 1.7
+	lead := max(d.view.gutter_w + d.view.pad - btn - em * 0.25, em * 0.5)
 	ui.next({width = ui.fill(), height = ui.children_sum(), bg = ui.color("background")})
 	if ui.column(id = "###find_bar") {
+		// (the field as wide as the pane leaves it beside the count and the arrows, 26 ems at most)
+		room := ui.parent_box().size.x
+		if room <= 0 { room = em * 60 }
+		field_w := clamp(room - lead - btn - em * 11, em * 9, em * 26)
 		ui.space(ui.SPACE_1)
-		ui.next({width = ui.fill(), height = ui.children_sum()})
+		changed := false
+		ui.next({width = ui.fill(), height = ui.px(h)})
 		if ui.row(.Center) {
-			ui.space(ui.SPACE_2)
-			if ui.button("find_more", icon = f.replace ? lucide.CHEVRON_DOWN : lucide.CHEVRON_RIGHT, o = {tip = tr("Replace"), icon_font = ui.lucide_icons()}).clicked { f.replace = !f.replace }
-			ui.next({width = ui.px(em * 22)})
-			res := ui.line_edit("###find_needle", &f.needle, {placeholder = tr("Find"), placeholder_focused = true})
-			if f.focus { ui.set_focus(res.box.key); f.focus = false }
-			needle_focused := ui.focus_key() == res.box.key
-			if needle_focused {
-				if ui.key_press(.Return) { find_step(app, 1) }
-				if ui.key_press(.Return, {.Shift}) { find_step(app, -1) }
+			ui.spacer(ui.px(lead), exact = true)
+			ui.next({width = ui.px(btn), height = ui.px(btn), radius = em * 0.3})
+			if ui.button("find_more", icon = f.replace ? lucide.CHEVRON_DOWN : lucide.CHEVRON_RIGHT, o = {face = .Ghost, tip = f.replace ? tr("Hide the replacement") : tr("Replace (Ctrl+H)"), icon_font = ui.lucide_icons()}).clicked { f.replace = !f.replace }
+			ui.spacer(ui.px(em * 0.25), exact = true)
+			ui.next({width = ui.px(field_w), height = ui.px(h), radius = em * 0.35})
+			if ui.input_frame("###find_frame") {
+				ui.spacer(ui.px(em * 0.4), exact = true)
+				ui.next({width = ui.fill(), height = ui.pct(1), text_align = .Left})
+				res: ui.Edit_Result
+				if ui.tags("bare") { res = ui.line_edit("###find_needle", &f.needle, {placeholder = tr("Find"), placeholder_focused = true}) }
+				if f.focus { ui.set_focus(res.box.key); f.focus = false }
+				if ui.focus_key() == res.box.key {
+					if ui.key_press(.Return) { find_step(app, 1) }
+					if ui.key_press(.Return, {.Shift}) { find_step(app, -1) }
+				}
+				toggle :: proc(id, icon, tip: string, on: ^bool) -> bool {
+					em := ui.font_size()
+					ui.next({width = ui.px(em * 1.6), height = ui.px(em * 1.6), radius = em * 0.25})
+					if ui.button(id, icon = icon, o = {face = .Ghost, tip = tip, icon_font = ui.lucide_icons(), lit = on^}).clicked { on^ = !on^; return true }
+					return false
+				}
+				changed |= toggle("find_case", lucide.CASE_SENSITIVE, tr("Match the case (Alt+C)"), &f.match_case)
+				changed |= toggle("find_word", lucide.WHOLE_WORD, tr("Whole words (Alt+W)"), &f.whole_word)
+				changed |= toggle("find_regex", lucide.REGEX, tr("A pattern (Alt+R)"), &f.regex)
+				if toggle("find_sel", lucide.SQUARE_DASHED_TEXT, tr("Inside the selection (Alt+L)"), &f.in_selection) { scope_take(app, d); changed = true }
+				ui.spacer(ui.px(em * 0.2), exact = true)
 			}
-			ui.space(ui.SPACE_1)
-			toggle :: proc(id, icon, tip: string, on: ^bool) -> bool {
-				if ui.button(id, icon = icon, o = {tip = tip, icon_font = ui.lucide_icons(), lit = on^}).clicked { on^ = !on^; return true }
-				return false
-			}
-			changed := false
-			changed |= toggle("find_case", lucide.CASE_SENSITIVE, tr("Match the case (Alt+C)"), &f.match_case)
-			changed |= toggle("find_word", lucide.WHOLE_WORD, tr("Whole words (Alt+W)"), &f.whole_word)
-			changed |= toggle("find_regex", lucide.REGEX, tr("A pattern (Alt+R)"), &f.regex)
-			if toggle("find_sel", lucide.SQUARE_DASHED_TEXT, tr("Inside the selection (Alt+L)"), &f.in_selection) { scope_take(app, d); changed = true }
 			if ui.key_press(.C, {.Alt}) { f.match_case = !f.match_case; changed = true }
 			if ui.key_press(.W, {.Alt}) { f.whole_word = !f.whole_word; changed = true }
 			if ui.key_press(.R, {.Alt}) { f.regex = !f.regex; changed = true }
 			if ui.key_press(.L, {.Alt}) { f.in_selection = !f.in_selection; scope_take(app, d); changed = true }
-			ui.space(ui.SPACE_1)
+			ui.space(ui.SPACE_2)
 			r := &d.find
 			count: string
+			tag := ""
 			switch {
-			case f.error:                       count = tr("Not a pattern")
+			case f.error:                       count, tag = tr("Not a pattern"), "bad"
 			case ui.line_edit_string(&f.needle) == "": count = ""
-			case r.busy && len(r.ranges) == 0:  count = "…"
-			case len(r.ranges) == 0:            count = tr("No results")
-			case:                               count = fmt.tprintf("%d/%d%s", r.current + 1, len(r.ranges), r.full ? "+" : "")
+			case r.busy && len(r.ranges) == 0:  count, tag = "…", "weak"
+			case len(r.ranges) == 0:            count, tag = tr("No results"), "warn"
+			case:                               count = fmt.tprintf(tr("%d of %d%s"), r.current + 1, len(r.ranges), r.full ? "+" : "")
 			}
-			ui.next({width = ui.px(em * 6)})
-			if ui.tags(f.error ? "bad" : "weak") { ui.label(fmt.tprintf("%s###find_count", count)) }
-			if ui.button("find_prev", icon = lucide.ARROW_UP, o = {tip = ui.command_tip(ACTIONS[.Find_Previous]), icon_font = ui.lucide_icons()}).clicked { find_step(app, -1) }
-			if ui.button("find_next", icon = lucide.ARROW_DOWN, o = {tip = ui.command_tip(ACTIONS[.Find_Next]), icon_font = ui.lucide_icons()}).clicked { find_step(app, 1) }
+			ui.next({width = ui.text_size(), height = ui.pct(1)})
+			if ui.tags(tag) { ui.label(fmt.tprintf("%s###find_count", count)) }
+			ui.space(ui.SPACE_1)
+			nav :: proc(id, icon, tip: string) -> bool {
+				em := ui.font_size()
+				ui.next({width = ui.px(em * 1.7), height = ui.px(em * 1.7), radius = em * 0.3})
+				return ui.button(id, icon = icon, o = {face = .Ghost, tip = tip, icon_font = ui.lucide_icons()}).clicked
+			}
+			if nav("find_prev", lucide.ARROW_UP, ui.command_tip(ACTIONS[.Find_Previous])) { find_step(app, -1) }
+			if nav("find_next", lucide.ARROW_DOWN, ui.command_tip(ACTIONS[.Find_Next])) { find_step(app, 1) }
 			ui.spacer(ui.fill())
-			if ui.button("find_close", icon = lucide.X, o = {tip = ui.key_tip(tr("Close"), {.Escape, {}}), icon_font = ui.lucide_icons()}).clicked { find_close(app) }
+			if nav("find_close", lucide.X, ui.key_tip(tr("Close"), {.Escape, {}})) { find_close(app) }
 			ui.space(ui.SPACE_2)
-			if changed { f.asked_rev = 0 }
 		}
+		if changed { f.asked_rev = 0 }
 		if f.replace {
 			ui.space(ui.SPACE_1)
-			ui.next({width = ui.fill(), height = ui.children_sum()})
+			ui.next({width = ui.fill(), height = ui.px(h)})
 			if ui.row(.Center) {
-				ui.space(ui.SPACE_2)
-				ui.space(em * 2.2)
-				ui.next({width = ui.px(em * 22)})
-				wres := ui.line_edit("###find_with", &f.with, {placeholder = tr("Replace with")})
+				ui.spacer(ui.px(lead + btn + em * 0.25), exact = true)
+				ui.next({width = ui.px(field_w), height = ui.px(h), radius = em * 0.35})
+				wres := ui.line_edit("###find_with", &f.with, {placeholder = f.regex ? tr("Replace with ($1 a group)") : tr("Replace with")})
 				if ui.focus_key() == wres.box.key && ui.key_press(.Return) { find_replace_one(app) }
+				ui.space(ui.SPACE_2)
+				ui.next({height = ui.px(em * 1.7), radius = em * 0.3})
+				if ui.button("replace_one", tr("Replace"), o = {disabled = !doc_writable(d), tip = tr("The current match, then the next (Enter)")}).clicked { find_replace_one(app) }
 				ui.space(ui.SPACE_1)
-				if ui.button("replace_one", tr("Replace"), o = {disabled = !doc_writable(d)}).clicked { find_replace_one(app) }
-				if ui.button("replace_all", tr("Replace all"), o = {disabled = !doc_writable(d)}).clicked { find_replace_all(app) }
+				ui.next({height = ui.px(em * 1.7), radius = em * 0.3})
+				if ui.button("replace_all", tr("Replace all"), o = {disabled = !doc_writable(d), tip = tr("Every match, as one undo step")}).clicked { find_replace_all(app) }
 			}
 		}
 		ui.space(ui.SPACE_1)

@@ -24,6 +24,16 @@ ROWS_AHEAD :: 4
 // Blocks counted for wrap in a frame, beyond those in view.
 COUNT_AHEAD_LINES :: 400
 
+// Where the margin's parts are, from its left edge (logical pixels).
+Gutter_Layout :: struct {
+	lead:      f32,   // the room before the numbers
+	num_right: f32,   // the numbers end here
+	mark_x:    f32,   // a change's bar
+	mark_w:    f32,
+	fold_x:    f32,   // the fold's chevron
+	fold_w:    f32,
+}
+
 // What a build hands its draws: the document, its metrics and its colours (frame memory).
 Editor_Draw :: struct {
 	app:       ^App,
@@ -39,6 +49,8 @@ Editor_Draw :: struct {
 	caret_on:  bool,
 	gutter_w:  f32,
 	digits:    int,
+	g:         Gutter_Layout,
+	margin_hot: bool,   // the pointer on the margin: the open folds' chevrons shown (a folded line's always)
 	bracket:   [2]text.Pos,
 	has_bracket: bool,
 	scroll:    ^ui.Box,   // the text's scroll box (its offset)
@@ -80,12 +92,21 @@ editor_build :: proc(app: ^App, d: ^Doc) {
 	draw_data^ = {app = app, d = d, mono = mono, size = size, cell = cell, lh = lh, pad = pad,
 		baseline = math.round((lh + m.ascent - m.descent) * 0.5), pal = palette_of(es.scheme, app.theme_shown.light)}
 
-	// the margin's width: the digits of the last line, a fold's marker, a change's mark
-	digits := max(len(fmt.tprintf("%d", text.line_count(d.version))), 3)
-	gutter := es.numbers == .Off ? pad : f32(digits) * cell * 0.9 + pad * 2
-	if es.folding { gutter += math.round(size * 1.1) }
-	if es.git_gutter { gutter += math.round(size * 0.5) }
+	// the margin, left to right: a little room, the numbers right-aligned, a change's thin bar with room on both sides,
+	// the fold's chevron; then the text's own padding. Each part only when it is shown: no space kept for nothing.
+	digits := max(len(fmt.tprintf("%d", text.line_count(d.version))), 2)
+	nsize := math.round(size * 0.9)
+	ncell := font.text_width(fonts, mono, nsize, "0")
+	g := &draw_data.g
+	g.lead = math.round(size * 0.9)
+	g.num_right = es.numbers == .Off ? 0 : g.lead + f32(digits) * ncell
+	g.mark_x = g.num_right + math.round(size * 0.45)
+	g.mark_w = es.git_gutter ? max(2, math.round(2.5 * ui.scale()) / ui.scale()) : 0
+	g.fold_x = g.mark_x + g.mark_w + (es.git_gutter ? math.round(size * 0.3) : 0)
+	g.fold_w = es.folding ? math.round(size * 1.1) : 0
+	gutter := g.fold_x + g.fold_w
 	draw_data.gutter_w, draw_data.digits = gutter, digits
+	v.gutter_w = gutter
 
 	ui.next({width = ui.fill(), height = ui.fill(), bg = draw_data.pal.background})
 	if ui.row(id = fmt.tprintf("###editor%d", d.id)) {
@@ -93,8 +114,8 @@ editor_build :: proc(app: ^App, d: ^Doc) {
 		g := ui.custom(fmt.tprintf("###gutter%d", d.id), gutter_draw, draw_data, {.Clickable})
 		gutter_input(app, d, g, draw_data)
 
-		ui.next({width = ui.fill(), height = ui.fill()})
-		flags := ui.Box_Flags{.Clip, .View_Scroll_Y, .View_Clamp_Y, .Allow_Overflow_Y, .Scrollbar_Reserve}
+		ui.next({width = ui.fill(), height = ui.fill(), bg = draw_data.pal.background})
+		flags := ui.Box_Flags{.Clip, .View_Scroll_Y, .View_Clamp_Y, .Allow_Overflow_Y, .Scrollbar_Reserve, .Draw_Background}
 		if wrap == 0 { flags += {.View_Scroll_X, .View_Clamp_X, .Allow_Overflow_X} }
 		sb := ui.build_box(flags, fmt.tprintf("###text%d", d.id))
 		draw_data.scroll = sb
@@ -116,7 +137,11 @@ editor_build :: proc(app: ^App, d: ^Doc) {
 			editor_input(app, d, c, sb, draw_data)
 			draw_data.focused = ui.focus_key() == c.key
 			app.editor_key = c.key
+			if v.peek_rows > 0 && app.git_preview.open && app.git_preview.doc == d.id {
+				if ui.parent(c) { peek_header(app, d, sb, view, draw_data) }
+			}
 		}
+		overview_build(app, d, sb, draw_data)
 		if es.minimap {
 			ui.next({width = ui.px(MINIMAP_W), height = ui.fill()})
 			mm := ui.custom(fmt.tprintf("###minimap%d", d.id), minimap_draw, draw_data, {.Clickable})
@@ -294,10 +319,17 @@ content_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	line, sub := line_of_vrow(d, first_v)
 	n := text.line_count(d.version)
 	matches := find_first_on(d, line)
-	for vrow := first_v; vrow <= last_v && line < n; {
+	vrow := first_v
+	if v.peek_rows > 0 && first_v >= v.peek_v && first_v < v.peek_v + v.peek_rows { line, sub, vrow = v.peek_at, 0, v.peek_v }
+	for ; vrow <= last_v && line < n; {
 		l := text.line(d.version, line)
 		starts := row_starts(d, l)
 		for ; sub < len(starts) && vrow <= last_v; sub += 1 {
+			if sub == 0 && v.peek_rows > 0 && line == v.peek_at && vrow == v.peek_v {
+				peek_draw(dc, e, clip, origin, origin.y + e.pad + f32(vrow) * e.lh)
+				vrow += v.peek_rows
+				if vrow > last_v { break }
+			}
 			y := origin.y + e.pad + f32(vrow) * e.lh
 			a := starts[sub]
 			z := sub + 1 < len(starts) ? starts[sub + 1] : len(l)
@@ -397,7 +429,80 @@ content_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 		for line < n && line_hidden(d, line) { line += 1 }
 		sub = 0
 	}
+	// (a peek after the last line)
+	if v.peek_rows > 0 && v.peek_at >= n && vrow == v.peek_v && vrow <= last_v { peek_draw(dc, e, clip, origin, origin.y + e.pad + f32(vrow) * e.lh) }
 }
+
+// A change's peek between the lines (git.odin): a band across the view, its first row the change's title and acts (the
+// interface's buttons, over it), then the lines that were there, in the text's column, on the removed lines' tint.
+@(private = "file")
+peek_draw :: proc(dc: ^draw.Context, e: ^Editor_Draw, clip: ui.Rect, origin: [2]f32, y: f32) {
+	v := &e.d.view
+	p := &e.app.git_preview
+	h := f32(v.peek_rows) * e.lh
+	band := ui.Rect{{clip.min.x, y}, {clip.max.x, y + h}}
+	kind := peek_colour(e)
+	// (a quiet band in the change's colour: its first row a little more, an edge above and below; the old lines on
+	// the removed lines' faint tint)
+	head := kind
+	head.a = 0.12
+	draw.rect(dc, {{clip.min.x, y}, {clip.max.x, y + e.lh}}, head)
+	if v.peek_rows > 1 {
+		tint := e.pal.removed
+		tint.a = 0.07
+		draw.rect(dc, {{clip.min.x, y + e.lh}, {clip.max.x, y + h}}, tint)
+	}
+	edge := kind
+	edge.a = 0.6
+	draw.rect(dc, {{clip.min.x, y}, {clip.max.x, y + 1}}, edge)
+	draw.rect(dc, {{clip.min.x, y + h - 1}, {clip.max.x, y + h}}, edge)
+	_ = band
+	lines := peek_lines(p.old)
+	for l, i in lines {
+		if i + 1 >= v.peek_rows { break }
+		yy := y + f32(i + 1) * e.lh
+		shown, _ := strings.replace_all(l, "	", strings.repeat(" ", v.tab, context.temp_allocator), context.temp_allocator)
+		draw.text(dc, e.mono, e.size, {math.round(origin.x + e.pad), yy + e.baseline}, e.pal.text, shown)
+	}
+	if more := len(strings.split_lines(p.old, context.temp_allocator)) - len(lines); more > 0 && len(lines) + 1 < v.peek_rows {
+		yy := y + f32(len(lines) + 1) * e.lh
+		draw.text(dc, e.mono, e.size, {math.round(origin.x + e.pad), yy + e.baseline}, e.pal.gutter_text, fmt.tprintf("… %d", more))
+	}
+}
+
+// The colour of the change a peek shows.
+@(private = "file")
+peek_colour :: proc(e: ^Editor_Draw) -> ui.Color {
+	#partial switch e.app.git_preview.run.kind {
+	case .Added:   return e.pal.added
+	case .Changed: return e.pal.changed
+	}
+	return e.pal.removed
+}
+
+// The peek's rows in the margin: its tint, and the removed lines' bar.
+@(private = "file")
+peek_gutter_draw :: proc(dc: ^draw.Context, e: ^Editor_Draw, r: ui.Rect, y: f32) {
+	v := &e.d.view
+	h := f32(v.peek_rows) * e.lh
+	head := peek_colour(e)
+	head.a = 0.12
+	draw.rect(dc, {{r.min.x, y}, {r.max.x, y + e.lh}}, head)
+	tint := e.pal.removed
+	tint.a = 0.07
+	draw.rect(dc, {{r.min.x, y + e.lh}, {r.max.x, y + h}}, tint)
+	bar := e.pal.removed
+	draw.rect(dc, {{r.min.x + e.g.mark_x, y + e.lh}, {r.min.x + e.g.mark_x + e.g.mark_w, y + h - 1}}, bar)
+}
+
+// The lines a peek shows (at most PEEK_LINES).
+peek_lines :: proc(old: string) -> []string {
+	if old == "" { return nil }
+	lines := strings.split_lines(old, context.temp_allocator)
+	return lines[:min(len(lines), PEEK_LINES)]
+}
+
+PEEK_LINES :: 14
 
 @(private = "file")
 caret_draw :: proc(dc: ^draw.Context, e: ^Editor_Draw, x, y: f32, l: string, col: int) {
@@ -587,16 +692,24 @@ gutter_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	nm := font.metrics(fonts, e.mono, nsize)
 	nbase := math.round((e.lh + nm.ascent - nm.descent) * 0.5)
 	primary := doc_primary(d).head.line
-	marks_x := b.rect.min.x
-	fold_w := es.folding ? math.round(e.size * 1.1) : 0
-	num_right := b.rect.max.x - fold_w - e.pad * 0.6
+	gl := e.g
+	marks_x := b.rect.min.x + gl.mark_x
+	num_right := b.rect.min.x + gl.num_right
+	fold_w := gl.fold_w
 	line, sub := line_of_vrow(d, first_v)
 	n := text.line_count(d.version)
-	for vrow := first_v; vrow <= last_v && line < n; {
+	vrow := first_v
+	if v.peek_rows > 0 && first_v >= v.peek_v && first_v < v.peek_v + v.peek_rows { line, sub, vrow = v.peek_at, 0, v.peek_v }
+	for ; vrow <= last_v && line < n; {
 		l := text.line(d.version, line)
 		rows := 1
 		if v.wrap > 0 { rows = len(row_starts(d, l)) }
 		for ; sub < rows && vrow <= last_v; sub += 1 {
+			if sub == 0 && v.peek_rows > 0 && line == v.peek_at && vrow == v.peek_v {
+				peek_gutter_draw(dc, e, b.rect, top + f32(vrow) * e.lh)
+				vrow += v.peek_rows
+				if vrow > last_v { break }
+			}
 			y := top + f32(vrow) * e.lh
 			if sub == 0 {
 				if es.numbers != .Off {
@@ -609,11 +722,11 @@ gutter_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 				}
 				if es.folding {
 					folded := fold_at(d, line) >= 0
-					if folded || text.fold_starts(d.version, line, v.tab) {
+					if folded || (e.margin_hot && text.fold_starts(d.version, line, v.tab)) {
 						icon := folded ? lucide.CHEVRON_RIGHT : lucide.CHEVRON_DOWN
 						isize := math.round(e.size * 0.85)
 						im := font.metrics(fonts, ui.lucide_icons(), isize)
-						x := b.rect.max.x - fold_w + (fold_w - isize) * 0.5
+						x := b.rect.min.x + gl.fold_x + (fold_w - isize) * 0.5
 						draw.text(dc, ui.lucide_icons(), isize, {math.round(x), y + math.round((e.lh + im.ascent - im.descent) * 0.5)}, folded ? e.pal.text : e.pal.gutter_text, icon)
 					}
 				}
@@ -626,6 +739,8 @@ gutter_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 		for line < n && line_hidden(d, line) { line += 1 }
 		sub = 0
 	}
+	// (a peek after the last line)
+	if v.peek_rows > 0 && v.peek_at >= n && vrow == v.peek_v && vrow <= last_v { peek_gutter_draw(dc, e, b.rect, top + f32(vrow) * e.lh) }
 }
 
 // A press in the margin: on a fold's marker it folds or unfolds; on a change's mark it shows what was there; on a
@@ -635,20 +750,19 @@ gutter_input :: proc(app: ^App, d: ^Doc, g: ^ui.Box, e: ^Editor_Draw) {
 	sig := ui.signal(g)
 	sb := ui.box_from_key(ui.Key(d.view.box_key))
 	if sb == nil { return }
+	e.margin_hot = sig.hovering || sig.dragging
 	if !(sig.pressed || sig.dragging || sig.hovering) { return }
 	y := sig.mouse.y + sb.view_off.y
 	vrow := int((y - e.pad) / e.lh)
 	if vrow < 0 || vrow >= d.view.visible { return }
 	line, _ := line_of_vrow(d, vrow)
 	es := &app.settings.editor
-	fold_w := es.folding ? math.round(e.size * 1.1) : 0
-	mark_w := es.git_gutter ? math.round(e.size * 0.5) : 0
-	w := g.rect.max.x - g.rect.min.x
+	gl := e.g
 	if sig.pressed {
 		switch {
-		case es.folding && sig.mouse.x >= w - fold_w:
+		case es.folding && sig.mouse.x >= gl.fold_x:
 			if fold_toggle(d, line) { host.host_settle(&app.main) }
-		case es.git_gutter && sig.mouse.x < mark_w && git_mark_at(d, line) != .None:
+		case es.git_gutter && sig.mouse.x >= gl.mark_x - e.size * 0.4 && sig.mouse.x < gl.fold_x && git_mark_at(d, line) != .None:
 			git_preview_open(app, d, line)
 		case:
 			select_lines(d, line, line, sig.mods)
@@ -680,9 +794,15 @@ minimap_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	first, rows, view_rows := minimap_window(d, b, sb, e.lh)
 	// the view's band
 	top := b.rect.min.y + f32(vrow_top(sb, e) - first) * MINIMAP_ROW
-	band := e.pal.selection
-	band.a *= 0.5
+	// (the view's place: a faint wash and a hairline at its ends; a hairline between the text and the map)
+	band := e.pal.text
+	band.a = 0.06
 	draw.rect(dc, {{b.rect.min.x, top}, {b.rect.max.x, top + f32(view_rows) * MINIMAP_ROW}}, band)
+	edge := e.pal.text
+	edge.a = 0.18
+	draw.rect(dc, {{b.rect.min.x, top}, {b.rect.max.x, top + 1}}, edge)
+	draw.rect(dc, {{b.rect.min.x, top + f32(view_rows) * MINIMAP_ROW - 1}, {b.rect.max.x, top + f32(view_rows) * MINIMAP_ROW}}, edge)
+	draw.rect(dc, {{b.rect.min.x, b.rect.min.y}, {b.rect.min.x + 1, b.rect.max.y}}, e.pal.guide)
 	cw: f32 = 1
 	line, sub := line_of_vrow(d, first)
 	n := text.line_count(d.version)
@@ -759,3 +879,77 @@ minimap_input :: proc(app: ^App, d: ^Doc, mm: ^ui.Box, e: ^Editor_Draw) {
 doc_title :: proc(d: ^Doc) -> string { return d.title }
 
 _ :: strings
+
+////////////////////////////////
+// The scroll bar's ticks
+
+// A tick on the scroll bar: where it is, as a share of the rows, and what it marks.
+Tick :: struct {
+	at:   f32,
+	kind: Tick_Kind,
+}
+
+Tick_Kind :: enum u8 { Match, Current, Added, Changed, Removed }
+
+// Ticks kept at most: a find of a letter in a large file is ticked by a sample of its matches.
+TICKS_MAX :: 4000
+
+// The ticks made again when the rows, the matches or the changes moved (a pass over the matches, never per frame).
+@(private = "file")
+ticks_make :: proc(d: ^Doc) {
+	v := &d.view
+	key := [4]u64{d.revision, u64(len(d.find.ranges)) << 32 | u64(d.find.current + 1), u64(len(d.marks.runs)) << 32 | d.marks.made_for, u64(v.visible)}
+	if key == v.ticks_for { return }
+	v.ticks_for = key
+	clear(&v.ticks)
+	total := f32(max(v.visible, 1))
+	for r in d.marks.runs {
+		k: Tick_Kind
+		switch r.kind {
+		case .None:    continue
+		case .Added:   k = .Added
+		case .Changed: k = .Changed
+		case .Removed: k = .Removed
+		}
+		append(&v.ticks, Tick{f32(vrow_of_line(d, min(r.line, text.line_count(d.version) - 1))) / total, k})
+	}
+	n := len(d.find.ranges)
+	step := max(n / TICKS_MAX, 1)
+	for i := 0; i < n; i += step { append(&v.ticks, Tick{f32(vrow_of_line(d, d.find.ranges[i].from.line)) / total, .Match}) }
+	if c := d.find.current; c >= 0 && c < n { append(&v.ticks, Tick{f32(vrow_of_line(d, d.find.ranges[c].from.line)) / total, .Current}) }
+}
+
+// The ticks over the text's scroll bar (a box over the track, built after the scroll box: drawn over the bar, and
+// taking no press: the bar under it keeps its own).
+@(private = "file")
+overview_build :: proc(app: ^App, d: ^Doc, sb: ^ui.Box, e: ^Editor_Draw) {
+	if len(d.find.ranges) == 0 && len(d.marks.runs) == 0 { return }
+	track, _, ok := ui.scrollbar_rects(sb, .Y)
+	if !ok { return }
+	ticks_make(d)
+	row := ui.parent_box()
+	ui.next({fixed_x = track.min.x - row.rect.min.x, fixed_y = track.min.y - row.rect.min.y, width = ui.px(track.max.x - track.min.x), height = ui.px(track.max.y - track.min.y)})
+	ui.custom(fmt.tprintf("###ticks%d", d.id), ticks_draw, e, {})
+}
+
+@(private = "file")
+ticks_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
+	e := (^Editor_Draw)(user)
+	r := b.rect
+	h := r.max.y - r.min.y
+	w := r.max.x - r.min.x
+	t := max(2, math.round(2 * ui.scale())) / ui.scale()
+	for k in e.d.view.ticks {
+		y := math.round(r.min.y + k.at * h)
+		switch k.kind {
+		case .Added:   draw.rect(dc, {{r.min.x, y}, {r.min.x + w * 0.35, y + t * 1.5}}, e.pal.added)
+		case .Changed: draw.rect(dc, {{r.min.x, y}, {r.min.x + w * 0.35, y + t * 1.5}}, e.pal.changed)
+		case .Removed: draw.rect(dc, {{r.min.x, y}, {r.min.x + w * 0.35, y + t}}, e.pal.removed)
+		case .Match:
+			c := e.pal.match_current
+			c.a *= 0.75
+			draw.rect(dc, {{r.min.x + w * 0.45, y}, {r.max.x, y + t}}, c)
+		case .Current: draw.rect(dc, {{r.min.x + w * 0.3, y - 1}, {r.max.x, y + t + 1}}, e.pal.caret)
+		}
+	}
+}

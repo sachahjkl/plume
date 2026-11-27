@@ -664,6 +664,9 @@ fr Mises à jour
 en Rendering
 fr Rendu
 
+en The text changed meanwhile: nothing was done
+fr Le texte a changé entre-temps : rien n'a été fait
+
 en No folder
 fr Aucun dossier
 

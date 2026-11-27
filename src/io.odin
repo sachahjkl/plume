@@ -1,0 +1,417 @@
+package plume
+
+// What waits on the disk: reading a file, writing it, colouring blocks of text. Each is a task of a pool (gt:tasks),
+// never the interface's thread; its answer comes back with ui.post and finds the document by its id (a document closed
+// since: the answer is let go). A large file shows its start first: the worker reads its first part, posts it, then
+// reads the rest (src/md/features/opening.md).
+
+import "base:runtime"
+import "core:os"
+import "core:path/filepath"
+import "core:strings"
+import "core:sync"
+import fsx "gt:fsx"
+import host "gt:host"
+import syntax "gt:syntax"
+import tasks "gt:tasks"
+import "gt:ui"
+import text "text"
+
+// A file past this size shows its first PARTIAL_BYTES before the rest is read.
+PARTIAL_FROM  :: 4 * 1024 * 1024
+PARTIAL_BYTES :: 256 * 1024
+// The bytes the language is guessed from, when the name does not say it.
+GUESS_BYTES :: 16 * 1024
+
+Load :: struct {
+	app:       ^App,
+	id:        u32,
+	path:      string,    // (heap)
+	restore:   string,    // the session's copy of the text, read instead of the file ("": none; heap)
+	// the answer
+	version:   ^text.Version,
+	partial:   bool,
+	encoding:  text.Encoding,
+	ending:    text.Ending,
+	read_only: bool,
+	stamp:     i64,
+	size:      i64,
+	failure:   Failure,
+	language:  syntax.Language,
+	has_language: bool,
+}
+
+// The document's file asked of a worker.
+load_ask :: proc(app: ^App, d: ^Doc) {
+	context.allocator = runtime.heap_allocator()
+	d.state = .Loading
+	d.opened_ms = ui.now_ms()
+	l := new(Load)
+	l^ = {app = app, id = d.id, path = strings.clone(d.path), restore = strings.clone(d.restore)}
+	if !tasks.add(&app.io, load_run, l, {urgent = true}) { load_free(l) }
+}
+
+@(private = "file")
+load_free :: proc(l: ^Load) {
+	context.allocator = runtime.heap_allocator()
+	text.release(l.version)
+	delete(l.path)
+	delete(l.restore)
+	free(l)
+}
+
+@(private = "file")
+load_run :: proc(data: rawptr) {
+	l := (^Load)(data)
+	context.allocator = runtime.heap_allocator()
+	l.language, l.has_language = syntax.language_of_file(filepath.base(l.path))
+	size, stamp, ok := fsx.stat(l.path)
+	l.stamp, l.size = stamp, size
+	if l.restore != "" {
+		// (unsaved text the session kept: the document as it was left, the file's time kept to see a change on the disk)
+		bytes, read_ok := fsx.read_all(l.restore, context.temp_allocator)
+		if read_ok {
+			decoded, enc, ending, _ := text.decode(bytes, context.temp_allocator)
+			l.version = text.from_text(decoded)
+			l.encoding, l.ending = enc, ending
+			if ok {
+				// (the file's own encoding and ending, when it is there)
+				head := make([]u8, min(size, GUESS_BYTES), context.temp_allocator)
+				n, _ := fsx.read_at(l.path, 0, head)
+				_, l.encoding, l.ending, _ = text.decode(head[:n], context.temp_allocator)
+			}
+			guess(l, decoded)
+			l.read_only = ok && !writable(l.path)
+			post_load(l)
+			return
+		}
+	}
+	if !ok {
+		l.failure = .Missing
+		post_load(l)
+		return
+	}
+	l.read_only = !writable(l.path)
+	if size > PARTIAL_FROM {
+		// the first screen at once: the start of the file, cut at its last whole line
+		head := make([]u8, PARTIAL_BYTES, context.temp_allocator)
+		n, read_ok := fsx.read_at(l.path, 0, head)
+		if read_ok && n > 0 {
+			cut := n
+			for cut > 0 && head[cut - 1] != '\n' { cut -= 1 }
+			if cut == 0 { cut = n }
+			// (a cut inside a UTF-16 pair or a character is harmless: this text is shown, never written)
+			decoded, enc, ending, err := text.decode(head[:cut], context.temp_allocator)
+			if err == .Binary { l.failure = .Binary; post_load(l); return }
+			first := new(Load)
+			first^ = l^
+			first.path, first.restore = strings.clone(l.path), ""
+			first.version = text.from_text(decoded)
+			first.encoding, first.ending, first.partial = enc, ending, true
+			guess(first, decoded)
+			post_load(first)
+		}
+	}
+	bytes, read_ok := fsx.read_all(l.path, context.allocator)
+	if !read_ok {
+		l.failure = .Unreadable
+		post_load(l)
+		return
+	}
+	defer delete(bytes)
+	decoded, enc, ending, err := text.decode(bytes, context.allocator)
+	defer delete(decoded)
+	if err == .Binary {
+		l.failure = .Binary
+		post_load(l)
+		return
+	}
+	l.version = text.from_text(decoded)
+	l.encoding, l.ending = enc, ending
+	guess(l, decoded)
+	post_load(l)
+}
+
+// The language of a text the name does not say: its start read (gt:syntax's guess).
+@(private = "file")
+guess :: proc(l: ^Load, decoded: string) {
+	if l.has_language { return }
+	head := decoded[:min(len(decoded), GUESS_BYTES)]
+	if lang, ok := syntax.guess(head); ok && lang.highlight { l.language, l.has_language = lang, true }
+}
+
+// Whether the file can be written: opened for writing (nothing written).
+writable :: proc(path: string) -> bool {
+	f, err := os.open(path, {.Write})
+	if err != nil { return false }
+	os.close(f)
+	return true
+}
+
+// The answer posted once the window is there (a file asked on the command line is read while the window opens).
+@(private = "file")
+post_load :: proc(l: ^Load) {
+	sync.one_shot_event_wait(&l.app.ready)
+	if !ui.post(&l.app.main.state, load_done, l) { load_free(l) }
+}
+
+// On the interface's thread: the text given to its document (a document closed since lets it go).
+@(private = "file")
+load_done :: proc(data: rawptr, _: u64) {
+	l := (^Load)(data)
+	defer load_free(l)
+	app := l.app
+	d := doc_by_id(app, l.id)
+	if d == nil { return }
+	if l.failure != .None {
+		d.state, d.failure = .Failed, l.failure
+		host.host_settle(&app.main)
+		return
+	}
+	// (the whole file after its start: the selections and the view stay)
+	d.encoding, d.ending, d.read_only = l.encoding, l.ending, l.read_only
+	d.stamp, d.size = l.stamp, l.size
+	d.language, d.has_language = l.language, l.has_language
+	restored := l.restore != ""
+	doc_set_version(d, l.version, !restored)
+	if restored {
+		// (the text the session kept is unsaved: the file's version is what is saved, read when it is asked)
+		text.release(d.saved)
+		d.saved = nil
+	}
+	doc_clear_history(d)
+	d.state = l.partial ? .Partial : .Ready
+	d.disk_changed = false
+	if !l.partial {
+		d.loaded_ms = ui.now_ms()
+		delete(d.restore, runtime.heap_allocator())
+		d.restore = ""
+		doc_watch_follow(app)
+		git_ask(app, d)
+		recent_add(app, d.path)
+	}
+	if app.shown_first == 0 { app.shown_first = ui.now_ms() }
+	host.host_settle(&app.main)
+}
+
+////////////////////////////////
+// Saving
+
+Save :: struct {
+	app:      ^App,
+	id:       u32,
+	path:     string,   // (heap)
+	version:  ^text.Version,   // what is written (held)
+	encoding: text.Encoding,
+	ending:   text.Ending,
+	trim:     bool,     // the lines' trailing spaces and tabs taken away
+	final:    bool,     // the text ends with a line break
+	// the answer
+	written:  ^text.Version,   // the version written, after trim and final (held)
+	ok:       bool,
+	stamp:    i64,
+	quiet:    bool,     // an autosave: nothing said when it works
+}
+
+save_ask :: proc(app: ^App, d: ^Doc, path: string, quiet := false) {
+	context.allocator = runtime.heap_allocator()
+	s := new(Save)
+	s^ = {app = app, id = d.id, path = strings.clone(path), version = text.retain(d.version), encoding = d.encoding, ending = d.ending,
+		trim = app.settings.trim_whitespace, final = app.settings.final_newline, quiet = quiet}
+	doc_break_group(d)
+	app.saving += 1
+	if !tasks.add(&app.io, save_run, s, {urgent = true}) { save_free(s) }
+}
+
+@(private = "file")
+save_free :: proc(s: ^Save) {
+	context.allocator = runtime.heap_allocator()
+	text.release(s.version)
+	text.release(s.written)
+	delete(s.path)
+	free(s)
+}
+
+@(private = "file")
+save_run :: proc(data: rawptr) {
+	s := (^Save)(data)
+	context.allocator = runtime.heap_allocator()
+	v := text.retain(s.version)
+	if s.trim {
+		edits := make([dynamic]text.Edit, context.temp_allocator)
+		n := text.line_count(v)
+		for i in 0 ..< n {
+			l := text.line(v, i)
+			end := len(l)
+			for end > 0 && (l[end - 1] == ' ' || l[end - 1] == '\t') { end -= 1 }
+			if end < len(l) { append(&edits, text.Edit{{i, end}, {i, len(l)}, ""}) }
+		}
+		if len(edits) > 0 {
+			w := text.replace_many(v, edits[:])
+			text.release(v)
+			v = w
+		}
+	}
+	if s.final {
+		last := text.line_count(v) - 1
+		if last == 0 && text.line(v, 0) == "" {
+		} else if text.line(v, last) != "" {
+			w, _ := text.replace(v, text.end_pos(v), text.end_pos(v), "\n")
+			text.release(v)
+			v = w
+		}
+	}
+	s.written = v
+	joined := text.whole_text(v, text.ending_text(s.ending), context.allocator)
+	defer delete(joined)
+	bytes := text.encode(joined, s.encoding, context.allocator)
+	defer delete(bytes)
+	s.ok = write_keeping(s.path, bytes)
+	_, s.stamp, _ = fsx.stat(s.path)
+	if !ui.post(&s.app.main.state, save_done, s) { save_free(s) }
+}
+
+// The file written whole (a temporary file beside it, renamed over it), its permissions kept; a link is written
+// through, to the file it names.
+write_keeping :: proc(path: string, bytes: []u8) -> bool {
+	target := path
+	if fsx.path_kind(path) == .Link {
+		if real, err := os.get_absolute_path(path, context.temp_allocator); err == nil {
+			if resolved, rerr := os.read_link(path, context.temp_allocator); rerr == nil {
+				target = filepath.is_abs(resolved) ? resolved : path_join({filepath.dir(real), resolved}, context.temp_allocator)
+			}
+		}
+	}
+	mode, had := os.Permissions{}, false
+	if fi, err := os.stat(target, context.temp_allocator); err == nil { mode, had = fi.mode, true }
+	if !fsx.write_atomic(target, bytes) { return false }
+	if had { _ = os.chmod(target, mode) }
+	return true
+}
+
+@(private = "file")
+save_done :: proc(data: rawptr, _: u64) {
+	s := (^Save)(data)
+	defer save_free(s)
+	app := s.app
+	app.saving -= 1
+	d := doc_by_id(app, s.id)
+	if d == nil { return }
+	if !s.ok {
+		say(app, tr("%s cannot be written"), filepath.base(s.path))
+		host.host_settle(&app.main)
+		return
+	}
+	first_name := d.path != s.path
+	if first_name {
+		delete(d.path, runtime.heap_allocator())
+		d.path = strings.clone(s.path, runtime.heap_allocator())
+		doc_titles(app)
+		if lang, ok := syntax.language_of_file(filepath.base(d.path)); ok { d.language, d.has_language = lang, true }
+		recent_add(app, d.path)
+	}
+	// the version written is what the file holds; the document goes on from it when nothing was typed since
+	if s.written != s.version && d.version == s.version {
+		text.release(d.version)
+		d.version = text.retain(s.written)
+		d.revision += 1
+		for &x in d.sels { x.anchor = text.clamp_pos(d.version, x.anchor); x.head = text.clamp_pos(d.version, x.head) }
+	}
+	text.release(d.saved)
+	d.saved = text.retain(s.written)
+	d.stamp = s.stamp
+	d.read_only = false
+	d.disk_changed = false
+	d.format_changed = false
+	doc_watch_follow(app)
+	git_ask(app, d, base = true)
+	session_dirty(app)
+	if !s.quiet { say(app, tr("Saved %s"), filepath.base(s.path)) }
+	if app.after_save != .None { after_save_continue(app) }
+	host.host_settle(&app.main)
+}
+
+////////////////////////////////
+// Colours
+
+Highlight :: struct {
+	app:      ^App,
+	id:       u32,
+	version:  ^text.Version,   // (held: its blocks live while they are read)
+	first, last: int,          // the blocks
+	language: syntax.Language,
+	spans:    [dynamic][][]syntax.Span,   // per block, per line (heap)
+}
+
+// The blocks of lines [first, last] that have no colours yet, coloured by a worker. Held back in a test that checks
+// the text shows without them (App.hold_optional).
+highlight_ask :: proc(app: ^App, d: ^Doc, first, last: int) {
+	if !d.has_language || !d.language.highlight || app.hold_optional || d.version == nil { return }
+	v := &d.view
+	ver := d.version
+	bf, _ := text.block_of(ver, first)
+	bl, _ := text.block_of(ver, last)
+	lo, hi := -1, -1
+	for b in bf ..= bl {
+		info := info_of(v, ver.blocks[b])
+		if info.spans != nil || info.asked { continue }
+		info.asked = true
+		if lo < 0 { lo = b }
+		hi = b
+	}
+	if lo < 0 { return }
+	context.allocator = runtime.heap_allocator()
+	h := new(Highlight)
+	h^ = {app = app, id = d.id, version = text.retain(ver), first = lo, last = hi, language = d.language}
+	if !tasks.add(&app.bg, highlight_run, h, {urgent = true}) { highlight_free(h) }
+}
+
+@(private = "file")
+highlight_free :: proc(h: ^Highlight) {
+	context.allocator = runtime.heap_allocator()
+	for s in h.spans { spans_free(s) }
+	delete(h.spans)
+	text.release(h.version)
+	free(h)
+}
+
+@(private = "file")
+highlight_run :: proc(data: rawptr) {
+	h := (^Highlight)(data)
+	context.allocator = runtime.heap_allocator()
+	out := make([dynamic]syntax.Span, context.temp_allocator)
+	for b in h.first ..= h.last {
+		blk := h.version.blocks[b]
+		lines := make([][]syntax.Span, len(blk.starts))
+		for k in 0 ..< len(blk.starts) {
+			clear(&out)
+			syntax.spans(text.block_line(blk, k), h.language, &out)
+			lines[k] = make([]syntax.Span, len(out))
+			copy(lines[k], out[:])
+		}
+		append(&h.spans, lines)
+		free_all(context.temp_allocator)
+		out = make([dynamic]syntax.Span, context.temp_allocator)
+	}
+	if !ui.post(&h.app.main.state, highlight_done, h) { highlight_free(h) }
+}
+
+@(private = "file")
+highlight_done :: proc(data: rawptr, _: u64) {
+	h := (^Highlight)(data)
+	defer highlight_free(h)
+	d := doc_by_id(h.app, h.id)
+	if d == nil { return }
+	label := d.has_language ? d.language.label : ""
+	if label != h.language.label { return }
+	for b in h.first ..= h.last {
+		blk := h.version.blocks[b]
+		info, ok := d.view.cache[blk]
+		if !ok || info.serial != blk.serial { continue }
+		spans_free(info.spans)
+		info.spans = h.spans[b - h.first]
+		h.spans[b - h.first] = nil
+		info.asked = false
+	}
+	host.host_settle(&h.app.main)
+}

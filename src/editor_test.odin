@@ -1,0 +1,194 @@
+package plume
+
+// The editor's commands on a document: several carets, a column, the lines, the comments, find and replace.
+
+import "core:os"
+import "core:testing"
+import session "gt:testkit/session"
+import text "text"
+
+@(private = "file")
+open_text :: proc(t: ^testing.T, body: string, name := "t.txt") -> (^session.Session, ^App, ^Doc) {
+	path := write_file(t, name, transmute([]u8)body)
+	s, app := start(t, {{path = path}})
+	session.wait_until(s, app, doc_ready, "the file")
+	session.frames(s, 2)
+	return s, app, current_doc(app)
+}
+
+@(test)
+several_carets_type_at_once :: proc(t: ^testing.T) {
+	s, app, d := open_text(t, "alpha beta alpha\nalpha\n")
+	session.key(s, .D, {.Ctrl})   // the word
+	session.key(s, .D, {.Ctrl})   // the next one
+	session.key(s, .D, {.Ctrl})
+	testing.expect_value(t, len(d.sels), 3)
+	session.type_text(s, "omega")
+	testing.expect_value(t, whole(d), "omega beta omega\nomega\n")
+	session.key(s, .Z, {.Ctrl})
+	testing.expect_value(t, whole(d), "alpha beta alpha\nalpha\n")
+	// carets below, then a line break kept by each
+	session.key(s, .Escape)
+	doc_caret(d, {0, 0})
+	session.key(s, .Down, {.Ctrl, .Alt})
+	testing.expect_value(t, len(d.sels), 2)
+	session.type_text(s, "> ")
+	testing.expect_value(t, whole(d), "> alpha beta alpha\n> alpha\n")
+	_ = app
+}
+
+@(test)
+a_column_is_selected_with_alt_shift :: proc(t: ^testing.T) {
+	s, app, d := open_text(t, "abcdef\nabcdef\nabcdef\n")
+	v := &d.view
+	sb := session.get(s, "text100")
+	k := app.main.state.scale
+	at :: proc(sb: ^ui_Box, v: ^Doc_View, line, cells: int, k: f32) -> [2]f32 {
+		return {(sb.rect.min.x + v.pad + f32(cells) * v.cell) * k, (sb.rect.min.y + v.pad + (f32(line) + 0.5) * v.line_h) * k}
+	}
+	press := at(sb, v, 0, 1, k)
+	// (Alt and Shift held: a column)
+	session.event(s, {kind = .Mouse_Move, pos = press, mods = {.Alt, .Shift}})
+	session.frames(s, 1)
+	session.event(s, {kind = .Mouse_Press, pos = press, button = .Left, mods = {.Alt, .Shift}, buttons = {.Left}})
+	session.frames(s, 1)
+	session.event(s, {kind = .Mouse_Move, pos = at(sb, v, 1, 2, k), mods = {.Alt, .Shift}, buttons = {.Left}})
+	session.frames(s, 1)
+	session.event(s, {kind = .Mouse_Move, pos = at(sb, v, 2, 3, k), mods = {.Alt, .Shift}, buttons = {.Left}})
+	session.frames(s, 1)
+	session.event(s, {kind = .Mouse_Release, pos = at(sb, v, 2, 3, k), button = .Left, mods = {.Alt, .Shift}})
+	session.frames(s, 2)
+	testing.expect_value(t, len(d.sels), 3)
+	session.type_text(s, "X")
+	testing.expect_value(t, whole(d), "aXdef\naXdef\naXdef\n")
+}
+
+@(test)
+lines_move_duplicate_and_comment :: proc(t: ^testing.T) {
+	s, app, d := open_text(t, "one\ntwo\nthree\n", "t.py")
+	doc_caret(d, {0, 1})
+	session.key(s, .Down, {.Alt})
+	testing.expect_value(t, whole(d), "two\none\nthree\n")
+	session.key(s, .D, {.Ctrl, .Shift})
+	testing.expect_value(t, whole(d), "two\none\none\nthree\n")
+	session.key(s, .Slash, {.Ctrl})
+	testing.expect_value(t, text.line(d.version, 2), "# one")
+	session.key(s, .Slash, {.Ctrl})
+	testing.expect_value(t, text.line(d.version, 2), "one")
+	session.key(s, .K, {.Ctrl, .Shift})
+	testing.expect_value(t, whole(d), "two\none\nthree\n")
+	_ = app
+}
+
+@(test)
+find_and_replace_with_a_pattern :: proc(t: ^testing.T) {
+	s, app, d := open_text(t, "x = 10\ny = 200\nz = 3\n")
+	session.key(s, .H, {.Ctrl})
+	session.type_text(s, "([a-z]) = ([0-9]+)")
+	session.key(s, .R, {.Alt})
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return len(current_doc(app).find.ranges) == 3 }, "three matches")
+	ui_line_set(&app.find.with, "$2 -> $1")
+	find_replace_all(app)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return text.line(current_doc(app).version, 0) == "10 -> x" }, "replaced")
+	testing.expect_value(t, whole(d), "10 -> x\n200 -> y\n3 -> z\n")
+	// (Ctrl+Z in the find's field undoes the field: the command undoes the text)
+	action_run(app, .Undo)
+	testing.expect_value(t, whole(d), "x = 10\ny = 200\nz = 3\n")
+}
+
+@(test)
+a_find_inside_the_selection_stays_there :: proc(t: ^testing.T) {
+	s, app, d := open_text(t, "cat\ncat\ncat\ncat\n")
+	select_lines(d, 1, 2, {})
+	session.key(s, .F, {.Ctrl})
+	session.type_text(s, "cat")
+	session.key(s, .L, {.Alt})
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return !current_doc(app).find.busy && app.find.in_selection && len(current_doc(app).find.ranges) == 2 }, "two matches, in the selection")
+	testing.expect_value(t, d.find.ranges[0].from.line, 1)
+}
+
+@(test)
+a_read_only_file_takes_no_edit :: proc(t: ^testing.T) {
+	path := write_file(t, "locked.txt", transmute([]u8)string("keep\n"))
+	_ = os.chmod(path, {.Read_User, .Read_Group, .Read_Other})
+	s, app := start(t, {{path = path}})
+	session.wait_until(s, app, doc_ready, "the file")
+	d := current_doc(app)
+	testing.expect(t, d.read_only, "it is read-only")
+	session.frames(s, 2)
+	session.type_text(s, "nope")
+	testing.expect_value(t, whole(d), "keep\n")
+	session.wait_text(s, "Read-only")
+}
+
+@(test)
+a_file_changed_on_the_disk_is_read_again_or_asked :: proc(t: ^testing.T) {
+	s, app, d := open_text(t, "first\n")
+	path := d.path
+	_ = os.write_entire_file(path, transmute([]u8)string("second\n"))
+	disk_changed(app, path, d.stamp + 1)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return doc_ready(s, app) && text.line(current_doc(app).version, 0) == "second" }, "the new text, read")
+	session.type_text(s, "mine ")
+	_ = os.write_entire_file(path, transmute([]u8)string("third\n"))
+	disk_changed(app, path, d.stamp + 1)
+	testing.expect(t, d.disk_changed, "with edits, the person chooses")
+	session.wait_text(s, "Keep my edits")
+	session.click_text(s, "Read it again")
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return doc_ready(s, app) && text.line(current_doc(app).version, 0) == "third" }, "the third text, read")
+}
+
+@(test)
+encodings_and_endings_survive_an_edit :: proc(t: ^testing.T) {
+	bytes := []u8{0xff, 0xfe, 'a', 0, '\r', 0, '\n', 0, 0xe9, 0, '\r', 0, '\n', 0}
+	path := write_file(t, "utf16.txt", bytes)
+	s, app := start(t, {{path = path}})
+	session.wait_until(s, app, doc_ready, "the file")
+	d := current_doc(app)
+	testing.expect_value(t, d.encoding, text.Encoding.Utf16_Le)
+	testing.expect_value(t, d.ending, text.Ending.Crlf)
+	session.wait_text(s, "UTF-16 LE")
+	session.wait_text(s, "CRLF")
+	session.type_text(s, "b")
+	session.key(s, .S, {.Ctrl})
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return !doc_edited(current_doc(app)) }, "saved")
+	out, _ := os.read_entire_file_from_path(path, context.temp_allocator)
+	want1 := []u8{0xff, 0xfe, 'b', 0, 'a', 0, '\r', 0, '\n', 0, 0xe9, 0, '\r', 0, '\n', 0}
+	testing.expect_value(t, string(out), string(want1))
+	// the ending switched: the file is written with LF
+	doc_set_ending(app, d, .Lf)
+	testing.expect(t, doc_edited(d), "a new ending is an edit")
+	session.key(s, .S, {.Ctrl})
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return !doc_edited(current_doc(app)) }, "saved again")
+	out, _ = os.read_entire_file_from_path(path, context.temp_allocator)
+	want2 := []u8{0xff, 0xfe, 'b', 0, 'a', 0, '\n', 0, 0xe9, 0, '\n', 0}
+	testing.expect_value(t, string(out), string(want2))
+}
+
+@(test)
+saving_trims_and_ends_with_a_line_break_when_asked :: proc(t: ^testing.T) {
+	path := write_file(t, "trim.txt", transmute([]u8)string("a  \nb\t"))
+	s, app := start(t, {{path = path}}, prefs = {"--pref", "files.trim_whitespace=true", "--pref", "files.final_newline=true"})
+	session.wait_until(s, app, doc_ready, "the file")
+	session.type_text(s, "x")
+	session.key(s, .S, {.Ctrl})
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return !doc_edited(current_doc(app)) }, "saved")
+	out, _ := os.read_entire_file_from_path(path, context.temp_allocator)
+	testing.expect_value(t, string(out), "xa\nb\n")
+	testing.expect_value(t, whole(current_doc(app)), "xa\nb\n")
+}
+
+@(test)
+folds_hide_their_lines :: proc(t: ^testing.T) {
+	s, app, d := open_text(t, "a:\n    b\n    c\nd\n")
+	testing.expect(t, fold_toggle(d, 0), "the block folds")
+	session.frames(s, 2)
+	testing.expect_value(t, d.view.visible, 3)   // a, d, and the empty last line
+	testing.expect(t, line_hidden(d, 1) && line_hidden(d, 2), "its lines are hidden")
+	doc_caret(d, {0, 2})
+	session.key(s, .Down)
+	testing.expect_value(t, doc_primary(d).head.line, 3)
+	session.key(s, .Equal, {.Alt})   // (unfold at the caret: none at line 3)
+	action_run(app, .Unfold_All)
+	session.frames(s, 2)
+	testing.expect_value(t, d.view.visible, 5)
+}

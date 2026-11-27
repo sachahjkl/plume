@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plume: write code and prose in a window that never waits</title>
+<meta name="description" content="Write code and prose in a window that never waits.">
+<link rel="icon" href="img/logo.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="bar">
+  <a class="brand" href="#"><img src="img/logo.png" alt="" width="28" height="28"><span>Plume</span></a>
+  <button class="burger" type="button" aria-label="Menu" aria-expanded="false" aria-controls="nav"><span></span></button>
+  <!-- site-nav -->
+</header>
+
+<main>
+  <section class="hero">
+    <img class="mark" src="img/logo.png" alt="Plume logo" width="112" height="112">
+    <h1>Plume</h1>
+    <p class="lead">Write code and prose in a window that never waits.</p>
+    <div class="actions">
+      <!-- download -->
+      <a class="btn" href="https://github.com/sachahjkl/plume">Source on GitHub</a>
+    </div>
+    <p class="small"><!-- download-others --> &nbsp;·&nbsp; With Nix: <code>nix profile add github:sachahjkl/plume</code> &nbsp;·&nbsp; MIT</p>
+  </section>
+
+  <figure class="shot wide">
+    <a class="frame" href="img/main.png"><img src="img/main.png" alt="Plume's window: a folder's files at the left, a source file in its colours, its changes since the last commit in the margin" loading="lazy"></a>
+    <figcaption>A file opens with its text in the first frame; its colours and its changes come a moment later.</figcaption>
+  </figure>
+
+  <section id="features" class="grid">
+    <article class="card">
+      <h3>Opens at once</h3>
+      <p>The text is on the screen before anything else is ready. A file of a hundred megabytes shows its first page
+        while the rest is read, and the window never waits on the disk.</p>
+    </article>
+    <article class="card">
+      <h3>Several carets</h3>
+      <p>Ctrl+D takes the next same word too, Alt+click adds a caret, Alt+Shift+drag selects a column. Every edit and every
+        command acts on each selection, and undoes in one step.</p>
+    </article>
+    <article class="card">
+      <h3>Find, replace, in every file</h3>
+      <p>Patterns with their groups, the letters' case, whole words, inside the selection. Ctrl+Shift+F finds in the
+        folder's files, what git ignores left out.</p>
+    </article>
+    <article class="card">
+      <h3>What changed since the commit</h3>
+      <p>The margin marks the lines added, changed and removed. A click shows what was there, and puts it back.</p>
+    </article>
+    <article class="card">
+      <h3>Nothing lost</h3>
+      <p>Quit with unsaved text: it comes back at the next start, with your tabs and your carets. A file another program
+        changes is read again, or you choose when you have edits.</p>
+    </article>
+    <article class="card">
+      <h3>Your way</h3>
+      <p>Schemes dark and light, wrap, rulers, spaces and tabs shown, guides, relative numbers, the minimap, the caret's
+        shape: all in the settings. No account, no tips, no telemetry.</p>
+    </article>
+  </section>
+
+  <!-- whats-new -->
+
+  <section class="gallery">
+    <figure class="shot"><a class="frame" href="img/carets.png"><img src="img/carets.png" alt="The same word selected twice, a caret in each" loading="lazy"></a><figcaption>Several carets</figcaption></figure>
+    <figure class="shot"><a class="frame" href="img/find.png"><img src="img/find.png" alt="The find bar with a pattern, its matches outlined in the text" loading="lazy"></a><figcaption>Find with a pattern</figcaption></figure>
+    <figure class="shot"><a class="frame" href="img/change.png"><img src="img/change.png" alt="A change since the last commit, its preview and its Put it back button" loading="lazy"></a><figcaption>A change, and what was there</figcaption></figure>
+    <figure class="shot"><a class="frame" href="img/split.png"><img src="img/split.png" alt="Two files side by side, the minimap, every space and tab shown" loading="lazy"></a><figcaption>Side by side, with the minimap</figcaption></figure>
+    <figure class="shot"><a class="frame" href="img/palette.png"><img src="img/palette.png" alt="The command palette" loading="lazy"></a><figcaption>Every command at Ctrl+K</figcaption></figure>
+    <figure class="shot"><a class="frame" href="img/settings.png"><img src="img/settings.png" alt="The editor's settings" loading="lazy"></a><figcaption>The settings (Ctrl+,)</figcaption></figure>
+    <figure class="shot"><a class="frame" href="img/light.png"><img src="img/light.png" alt="Plume light, in the Harbour scheme" loading="lazy"></a><figcaption>Light</figcaption></figure>
+  </section>
+
+  <section id="download" class="download">
+    <h2>Download</h2>
+    <div class="cols">
+      <div class="well">
+        <h3>Linux</h3>
+        <p>One program for Linux x64, Wayland or X11, nothing beside it. It needs Vulkan and fontconfig.</p>
+        <code><a href="https://github.com/sachahjkl/plume/releases/download/v{{version}}/plume-{{version}}-linux-x64.tar.gz">plume-{{version}}-linux-x64.tar.gz</a></code>
+      </div>
+      <div class="well">
+        <h3>Nix</h3>
+        <p>The flake builds Plume from source with everything it needs:
+          <code>nix run github:sachahjkl/plume</code>, or add <code>packages.x86_64-linux.default</code> to your configuration.</p>
+        <code>nix profile add github:sachahjkl/plume</code>
+      </div>
+      <div class="well">
+        <h3>Windows</h3>
+        <p>One program for Windows 10 and 11 (x64), nothing beside it. Unzip it and start <code>plume.exe</code>.</p>
+        <code><a href="https://github.com/sachahjkl/plume/releases/download/v{{version}}/plume-{{version}}-windows-x64.zip">plume-{{version}}-windows-x64.zip</a></code>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- site-footer -->
+<script>
+  // the bar's menu on narrow screens: the button opens it, a link or a click elsewhere closes it
+  const bar = document.querySelector('.bar'), burger = bar.querySelector('.burger');
+  const shut = () => { bar.classList.remove('open'); burger.setAttribute('aria-expanded', 'false'); };
+  burger.addEventListener('click', e => { e.stopPropagation(); burger.setAttribute('aria-expanded', String(bar.classList.toggle('open'))); });
+  bar.querySelectorAll('nav a').forEach(a => a.addEventListener('click', shut));
+  document.addEventListener('click', e => { if (!bar.contains(e.target)) shut(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') shut(); });
+</script>
+<script src="gallery.js" defer></script>
+</body>
+</html>

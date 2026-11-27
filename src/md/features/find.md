@@ -1,0 +1,13 @@
+# Find and replace in a document
+
+The toolkit's find (`ui.find_bar`) finds text in a view's rows: no pattern, no replace, no "inside the selection". plume's
+bar is its own, over the current document.
+
+- The needle, then four switches: match case (Alt+C), whole words (Alt+W), a pattern (Alt+R), inside the selection
+  (Alt+L: the selections when it is turned on are where it looks). The replacement's row opens with Ctrl+H.
+- A worker finds every match on the version shown (`Find_Job`); a newer find stops the one under way (an atomic flag).
+  The count says "3/17"; F3 and Shift+F3, Enter and Shift+Enter step; the current match is selected and brought to the
+  view's middle.
+- Replace: the current match, by its text (a pattern's `$0`..`$9` are its groups). Replace all: a worker makes the new
+  version from the version shown; it is taken as one undo step only if the text did not change meanwhile.
+- A match spans one line (text.md).

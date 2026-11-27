@@ -1,0 +1,42 @@
+# Configuration
+
+The settings are in the window (Ctrl+,), a page per subject, searched. They are kept in a file of plain lines:
+`$XDG_CONFIG_HOME/FromentSoftware/Plume/prefs` on Linux, `%APPDATA%\FromentSoftware\Plume\prefs` on Windows.
+`--pref name=value` sets one for a single run. The settings of every program of the suite (the look, the text, the
+scrolling and its glide, the input, the delays, the rendering, the keys, the updates, the messages) are the toolkit's
+([gui_toolkit docs/settings.md](https://github.com/sachahjkl/gui_toolkit/blob/master/docs/settings.md)); the
+monospace font of the editor is the toolkit's `appearance.text.mono_font`. plume's own:
+
+| Name | Default | What it does |
+|---|---|---|
+| `general.restore_session` | true | With no file given, the tabs of the last session come back, their unsaved text kept |
+| `editor.font_size` | 14 | The text's size in the editor; Ctrl+wheel and Ctrl+= zoom one window's editors on top of it |
+| `editor.line_height` | 1.45 | A line's height, as a multiple of the text's size |
+| `editor.scheme` | plume | The colours of the code: theme, plume, ink, harbour, orchard, ember, contrast; each has a dark and a light version |
+| `editor.tab_width` | 4 | The columns of a tab, and an indentation step |
+| `editor.insert_spaces` | true | Tab puts spaces |
+| `editor.detect_indent` | true | A file indented with tabs or with spaces is indented its way |
+| `editor.whitespace` | selection | Spaces and tabs shown: off, selection, trailing, all |
+| `editor.indent_guides` | true | A thin line at each step of the indentation |
+| `editor.rulers` | (none) | Vertical lines at these columns: `80,120` |
+| `editor.wrap` | off | Long lines: off, window (the view's edge), column |
+| `editor.wrap_column` | 100 | The column lines wrap at with `column` |
+| `editor.line_numbers` | absolute | absolute, relative (to the caret's line), off |
+| `editor.current_line` | true | The caret's line has a background of its own |
+| `editor.brackets` | true | The bracket paired with the one at the caret is marked |
+| `editor.minimap` | false | A small picture of the text beside the view |
+| `editor.folding` | true | Fold markers in the margin |
+| `editor.git_gutter` | true | The lines changed since the last commit, in the margin |
+| `editor.cursor` | line | The caret: line, block, underline |
+| `editor.cursor_blink` | true | The caret blinks |
+| `editor.scroll_past_end` | true | The last line can come up to the view's top |
+| `files.autosave` | off | Save by itself: off, focus (when the window loses the keyboard), delay (after the edits rest) |
+| `files.autosave_delay` | 1000 | Milliseconds after the last edit, with `delay` |
+| `files.trim_whitespace` | false | Spaces and tabs at the end of lines go when a file is saved |
+| `files.final_newline` | false | A saved file ends with a line break |
+| `window.width` | 1100 | The window's width at its first start |
+| `window.height` | 800 | The window's height at its first start |
+
+The state plume keeps (not settings): the session (`session/session.txt` and the unsaved texts in
+`session/unsaved/`), the recent files, the palette's memory, the dialogs' places, in the state folder
+(`$XDG_STATE_HOME/FromentSoftware/Plume`, `%LOCALAPPDATA%\FromentSoftware\Plume`).

@@ -1,0 +1,70 @@
+# Usage
+
+## Files
+
+| Key | |
+|---|---|
+| Ctrl+N | a new text, with no file yet |
+| Ctrl+O, Ctrl+Alt+O, Ctrl+Shift+O | open a file; a folder (its tree, find in its files); a recent file |
+| Ctrl+S, Ctrl+Shift+S, Ctrl+Alt+S | save; save as; save every file |
+| Ctrl+W | close the tab (with edits, Plume asks) |
+| Ctrl+B | the folder's files |
+| Ctrl+Alt+Shift+Right, Left | move the tab to a pane at the right, at the left (or drag its tab) |
+
+Drop files on the window to open them. `plume file:12:5` opens a file at line 12, column 5 (docs/desktop.md).
+
+## Writing
+
+| Key or gesture | |
+|---|---|
+| Ctrl+Z, Ctrl+Shift+Z | undo, redo |
+| Ctrl+D | the word at the caret; again, the next same text gets a caret too |
+| Ctrl+Shift+L | every same text selected |
+| Alt+click | one more caret |
+| Ctrl+Alt+Up, Ctrl+Alt+Down | a caret on the line above, below |
+| Alt+Shift+drag | a column |
+| Alt+Shift+I | a caret at the end of each line of the selection |
+| double click, triple click | a word, a line |
+| Escape | one caret again |
+| Ctrl+L | the line selected (again: the next one with it) |
+| Tab, Shift+Tab | indent, outdent (over several lines: each line) |
+| Alt+Up, Alt+Down | move the lines |
+| Ctrl+Shift+D, Ctrl+Shift+K | duplicate, delete the lines |
+| Ctrl+/ | comment or uncomment the lines |
+| Ctrl+J | join the lines |
+| Ctrl+Enter, Ctrl+Shift+Enter | a new line below, above |
+| Ctrl+U, Ctrl+Shift+U | small letters, capital letters |
+| F9 | sort the lines |
+| Ctrl+M | go to the matching bracket |
+
+## Finding
+
+| Key | |
+|---|---|
+| Ctrl+F, Ctrl+H | find; find and replace |
+| Enter, Shift+Enter, F3, Shift+F3 | the next match, the previous one |
+| Alt+C, Alt+W, Alt+R, Alt+L | match the case, whole words, a pattern, inside the selection |
+| Ctrl+Shift+F | find in the folder's files |
+| Ctrl+G | go to a line: `120`, or a line and a column: `120:5` |
+
+A pattern's replacement takes its groups: `$1` to `$9`, `$0` the whole match, `$$` a dollar.
+
+## The margin
+
+- A chevron folds or unfolds the block under it. Alt+Minus and Alt+Equal fold and unfold at the caret; Alt+Shift+Minus
+  folds every block, Alt+Shift+Equal unfolds them.
+- In a git repository, a bar marks the lines added (green) and changed (blue), a tick where lines were removed (red).
+  A click on it shows what was there, and Put it back restores it. Alt+F7 and Alt+Shift+F7 go to the next and the
+  previous change.
+- A click on a number selects its line; a drag, the lines.
+
+## The status bar
+
+The caret's line and column, then the indentation, the encoding, the line ending and the language: a click on each
+changes it (an encoding or an ending changed is saved with the file).
+
+## Everything else
+
+Ctrl+K opens the palette: every command (`>`), a line (`@`), a recent file (`/`), the document's language, encoding,
+ending and indentation (`#`), every setting (`:`). F1 lists every key; each can be changed in the settings (Ctrl+,).
+Ctrl+wheel, Ctrl+= and Ctrl+- zoom the editors of the window; Ctrl+0 resets them.

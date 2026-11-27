@@ -1,0 +1,57 @@
+# The editor
+
+plume's editor is its own (src/editor_*.odin). The toolkit's `text_edit` lays out the whole text at each frame and holds
+one caret: fine for a field, not for a 100 MB file nor for several carets.
+
+## The boxes
+
+A row: the margin (a box plume draws), the text (a scroll box of the toolkit around one box plume draws, as high as the
+rows shown), the minimap (a box plume draws). The scroll box gives the wheel, the glide of the settings, the bar and
+its autohide. The margin and the minimap read the scroll box's offset when they draw.
+
+## Rows
+
+- A row is a line, or a part of one when lines wrap. Each block of the text keeps, in the view's cache, its lines' rows
+  counted (`Block_Info.rows`). A block not counted counts one row per line until it comes into view; the blocks in view
+  (and `COUNT_AHEAD_LINES` after) are counted in the frame, a few KB each. The prefix (rows before each block) is made
+  again only when the version or a count changed: a pass over the blocks, not the lines.
+- A fold hides the lines after its line, by their indentation (`text.fold_end`, bounded by `SCAN_LINES`). The rows it hides
+  are subtracted from the rows shown; an edit above it moves it, an edit inside it opens it.
+- Files past `WRAP_MAX_BYTES` do not wrap.
+
+## Cells
+
+The grid is monospace: a place in a line and a point on the screen convert by counting cells (`text.cells_at`,
+`col_at_cells`). A tab goes to its stop; a wide character takes two cells. The text is drawn in runs of ASCII of one
+colour, each at its cell; a character outside ASCII is drawn alone at its cell, so the face's advances never move the
+grid. A run left or right of the view is not drawn.
+
+## What a frame does
+
+It reads the rows in view: their lines, their colours if the cache has them, the selections and the matches on them
+(the matches by a binary search). It asks a worker for the colours of the blocks in view that have none. It never goes
+over the text.
+
+## Selections and carets
+
+Several selections, each an anchor and a head. Typing, deleting and every command act on each one and are one undo step.
+Alt+click adds a caret; Ctrl+D the next same text; Ctrl+Alt+Up/Down a caret above or below; Alt+Shift+drag a column;
+Escape keeps the primary. Up and Down keep the column in cells. The caret is a line, a block or an underline, blinking
+while the window has the keyboard (the window wakes at each change of it, and only then).
+
+## The margin
+
+Line numbers (absolute or relative), fold markers (a chevron where a fold can start, a press folds or unfolds), and the
+changes since the last commit (features/git-gutter.md): a bar for added and changed lines, a tick where lines were
+removed.
+
+## The minimap
+
+Each row two pixels high, each word a bar of its class's colour. It follows the view by the share scrolled; a press or a
+drag moves the view.
+
+## Colours
+
+A scheme (src/schemes.odin) gives each class of gt:syntax its colour, and the editor's own (ground, caret, selection,
+guides, matches). Each scheme has a dark and a light version; the theme's light or dark chooses. "Theme" takes the
+window's theme's colours of code. The matches are a light tint and an edge, so the letters keep their colour on them.

@@ -1,0 +1,69 @@
+# plume: intent
+
+plume is one editor for code and prose: it opens a file at once, whatever its size, edits it with several carets, finds
+and replaces with patterns, finds in a folder's files, shows what changed since the last commit, and keeps the unsaved
+text of every tab from one start to the next. This folder follows <https://srcmd.org>: it records why the code has its
+shape. The plan is [ROADMAP.md](../../ROADMAP.md); the developer's how-to is [docs/development.md](../../docs/development.md).
+
+## Overview
+
+- Odin on gui_toolkit (collection `gt`), for Windows and Linux.
+- The text is a **version**: lines in blocks of about 16 KB that never change once made (`src/text`). An edit makes a new
+  version that shares every block it did not touch. So:
+  - a worker reads a version (a save, a find, the session's copy, git's comparison) while the person types the next one,
+    with no lock and no copy;
+  - an undo step is a version kept: undo is a swap of two pointers, whatever the edit;
+  - the editor's caches (rows, colours) are kept per block, and a block that did not change keeps them.
+- The interface's thread owns the documents and builds the window each frame; it reads only the rows in view. Every
+  read of the disk, every colour, every find, every call to git runs on a worker of `gt:tasks`; the answers come back
+  with `ui.post` and find their document by its id.
+- The editor is plume's own: the toolkit's `text_edit` lays out the whole text at each frame (features/editor.md).
+  The editor sits in a scroll box of the toolkit (its wheel, its glide, its bar) around one box drawn by plume.
+- The tabs and the panes are the toolkit's dock: a document is a panel; a drag splits, joins and floats them.
+
+## State machines
+
+- A document: Lazy (a tab of the session, not read) → Loading → Partial (a large file's start shown, the rest read; no
+  edit) → Ready, or → Failed (missing, unreadable, not text). Ready → Loading again when the file is read again (a
+  change on the disk, Reload). Its edits: saved (version == saved) or edited; an encoding or a line ending switched is an
+  edit until the next save.
+- A change on the disk: Ready and not edited → read again; edited → the bar asks (read it again, or keep the edits and
+  write over it at the next save).
+- A save: asked → written by a worker (trimmed, ended with a line break when the settings say so) → the document goes on
+  from the version written when nothing was typed meanwhile.
+- The find: closed → open (the needle, four switches) → a find under way (a worker; a newer one stops it) → matches,
+  one current. Replace all: a worker makes the new version; it is taken only if the text did not change meanwhile.
+- The margin's changes: untracked, or the commit's text read once per open and after each save; a comparison a moment
+  after the edits rest; one at a time, one more when the text changed during it.
+- The session: dirty → written after SESSION_REST_MS by a worker → clean; written at the end, waited for. Read at a start
+  with no file, while the window opens; the shown tab is read first, the others after the first frame.
+- The start: a second start hands its files to the first (gt:instance) and ends; else the first → the files read by
+  workers while the window opens → the first frame with the text → the updates and the rest.
+- The pointer in the text: none → text (a press), word (a double press), line (a triple press or the margin), column
+  (Alt+Shift) → none at the release.
+
+## Subtleties
+
+- A version's lines are cut at `'\n'`; the file's own ending (LF or CRLF) and encoding are the document's, put back when
+  it is written. A file of mixed endings is written with the ending most of its lines had.
+- A block's cache is keyed by its address and checked by its serial: a freed block's address can come back for another.
+- The cells: the editor draws on a monospace grid; a tab goes to its stop, a wide character takes two cells. A
+  character outside ASCII is drawn alone at its cell, so a face's advance never moves the grid.
+- Positions are bytes of a line. Find, wrap, folds and brackets read lines, never the whole text.
+- Each test writes its own files; the window is headless and draws on the software renderer.
+
+## File Index
+
+- [data/text.md](data/text.md): versions and blocks, edits, encodings and endings, why not a rope or a piece table
+- [data/document.md](data/document.md): a document, its selections, its undo steps, its format
+- [features/opening.md](features/opening.md): the opening's budget and its rules, what waits for the first frame, the
+  numbers and how they are measured
+- [features/editor.md](features/editor.md): the editor's view: rows, wrap, folds, the cells, what a frame reads, the
+  margin, the minimap, the carets and the selections
+- [features/find.md](features/find.md): find and replace in a document, patterns, in the selection
+- [features/find-in-files.md](features/find-in-files.md): find in a folder's files, which files, the list
+- [features/folder.md](features/folder.md): the folder's tree in the dock
+- [features/git-gutter.md](features/git-gutter.md): the lines changed since the last commit, the preview, put back
+- [features/session.md](features/session.md): the session, the unsaved text kept, the restore
+- [features/file-watch.md](features/file-watch.md): a file changed on the disk
+- [features/desktop.md](features/desktop.md): the install, the single instance, open at a line from a terminal

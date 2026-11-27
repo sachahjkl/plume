@@ -1,0 +1,78 @@
+package plume
+
+// The folder: its tree, find in its files, the lines changed since the last commit in the margin.
+
+import "core:fmt"
+import "core:os"
+import "core:strings"
+import "core:testing"
+import "gt:testkit"
+import session "gt:testkit/session"
+import text "text"
+
+@(test)
+find_in_files_lists_each_match :: proc(t: ^testing.T) {
+	dir := testkit.temp_folder(t, "plume-folder")
+	_ = os.make_directory(fmt.tprintf("%s/sub", dir))
+	_ = os.make_directory(fmt.tprintf("%s/.hidden", dir))
+	_ = os.write_entire_file(fmt.tprintf("%s/a.txt", dir), transmute([]u8)string("a needle\nnothing\nneedle again\n"))
+	_ = os.write_entire_file(fmt.tprintf("%s/sub/b.md", dir), transmute([]u8)string("# Needle\n"))
+	_ = os.write_entire_file(fmt.tprintf("%s/.hidden/c.txt", dir), transmute([]u8)string("needle\n"))
+	s, app := start(t)
+	folder_set(app, strings.clone(dir, context.temp_allocator))
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return len(app.tree.rows) >= 2 }, "the tree")
+	search_open(app)
+	ui_line_set(&app.search.needle, "needle")
+	search_start(app)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return !app.search.busy }, "the find ends")
+	testing.expect_value(t, app.search.files, 2)
+	testing.expect_value(t, len(app.search.hits) - app.search.files, 3)
+	// a match opens its file at its line
+	for h in app.search.hits {
+		if !h.file && h.line == 2 {
+			open_request(app, {path = h.path, line = h.line + 1, col = 1})
+			break
+		}
+	}
+	session.wait_until(s, app, doc_ready, "the file opens")
+	testing.expect_value(t, doc_primary(current_doc(app)).head.line, 2)
+}
+
+@(test)
+the_margin_marks_what_changed_since_the_commit :: proc(t: ^testing.T) {
+	dir := testkit.temp_folder(t, "plume-git")
+	path := fmt.aprintf("%s/f.txt", dir, allocator = context.allocator)
+	defer delete(path)
+	_ = os.write_entire_file(path, transmute([]u8)string("one\ntwo\nthree\nfour\n"))
+	git :: proc(dir: string, args: ..string) -> bool {
+		cmd := make([dynamic]string, context.temp_allocator)
+		append(&cmd, "git", "-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid")
+		append(&cmd, ..args)
+		st, _, _, err := os.process_exec({command = cmd[:]}, context.temp_allocator)
+		return err == nil && st.success
+	}
+	if !git(dir, "init", "-q") { testing.fail_now(t, "git is needed for this test") }
+	git(dir, "add", ".")
+	git(dir, "commit", "-qm", "c")
+	_ = os.write_entire_file(path, transmute([]u8)string("one\nTWO\nthree\nadded\n"))
+	s, app := start(t, {{path = path}})
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { d := current_doc(app); return d != nil && len(d.marks.runs) > 0 }, "the marks")
+	d := current_doc(app)
+	testing.expect_value(t, git_mark_at(d, 1), Mark_Kind.Changed)
+	testing.expect_value(t, git_mark_at(d, 0), Mark_Kind.None)
+	testing.expect_value(t, git_mark_at(d, 3), Mark_Kind.Changed)
+	// an edit: the marks follow once the edits rest
+	doc_caret(d, {0, 0})
+	session.frames(s, 1)
+	insert_text(app, d, "x", .Insert)
+	doc_changed(app, d)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return git_mark_at(current_doc(app), 0) == .Changed }, "the first line is marked")
+	// the change put back from the preview
+	git_preview_open(app, d, 1)
+	// (lines 1 and 2 changed side by side: one change, both lines before it)
+	testing.expect(t, app.git_preview.open && app.git_preview.old == "one\ntwo", "the preview holds what was there")
+	session.wait_text(s, "Put it back")
+	session.click_text(s, "Put it back")
+	testing.expect_value(t, text.line(d.version, 0), "one")
+	testing.expect_value(t, text.line(d.version, 1), "two")
+}

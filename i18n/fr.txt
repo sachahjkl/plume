@@ -1,0 +1,713 @@
+# The texts in fr (docs/i18n.md). Written by the i18n command: a translation left empty is the English.
+language fr
+
+en New text
+fr Nouveau texte
+
+en File
+fr Fichier
+
+en Open a file…
+fr Ouvrir un fichier…
+
+en Open a folder…
+fr Ouvrir un dossier…
+
+en Open a recent file…
+fr Ouvrir un fichier récent…
+
+en Save
+fr Enregistrer
+
+en Save as…
+fr Enregistrer sous…
+
+en Save every file
+fr Enregistrer tous les fichiers
+
+en Read the file again
+fr Relire le fichier
+
+en Close the tab
+fr Fermer l'onglet
+
+en Undo
+fr Annuler
+
+en Edit
+fr Édition
+
+en Redo
+fr Rétablir
+
+en Find
+fr Rechercher
+
+en Replace
+fr Remplacer
+
+en Next match
+fr Résultat suivant
+
+en Previous match
+fr Résultat précédent
+
+en Find in the folder's files
+fr Rechercher dans les fichiers du dossier
+
+en Go to a line…
+fr Aller à une ligne…
+
+en Select the next one too
+fr Sélectionner aussi le suivant
+
+en Selection
+fr Sélection
+
+en Select every one
+fr Sélectionner chacun
+
+en A caret on each line of the selection
+fr Un curseur sur chaque ligne de la sélection
+
+en Select the line
+fr Sélectionner la ligne
+
+en Delete the line
+fr Supprimer la ligne
+
+en Lines
+fr Lignes
+
+en Duplicate
+fr Dupliquer
+
+en Move the line up
+fr Monter la ligne
+
+en Move the line down
+fr Descendre la ligne
+
+en Comment or uncomment
+fr Commenter ou décommenter
+
+en Join the lines
+fr Joindre les lignes
+
+en A new line below
+fr Une nouvelle ligne en dessous
+
+en A new line above
+fr Une nouvelle ligne au-dessus
+
+en Go to the matching bracket
+fr Aller au crochet correspondant
+
+en Capital letters
+fr Majuscules
+
+en Small letters
+fr Minuscules
+
+en Sort the lines
+fr Trier les lignes
+
+en Fold
+fr Replier
+
+en Folding
+fr Repli
+
+en Unfold
+fr Déplier
+
+en Fold every block
+fr Replier chaque bloc
+
+en Unfold everything
+fr Tout déplier
+
+en Next change
+fr Modification suivante
+
+en Changes
+fr Modifications
+
+en Previous change
+fr Modification précédente
+
+en Show what was there
+fr Montrer ce qu'il y avait
+
+en The folder's files
+fr Les fichiers du dossier
+
+en View
+fr Affichage
+
+en Wrap long lines
+fr Retour à la ligne des lignes longues
+
+en Minimap
+fr Minicarte
+
+en Show every space and tab
+fr Montrer chaque espace et tabulation
+
+en Move the tab to the right
+fr Déplacer l'onglet à droite
+
+en Move the tab to the left
+fr Déplacer l'onglet à gauche
+
+en Language of the file…
+fr Langage du fichier…
+
+en Document
+fr Document
+
+en Encoding…
+fr Encodage…
+
+en Line ending…
+fr Fin de ligne…
+
+en Indentation…
+fr Indentation…
+
+en Show in folder
+fr Afficher dans le dossier
+
+en Copy the path
+fr Copier le chemin
+
+en Open with another application…
+fr Ouvrir avec une autre application…
+
+en Settings
+fr Réglages
+
+en Plume
+fr Plume
+
+en Keyboard shortcuts
+fr Raccourcis clavier
+
+en New window
+fr Nouvelle fenêtre
+
+en Window
+fr Fenêtre
+
+en Minimize window
+fr Réduire la fenêtre
+
+en Maximize window
+fr Agrandir la fenêtre
+
+en Full screen
+fr Plein écran
+
+en Check for updates
+fr Chercher les mises à jour
+
+en Install the update
+fr Installer la mise à jour
+
+en Restart to update
+fr Redémarrer pour mettre à jour
+
+en About Plume
+fr À propos de Plume
+
+en Open the website
+fr Ouvrir le site
+
+en Report a problem
+fr Signaler un problème
+
+en Release notes
+fr Notes de version
+
+en Open settings folder
+fr Ouvrir le dossier des réglages
+
+en Copy the version
+fr Copier la version
+
+en Next theme
+fr Thème suivant
+
+en Appearance
+fr Apparence
+
+en Previous theme
+fr Thème précédent
+
+en Compact rows
+fr Lignes compactes
+
+en Animations
+fr Animations
+
+en Larger text
+fr Texte plus grand
+
+en Smaller text
+fr Texte plus petit
+
+en Default text size
+fr Taille de texte par défaut
+
+en Restart Plume
+fr Redémarrer Plume
+
+en Quit Plume
+fr Quitter Plume
+
+en Plume's keys
+fr Les touches de Plume
+
+en Open a file
+fr Ouvrir un fichier
+
+en Open a folder
+fr Ouvrir un dossier
+
+en The file changed on the disk
+fr Le fichier a changé sur le disque
+
+en Another program wrote it since it was opened. Saving writes over its changes.
+fr Un autre programme l'a écrit depuis son ouverture. Enregistrer écrase ses modifications.
+
+en Write over it
+fr L'écraser
+
+en Save as
+fr Enregistrer sous
+
+en Read the file again?
+fr Relire le fichier ?
+
+en The edits made since the last save are lost.
+fr Les modifications faites depuis le dernier enregistrement sont perdues.
+
+en Read it again
+fr Le relire
+
+en Save the changes?
+fr Enregistrer les modifications ?
+
+en The tab holds edits that are not saved. Leave them and they are lost.
+fr L'onglet contient des modifications non enregistrées. Abandonnées, elles sont perdues.
+
+en Leave them
+fr Abandonner
+
+en Quit with unsaved changes?
+fr Quitter avec des modifications non enregistrées ?
+
+en Some tabs hold edits that are not saved. Leave them and they are lost.
+fr Des onglets contiennent des modifications non enregistrées. Abandonnées, elles sont perdues.
+
+en The preferences cannot be written
+fr Les préférences ne peuvent pas être écrites
+
+en Untitled
+fr Sans titre
+
+en %s changed on the disk and is read again
+fr %s a changé sur le disque et est relu
+
+en The file changed on the disk while this tab holds edits.
+fr Le fichier a changé sur le disque alors que cet onglet contient des modifications.
+
+en Keep my edits
+fr Garder mes modifications
+
+en The text changed meanwhile: nothing was replaced
+fr Le texte a changé entre-temps : rien n'a été remplacé
+
+en %d replaced
+fr %d remplacés
+
+en Match the case (Alt+C)
+fr Respecter la casse (Alt+C)
+
+en Whole words (Alt+W)
+fr Mots entiers (Alt+W)
+
+en A pattern (Alt+R)
+fr Un motif (Alt+R)
+
+en Inside the selection (Alt+L)
+fr Dans la sélection (Alt+L)
+
+en Not a pattern
+fr Motif invalide
+
+en No results
+fr Aucun résultat
+
+en Close
+fr Fermer
+
+en Replace with
+fr Remplacer par
+
+en Replace all
+fr Tout remplacer
+
+en Added since the last commit
+fr Ajouté depuis le dernier commit
+
+en Before the change
+fr Avant la modification
+
+en Removed since the last commit
+fr Supprimé depuis le dernier commit
+
+en Put it back
+fr Le remettre
+
+en Plume in the terminal (on the PATH)
+fr Plume dans le terminal (dans le PATH)
+
+en Open text files with Plume (in Open with)
+fr Ouvrir les fichiers texte avec Plume (dans « Ouvrir avec »)
+
+en Plume opens text files by default
+fr Plume ouvre les fichiers texte par défaut
+
+en %s cannot be written
+fr %s ne peut pas être écrit
+
+en Saved %s
+fr %s enregistré
+
+en No browser opens %s
+fr Aucun navigateur n'ouvre %s
+
+en No file manager opens %s
+fr Aucun gestionnaire de fichiers n'ouvre %s
+
+en %s cannot start
+fr %s ne peut pas démarrer
+
+en %s cannot be shown in its folder
+fr %s ne peut pas être affiché dans son dossier
+
+en No window could be started
+fr Aucune fenêtre n'a pu être lancée
+
+en Cut
+fr Couper
+
+en Copy
+fr Copier
+
+en Paste
+fr Coller
+
+en Open with
+fr Ouvrir avec
+
+en Go to
+fr Aller à
+
+en Go
+fr Aller
+
+en Recent files
+fr Fichiers récents
+
+en Open
+fr Ouvrir
+
+en Choose
+fr Choisir
+
+en Line %d, column %d
+fr Ligne %d, colonne %d
+
+en Line %d
+fr Ligne %d
+
+en A line from 1 to %d, and a column: 120:5
+fr Une ligne de 1 à %d, et une colonne : 120:5
+
+en Plain text
+fr Texte brut
+
+en Convert to spaces
+fr Convertir en espaces
+
+en Convert to tabs
+fr Convertir en tabulations
+
+en Plume %s, on gui_toolkit %s. %s
+fr Plume %s, sur gui_toolkit %s. %s
+
+en The version is copied
+fr La version est copiée
+
+en Theme: %s
+fr Thème : %s
+
+en Comfortable rows
+fr Lignes confortables
+
+en Animations on
+fr Animations activées
+
+en Animations off
+fr Animations désactivées
+
+en Text size: %v
+fr Taille du texte : %v
+
+en The path is copied
+fr Le chemin est copié
+
+en Match the case
+fr Respecter la casse
+
+en Whole words
+fr Mots entiers
+
+en A pattern
+fr Un motif
+
+en %d found so far…
+fr %d trouvés pour l'instant…
+
+en %d in %d files
+fr %d dans %d fichiers
+
+en Restore the last session
+fr Rétablir la dernière session
+
+en With no file given, Plume opens the tabs of the last session again, their unsaved text kept, the shown tab first.
+fr Sans fichier donné, Plume rouvre les onglets de la dernière session, leur texte non enregistré conservé, l'onglet affiché d'abord.
+
+en Text size
+fr Taille du texte
+
+en The size of the text in the editor. Ctrl+wheel and Ctrl+= zoom one window's editors on top of it.
+fr La taille du texte dans l'éditeur. Ctrl+molette et Ctrl+= zooment en plus les éditeurs d'une fenêtre.
+
+en Line height
+fr Hauteur de ligne
+
+en The height of a line, as a multiple of the text's size.
+fr La hauteur d'une ligne, en multiple de la taille du texte.
+
+en Colour scheme
+fr Jeu de couleurs
+
+en The colours of the code. Theme: the colours of the window's theme. Each scheme has a dark and a light version, which follow the theme's.
+fr Les couleurs du code. Thème : celles du thème de la fenêtre. Chaque jeu a une version sombre et une claire, qui suivent celle du thème.
+
+en Tab width
+fr Largeur de tabulation
+
+en How many columns a tab takes, and an indentation step.
+fr Le nombre de colonnes d'une tabulation, et d'un pas d'indentation.
+
+en Indent with spaces
+fr Indenter avec des espaces
+
+en Tab puts spaces. Off: a tab character. A file that is opened keeps its own indentation when it has one.
+fr Tab met des espaces. Désactivé : un caractère de tabulation. Un fichier ouvert garde sa propre indentation quand il en a une.
+
+en Follow the file's indentation
+fr Suivre l'indentation du fichier
+
+en A file indented with tabs, or with a number of spaces, is indented that way.
+fr Un fichier indenté avec des tabulations, ou avec un nombre d'espaces, est indenté ainsi.
+
+en Show whitespace
+fr Montrer les blancs
+
+en Spaces as dots and tabs as arrows: never, in the selection, at the end of lines, or everywhere.
+fr Les espaces en points et les tabulations en flèches : jamais, dans la sélection, en fin de ligne, ou partout.
+
+en Indent guides
+fr Guides d'indentation
+
+en A thin line at each step of a line's indentation.
+fr Un trait fin à chaque pas de l'indentation d'une ligne.
+
+en Rulers
+fr Règles
+
+en Vertical lines at these columns, separated by commas (80,120). Empty: none.
+fr Des traits verticaux à ces colonnes, séparées par des virgules (80,120). Vide : aucun.
+
+en Off: a long line goes on to the right. Window: it wraps at the view's edge. Column: at the wrap column.
+fr Désactivé : une longue ligne continue à droite. Fenêtre : elle revient à la ligne au bord de la vue. Colonne : à la colonne de retour.
+
+en Wrap column
+fr Colonne de retour à la ligne
+
+en Where lines wrap when Wrap long lines is Column.
+fr Où les lignes reviennent à la ligne quand le retour à la ligne est Colonne.
+
+en Line numbers
+fr Numéros de ligne
+
+en Absolute, relative to the caret's line, or none.
+fr Absolus, relatifs à la ligne du curseur, ou aucun.
+
+en Light the caret's line
+fr Éclairer la ligne du curseur
+
+en The line the caret is on has a background of its own.
+fr La ligne du curseur a un fond à elle.
+
+en Match brackets
+fr Apparier les crochets
+
+en The bracket that pairs with the one at the caret is marked.
+fr Le crochet qui fait la paire avec celui du curseur est marqué.
+
+en A small picture of the text beside the view; a click or a drag on it moves the view.
+fr Une petite image du texte à côté de la vue ; un clic ou un glissé dessus déplace la vue.
+
+en Markers in the margin fold and unfold the blocks of the text, by their indentation.
+fr Des marques dans la marge replient et déplient les blocs du texte, selon leur indentation.
+
+en Changes in the margin
+fr Modifications dans la marge
+
+en In a git repository, the lines added, changed and removed since the last commit are marked in the margin. A click on a mark shows what was there.
+fr Dans un dépôt git, les lignes ajoutées, modifiées et supprimées depuis le dernier commit sont marquées dans la marge. Un clic sur une marque montre ce qu'il y avait.
+
+en Caret
+fr Curseur
+
+en A line, a block or an underline.
+fr Un trait, un bloc ou un soulignement.
+
+en Blinking caret
+fr Curseur clignotant
+
+en The caret blinks while the window has the keyboard.
+fr Le curseur clignote quand la fenêtre a le clavier.
+
+en Scroll past the end
+fr Défiler après la fin
+
+en The last line can come up to the top of the view.
+fr La dernière ligne peut monter jusqu'en haut de la vue.
+
+en Save by itself
+fr Enregistrer tout seul
+
+en Off; when the window loses the keyboard; or a moment after the last edit. Only files that have a name are saved.
+fr Désactivé ; quand la fenêtre perd le clavier ; ou un instant après la dernière modification. Seuls les fichiers qui ont un nom sont enregistrés.
+
+en Save delay
+fr Délai d'enregistrement
+
+en How long after the last edit a file is saved, when Save by itself is Delay.
+fr Combien de temps après la dernière modification un fichier est enregistré, quand Enregistrer tout seul vaut Délai.
+
+en Trim trailing whitespace
+fr Retirer les blancs en fin de ligne
+
+en Spaces and tabs at the end of lines are removed when a file is saved.
+fr Les espaces et tabulations en fin de ligne sont retirés à l'enregistrement.
+
+en End with a line break
+fr Finir par un retour à la ligne
+
+en A saved file ends with a line break.
+fr Un fichier enregistré finit par un retour à la ligne.
+
+en Width
+fr Largeur
+
+en The window's width at its first start, in logical pixels.
+fr La largeur de la fenêtre à son premier lancement, en pixels logiques.
+
+en Height
+fr Hauteur
+
+en The window's height at its first start, in logical pixels.
+fr La hauteur de la fenêtre à son premier lancement, en pixels logiques.
+
+en General
+fr Général
+
+en Editor
+fr Éditeur
+
+en Files
+fr Fichiers
+
+en Scrolling
+fr Défilement
+
+en Input
+fr Saisie
+
+en Delays and menus
+fr Délais et menus
+
+en Keys
+fr Touches
+
+en Updates
+fr Mises à jour
+
+en Rendering
+fr Rendu
+
+en No folder
+fr Aucun dossier
+
+en Back to the text
+fr Retour au texte
+
+en Find in files
+fr Rechercher dans les fichiers
+
+en %s cannot be opened
+fr %s ne peut pas être ouvert
+
+en The file is not there.
+fr Le fichier n'existe pas.
+
+en The file cannot be read.
+fr Le fichier ne peut pas être lu.
+
+en It is not text: it holds bytes no text has.
+fr Ce n'est pas du texte : il contient des octets qu'aucun texte n'a.
+
+en Drop files here, or open one.
+fr Déposez des fichiers ici, ou ouvrez-en un.
+
+en Reading %s…
+fr Lecture de %s…
+
+en Reading the rest of %s…
+fr Lecture de la suite de %s…
+
+en Ln %d, Col %d
+fr Ln %d, Col %d
+
+en %s · %d selections
+fr %s · %d sélections
+
+en Read-only
+fr Lecture seule
+
+en Spaces: %d
+fr Espaces : %d
+
+en Tabs: %d
+fr Tabulations : %d
+
+en Commands
+fr Commandes

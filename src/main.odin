@@ -15,7 +15,7 @@ import "gt:process"
 import "gt:render"
 import setup "gt:setup"
 
-APP_VERSION :: "0.2.0"
+APP_VERSION :: "0.2.1"
 APP_NAME    :: "plume"
 APP_TITLE   :: "Plume"
 APP_FOLDER  :: "FromentSoftware" + platform.USER_DIR_SEPARATOR + APP_TITLE

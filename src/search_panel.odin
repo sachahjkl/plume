@@ -359,3 +359,12 @@ search_select :: proc(app: ^App, h: Search_Hit) {
 		}
 	}
 }
+
+// The find under way stopped (what was found stays).
+search_stop :: proc(app: ^App) {
+	s := &app.search
+	if s.stop != nil { sync.atomic_store(s.stop, true) }
+	s.stop = nil
+	s.busy = false
+	s.serial += 1
+}

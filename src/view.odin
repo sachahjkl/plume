@@ -25,6 +25,7 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 	defer {
 		app.last_build = time.tick_since(build_start)
 		if app.frames == 1 { app.first_build = app.last_build }
+		ui.value_history_push(&app.build_ms, f32(time.duration_milliseconds(app.last_build)))
 	}
 	em := ui.font_size()
 	if prefs_page.themes_file_poll(&app.themes_file, &h.state) { host.host_settle(h) }

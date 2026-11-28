@@ -255,3 +255,51 @@ a_replace_waits_for_the_matches_of_the_text_shown :: proc(t: ^testing.T) {
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return text.line(current_doc(app).version, 1) == "Z" }, "replaced")
 	testing.expect_value(t, text.line(d.version, 0), "xyZ bbb")
 }
+
+// Moving lines with Alt+Down / Alt+Up and editing must carry syntax spans immediately without a single uncoloured frame.
+@(test)
+moving_lines_keeps_syntax_highlighting_without_blinking :: proc(t: ^testing.T) {
+	src := "package demo\n\nmain :: proc() {\n\tx := 42 // answer\n\ts := \"hello\"\n}\n"
+	s, app, d := open_text(t, src, "blink.odin")
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		doc := current_doc(app)
+		return line_spans(doc, 0) != nil && line_spans(doc, 3) != nil && line_spans(doc, 4) != nil
+	}, "initial highlight")
+
+	// Hold background workers so we inspect frame 0 right after Alt+Down / Alt+Up before re-highlighting finishes.
+	app.hold_optional = true
+	doc_caret(d, {3, 1})
+	session.key(s, .Down, {.Alt})
+	testing.expect_value(t, text.line(d.version, 3), "\ts := \"hello\"")
+	testing.expect_value(t, text.line(d.version, 4), "\tx := 42 // answer")
+	// Every highlighted line keeps exact carried spans on frame 0 (zero white flash).
+	testing.expect(t, len(line_spans(d, 0)) > 0, "untouched line 0 keeps spans on frame 0")
+	testing.expect(t, len(line_spans(d, 2)) > 0, "untouched line 2 keeps spans on frame 0")
+	testing.expect(t, len(line_spans(d, 3)) > 0, "swapped-up line 3 keeps exact spans on frame 0")
+	testing.expect(t, len(line_spans(d, 4)) > 0, "moved-down line 4 keeps exact spans on frame 0")
+	// Verify the moved comment span moved with line 4 and string span moved with line 3.
+	has_str := false
+	for sp in line_spans(d, 3) { if sp.class == .Str { has_str = true } }
+	has_comment := false
+	for sp in line_spans(d, 4) { if sp.class == .Comment { has_comment = true } }
+	testing.expect(t, has_str, "line 3 carries string span immediately")
+	testing.expect(t, has_comment, "line 4 carries comment span immediately")
+	// Block is marked stale so the worker will still compute fresh spans when released.
+	blk0 := d.version.blocks[0]
+	info0 := d.view.cache[blk0]
+	testing.expect(t, info0 != nil && info0.spans_stale, "new block is marked stale for background refresh")
+
+	// Alt+Up back also keeps exact spans on frame 0.
+	session.key(s, .Up, {.Alt})
+	testing.expect_value(t, text.line(d.version, 3), "\tx := 42 // answer")
+	testing.expect(t, len(line_spans(d, 3)) > 0 && len(line_spans(d, 4)) > 0, "Alt+Up keeps spans on frame 0")
+
+	// Release background workers and verify stale flag clears once fresh highlight arrives.
+	app.hold_optional = false
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		doc := current_doc(app)
+		b := doc.version.blocks[0]
+		info, ok := doc.view.cache[b]
+		return ok && info.spans != nil && !info.spans_stale
+	}, "background highlight refreshes stale carried spans")
+}

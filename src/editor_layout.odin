@@ -13,13 +13,14 @@ import text "text"
 
 // What the view knows of a block.
 Block_Info :: struct {
-	block:  ^text.Block,      // held while it is in the cache: its address is not reused
-	serial: u64,
-	rows:   []u32,            // the rows up to and with each line (wrapped); nil: not counted, one row per line
-	spans:  [][]syntax.Span,  // the colours of each line; nil: not coloured yet
-	asked:  bool,             // a worker colours it
-	widest: int,              // the cells of its widest line (measured: once, when it first comes into view)
-	measured: bool,
+	block:       ^text.Block,      // held while it is in the cache: its address is not reused
+	serial:      u64,
+	rows:        []u32,            // the rows up to and with each line (wrapped); nil: not counted, one row per line
+	spans:       [][]syntax.Span,  // the colours of each line; nil: not coloured yet
+	spans_stale: bool,             // carried across an edit until the worker replaces them with fresh spans
+	asked:       bool,             // a worker colours it
+	widest:      int,              // the cells of its widest line (measured: once, when it first comes into view)
+	measured:    bool,
 }
 
 // A fold: the lines after "line" up to "end" are hidden.
@@ -123,7 +124,7 @@ view_prepare :: proc(d: ^Doc, wrap, tab: int) {
 	if v.language != label {
 		delete(v.language)
 		v.language = string_clone(label)
-		for _, info in v.cache { spans_free(info.spans); info.spans = nil; info.asked = false }
+		for _, info in v.cache { spans_free(info.spans); info.spans = nil; info.spans_stale = false; info.asked = false }
 		v.colours += 1
 	}
 	if v.made_for != d.revision || v.dirty || len(v.prefix) == 0 { view_count(d) }
@@ -401,4 +402,156 @@ folds_clear :: proc(d: ^Doc) {
 	if len(d.folds) == 0 { return }
 	clear(&d.folds)
 	d.revision += 1
+}
+
+// Bound on lines seeded in one edit so huge multi-edits stay O(1) on the interface thread.
+@(private = "file") CARRY_MAX_LINES :: 4096
+
+@(private = "file")
+version_line_spans :: proc(v: ^Doc_View, ver: ^text.Version, line: int) -> []syntax.Span {
+	if ver == nil || line < 0 || line >= text.line_count(ver) { return nil }
+	b, k := text.block_of(ver, line)
+	blk := ver.blocks[b]
+	info, ok := v.cache[blk]
+	if !ok || info.serial != blk.serial || info.spans == nil || k >= len(info.spans) { return nil }
+	return info.spans[k]
+}
+
+@(private = "file")
+clone_spans :: proc(src: []syntax.Span, max_len := -1) -> []syntax.Span {
+	if len(src) == 0 || max_len == 0 { return nil }
+	if max_len < 0 {
+		out := make([]syntax.Span, len(src), runtime.heap_allocator())
+		copy(out, src)
+		return out
+	}
+	kept := 0
+	for sp in src { if sp.start < max_len { kept += 1 } }
+	if kept == 0 { return nil }
+	out := make([]syntax.Span, kept, runtime.heap_allocator())
+	i := 0
+	for sp in src {
+		if sp.start >= max_len { continue }
+		out[i] = {sp.start, min(sp.end, max_len), sp.class}
+		i += 1
+	}
+	return out
+}
+
+// Carries cached syntax spans from old_ver onto newly created blocks of new_ver so edits and line moves
+// never flash uncoloured text while the background highlighter computes fresh spans.
+view_carry_spans :: proc(d: ^Doc, old_ver, new_ver: ^text.Version, edits: []text.Edit) {
+	if !d.has_language || !d.language.highlight || old_ver == nil || new_ver == nil || len(edits) == 0 { return }
+	v := &d.view
+	if len(v.cache) == 0 { return }
+	old_n := text.line_count(old_ver)
+	if old_n == 0 { return }
+
+	// Sort edits by start position and merge overlapping line intervals.
+	Span_Edit :: struct { old_lo, old_hi, new_lo, new_hi, delta_before, delta_after: int }
+	order := make([]int, len(edits), context.temp_allocator)
+	for i in 0 ..< len(edits) { order[i] = i }
+	Sort_Ctx :: struct { edits: []text.Edit }
+	prev_ptr := context.user_ptr
+	ctx := Sort_Ctx{edits}
+	context.user_ptr = &ctx
+	slice.stable_sort_by(order, proc(a, b: int) -> bool {
+		c := (^Sort_Ctx)(context.user_ptr)
+		return text.pos_less(text.pos_min(c.edits[a].from, c.edits[a].to), text.pos_min(c.edits[b].from, c.edits[b].to))
+	})
+	context.user_ptr = prev_ptr
+
+	intervals := make([dynamic]Span_Edit, 0, len(edits), context.temp_allocator)
+	cum_delta := 0
+	for idx in order {
+		e := edits[idx]
+		lo := text.clamp_pos(old_ver, text.pos_min(e.from, e.to))
+		hi := text.clamp_pos(old_ver, text.pos_max(e.from, e.to))
+		nl := count_newlines(e.text)
+		d_lines := nl - (hi.line - lo.line)
+		if len(intervals) > 0 && lo.line <= intervals[len(intervals) - 1].old_hi {
+			iv := &intervals[len(intervals) - 1]
+			cum_delta += d_lines
+			iv.old_hi = max(iv.old_hi, hi.line)
+			iv.new_hi = iv.old_hi + cum_delta
+			iv.delta_after = cum_delta
+		} else {
+			before := cum_delta
+			cum_delta += d_lines
+			append(&intervals, Span_Edit{
+				old_lo = lo.line, old_hi = hi.line,
+				new_lo = lo.line + before, new_hi = hi.line + cum_delta,
+				delta_before = before, delta_after = cum_delta,
+			})
+		}
+	}
+
+	carried := 0
+	ei := 0
+	for blk, bi in new_ver.blocks {
+		// Untouched blocks already live in v.cache with exact spans.
+		if info, ok := v.cache[blk]; ok && info.serial == blk.serial && info.spans != nil { continue }
+		count := len(blk.starts)
+		if carried + count > CARRY_MAX_LINES { break }
+		new_first := new_ver.first_line[bi]
+		new_last := new_first + count - 1
+		for ei < len(intervals) && intervals[ei].new_hi < new_first { ei += 1 }
+		// Determine overlapping old line range and skip if old blocks have no cached spans.
+		delta_start := ei > 0 ? intervals[ei - 1].delta_after : 0
+		old_start := clamp(new_first - delta_start, 0, old_n - 1)
+		ej := ei
+		for ej < len(intervals) && intervals[ej].new_lo <= new_last { ej += 1 }
+		delta_end := ej > 0 ? intervals[ej - 1].delta_after : 0
+		old_end := clamp(new_last - delta_end, 0, old_n - 1)
+		if old_end < old_start { old_start, old_end = old_end, old_start }
+		obf, _ := text.block_of(old_ver, old_start)
+		obl, _ := text.block_of(old_ver, old_end)
+		any_cached := false
+		for ob in obf ..= obl {
+			oblk := old_ver.blocks[ob]
+			if oinfo, ok := v.cache[oblk]; ok && oinfo.serial == oblk.serial && oinfo.spans != nil {
+				any_cached = true
+				break
+			}
+		}
+		if !any_cached { continue }
+
+		seeded := make([][]syntax.Span, count, runtime.heap_allocator())
+		cur_e := ei
+		for k in 0 ..< count {
+			new_line := new_first + k
+			for cur_e < len(intervals) && intervals[cur_e].new_hi < new_line { cur_e += 1 }
+			if cur_e >= len(intervals) || new_line < intervals[cur_e].new_lo {
+				delta := cur_e > 0 ? intervals[cur_e - 1].delta_after : 0
+				seeded[k] = clone_spans(version_line_spans(v, old_ver, new_line - delta))
+				continue
+			}
+			iv := intervals[cur_e]
+			s := text.block_line(blk, k)
+			old_equiv := clamp(iv.old_lo + (new_line - iv.new_lo), iv.old_lo, iv.old_hi)
+			// Check O(1) candidates first (covers single- and multi-line move_lines up/down).
+			candidates := [5]int{old_equiv, old_equiv + 1, old_equiv - 1, iv.old_lo, iv.old_hi}
+			matched := -1
+			for cand in candidates {
+				if cand < iv.old_lo || cand > iv.old_hi { continue }
+				if text.line(old_ver, cand) == s { matched = cand; break }
+			}
+			if matched < 0 && iv.old_hi - iv.old_lo <= 32 {
+				for cand in iv.old_lo ..= iv.old_hi {
+					if text.line(old_ver, cand) == s { matched = cand; break }
+				}
+			}
+			if matched >= 0 {
+				seeded[k] = clone_spans(version_line_spans(v, old_ver, matched))
+			} else {
+				seeded[k] = clone_spans(version_line_spans(v, old_ver, old_equiv), len(s))
+			}
+		}
+		info := info_of(v, blk)
+		spans_free(info.spans)
+		info.spans = seeded
+		info.spans_stale = true
+		info.asked = false
+		carried += count
+	}
 }

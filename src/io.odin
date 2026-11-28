@@ -402,7 +402,7 @@ highlight_ask :: proc(app: ^App, d: ^Doc, first, last: int) {
 	lo, hi := -1, -1
 	for b in bf ..= bl {
 		info := info_of(v, ver.blocks[b])
-		if info.spans != nil || info.asked { continue }
+		if (info.spans != nil && !info.spans_stale) || info.asked { continue }
 		info.asked = true
 		if lo < 0 { lo = b }
 		hi = b
@@ -459,6 +459,7 @@ highlight_done :: proc(data: rawptr, _: u64) {
 		spans_free(info.spans)
 		info.spans = h.spans[b - h.first]
 		h.spans[b - h.first] = nil
+		info.spans_stale = false
 		info.asked = false
 	}
 	d.view.colours += 1

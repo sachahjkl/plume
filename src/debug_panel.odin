@@ -148,7 +148,7 @@ panel_workers :: proc(app: ^App) {
 	if debug.section("Launches") { debug.value("counts", tasks.counts(&app.pool)) }
 	debug.watch("saves under way", app.saving)
 	if debug.act("Colour again") {
-		if d := current_doc(app); d != nil { for _, info in d.view.cache { spans_free(info.spans); info.spans = nil; info.asked = false } }
+		if d := current_doc(app); d != nil { for _, info in d.view.cache { spans_free(info.spans); info.spans = nil; info.spans_stale = false; info.asked = false } }
 		host.host_settle(&app.main)
 	}
 }

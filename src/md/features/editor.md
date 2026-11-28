@@ -29,8 +29,13 @@ grid. A run left or right of the view is not drawn.
 ## What a frame does
 
 It reads the rows in view: their lines, their colours if the cache has them, the selections and the matches on them
-(the matches by a binary search). It asks a worker for the colours of the blocks in view that have none. It never goes
-over the text.
+(the matches by a binary search). It asks a worker for the colours of the blocks in view that have none or whose carried
+colours are stale. It never goes over the text.
+
+- An edit creates new blocks for the lines it touches. Before the old version is released, `view_carry_spans` copies
+  the previous version's cached spans onto the new blocks (exact matches for untouched and swapped lines, clamped spans
+  for modified lines) and marks them `spans_stale`. The editor draws with carried colours immediately and the worker
+  replaces them with fresh spans when ready, so line moves and typing never flash uncoloured text.
 
 - A row is read as far as the view's right edge (`visible_end`): a line of 30 MB costs the bytes in view, not its
   length. The content's width without wrap is the widest line of the blocks seen, each block measured once

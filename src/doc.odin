@@ -167,6 +167,7 @@ doc_apply :: proc(d: ^Doc, edits: []text.Edit, kind: Edit_Kind) -> bool {
 	history_push(d, kind, ui.now_ms())
 	afters := make([]text.Pos, len(edits), context.temp_allocator)
 	v := text.replace_many(d.version, edits, afters)
+	view_carry_spans(d, d.version, v, edits)
 	folds_follow(d, edits)
 	text.release(d.version)
 	d.version = v

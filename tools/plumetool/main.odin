@@ -43,7 +43,7 @@ LICENCE_TOOL :: toolbox.Licence_Tool{
 	// (the development pair's private key, public on purpose: "plume-dev-licence-test-seed-01!!")
 	dev_seed = "cGx1bWUtZGV2LWxpY2VuY2UtdGVzdC1zZWVkLTAxISE",
 	hint     = "Open this file with Plume (Settings > General > Licence, Choose a file), or paste the key there.",
-	paddle   = {name = "Plume User License", description = "A personal, perpetual licence of Plume, the text editor that never waits.", amounts = "supporter=1500", currency = "EUR"},
+	paddle   = {name = "Plume User License", description = "A personal, perpetual licence of Plume.", amounts = "supporter=1500", currency = "EUR"},
 }
 
 @(rodata)

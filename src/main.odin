@@ -24,7 +24,7 @@ main :: proc() {
 	cli.exit(run(os.args[1:], started))
 }
 
-USAGE :: `plume: write code and prose in a window that never waits
+USAGE :: `plume: text editor
 
   plume [file ...]       the files in tabs; a running plume opens them in its own window
   plume file:12          the file, the caret on line 12; file:12:5 on its column 5

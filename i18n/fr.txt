@@ -154,6 +154,12 @@ fr Minicarte
 en Show every space and tab
 fr Montrer chaque espace et tabulation
 
+en Markdown preview
+fr Aperçu Markdown
+
+en Markdown preview beside text
+fr Aperçu Markdown à côté du texte
+
 en Move the tab to the right
 fr Déplacer l'onglet à droite
 
@@ -433,6 +439,12 @@ fr %s ne peut pas être affiché dans son dossier
 en No window could be started
 fr Aucune fenêtre n'a pu être lancée
 
+en The file is too large to preview.
+fr Le fichier est trop volumineux pour l'aperçu.
+
+en Rendering preview…
+fr Rendu de l'aperçu…
+
 en Cut
 fr Couper
 
@@ -444,6 +456,39 @@ fr Coller
 
 en Open with
 fr Ouvrir avec
+
+en Language
+fr Langage
+
+en Plain text
+fr Texte brut
+
+en Encoding
+fr Encodage
+
+en Line ending
+fr Fin de ligne
+
+en Indentation
+fr Indentation
+
+en Indent with spaces
+fr Indenter avec des espaces
+
+en Indent with tabs
+fr Indenter avec des tabulations
+
+en Tab width
+fr Largeur de tabulation
+
+en Tab width: %d
+fr Largeur de tabulation : %d
+
+en Convert indentation to spaces
+fr Convertir l'indentation en espaces
+
+en Convert indentation to tabs
+fr Convertir l'indentation en tabulations
 
 en Go
 fr Aller
@@ -460,29 +505,35 @@ fr Fichiers récents
 en Open
 fr Ouvrir
 
-en Choose
-fr Choisir
+en Type a line number (1..%d) or line:column (e.g. 42:10)
+fr Saisissez un numéro de ligne (1..%d) ou ligne:colonne (ex. 42:10)
 
-en Line %d, column %d
-fr Ligne %d, colonne %d
+en Current: line %d, col %d
+fr Position actuelle : ligne %d, col %d
 
-en Line %d
-fr Ligne %d
+en First line (1)
+fr Première ligne (1)
 
-en A line from 1 to %d, and a column: 120:5
-fr Une ligne de 1 à %d, et une colonne : 120:5
+en Last line (%d)
+fr Dernière ligne (%d)
 
-en Plain text
-fr Texte brut
+en Go to line %d, column %d
+fr Aller à la ligne %d, colonne %d
 
-en Convert to spaces
-fr Convertir en espaces
+en Go to line %d
+fr Aller à la ligne %d
 
-en Convert to tabs
-fr Convertir en tabulations
+en Version %s · gui_toolkit %s
+fr Version %s · gui_toolkit %s
 
-en Plume %s, on gui_toolkit %s. %s
-fr Plume %s, sur gui_toolkit %s. %s
+en Write code and prose in a window that never waits.
+fr Écrire du code et du texte dans une fenêtre qui n'attend jamais.
+
+en Copy version
+fr Copier la version
+
+en Website
+fr Site web
 
 en The version is copied
 fr La version est copiée
@@ -559,14 +610,8 @@ fr Jeu de couleurs
 en The colours of the code. Theme: the colours of the window's theme. Each scheme has a dark and a light version, which follow the theme's.
 fr Les couleurs du code. Thème : celles du thème de la fenêtre. Chaque jeu a une version sombre et une claire, qui suivent celle du thème.
 
-en Tab width
-fr Largeur de tabulation
-
 en How many columns a tab takes, and an indentation step.
 fr Le nombre de colonnes d'une tabulation, et d'un pas d'indentation.
-
-en Indent with spaces
-fr Indenter avec des espaces
 
 en Tab puts spaces. Off: a tab character. A file that is opened keeps its own indentation when it has one.
 fr Tab met des espaces. Désactivé : un caractère de tabulation. Un fichier ouvert garde sa propre indentation quand il en a une.
@@ -732,9 +777,6 @@ fr Replier tous les dossiers
 
 en No folder
 fr Aucun dossier
-
-en Back to the text
-fr Retour au texte
 
 en %s cannot be opened
 fr %s ne peut pas être ouvert

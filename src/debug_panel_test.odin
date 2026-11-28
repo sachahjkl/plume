@@ -23,6 +23,7 @@ the_debug_panels_read_and_act :: proc(t: ^testing.T) {
 	session.wait_until(s, app, doc_ready, "the file")
 	all := listed(app)
 	for name in ([]string{PANEL_OPENING, PANEL_DOCUMENT, PANEL_EDITOR, PANEL_WORKERS, PANEL_FIND, PANEL_GIT, PANEL_SESSION, PANEL_FOLDER}) {
+		testing.expectf(t, !strings.has_prefix(name, "Plume "), "panel %s has no redundant Plume prefix", name)
 		testing.expectf(t, strings.contains(all, name), "the panel %s is listed", name)
 	}
 	testing.expect(t, strings.contains(all, "dbg.odin"), "the document panel names the file")

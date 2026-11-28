@@ -3,7 +3,7 @@ package plume
 // plume's panels in the toolkit's debug window (Ctrl+Alt+Shift+D, gt:debug): one per area of its own state, with acts
 // that do things and values that change live. They read only what the interface's thread holds; an act that waits on
 // the disk asks a worker, as the program's own commands do. Tools reach the same paths through the devtools
-// ("Plume Document/Read again"). The tests press and set them on a headless window (debug_panel_test.odin).
+// ("Document/Read again"). The tests press and set them on a headless window (debug_panel_test.odin).
 
 import "core:strings"
 import "core:time"
@@ -13,14 +13,14 @@ import tasks "gt:tasks"
 import "gt:ui"
 import text "text"
 
-PANEL_OPENING  :: "Plume Opening"
-PANEL_DOCUMENT :: "Plume Document"
-PANEL_EDITOR   :: "Plume Editor"
-PANEL_WORKERS  :: "Plume Workers"
-PANEL_FIND     :: "Plume Find"
-PANEL_GIT      :: "Plume Git"
-PANEL_SESSION  :: "Plume Session"
-PANEL_FOLDER   :: "Plume Folder"
+PANEL_OPENING  :: "Opening"
+PANEL_DOCUMENT :: "Document"
+PANEL_EDITOR   :: "Editor"
+PANEL_WORKERS  :: "Workers"
+PANEL_FIND     :: "Find"
+PANEL_GIT      :: "Git"
+PANEL_SESSION  :: "Session"
+PANEL_FOLDER   :: "Folder"
 
 debug_panel_register :: proc(app: ^App) {
 	s := &app.main.state

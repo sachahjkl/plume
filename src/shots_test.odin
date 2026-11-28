@@ -42,7 +42,7 @@ shot_project :: proc(t: ^testing.T) -> (dir, main_path: string) {
 	}
 	_ = os.make_directory(fmt.tprintf("%s/src", dir))
 	main_path = write(dir, "src/editor.odin", SAMPLE_ODIN)
-	write(dir, "README.md", "# Inkwell\n\nA small program that counts the words of a text.\n")
+	write(dir, "README.md", SAMPLE_MD)
 	write(dir, "src/words.py", SAMPLE_PY)
 	write(dir, "notes.txt", "Things to try:\n\t- wrap the long lines\n\t- fold the blocks\n")
 	git :: proc(dir: string, args: ..string) {
@@ -106,6 +106,52 @@ shots :: proc(t: ^testing.T) {
 		session.key(s, .Comma, {.Ctrl})
 		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return app.settings_open }, "the settings open")
 		save(s, "settings.png")
+		session.key(s, .Escape)
+		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return !app.settings_open }, "the settings close")
+
+		// Go to line (Ctrl+G) with live-peek
+		open_request(app, {path = main_path})
+		session.wait_until(s, app, coloured, "editor.odin active")
+		session.key(s, .G, {.Ctrl})
+		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return ui.palette_is_open(&app.palette) }, "go to opens")
+		session.type_text(s, "25")
+		session.wait_text(s, "Go to line 25")
+		save(s, "go_to_line.png")
+		session.key(s, .Escape)
+		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return !ui.palette_is_open(&app.palette) }, "go to closes")
+
+		// Scoped Encoding picker above the status bar
+		action_run(app, .Encoding)
+		save(s, "encoding_picker.png")
+		session.key(s, .Escape)
+
+		// Markdown side-by-side live preview (clean full-width view)
+		find_close(app)
+		if py := doc_by_path(app, fmt.tprintf("%s/src/words.py", dir)); py != nil { doc_remove(app, py) }
+		pref_set_string(app, "editor.minimap", "false")
+		pref_set_string(app, "editor.whitespace", "selection")
+		open_request(app, {path = fmt.tprintf("%s/README.md", dir)})
+		session.wait_until(s, app, doc_ready, "README.md ready")
+		action_run(app, .Markdown_Side_By_Side)
+		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+			doc := current_doc(app)
+			return doc.preview.doc != nil && doc.preview.parsed_rev == doc.revision
+		}, "markdown preview ready")
+		save(s, "markdown_side_by_side.png")
+		action_run(app, .Markdown_Side_By_Side)
+
+		// Debug window panel tabs (without redundant Plume prefix)
+		session.key(s, .D, {.Ctrl, .Shift, .Alt})
+		session.frames(s, 6)
+		save(s, "debug_panel_tabs.png")
+		session.key(s, .D, {.Ctrl, .Shift, .Alt})
+		session.frames(s, 3)
+
+		// About Plume modal (wait for measure + fade animation to complete)
+		action_run(app, .About)
+		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return ui.view_is_open(&app.views, VIEW_ABOUT) }, "about opens")
+		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return !app.main.state.anim_busy }, "about fade finishes")
+		save(s, "about_modal.png")
 	}
 	{
 		s, app := start(t, {{path = main_path, line = 30}}, SHOT_SIZE, {"--pref", "appearance.mode=light", "--pref", "editor.scheme=harbour"})
@@ -203,6 +249,25 @@ main :: proc() {
 	}
 }
 `
+
+SAMPLE_MD :: "# Inkwell\n\n" +
+	"A small program that counts the words of a text and prints the most frequent ones.\n\n" +
+	"> Runs in milliseconds on megabytes of prose, with **zero** external dependencies.\n\n" +
+	"## Features\n\n" +
+	"- Counts ASCII and UTF-8 words with punctuation trimmed\n" +
+	"- Keeps the top `n` results sorted by frequency\n" +
+	"- Works from standard input or a file path\n\n" +
+	"## Example\n\n" +
+	"```odin\n" +
+	"counts := count_words(\"the quill writes, the ink dries, the page waits\")\n" +
+	"for c in top(counts, 3) {\n" +
+	"    fmt.printf(\"%s: %d\\n\", c.word, c.times)\n" +
+	"}\n" +
+	"```\n\n" +
+	"| Flag | Meaning | Default |\n" +
+	"| :--- | :--- | ---: |\n" +
+	"| `-n` | Number of words to show | 10 |\n" +
+	"| `-i` | Ignore case | true |\n"
 
 SAMPLE_PY :: `"""Count the words of a text, the most frequent first."""
 

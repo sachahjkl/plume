@@ -48,7 +48,7 @@ about_view_register :: proc(app: ^App) {
 		title    = i18n.later("About Plume"),
 		icon     = lucide.FEATHER,
 		home     = .Dialog,
-		width_em = 30,
+		width_em = 34,
 	})
 }
 

@@ -42,12 +42,16 @@ Markdown_Preview :: struct {
 	synced:       bool,
 }
 
+is_markdown_path :: proc(path: string) -> bool {
+	if path == "" { return false }
+	ext := ascii.lower(filepath.ext(path), context.temp_allocator)
+	return ext == ".md" || ext == ".markdown" || ext == ".mdown" || ext == ".mkd"
+}
+
 doc_is_markdown :: proc(d: ^Doc) -> bool {
 	if d == nil { return false }
 	if d.has_language && d.language.label == "Markdown" { return true }
-	if d.path == "" { return false }
-	ext := ascii.lower(filepath.ext(d.path), context.temp_allocator)
-	return ext == ".md" || ext == ".markdown" || ext == ".mdown" || ext == ".mkd"
+	return is_markdown_path(d.path)
 }
 
 markdown_preview_destroy :: proc(p: ^Markdown_Preview) {
@@ -196,12 +200,13 @@ markdown_doc_build :: proc(app: ^App, d: ^Doc) {
 		markdown_preview_pane(app, d)
 	case .Side_By_Side:
 		if d.preview.split <= 0 { d.preview.split = 0.5 }
-		ui.next({width = ui.fill(), height = ui.fill()})
+		ui.next({width = ui.fill(), height = ui.fill(), axis = .X})
 		row := ui.build_box({}, fmt.tprintf("###md_split_row%d", d.id))
 		if ui.parent(row) {
 			row_w := max(row.size.x, 400)
 			share := clamp(d.preview.split, 0.2, 0.8)
-			ui.next({width = ui.pct(share), height = ui.fill()})
+			left_w := row.size.x > 0 ? ui.px(math.round(row.size.x * share)) : ui.pct(share)
+			ui.next({width = left_w, height = ui.fill()})
 			if ui.column(id = fmt.tprintf("###md_left%d", d.id)) { editor_build(app, d) }
 			_ = ui.splitter(fmt.tprintf("###md_split%d", d.id), .X, &d.preview.split, 0.2, 0.8, {default_size = 0.5, unit = row_w, flush = true})
 			ui.next({width = ui.fill(), height = ui.fill()})

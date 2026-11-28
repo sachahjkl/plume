@@ -339,8 +339,11 @@ markdown_preview_and_side_by_side_update_live :: proc(t: ^testing.T) {
 	session.key(s, .V, {.Ctrl, .Alt})
 	testing.expect_value(t, d.preview.mode, Preview_Mode.Side_By_Side)
 	session.frames(s, 3)
-	testing.expect(t, ui.box_from_key(ui.Key(d.view.box_key)) != nil, "editor scroll box present in side-by-side")
-	testing.expect(t, ui.box_from_key(ui.Key(d.preview.scroll_key)) != nil, "preview scroll box present in side-by-side")
+	testing.expect(t, d.has_language && d.language.label == "Markdown", "notes.md language detected as Markdown")
+	ed_box := ui.box_from_key(ui.Key(d.view.box_key))
+	pv_box := ui.box_from_key(ui.Key(d.preview.scroll_key))
+	testing.expect(t, ed_box != nil && pv_box != nil, "editor and preview scroll boxes present in side-by-side")
+	testing.expect(t, pv_box.rect.min.x >= ed_box.rect.max.x - 2, "preview sits to the right of the editor, not stacked below")
 
 	// Edit the Markdown document and verify the live preview reparses on the worker.
 	doc_caret(d, text.end_pos(d.version))

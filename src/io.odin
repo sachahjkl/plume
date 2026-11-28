@@ -69,6 +69,7 @@ load_run :: proc(data: rawptr) {
 	l := (^Load)(data)
 	context.allocator = runtime.heap_allocator()
 	l.language, l.has_language = syntax.language_of_file(filepath.base(l.path))
+	if !l.has_language && is_markdown_path(l.path) { l.language, l.has_language = syntax.language("markdown") }
 	size, stamp, ok := fsx.stat(l.path)
 	l.stamp, l.size = stamp, size
 	// (a name that is there but is no regular file, a pipe or a device: never read, never written over)
@@ -356,7 +357,11 @@ save_done :: proc(data: rawptr, _: u64) {
 		delete(d.path, runtime.heap_allocator())
 		d.path = strings.clone(s.path, runtime.heap_allocator())
 		doc_titles(app)
-		if lang, ok := syntax.language_of_file(filepath.base(d.path)); ok { d.language, d.has_language = lang, true }
+		if lang, ok := syntax.language_of_file(filepath.base(d.path)); ok {
+			d.language, d.has_language = lang, true
+		} else if is_markdown_path(d.path) {
+			d.language, d.has_language = syntax.language("markdown")
+		}
 		recent_add(app, d.path)
 	}
 	// the version written is what the file holds; the document goes on from it when nothing was typed since

@@ -223,7 +223,7 @@ app_open :: proc(o: App_Options) -> ^App {
 		app.changelog.english = CHANGELOG
 		prefs_page.changelog_after_update(&app.changelog, &app.prefs, APP_VERSION, &app.announcer, proc(user: rawptr) {
 			app := (^App)(user)
-			app.settings_open = true
+			settings_open(app)
 			prefs_page.show(&app.settings_page, &app.prefs, settings_options(app), prefs_page.CHANGELOG_PAGE)
 		}, app)
 	}
@@ -421,7 +421,7 @@ open_request :: proc(app: ^App, r: Open_Request) {
 		d.center = true
 		pending_caret(d, r.line - 1, max(r.col - 1, 0))
 	}
-	app.settings_open = false
+	settings_close(app)
 	focus_editor(app)
 }
 

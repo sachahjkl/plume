@@ -1,9 +1,9 @@
 package plume
 
-// The settings: gui_toolkit's page of the preferences (gt:prefs_page), in place of the document. The gear of the title
-// bar or Ctrl+, opens it; the arrow, Escape or Ctrl+, again goes back. Each change is applied at once: the toolkit's
-// standard settings by prefs_page.standard_watch, plume's by settings_changed. The writer saves the file off the
-// interface's thread.
+// The settings: gui_toolkit's page of the preferences (gt:prefs_page), in a resizable modal dialog over the editor so
+// live changes (theme, colour scheme, font size, minimap, wrap, line numbers) stay visible behind it. Ctrl+, opens or
+// closes it; Escape, clicking outside, or the dialog's close button also close it. Each change is applied at once: the
+// toolkit's standard settings by prefs_page.standard_watch, plume's by settings_changed.
 
 import "base:runtime"
 import i18n "gt:i18n"
@@ -11,14 +11,57 @@ import lucide "gt:lucide"
 import prefs_page "gt:prefs_page"
 import "gt:ui"
 
-settings_toggle :: proc(app: ^App) {
-	app.settings_open = !app.settings_open
-	if app.settings_open { prefs_page.focus_search(&app.settings_page) }
+VIEW_SETTINGS :: "settings"
+
+settings_view_register :: proc(app: ^App) {
+	ui.view_register(&app.views, VIEW_SETTINGS, settings_dialog_view, ui.View_Options{
+		title         = i18n.later("Settings"),
+		icon          = lucide.SETTINGS,
+		home          = .Dialog,
+		resizable     = true,
+		width_em      = 64,
+		height_em     = 40,
+		min_width_em  = 40,
+		min_height_em = 24,
+	})
 }
 
-// Escape goes back, unless an editor of a preference has the keyboard (Escape gives it back to the list first).
-settings_keys :: proc(app: ^App) {
-	if prefs_page.escape_leaves(&app.settings_page) { app.settings_open = false }
+settings_open :: proc(app: ^App) {
+	if !ui.view_is_open(&app.views, VIEW_SETTINGS) {
+		ui.view_open(&app.views, VIEW_SETTINGS, app)
+		prefs_page.focus_search(&app.settings_page)
+	}
+	app.settings_open = true
+}
+
+settings_close :: proc(app: ^App) {
+	if ui.view_is_open(&app.views, VIEW_SETTINGS) {
+		ui.view_close(&app.views, VIEW_SETTINGS)
+	}
+	app.settings_open = false
+}
+
+settings_toggle :: proc(app: ^App) {
+	if ui.view_is_open(&app.views, VIEW_SETTINGS) {
+		settings_close(app)
+	} else {
+		settings_open(app)
+	}
+}
+
+@(private = "file")
+settings_dialog_view :: proc(v: ^ui.View, app: ^App) {
+	if ui.command_pressed(ACTIONS[.Settings]) {
+		ui.view_end(v, 0)
+		app.settings_open = false
+		return
+	}
+	if prefs_page.escape_leaves(&app.settings_page) {
+		ui.view_end(v, 0)
+		app.settings_open = false
+		return
+	}
+	settings_build(app)
 }
 
 // The pages, their order and their icons: each a group of the registry (a name's first segment). The toolkit adds its

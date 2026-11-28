@@ -33,11 +33,10 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 	markdown_preview_follow(app)
 	session_follow(app)
 	autosave_follow(app)
+	app.settings_open = ui.view_is_open(&app.views, VIEW_SETTINGS)
 	if ui.views_frame(&app.views) {
 		window_keys(app)
-		if app.settings_open {
-			settings_keys(app)
-		} else if ui.focus_key() == app.editor_key && app.editor_key != 0 {
+		if !app.settings_open && ui.focus_key() == app.editor_key && app.editor_key != 0 {
 			actions_keys(app)
 		}
 		actions_build(app)
@@ -76,17 +75,11 @@ build_page :: proc(app: ^App, em: f32) {
 	build_title(app, em)
 	ui.hline(ui.fill())
 	crash_bar.bar(&app.crash_bar, {name = APP_TITLE, version = APP_VERSION, repository = "sachahjkl/plume"})
+	// (the side panels' space: its centre the documents; settings opens in a modal over it so changes show live behind)
 	ui.next({width = ui.fill(), height = ui.fill()})
-	if app.settings_open {
-		ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
-		if ui.column() { settings_build(app) }
-	} else {
-		// (the side panels' space: its centre the documents)
+	if ui.views_dock(&app.views, BODY_SPACE, {content = true}) {
 		ui.next({width = ui.fill(), height = ui.fill()})
-		if ui.views_dock(&app.views, BODY_SPACE, {content = true}) {
-			ui.next({width = ui.fill(), height = ui.fill()})
-			if ui.row(id = "###body") { dock_build(app, em) }
-		}
+		if ui.row(id = "###body") { dock_build(app, em) }
 	}
 	ui.hline(ui.fill())
 	build_status(app, em)
@@ -124,9 +117,7 @@ build_title :: proc(app: ^App, em: f32) {
 		bar := ui.parent_box().rect
 		// (no document: the empty page says the program's name; the bar says nothing)
 		name, folder := "", ""
-		switch {
-		case app.settings_open: name = tr("Settings")
-		case d != nil:
+		if d != nil {
 			name = d.title
 			if doc_edited(d) { name = fmt.tprintf("%s ●", d.title) }
 			if d.path != "" { folder = filepath.base(filepath.dir(d.path)) }
@@ -147,15 +138,11 @@ build_title :: proc(app: ^App, em: f32) {
 			ui.spacer(ui.fill())
 			if lean > 0 { ui.spacer(ui.px(lean), exact = true) }
 		}
-		if d != nil && d.version != nil && doc_is_markdown(d) && !app.settings_open {
+		if d != nil && d.version != nil && doc_is_markdown(d) {
 			title_tool(app, .Markdown_Preview, em)
 			ui.space(ui.SPACE_1)
 			title_tool(app, .Markdown_Side_By_Side, em)
 			ui.space(ui.SPACE_1)
-		}
-		if app.settings_open {
-			ui.next({height = ui.px(em * 1.8), radius = em * 0.3})
-			if ui.button("back", tr("Back to the text"), icon = lucide.ARROW_LEFT, o = {face = .Ghost, tip = ui.key_tip(tr("Back to the text"), {.Escape, {}}), icon_font = ui.lucide_icons()}).clicked { app.settings_open = false }
 		}
 		if app.settings.system_title {
 			ui.space(ui.SPACE_2)
@@ -274,11 +261,11 @@ build_status :: proc(app: ^App, em: f32) {
 		}
 		if ui.style({font_size = em * 0.85}) {
 			d := current_doc(app)
-			if app.git_status.branch != "" && !app.settings_open {
+			if app.git_status.branch != "" {
 				status_item(app, "st_branch", lucide.GIT_BRANCH, app.git_status.branch, .Files, h)
 			}
 			msg := ui.status_text(&app.status)
-			if msg == "" && d != nil && !app.settings_open {
+			if msg == "" && d != nil {
 				switch d.state {
 				case .Loading, .Lazy: msg = fmt.tprintf(tr("Reading %s…"), d.title)
 				case .Partial:        msg = fmt.tprintf(tr("Reading the rest of %s…"), d.title)
@@ -288,7 +275,7 @@ build_status :: proc(app: ^App, em: f32) {
 			ui.space(ui.SPACE_2)
 			ui.next({width = ui.fill(), flags = {.Selectable}})
 			if ui.tags("weak") { ui.label(fmt.tprintf("%s###status", msg)) }
-			if d != nil && d.version != nil && !app.settings_open {
+			if d != nil && d.version != nil {
 				p := doc_primary(d)
 				place := fmt.tprintf(tr("Ln %d, Col %d"), p.head.line + 1, text.cells_at(text.line(d.version, p.head.line), p.head.col, d_tab(app, d)) + 1)
 				if len(d.sels) > 1 { place = fmt.tprintf(tr("%s · %d selections"), place, len(d.sels)) }

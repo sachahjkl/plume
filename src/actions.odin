@@ -423,7 +423,7 @@ Palette_Key :: struct {
 
 palette_init :: proc(app: ^App) {
 	if !app.headless { ui.palette_memory_open(&app.palette, &app.main.state, state_path("palette_choices.txt")) }
-	open :: proc(user: rawptr) { (^App)(user).settings_open = true }
+	open :: proc(user: rawptr) { settings_open((^App)(user)) }
 	options :: proc(user: rawptr) -> prefs_page.Page_Options { return settings_options((^App)(user)) }
 	prefs_page.palette_settings_add(&app.palette, &app.palette_state.settings, &app.prefs, &app.settings_page, options, open, app)
 	palette_sources_add(app)

@@ -523,7 +523,6 @@ fr Aller à la ligne %d, colonne %d
 en Go to line %d
 fr Aller à la ligne %d
 
-
 en The version is copied
 fr La version est copiée
 

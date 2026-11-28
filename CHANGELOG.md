@@ -3,6 +3,22 @@
 All notable changes to plume are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.3.0] - 2026-11-28 00:24
+
+### Added
+- **Debug panels.** Ctrl+Alt+Shift+D shows eight panels of Plume's own state: the opening's steps and the builds' times, the document (its format switched live, read it again, save, simulate a change on the disk or an unreadable file), the editor's look changed live and its cache dropped, the workers, the find, the margin's changes, the session and the folder, each with acts that do what they say.
+
+### Changed
+- **Compact rows shortcut.** Compact rows now uses Ctrl+Shift+Alt+R instead of Ctrl+Alt+Shift+D, leaving Ctrl+Alt+Shift+D for the debug window.
+- **The window redone, closer to the editors one knows.**
+  - A menu bar (File, Edit, Selection, View, Go, Find, Help) with each command's words and key; the file's name and its folder centred on the window. The row of small unlabelled icons is gone.
+  - The folder's tree is the toolkit's: indentation guides, icons, a search as one types, new file and new folder, rename, delete, drag and drop, and git's letter beside each changed file. The side panels are panels, not tabs; their acts show under the pointer.
+  - The margin: numbers right-aligned, the caret's line brighter, the changes as thin bars in their own column clear of the text, fold chevrons only under the pointer.
+  - A change's old lines open between the lines, under it, with Put it back, the previous and the next change: nothing of the text is covered any more.
+  - The find bar starts at the text's column, its switches inside the field, a readable "3 of 17", a tooltip on every button.
+  - A dense status bar with separators: the git branch, the place, the indentation, the encoding, the line ending and the language, each a button.
+  - The scroll bar shows the find's matches and the changes as ticks; the minimap sits inside the editor, on the text's ground, and shows the view's place under the pointer.
+
 ## [0.2.1] - 2026-11-27 11:52
 
 ### Fixed
@@ -13,5 +29,6 @@ and the versions follow [semantic versioning](https://semver.org/).
 ### Added
 - **Plume, a text editor for code and prose.** A file opens with its text in the first frame, a large one shows its start while the rest is read. Tabs and panes, colour schemes dark and light, several carets and a column, find and replace with patterns and inside the selection, find in the folder's files, the folder's tree, the lines changed since the last commit with their preview, folding, wrap, minimap, rulers and guides. The session keeps the tabs and their unsaved text; a file changed on the disk is read again or you choose. Encodings and line endings are kept and switched from the status bar. plume file:12:5 opens a file at a line, in the running window, and a name with no file opens empty for the save to make it. A save never leaves a file half written, keeps its mode and its links, never writes over what another program wrote since, and never writes a character its encoding cannot hold.
 
+[0.3.0]: https://github.com/sachahjkl/plume/releases/tag/v0.3.0
 [0.2.1]: https://github.com/sachahjkl/plume/releases/tag/v0.2.1
 [0.2.0]: https://github.com/sachahjkl/plume/releases/tag/v0.2.0

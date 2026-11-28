@@ -8,6 +8,7 @@ import "core:fmt"
 import "core:os"
 import "core:testing"
 import config "gt:config"
+import prefs_page "gt:prefs_page"
 import "gt:testkit"
 import session "gt:testkit/session"
 import "gt:ui"
@@ -83,10 +84,23 @@ about_opens_a_modal_and_closes_with_escape :: proc(t: ^testing.T) {
 	s, app := start(t)
 	session.frames(s, 2)
 	session.key(s, .F1, {.Shift})
-	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return ui.view_is_open(&app.views, VIEW_ABOUT) }, "about modal opens")
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return app.about_open }, "about modal opens")
+	session.wait_box(s, "about_close")
 	session.wait_text(s, APP_VERSION)
+	testing.expect(t, session.find_text(s, ui.VERSION) != nil, "toolkit version shown")
 	session.key(s, .Escape)
-	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return !ui.view_is_open(&app.views, VIEW_ABOUT) }, "Escape closes about modal")
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return !app.about_open }, "Escape closes about modal")
+
+	// Reopen and click What's new: About closes and Settings opens directly on the built-in What's new page.
+	session.key(s, .F1, {.Shift})
+	session.wait_box(s, "about_whats_new")
+	session.frames(s, 2)
+	session.click(s, "about_whats_new")
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return !app.about_open && app.settings_open && ui.view_is_open(&app.views, VIEW_SETTINGS)
+	}, "What's new closes About and opens Settings")
+	testing.expect_value(t, app.settings_page.current, prefs_page.CHANGELOG_PAGE)
+	session.wait_text(s, "What's new")
 }
 
 ui_Box :: ui.Box

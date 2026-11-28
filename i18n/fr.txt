@@ -523,17 +523,8 @@ fr Aller à la ligne %d, colonne %d
 en Go to line %d
 fr Aller à la ligne %d
 
-en Version %s · gui_toolkit %s
-fr Version %s · gui_toolkit %s
-
 en Write code and prose in a window that never waits.
 fr Écrire du code et du texte dans une fenêtre qui n'attend jamais.
-
-en Copy version
-fr Copier la version
-
-en Website
-fr Site web
 
 en The version is copied
 fr La version est copiée

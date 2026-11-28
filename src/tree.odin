@@ -36,7 +36,6 @@ side_views_register :: proc(app: ^App) {
 	ui.view_register(vs, VIEW_FILES, files_view, ui.View_Options{title = "Files", icon = lucide.FOLDER_TREE, home = .Panel, home_place = {space = BODY_SPACE, edge = .Left}, extent_em = SIDE_EM, min_width_em = 10})
 	ui.view_register(vs, VIEW_SEARCH, search_view, ui.View_Options{title = "Find in files", icon = lucide.FILE_SEARCH, home = .Panel, home_place = {space = BODY_SPACE, edge = .Left}, extent_em = SIDE_EM, min_width_em = 12})
 	settings_view_register(app)
-	about_view_register(app)
 }
 
 side_destroy :: proc(app: ^App) {

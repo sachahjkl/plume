@@ -6,11 +6,13 @@ package plume
 
 import "base:runtime"
 import "core:fmt"
+import "core:strings"
 import config "gt:config"
 import i18n "gt:i18n"
 import lucide "gt:lucide"
 import "gt:platform"
 import prefs_page "gt:prefs_page"
+import "gt:render"
 import update "gt:update"
 import "gt:ui"
 
@@ -41,79 +43,49 @@ update_installed :: proc(app: ^App) -> bool { return app.updates.updater != nil 
 ////////////////////////////////
 // About plume
 
-VIEW_ABOUT :: "about"
-
-about_view_register :: proc(app: ^App) {
-	ui.view_register(&app.views, VIEW_ABOUT, about_dialog_view, ui.View_Options{
-		title    = i18n.later("About Plume"),
-		icon     = lucide.FEATHER,
-		home     = .Dialog,
-		width_em = 34,
-	})
-}
-
-// Opens Plume's About modal (ready to swap for gui_toolkit's shared about_modal once v0.370.0 lands).
 act_about :: proc(app: ^App) {
-	if ui.view_is_open(&app.views, VIEW_ABOUT) {
-		ui.view_close(&app.views, VIEW_ABOUT)
+	if app.about_open {
+		app.about_open = false
 		return
 	}
-	ui.view_open(&app.views, VIEW_ABOUT, app)
+	settings_close(app)
+	app.about_open = true
 }
 
+// Renderer and window lines appended to Copy diagnostics from data already held on the interface thread.
 @(private = "file")
-about_dialog_view :: proc(v: ^ui.View, app: ^App) {
-	em := ui.font_size()
-	ui.next({width = ui.fill(), height = ui.children_sum(), axis = .Y})
-	if ui.column(id = "###about_body") {
-		ui.spacer(ui.px(em * 0.9))
-		ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X})
-		if ui.row(.Center, id = "###about_head") {
-			ui.spacer(ui.px(em * 1.2))
-			ui.next({width = ui.px(em * 2.4), height = ui.px(em * 2.4), font = ui.lucide_icons(), font_size = em * 2.0, text_align = .Center, fg = ui.color("accent")})
-			ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.tprintf("%s###about_icon", lucide.FEATHER))
-			ui.spacer(ui.px(em * 0.8))
-			ui.next({width = ui.fill(), height = ui.children_sum(), axis = .Y})
-			if ui.column(id = "###about_titles") {
-				ui.next({font_size = em * 1.35})
-				ui.label(fmt.tprintf("%s###about_name", APP_TITLE))
-				if ui.tags("weak") {
-					ui.label(fmt.tprintf(i18n.tr("Version %s · gui_toolkit %s"), APP_VERSION, ui.VERSION))
-				}
-			}
-			ui.spacer(ui.px(em * 1.2))
-		}
-		ui.spacer(ui.px(em * 0.9))
-		ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X})
-		if ui.row(id = "###about_desc_row") {
-			ui.spacer(ui.px(em * 1.2))
-			ui.next({width = ui.fill()})
-			ui.label(i18n.tr("Write code and prose in a window that never waits."))
-			ui.spacer(ui.px(em * 1.2))
-		}
-		ui.spacer(ui.px(em * 0.4))
-		ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X})
-		if ui.row(id = "###about_copy_row") {
-			ui.spacer(ui.px(em * 1.2))
-			if ui.tags("weak") { ui.label("Copyright (c) 2026 sachahjkl · Froment Software") }
-			ui.spacer(ui.px(em * 1.2))
-		}
-		ui.spacer(ui.px(em * 1.0))
-		ui.hline(ui.fill())
-		ui.spacer(ui.px(em * 0.8))
-		ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X})
-		if ui.row(.Center, id = "###about_actions") {
-			ui.spacer(ui.px(em * 1.2))
-			if ui.button("about_copy", i18n.tr("Copy version"), icon = lucide.COPY, o = {icon_font = ui.lucide_icons()}).clicked { act_version_copy(app) }
-			ui.space(ui.CONTROL_GAP)
-			if ui.button("about_site", i18n.tr("Website"), icon = lucide.GLOBE, o = {icon_font = ui.lucide_icons()}).clicked { act_website(app) }
-			ui.space(ui.CONTROL_GAP)
-			if ui.button("about_notes", i18n.tr("Release notes"), icon = lucide.SCROLL_TEXT, o = {icon_font = ui.lucide_icons()}).clicked { act_changelog(app) }
-			ui.spacer(ui.fill())
-			ui.spacer(ui.px(em * 1.2))
-		}
-		ui.spacer(ui.px(em * 1.0))
+about_diagnostics :: proc(app: ^App) -> string {
+	a := render.adapter_info(&app.shared.r)
+	adapter := a.name != "" ? a.name : "?"
+	b := strings.builder_make(context.temp_allocator)
+	if a.software {
+		fmt.sbprintf(&b, "Graphics adapter: %s (software rasterizer)\n", adapter)
+	} else {
+		fmt.sbprintf(&b, "Graphics adapter: %s\n", adapter)
 	}
+	fmt.sbprintf(&b, "Graphics API: %s (%s)", a.api, render.backend_name())
+	if w := app.main.win; w != nil {
+		fmt.sbprintf(&b, "\nWindow: %dx%d @ %.2fx", w.size.x, w.size.y, w.dpi_scale)
+	}
+	return strings.to_string(b)
+}
+
+about_build :: proc(app: ^App) {
+	if !app.about_open { return }
+	ui.about_modal("about", &app.about_open, {
+		name         = APP_TITLE,
+		version      = APP_VERSION,
+		tagline      = i18n.tr("Write code and prose in a window that never waits."),
+		licence      = "MIT",
+		copyright    = "Copyright (c) 2026 sachahjkl · Froment Software",
+		icon         = lucide.FEATHER,
+		on_whats_new = proc(user: rawptr) { settings_open_whats_new((^App)(user)) },
+		website_url  = SITE_URL,
+		releases_url = REPOSITORY_URL + "/releases",
+		diagnostics  = about_diagnostics(app),
+		on_link      = proc(url: string, user: rawptr) { launch((^App)(user), .Url, url) },
+		user         = app,
+	})
 }
 
 act_website :: proc(app: ^App) { launch(app, .Url, SITE_URL) }

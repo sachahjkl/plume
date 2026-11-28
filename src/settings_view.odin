@@ -27,11 +27,18 @@ settings_view_register :: proc(app: ^App) {
 }
 
 settings_open :: proc(app: ^App) {
+	app.about_open = false
 	if !ui.view_is_open(&app.views, VIEW_SETTINGS) {
 		ui.view_open(&app.views, VIEW_SETTINGS, app)
 		prefs_page.focus_search(&app.settings_page)
 	}
 	app.settings_open = true
+}
+
+// Opens Settings directly on the built-in What's new page.
+settings_open_whats_new :: proc(app: ^App) {
+	settings_open(app)
+	prefs_page.show(&app.settings_page, &app.prefs, settings_options(app), prefs_page.CHANGELOG_PAGE)
 }
 
 settings_close :: proc(app: ^App) {

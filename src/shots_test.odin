@@ -149,7 +149,8 @@ shots :: proc(t: ^testing.T) {
 
 		// About Plume modal (wait for measure + fade animation to complete)
 		action_run(app, .About)
-		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return ui.view_is_open(&app.views, VIEW_ABOUT) }, "about opens")
+		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return app.about_open }, "about opens")
+		session.wait_box(s, "about_close")
 		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return !app.main.state.anim_busy }, "about fade finishes")
 		save(s, "about_modal.png")
 	}

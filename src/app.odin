@@ -81,6 +81,7 @@ App :: struct {
 	changelog:     prefs_page.Changelog,
 	settings_open: bool,
 	settings_page: prefs_page.Page,
+	about_open:    bool,
 
 	// the window's tools
 	keymap:        ui.Keymap,
@@ -218,17 +219,15 @@ app_open :: proc(o: App_Options) -> ^App {
 	h.input = app_input
 	h.close_asked = proc(h: ^host.Host) { quit_asked((^App)(h.user)) }
 	licence_init(app)
+	app.changelog.english = CHANGELOG
 	if !o.headless {
 		ui.file_dialog_memory(&h.state, state_path("file_dialogs.txt"))
 		platform.drop_target_enable(h.win, true)
 		app.devtools = devtools.start_from_env(h.win, APP_NAME)
 		h.before_input = proc(h: ^host.Host) { app := (^App)(h.user); devtools.service(app.devtools, &h.state, &app.shared.r) }
 		prefs_page.placement_restore(&app.placement, &app.prefs, h.win)
-		app.changelog.english = CHANGELOG
 		prefs_page.changelog_after_update(&app.changelog, &app.prefs, APP_VERSION, &app.announcer, proc(user: rawptr) {
-			app := (^App)(user)
-			settings_open(app)
-			prefs_page.show(&app.settings_page, &app.prefs, settings_options(app), prefs_page.CHANGELOG_PAGE)
+			settings_open_whats_new((^App)(user))
 		}, app)
 	}
 	palette_init(app)

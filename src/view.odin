@@ -36,7 +36,7 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 	app.settings_open = ui.view_is_open(&app.views, VIEW_SETTINGS)
 	if ui.views_frame(&app.views) {
 		window_keys(app)
-		if !app.settings_open && ui.focus_key() == app.editor_key && app.editor_key != 0 {
+		if !app.settings_open && !app.about_open && ui.focus_key() == app.editor_key && app.editor_key != 0 {
 			actions_keys(app)
 		}
 		actions_build(app)
@@ -45,6 +45,7 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 		if ui.parent(page) { build_page(app, em) }
 		menus_build(app, em)
 		install_follow(app)
+		about_build(app)
 	}
 	first_frames(app)
 }

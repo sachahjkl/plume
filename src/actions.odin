@@ -20,7 +20,7 @@ Action :: enum u8 {
 	Select_Next, Select_All_Matches, Split_Lines, Select_Line, Delete_Line, Duplicate_Line, Move_Line_Up, Move_Line_Down,
 	Toggle_Comment, Join_Lines, Line_Below, Line_Above, Go_To_Bracket, Upper_Case, Lower_Case, Sort_Lines,
 	Fold, Unfold, Fold_All, Unfold_All, Next_Change, Previous_Change, Show_Change,
-	Files, Wrap, Minimap, Whitespace, Split_Right, Split_Left,
+	Files, Wrap, Minimap, Whitespace, Markdown_Preview, Markdown_Side_By_Side, Split_Right, Split_Left,
 	Language, Encoding, Line_Ending, Indentation, Reveal, Copy_Path, Open_With,
 	Settings, Shortcuts,
 	// the program's own (program_actions.odin): the suite's commands, by its ids and keys
@@ -74,6 +74,8 @@ ACTIONS := [Action]ui.Command{
 	.Wrap           = {id = "wrap", label = i18n.later("Wrap long lines"), group = i18n.later("View"), keys = {{.Z, {.Alt}}}, icon = lucide.TEXT_WRAP, tags = {"word wrap", "soft wrap"}, toggle = true, scope = .Window},
 	.Minimap        = {id = "minimap", label = i18n.later("Minimap"), group = i18n.later("View"), icon = lucide.MAP, tags = {"overview"}, toggle = true, scope = .Window},
 	.Whitespace     = {id = "whitespace", label = i18n.later("Show every space and tab"), group = i18n.later("View"), icon = lucide.PILCROW, tags = {"invisibles", "whitespace"}, toggle = true, scope = .Window},
+	.Markdown_Preview      = {id = "markdown_preview", label = i18n.later("Markdown preview"), group = i18n.later("View"), keys = {{.V, {.Ctrl, .Shift}}}, icon = lucide.EYE, tags = {"markdown", "render", "preview", "read"}, toggle = true, scope = .Window},
+	.Markdown_Side_By_Side = {id = "markdown_side_by_side", label = i18n.later("Markdown preview beside text"), group = i18n.later("View"), keys = {{.V, {.Ctrl, .Alt}}}, icon = lucide.COLUMNS_2, tags = {"markdown", "split", "side by side", "live preview"}, toggle = true, scope = .Window},
 	.Split_Right    = {id = "split_right", label = i18n.later("Move the tab to the right"), group = i18n.later("View"), keys = {{.Right, {.Ctrl, .Alt, .Shift}}}, icon = lucide.COLUMNS_2, tags = {"split", "side by side", "pane"}, scope = .Window},
 	.Split_Left     = {id = "split_left", label = i18n.later("Move the tab to the left"), group = i18n.later("View"), keys = {{.Left, {.Ctrl, .Alt, .Shift}}}, icon = lucide.COLUMNS_2, tags = {"split", "side by side", "pane"}, scope = .Window},
 	.Language       = {id = "language", label = i18n.later("Language of the file…"), group = i18n.later("Document"), icon = lucide.CODE, tags = {"syntax", "mode", "highlighting"}, scope = .Window},
@@ -132,6 +134,8 @@ action_enabled :: proc(app: ^App, a: Action) -> bool {
 		return edit
 	case .Next_Change, .Previous_Change, .Show_Change:
 		return doc && len(d.marks.runs) > 0
+	case .Markdown_Preview, .Markdown_Side_By_Side:
+		return doc && doc_is_markdown(d)
 	case .Find_In_Files:   return app.folder != "" || named
 	case .Reveal, .Copy_Path, .Open_With: return named
 	case .Recent:          return len(app.memory.recent) > 0
@@ -149,6 +153,8 @@ action_on :: proc(app: ^App, a: Action) -> bool {
 	case .Wrap:       return app.settings.editor.wrap != .Off
 	case .Minimap:    return app.settings.editor.minimap
 	case .Whitespace: return app.settings.editor.whitespace == .All
+	case .Markdown_Preview:      d := current_doc(app); return d != nil && d.preview.mode == .Preview
+	case .Markdown_Side_By_Side: d := current_doc(app); return d != nil && d.preview.mode == .Side_By_Side
 	}
 	return false
 }
@@ -201,6 +207,8 @@ action_run :: proc(app: ^App, a: Action) {
 	case .Wrap:           pref_set_string(app, "editor.wrap", app.settings.editor.wrap == .Off ? "window" : "off")
 	case .Minimap:        pref_set_string(app, "editor.minimap", app.settings.editor.minimap ? "false" : "true")
 	case .Whitespace:     pref_set_string(app, "editor.whitespace", app.settings.editor.whitespace == .All ? "selection" : "all")
+	case .Markdown_Preview:      markdown_preview_toggle(app, d)
+	case .Markdown_Side_By_Side: markdown_preview_toggle_split(app, d)
 	case .Split_Right:    split_move(app, d, .Right)
 	case .Split_Left:     split_move(app, d, .Left)
 	case .Language:       palette_open_on(app, .Choose, "language ")
@@ -408,6 +416,8 @@ Palette_Key :: struct {
 	docs:     int,
 	recent:   u64,
 	marks:    int,
+	markdown: bool,
+	preview:  Preview_Mode,
 	updates:  [3]bool,
 }
 
@@ -425,6 +435,7 @@ palette_give :: proc(app: ^App) {
 	d := current_doc(app)
 	key := Palette_Key{
 		app.current, d != nil ? d.revision : 0, app.settings_open, len(app.docs), app.memory.version, d != nil ? len(d.marks.runs) : 0,
+		doc_is_markdown(d), d != nil ? d.preview.mode : .Off,
 		{has_updater(app), update_available(app), update_installed(app)},
 	}
 	if !ps.made || key != ps.made_for {

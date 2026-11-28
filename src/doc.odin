@@ -84,6 +84,7 @@ Doc :: struct {
 	loaded_ms:     f64,
 	format_changed: bool,        // its encoding or its line ending was changed since the last save
 	view:          Doc_View,     // where its lines stand in its editor (editor_layout.odin)
+	preview:       Markdown_Preview, // Markdown rendered preview and side-by-side live preview (markdown_preview.odin)
 }
 
 doc_edited :: proc(d: ^Doc) -> bool { return d.version != nil && (d.version != d.saved || d.format_changed) }
@@ -103,6 +104,7 @@ doc_destroy :: proc(d: ^Doc) {
 	delete(d.restore)
 	git_marks_clear(&d.marks)
 	find_result_clear(&d.find)
+	markdown_preview_destroy(&d.preview)
 	free(d)
 }
 

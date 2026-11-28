@@ -113,6 +113,8 @@ menus_bar :: proc(app: ^App, em: f32) {
 	if ui.menu(view, w) {
 		item(app, .Files); item(app, .Wrap); item(app, .Minimap); item(app, .Whitespace)
 		ui.menu_separator()
+		item(app, .Markdown_Preview); item(app, .Markdown_Side_By_Side)
+		ui.menu_separator()
 		item(app, .Split_Right); item(app, .Split_Left)
 		ui.menu_separator()
 		item(app, .Fold); item(app, .Unfold); item(app, .Fold_All); item(app, .Unfold_All)

@@ -303,3 +303,62 @@ moving_lines_keeps_syntax_highlighting_without_blinking :: proc(t: ^testing.T) {
 		return ok && info.spans != nil && !info.spans_stale
 	}, "background highlight refreshes stale carried spans")
 }
+
+// Markdown files support rendered preview (Ctrl+Shift+V) and live side-by-side preview (Ctrl+Alt+V),
+// parsed on a background worker without reparsing on the interface thread.
+@(test)
+markdown_preview_and_side_by_side_update_live :: proc(t: ^testing.T) {
+	// Plain text file: preview actions disabled.
+	{
+		_, app_txt, d_txt := open_text(t, "just plain text\n", "plain.txt")
+		testing.expect(t, !doc_is_markdown(d_txt), "plain.txt is not markdown")
+		testing.expect(t, !action_enabled(app_txt, .Markdown_Preview), "preview disabled for .txt")
+		testing.expect(t, !action_enabled(app_txt, .Markdown_Side_By_Side), "side-by-side disabled for .txt")
+	}
+
+	body := "# Hello Markdown\n\nSome **bold** text and `code`.\n\n- First item\n- Second item\n"
+	s, app, d := open_text(t, body, "notes.md")
+	testing.expect(t, doc_is_markdown(d), "notes.md is markdown")
+	testing.expect(t, action_enabled(app, .Markdown_Preview), "preview enabled for .md")
+	testing.expect(t, action_enabled(app, .Markdown_Side_By_Side), "side-by-side enabled for .md")
+
+	// Toggle full rendered preview via Ctrl+Shift+V.
+	session.key(s, .V, {.Ctrl, .Shift})
+	testing.expect_value(t, d.preview.mode, Preview_Mode.Preview)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		doc := current_doc(app)
+		return doc.preview.doc != nil && doc.preview.parsed_rev == doc.revision
+	}, "markdown parsed in background")
+	parses_after_open := d.preview.doc.parses
+	session.frames(s, 4)
+	testing.expect_value(t, d.preview.doc.parses, parses_after_open)
+
+	// Switch to side-by-side live preview via Ctrl+Alt+V.
+	session.key(s, .V, {.Ctrl, .Alt})
+	testing.expect_value(t, d.preview.mode, Preview_Mode.Side_By_Side)
+	session.frames(s, 3)
+	testing.expect(t, ui.box_from_key(ui.Key(d.view.box_key)) != nil, "editor scroll box present in side-by-side")
+	testing.expect(t, ui.box_from_key(ui.Key(d.preview.scroll_key)) != nil, "preview scroll box present in side-by-side")
+
+	// Edit the Markdown document and verify the live preview reparses on the worker.
+	doc_caret(d, text.end_pos(d.version))
+	session.key(s, .Return)
+	session.type_text(s, "## Live Heading")
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		doc := current_doc(app)
+		return doc.preview.doc != nil && doc.preview.parsed_rev == doc.revision && !doc.preview.busy
+	}, "live preview updates after edit")
+	found_heading := false
+	for b, i in d.preview.doc.blocks {
+		if b.kind == .Heading && b.level == 2 {
+			lines := d.preview.doc.lines[b.first:][:b.count]
+			if len(lines) > 0 && lines[0] == "Live Heading" { found_heading = true }
+		}
+		_ = i
+	}
+	testing.expect(t, found_heading, "live preview contains the newly typed heading")
+
+	// Toggle back off.
+	session.key(s, .V, {.Ctrl, .Alt})
+	testing.expect_value(t, d.preview.mode, Preview_Mode.Off)
+}

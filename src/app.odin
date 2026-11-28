@@ -459,6 +459,7 @@ doc_changed :: proc(app: ^App, d: ^Doc) {
 	session_dirty(app)
 	git_diff_ask(app, d)
 	find_refresh(app, d)
+	markdown_preview_dirty(app, d)
 	if app.settings.autosave == .Delay && d.path != "" { app.autosave_at = ui.now_ms() + f64(app.settings.autosave_ms); ui.wake_within(&app.main.state, app.settings.autosave_ms + 1) }
 }
 

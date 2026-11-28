@@ -19,7 +19,6 @@
 
 - **A language server.** Errors and warnings under the words, the definition a key away, completion as one types;
   started on demand per language, never before the first frame.
-- **Markdown beside its text.** The rendered page in a pane next to the file, scrolled with it.
 - **Compare two files, or a file with its last commit.** The toolkit's diff view in a tab, side by side or stacked.
 - **Open a large file with no wait for its line count.** Lines indexed by a worker as the file is read, the view usable
   from the first block on, for files of several gigabytes.

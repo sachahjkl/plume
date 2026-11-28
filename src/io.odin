@@ -214,6 +214,7 @@ load_done :: proc(data: rawptr, _: u64) {
 		doc_watch_follow(app)
 		git_ask(app, d)
 		recent_add(app, d.path)
+		markdown_preview_dirty(app, d)
 	}
 	if app.shown_first == 0 { app.shown_first = ui.now_ms() }
 	host.host_settle(&app.main)

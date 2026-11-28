@@ -74,3 +74,4 @@ shape. The plan is [ROADMAP.md](../../ROADMAP.md); the developer's how-to is [do
 - [features/session.md](features/session.md): the session, the unsaved text kept, the restore
 - [features/file-watch.md](features/file-watch.md): a file changed on the disk
 - [features/desktop.md](features/desktop.md): the install, the single instance, open at a line from a terminal
+- [features/markdown-preview.md](features/markdown-preview.md): Markdown preview and live side-by-side preview parsed on a worker

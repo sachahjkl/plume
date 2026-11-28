@@ -30,6 +30,7 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 	em := ui.font_size()
 	if prefs_page.themes_file_poll(&app.themes_file, &h.state) { host.host_settle(h) }
 	git_follow(app)
+	markdown_preview_follow(app)
 	session_follow(app)
 	autosave_follow(app)
 	if ui.views_frame(&app.views) {
@@ -98,10 +99,11 @@ glyph :: proc(g: string, width: f32, fg: Maybe(ui.Color) = nil, size: f32 = 0) {
 }
 
 @(private = "file")
-tool :: proc(app: ^App, a: Action, em: f32) {
+title_tool :: proc(app: ^App, a: Action, em: f32) {
 	c := ACTIONS[a]
-	ui.next({width = ui.px(em * TOOL_EM), height = ui.px(em * TOOL_EM), radius = em * 0.4})
-	sig := ui.button(c.id, icon = c.icon, o = {tip = ui.command_tip(c), icon_font = ui.lucide_icons(), disabled = !action_enabled(app, a), lit = action_on(app, a)})
+	h := ui.dense(em * 1.8)
+	ui.next({width = ui.px(h), height = ui.px(h), radius = em * 0.35})
+	sig := ui.button(c.id, icon = c.icon, o = {face = .Ghost, tip = ui.command_tip(c), icon_font = ui.lucide_icons(), disabled = !action_enabled(app, a), lit = action_on(app, a)})
 	ui.act_command(sig.box, c.id)
 	if sig.clicked { action_run(app, a) }
 }
@@ -144,6 +146,12 @@ build_title :: proc(app: ^App, em: f32) {
 			}
 			ui.spacer(ui.fill())
 			if lean > 0 { ui.spacer(ui.px(lean), exact = true) }
+		}
+		if d != nil && d.version != nil && doc_is_markdown(d) && !app.settings_open {
+			title_tool(app, .Markdown_Preview, em)
+			ui.space(ui.SPACE_1)
+			title_tool(app, .Markdown_Side_By_Side, em)
+			ui.space(ui.SPACE_1)
 		}
 		if app.settings_open {
 			ui.next({height = ui.px(em * 1.8), radius = em * 0.3})
@@ -213,7 +221,7 @@ doc_build :: proc(app: ^App, d: ^Doc, em: f32) {
 		if app.find.open && app.current == d.id { find_bar_build(app, d) }
 		switch {
 		case d.version != nil:
-			editor_build(app, d)
+			markdown_doc_build(app, d)
 			if app.focus_editor && app.current == d.id {
 				ui.set_focus(app.editor_key)
 				app.focus_editor = false

@@ -3,6 +3,21 @@
 All notable changes to plume are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.4.0] - 2026-11-28 11:23
+
+### Added
+- **Markdown preview and side-by-side live preview**: preview Markdown files rendered (Ctrl+Shift+V) or side by side with live updates and synced scrolling (Ctrl+Alt+V), parsed off the interface thread.
+
+### Changed
+- **About Plume modal**: About Plume (Shift+F1) opens a dialog with version and diagnostics copy actions, quick links, and a built-in What's new button that jumps straight to the in-app changelog.
+- **Cleaner debug panel names**: removed the redundant Plume  prefix from debug window panel tabs (Opening, Document, Editor, Workers, Find, Git, Session, Folder).
+- **Settings in a resizable modal**: opening Settings (Ctrl+,) shows a resizable dialog over the editor so theme, colour scheme, font size, minimap, wrap, and other changes appear live behind it.
+
+### Fixed
+- **Scoped Language, Encoding, Line Ending, and Indentation pickers**: each document picker opens its own searchable popup menu anchored above the status bar with only its own options and the current value checked.
+- **Go to line (Ctrl+G)**: typing a line or line:column now updates live, shows the target line's text, live-peeks the line in the editor behind the palette, jumps on Enter, and restores the previous view on Escape.
+- **No syntax highlight flash on line moves or edits**: moving lines with Alt+Up or Alt+Down and editing highlighted files keep syntax colours without flashing uncoloured text while re-highlighting runs.
+
 ## [0.3.0] - 2026-11-28 00:24
 
 ### Added
@@ -29,6 +44,7 @@ and the versions follow [semantic versioning](https://semver.org/).
 ### Added
 - **Plume, a text editor for code and prose.** A file opens with its text in the first frame, a large one shows its start while the rest is read. Tabs and panes, colour schemes dark and light, several carets and a column, find and replace with patterns and inside the selection, find in the folder's files, the folder's tree, the lines changed since the last commit with their preview, folding, wrap, minimap, rulers and guides. The session keeps the tabs and their unsaved text; a file changed on the disk is read again or you choose. Encodings and line endings are kept and switched from the status bar. plume file:12:5 opens a file at a line, in the running window, and a name with no file opens empty for the save to make it. A save never leaves a file half written, keeps its mode and its links, never writes over what another program wrote since, and never writes a character its encoding cannot hold.
 
+[0.4.0]: https://github.com/sachahjkl/plume/releases/tag/v0.4.0
 [0.3.0]: https://github.com/sachahjkl/plume/releases/tag/v0.3.0
 [0.2.1]: https://github.com/sachahjkl/plume/releases/tag/v0.2.1
 [0.2.0]: https://github.com/sachahjkl/plume/releases/tag/v0.2.0

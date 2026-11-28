@@ -44,7 +44,7 @@ VENDOR_MARK_PNG :: #load("../assets/froment-software-64.png")
 plume_identity :: proc() -> desktop.Identity {
 	sync.once_do(&identity_once, proc() {
 		id := desktop.identity_of("Froment Software", APP_TITLE, APP_NAME, runtime.heap_allocator())
-		id.description = "Write code and prose in a window that never waits."
+		id.description = "Text editor"
 		id.generic_name, id.categories = "Text Editor", "Utility;TextEditor;Development;"
 		id.keywords = "text;editor;code;notes;write;programming;"
 		id.uninstall_arguments = "--setup"

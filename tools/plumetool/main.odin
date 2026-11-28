@@ -25,7 +25,7 @@ project :: proc() -> toolbox.Project {
 	return {
 		name = "plume", repository = REPOSITORY, changelog = "CHANGELOG.md",
 		version_file = "src/main.odin", version_line = "APP_VERSION :: ", program = PROGRAM,
-		title = "Plume", description = "Write code and prose in a window that never waits.",
+		title = "Plume", description = "Text editor",
 		publisher = "Froment Software", copyright = "Copyright (c) 2026 sachahjkl",
 		// (only the icons plume names are compiled in; screen readers on Windows through AccessKit. No .Devtools: the
 		// DevTools endpoint stays out of a release; the debug window, Ctrl+Alt+Shift+D, is in every build from the

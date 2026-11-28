@@ -1,5 +1,5 @@
 {
-  description = "plume: write code and prose in a window that never waits.";
+  description = "Plume: text editor.";
 
   inputs = {
     # The toolkit, at the submodule's commit: a flake fetched from GitHub is a tarball without submodules
@@ -121,7 +121,7 @@
           name = "plume";
           desktopName = "Plume";
           genericName = "Text Editor";
-          comment = "Write code and prose in a window that never waits.";
+          comment = "Text editor";
           exec = "plume %F";
           icon = "plume";
           categories = ["Utility" "TextEditor" "Development"];
@@ -143,7 +143,7 @@
       '';
 
       meta = {
-        description = "Write code and prose in a window that never waits.";
+        description = "Text editor";
         license = lib.licenses.mit;
         platforms = [system];
         mainProgram = "plume";

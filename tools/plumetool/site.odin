@@ -24,7 +24,7 @@ SITE_LD :: [?][2]string{
 }
 
 site_meta :: proc() -> tk_site.Meta {
-	m := tk_site.meta_default(name = "Plume", url = "https://plume.froment.software/", repository = REPOSITORY, tagline = "Write code and prose in a window that never waits", theme = "#111317", accent = "#6fa8f5")
+	m := tk_site.meta_default(name = "Plume", url = "https://plume.froment.software/", repository = REPOSITORY, tagline = "Text editor", theme = "#111317", accent = "#6fa8f5")
 	@(static) ld := SITE_LD
 	m.ld_fields = ld[:]   // (static: the site command keeps the Meta as long as the tool runs)
 	return m

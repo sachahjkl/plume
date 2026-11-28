@@ -75,7 +75,6 @@ about_build :: proc(app: ^App) {
 	ui.about_modal("about", &app.about_open, {
 		name         = APP_TITLE,
 		version      = APP_VERSION,
-		tagline      = i18n.tr("Write code and prose in a window that never waits."),
 		licence      = "MIT",
 		copyright    = "Copyright (c) 2026 sachahjkl · Froment Software",
 		icon         = lucide.FEATHER,

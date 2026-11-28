@@ -6,11 +6,27 @@ package plume
 
 import "core:fmt"
 import i18n "gt:i18n"
+import syntax "gt:syntax"
 import "gt:ui"
+import text "text"
 
-TEXT_MENU      :: "plume_text_menu"
-OPEN_WITH_MENU :: "plume_open_with_menu"
-MENU_WIDTH_EM  :: 17
+TEXT_MENU        :: "plume_text_menu"
+OPEN_WITH_MENU   :: "plume_open_with_menu"
+LANGUAGE_MENU    :: "plume_language_menu"
+ENCODING_MENU    :: "plume_encoding_menu"
+LINE_ENDING_MENU :: "plume_line_ending_menu"
+INDENTATION_MENU :: "plume_indentation_menu"
+MENU_WIDTH_EM    :: 17
+
+// Opens a dedicated scoped picker anchored above its status bar button (toggles closed if already open).
+picker_open :: proc(app: ^App, menu_id: string, anchor_key: ui.Key) {
+	if ui.menu_is_open(menu_id) { ui.menu_close(); return }
+	if b := ui.box_from_key(anchor_key); b != nil && b.rect.max.x > b.rect.min.x {
+		ui.menu_open(menu_id, b.rect, b.key, from_keyboard = true, align = .End)
+		return
+	}
+	ui.menu_open(menu_id, ui.mouse_pos(), from_keyboard = true)
+}
 
 text_menu_open :: proc(app: ^App, d: ^Doc) {
 	app.current = d.id
@@ -42,6 +58,79 @@ menus_build :: proc(app: ^App, em: f32) {
 		app.menu_was_open = false
 	}
 	if ui.menu(OPEN_WITH_MENU, em * MENU_WIDTH_EM) { open_with_items(app) }
+	picker_menus_build(app, em)
+}
+
+@(private = "file")
+picker_menus_build :: proc(app: ^App, em: f32) {
+	d := current_doc(app)
+	if d == nil || d.version == nil { return }
+	if ui.menu(LANGUAGE_MENU, em * 15) {
+		ui.menu_heading(i18n.tr("Language"))
+		if ui.menu_item(i18n.tr("Plain text"), checked = !d.has_language).clicked {
+			d.has_language = false
+			focus_editor(app)
+		}
+		for l in syntax.LANGUAGES {
+			if !l.highlight && l.label != "Markdown" { continue }
+			if ui.menu_item(l.label, checked = d.has_language && d.language.label == l.label).clicked {
+				d.language, d.has_language = l, true
+				focus_editor(app)
+			}
+		}
+	}
+	if ui.menu(ENCODING_MENU, em * 14) {
+		ui.menu_heading(i18n.tr("Encoding"))
+		for name, e in text.ENCODING_NAMES {
+			if ui.menu_item(name, checked = d.encoding == e).clicked {
+				doc_set_encoding(app, d, e)
+				focus_editor(app)
+			}
+		}
+	}
+	if ui.menu(LINE_ENDING_MENU, em * 11) {
+		ui.menu_heading(i18n.tr("Line ending"))
+		for name, e in text.ENDING_NAMES {
+			if ui.menu_item(name, checked = d.ending == e).clicked {
+				doc_set_ending(app, d, e)
+				focus_editor(app)
+			}
+		}
+	}
+	if ui.menu(INDENTATION_MENU, em * 17) {
+		ui.menu_heading(i18n.tr("Indentation"))
+		spaces := doc_uses_spaces(app, d)
+		if ui.menu_item(i18n.tr("Indent with spaces"), checked = spaces).clicked {
+			d.indent_spaces = true
+			pref_set_string(app, "editor.insert_spaces", "true")
+			focus_editor(app)
+		}
+		if ui.menu_item(i18n.tr("Indent with tabs"), checked = !spaces).clicked {
+			d.indent_spaces = false
+			pref_set_string(app, "editor.insert_spaces", "false")
+			focus_editor(app)
+		}
+		ui.menu_separator()
+		ui.menu_heading(i18n.tr("Tab width"))
+		cur_w := d_tab(app, d)
+		for w in ([3]int{2, 4, 8}) {
+			if ui.menu_item(fmt.tprintf(i18n.tr("Tab width: %d"), w), checked = cur_w == w).clicked {
+				d.tab_width = w
+				d.view.dirty = true
+				pref_set_string(app, "editor.tab_width", fmt.tprintf("%d", w))
+				focus_editor(app)
+			}
+		}
+		ui.menu_separator()
+		if ui.menu_item(i18n.tr("Convert indentation to spaces")).clicked {
+			convert_indentation(app, d, true)
+			focus_editor(app)
+		}
+		if ui.menu_item(i18n.tr("Convert indentation to tabs")).clicked {
+			convert_indentation(app, d, false)
+			focus_editor(app)
+		}
+	}
 }
 
 item :: proc(app: ^App, a: Action) {

@@ -66,6 +66,5 @@ changes it (an encoding or an ending changed is saved with the file).
 
 ## Everything else
 
-Ctrl+K opens the palette: every command (`>`), a line (`@`), a recent file (`/`), the document's language, encoding,
-ending and indentation (`#`), every setting (`:`). F1 lists every key; each can be changed in the settings (Ctrl+,).
+Ctrl+K opens the palette: every command (`>`), a line (`@`), a recent file (`/`), every setting (`:`). F1 lists every key; each can be changed in the settings (Ctrl+,).
 Ctrl+wheel, Ctrl+= and Ctrl+- zoom the editors of the window; Ctrl+0 resets them.

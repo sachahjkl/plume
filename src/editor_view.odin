@@ -193,7 +193,10 @@ in_string_or_comment :: proc(user: rawptr, line, col: int) -> bool {
 WRAP_MAX_BYTES :: 16 * 1024 * 1024
 
 // The tab width of a document: its own (found in its text) or the settings'.
-d_tab :: proc(app: ^App, d: ^Doc) -> int { return max(app.settings.editor.tab_width, 1) }
+d_tab :: proc(app: ^App, d: ^Doc) -> int {
+	if d != nil && d.tab_width > 0 { return d.tab_width }
+	return max(app.settings.editor.tab_width, 1)
+}
 
 // The caret's on and off: blinking only while the window has the keyboard, waking the window at each change.
 @(private = "file")

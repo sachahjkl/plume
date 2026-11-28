@@ -413,3 +413,88 @@ go_to_line_searches_peeks_jumps_and_restores :: proc(t: ^testing.T) {
 	testing.expect_value(t, doc_primary(d).head, text.Pos{24, 3})
 	testing.expect(t, abs(d.scroll.y - orig_scroll.y) < 1.0, "Escape restores original scroll position")
 }
+
+// Helper: collect all text labels inside the currently open menu panel.
+@(private = "file")
+open_menu_texts :: proc(app: ^App) -> string {
+	s := &app.main.state
+	if len(s.menus) == 0 { return "" }
+	panel := s.boxes[s.menus[0].panel] or_else nil
+	if panel == nil { return "" }
+	sb := strings.builder_make(context.temp_allocator)
+	walk :: proc(b: ^ui.Box, sb: ^strings.Builder) {
+		if b.text != "" {
+			strings.write_string(sb, b.text)
+			strings.write_byte(sb, '\n')
+		}
+		for c := b.first; c != nil; c = c.next { walk(c, sb) }
+	}
+	walk(panel, &sb)
+	return strings.to_string(sb)
+}
+
+// Language, Encoding, Line Ending, and Indentation each open a strictly scoped picker with no unrelated items.
+@(test)
+document_pickers_are_strictly_scoped :: proc(t: ^testing.T) {
+	s, app, d := open_text(t, "package demo\n\tmain :: proc() {}\n", "demo.odin")
+
+	// Encoding picker: ONLY encodings.
+	action_run(app, .Encoding)
+	session.frames(s, 3)
+	enc_txt := open_menu_texts(app)
+	testing.expect(t, strings.contains(enc_txt, "UTF-8"), "encoding menu lists UTF-8")
+	testing.expect(t, strings.contains(enc_txt, "UTF-16 LE"), "encoding menu lists UTF-16 LE")
+	testing.expect(t, strings.contains(enc_txt, "Latin-1"), "encoding menu lists Latin-1")
+	testing.expect(t, !strings.contains(enc_txt, "Python"), "encoding menu does not list languages")
+	testing.expect(t, !strings.contains(enc_txt, "Tab width"), "encoding menu does not list indentation")
+	testing.expect(t, !strings.contains(enc_txt, "CRLF"), "encoding menu does not list line endings")
+	session.click_text(s, "Latin-1")
+	session.frames(s, 2)
+	testing.expect_value(t, d.encoding, text.Encoding.Latin1)
+
+	// Language picker: ONLY languages (including Markdown and Plain text).
+	action_run(app, .Language)
+	session.frames(s, 3)
+	lang_txt := open_menu_texts(app)
+	testing.expect(t, strings.contains(lang_txt, "Plain text"), "language menu lists Plain text")
+	testing.expect(t, strings.contains(lang_txt, "Odin"), "language menu lists Odin")
+	testing.expect(t, strings.contains(lang_txt, "Python"), "language menu lists Python")
+	testing.expect(t, strings.contains(lang_txt, "Markdown"), "language menu lists Markdown")
+	testing.expect(t, !strings.contains(lang_txt, "UTF-16 LE"), "language menu does not list encodings")
+	testing.expect(t, !strings.contains(lang_txt, "Tab width"), "language menu does not list indentation")
+	// Type-to-filter in menu selects Python.
+	session.type_text(s, "Python")
+	session.frames(s, 2)
+	session.key(s, .Return)
+	session.frames(s, 2)
+	testing.expect(t, d.has_language && d.language.label == "Python", "typing Python + Enter switches language")
+
+	// Line ending picker: ONLY LF and CRLF.
+	action_run(app, .Line_Ending)
+	session.frames(s, 3)
+	eol_txt := open_menu_texts(app)
+	testing.expect(t, strings.contains(eol_txt, "LF"), "line ending menu lists LF")
+	testing.expect(t, strings.contains(eol_txt, "CRLF"), "line ending menu lists CRLF")
+	testing.expect(t, !strings.contains(eol_txt, "UTF-8"), "line ending menu does not list encodings")
+	testing.expect(t, !strings.contains(eol_txt, "Odin"), "line ending menu does not list languages")
+	session.click_text(s, "CRLF")
+	session.frames(s, 2)
+	testing.expect_value(t, d.ending, text.Ending.Crlf)
+
+	// Indentation picker: ONLY indentation options.
+	action_run(app, .Indentation)
+	session.frames(s, 3)
+	ind_txt := open_menu_texts(app)
+	testing.expect(t, strings.contains(ind_txt, "Indent with spaces"), "indentation menu lists spaces toggle")
+	testing.expect(t, strings.contains(ind_txt, "Indent with tabs"), "indentation menu lists tabs toggle")
+	testing.expect(t, strings.contains(ind_txt, "Tab width: 2"), "indentation menu lists tab width 2")
+	testing.expect(t, strings.contains(ind_txt, "Tab width: 4"), "indentation menu lists tab width 4")
+	testing.expect(t, strings.contains(ind_txt, "Tab width: 8"), "indentation menu lists tab width 8")
+	testing.expect(t, strings.contains(ind_txt, "Convert indentation to spaces"), "indentation menu lists convert to spaces")
+	testing.expect(t, strings.contains(ind_txt, "Convert indentation to tabs"), "indentation menu lists convert to tabs")
+	testing.expect(t, !strings.contains(ind_txt, "UTF-8"), "indentation menu does not list encodings")
+	testing.expect(t, !strings.contains(ind_txt, "Python"), "indentation menu does not list languages")
+	session.click_text(s, "Tab width: 2")
+	session.frames(s, 2)
+	testing.expect_value(t, d_tab(app, d), 2)
+}

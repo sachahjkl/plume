@@ -285,13 +285,13 @@ build_status :: proc(app: ^App, em: f32) {
 				}
 				status_item(app, "st_place", "", place, .Go_To_Line, h)
 				status_rule(h)
-				status_item(app, "st_indent", "", doc_uses_spaces(app, d) ? fmt.tprintf(tr("Spaces: %d"), d_tab(app, d)) : fmt.tprintf(tr("Tabs: %d"), d_tab(app, d)), .Indentation, h)
+				app.status_indent_key = status_item(app, "st_indent", "", doc_uses_spaces(app, d) ? fmt.tprintf(tr("Spaces: %d"), d_tab(app, d)) : fmt.tprintf(tr("Tabs: %d"), d_tab(app, d)), .Indentation, h)
 				status_rule(h)
-				status_item(app, "st_enc", "", text.ENCODING_NAMES[d.encoding], .Encoding, h)
+				app.status_enc_key = status_item(app, "st_enc", "", text.ENCODING_NAMES[d.encoding], .Encoding, h)
 				status_rule(h)
-				status_item(app, "st_eol", "", text.ENDING_NAMES[d.ending], .Line_Ending, h)
+				app.status_eol_key = status_item(app, "st_eol", "", text.ENDING_NAMES[d.ending], .Line_Ending, h)
 				status_rule(h)
-				status_item(app, "st_lang", "", d.has_language ? d.language.label : tr("Plain text"), .Language, h)
+				app.status_lang_key = status_item(app, "st_lang", "", d.has_language ? d.language.label : tr("Plain text"), .Language, h)
 			}
 		}
 		ui.space(ui.SPACE_1)
@@ -301,11 +301,12 @@ build_status :: proc(app: ^App, em: f32) {
 // An item of the status bar: its words (an icon before them), a press runs its action; the action's words and keys are
 // its tooltip.
 @(private = "file")
-status_item :: proc(app: ^App, id, icon, words: string, a: Action, h: f32) {
+status_item :: proc(app: ^App, id, icon, words: string, a: Action, h: f32) -> ui.Key {
 	em := ui.font_size()
 	ui.next({height = ui.px(h - 2), radius = em * 0.25, text_pad = em * 0.55})
 	sig := ui.button(id, words, icon = icon, o = {face = .Ghost, tip = ui.command_tip(ACTIONS[a]), icon_font = icon != "" ? ui.lucide_icons() : {}})
 	if sig.clicked { action_run(app, a) }
+	return sig.box.key
 }
 
 // A thin rule between two items.

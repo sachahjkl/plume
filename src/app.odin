@@ -107,7 +107,11 @@ App :: struct {
 	doc_watch:     Doc_Watch,
 	memory:        Memory,
 	session:       Session,
-	editor_key:    ui.Key,       // the text box of the document built last
+	editor_key:       ui.Key,    // the text box of the document built last
+	status_lang_key:  ui.Key,    // status bar buttons that anchor the scoped document pickers
+	status_enc_key:   ui.Key,
+	status_eol_key:   ui.Key,
+	status_indent_key: ui.Key,
 	follow_caret:  bool,         // the view brings the caret in at the next build
 	click_ms:      f64,
 	click_at:      [2]f32,
@@ -484,6 +488,7 @@ doc_remove :: proc(app: ^App, d: ^Doc) {
 
 // Whether the document uses spaces to indent: the settings', unless its text says otherwise.
 doc_uses_spaces :: proc(app: ^App, d: ^Doc) -> bool {
+	if v, ok := d.indent_spaces.?; ok { return v }
 	if app.settings.editor.detect_indent && d.version != nil {
 		n := min(text.line_count(d.version), 200)
 		tabs, spaces := 0, 0

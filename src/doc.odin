@@ -67,6 +67,8 @@ Doc :: struct {
 	disk_stamp:    i64,          // the file's time the change found (kept as the document's when the edits are kept)
 	language:      syntax.Language,
 	has_language:  bool,
+	tab_width:     int,          // 0: use app.settings.editor.tab_width
+	indent_spaces: Maybe(bool),  // nil: detect or use app.settings.editor.insert_spaces
 	revision:      u64,          // moves with each new version (the jobs and the caches key on it)
 	sels:          [dynamic]Sel,
 	primary:       int,          // the selection the view follows
@@ -278,5 +280,6 @@ doc_set_ending :: proc(app: ^App, d: ^Doc, e: text.Ending) {
 // The indentation of every line made spaces (or tabs), at the tab's width, by a worker (transform.odin).
 convert_indentation :: proc(app: ^App, d: ^Doc, to_spaces: bool) {
 	if !doc_writable(d) { return }
+	d.indent_spaces = to_spaces
 	transform_ask(app, d, to_spaces ? .Indent_Spaces : .Indent_Tabs)
 }

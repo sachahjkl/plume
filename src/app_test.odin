@@ -78,6 +78,17 @@ compact_rows_toggles_with_ctrl_shift_alt_r :: proc(t: ^testing.T) {
 	testing.expect(t, config.float_of(&app.prefs, "appearance.density") >= 1, "Ctrl+Shift+Alt+R restores default density")
 }
 
+@(test)
+about_opens_a_modal_and_closes_with_escape :: proc(t: ^testing.T) {
+	s, app := start(t)
+	session.frames(s, 2)
+	session.key(s, .F1, {.Shift})
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return ui.view_is_open(&app.views, VIEW_ABOUT) }, "about modal opens")
+	session.wait_text(s, APP_VERSION)
+	session.key(s, .Escape)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return !ui.view_is_open(&app.views, VIEW_ABOUT) }, "Escape closes about modal")
+}
+
 ui_Box :: ui.Box
 
 ui_line_set :: proc(e: ^ui.Line_Edit, s: string) { ui.line_edit_set(e, s) }

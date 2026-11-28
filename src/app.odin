@@ -305,6 +305,7 @@ app_free :: proc(app: ^App) {
 	memory_close(app)
 	ui.status_destroy(&app.status)
 	ui.zoom_zone_destroy(&app.zone)
+	palette_sources_destroy(&app.palette_state.sources)
 	ui.palette_destroy(&app.palette)
 	ui.shortcuts_sheet_destroy(&app.sheet)
 	prefs_page.destroy(&app.settings_page)

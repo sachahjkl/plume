@@ -457,6 +457,7 @@ actions_build :: proc(app: ^App) {
 	if c, ok := ui.palette_chosen(&app.palette); ok {
 		if i, is := ui.palette_chosen_command(&app.palette, c); is && i >= 0 && i < len(Action) { action_run(app, Action(i)) }
 	}
+	go_to_peek_follow(app)
 	confirms_follow(app)
 	if ui.palette_is_open(&app.palette) { palette_give(app) }
 }

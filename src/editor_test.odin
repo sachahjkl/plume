@@ -2,8 +2,10 @@ package plume
 
 // The editor's commands on a document: several carets, a column, the lines, the comments, find and replace.
 
+import "core:fmt"
 import "core:log"
 import "core:os"
+import "core:strings"
 import "core:testing"
 import session "gt:testkit/session"
 import "gt:ui"
@@ -361,4 +363,53 @@ markdown_preview_and_side_by_side_update_live :: proc(t: ^testing.T) {
 	// Toggle back off.
 	session.key(s, .V, {.Ctrl, .Alt})
 	testing.expect_value(t, d.preview.mode, Preview_Mode.Off)
+}
+
+// Ctrl+G re-queries as the user types, shows line preview, live-peeks behind the palette,
+// jumps on Enter, and restores scroll & caret on Escape.
+@(test)
+go_to_line_searches_peeks_jumps_and_restores :: proc(t: ^testing.T) {
+	b := strings.builder_make(context.temp_allocator)
+	for i in 1 ..= 100 { fmt.sbprintf(&b, "line %d content here\n", i) }
+	s, app, d := open_text(t, strings.to_string(b), "lines.txt")
+	doc_caret(d, {0, 0})
+	session.frames(s, 3)
+
+	// Open Go to with Ctrl+G -> clear prompt shown.
+	session.key(s, .G, {.Ctrl})
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return ui.palette_is_open(&app.palette) }, "palette opens")
+	session.wait_text(s, "Type a line number (1..101)")
+
+	// Type 25 -> re-queries immediately, shows "Go to line 25" with detail preview and live-peeks line 25.
+	session.type_text(s, "25")
+	session.wait_text(s, "Go to line 25")
+	session.wait_text(s, "line 25 content here")
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return app.palette_state.sources.peek.active && app.palette_state.sources.peek.peek_line == 24
+	}, "live-peeks line 25")
+
+	// Append :4 -> shows "Go to line 25, column 4" and Enter jumps to {24, 3}.
+	session.type_text(s, ":4")
+	session.wait_text(s, "Go to line 25, column 4")
+	session.key(s, .Return)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return !ui.palette_is_open(&app.palette) }, "palette closes on Enter")
+	testing.expect_value(t, doc_primary(d).head, text.Pos{24, 3})
+
+	// Open Go to again, peek line 90 (scrolls down), then press Escape -> restores original scroll & caret.
+	session.frames(s, 4)
+	orig_scroll := d.scroll
+	session.key(s, .G, {.Ctrl})
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return ui.palette_is_open(&app.palette) }, "palette re-opens")
+	session.type_text(s, "90")
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return app.palette_state.sources.peek.active && app.palette_state.sources.peek.peek_line == 89 && current_doc(app).scroll.y > 0
+	}, "live-peeks line 90 and scrolls")
+	scrolled_peek := d.scroll.y
+	testing.expect(t, scrolled_peek != orig_scroll.y, "viewport scrolled during live-peek")
+
+	session.key(s, .Escape)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return !ui.palette_is_open(&app.palette) }, "Escape closes palette")
+	session.frames(s, 3)
+	testing.expect_value(t, doc_primary(d).head, text.Pos{24, 3})
+	testing.expect(t, abs(d.scroll.y - orig_scroll.y) < 1.0, "Escape restores original scroll position")
 }

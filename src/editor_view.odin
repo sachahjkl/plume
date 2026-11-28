@@ -358,6 +358,16 @@ content_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 			if es.current_line && primary.head.line == line && sel_empty(primary) {
 				draw.rect(dc, {{clip.min.x, y}, {clip.max.x, y + e.lh}}, e.pal.current_line)
 			}
+			// Go to live-peek highlight band
+			if peek := &e.app.palette_state.sources.peek; peek.active && peek.doc_id == d.id && peek.peek_line == line {
+				band := e.pal.match_current
+				band.a = 0.16
+				draw.rect(dc, {{clip.min.x, y}, {clip.max.x, y + e.lh}}, band)
+				edge := e.pal.match_current
+				edge.a = 0.7
+				draw.rect(dc, {{clip.min.x, y}, {clip.max.x, y + 1}}, edge)
+				draw.rect(dc, {{clip.min.x, y + e.lh - 1}, {clip.max.x, y + e.lh}}, edge)
+			}
 			// the find's matches
 			for matches >= 0 && matches < len(d.find.ranges) && d.find.ranges[matches].to.line < line { matches += 1 }
 			for i := matches; i >= 0 && i < len(d.find.ranges); i += 1 {

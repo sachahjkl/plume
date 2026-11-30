@@ -14,7 +14,7 @@ import prefs_page "gt:prefs_page"
 import "gt:process"
 import setup "gt:setup"
 
-APP_VERSION :: "0.4.1"
+APP_VERSION :: "0.4.2"
 APP_NAME    :: "plume"
 APP_TITLE   :: "Plume"
 APP_FOLDER  :: "FromentSoftware" + platform.USER_DIR_SEPARATOR + APP_TITLE

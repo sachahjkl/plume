@@ -23,6 +23,16 @@ its autohide. The margin and the minimap read the scroll box's offset when they 
   are subtracted from the rows shown; an edit above it moves it, an edit inside it opens it.
 - Files past `WRAP_MAX_BYTES` do not wrap.
 
+## The caret's motion
+
+- A single caret glides to its new place with the toolkit's `ui.caret_glide`, in the motion and the time of
+  Appearance › Caret (gui_toolkit `src/md/features/caret-motion.md`). The view keeps one `Caret_Glide`, in the
+  coordinates of the text's content: a scroll does not make it glide.
+- With several carets, every caret jumps. Refused: a glide per caret (state for 200 000 carets, and carets that leave
+  in step and arrive apart), and a glide of the primary caret alone (one caret moves, the others jump).
+- A draw cannot ask for frames. The build asks for one when the primary caret's place changed or the caret still moved
+  at the last draw (`gliding`). A caret on its way is drawn in the off half of its blink.
+
 ## Cells
 
 The grid is monospace: a place in a line and a point on the screen convert by counting cells (`text.cells_at`,

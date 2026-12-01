@@ -5,6 +5,7 @@ package plume
 // the status bar. A frame reads the documents and their caches; it computes nothing in proportion to a file's length.
 
 import "core:fmt"
+import "core:math"
 import "core:path/filepath"
 import "core:time"
 import crash_bar "gt:crash_bar"
@@ -110,7 +111,7 @@ build_title :: proc(app: ^App, em: f32) {
 	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * TOOL_EM) + 2 * (ui.MACHINED_OVERFLOW_PX + HALO_ROOM_PX) * ui.scale())})
 	if ui.title_bar("###titlebar") {
 		ui.space(ui.SPACE_2)
-		glyph(lucide.FEATHER, em * 1.6, ui.color("accent"), em * 1.1)
+		ui.logo("###logo", math.round(em * 1.3))
 		ui.space(ui.SPACE_1)
 		menus_bar(app, em)
 		// the title, at the middle of the bar: the file's name, then its folder, weak

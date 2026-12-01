@@ -9,6 +9,7 @@ package plume
 import "base:runtime"
 import "core:slice"
 import syntax "gt:syntax"
+import "gt:ui"
 import text "text"
 
 // What the view knows of a block.
@@ -56,6 +57,9 @@ Doc_View :: struct {
 	line_h:     f32,
 	pad:        f32,
 	blink_from: f64,          // the caret shows from this time on, then blinks
+	glide:      ui.Caret_Glide,   // a single caret's way to its place, in the content's coordinates
+	gliding:    bool,         // it moved at the last draw: the next build asks for a frame
+	glide_seen: text.Pos,     // the caret's place at the last build
 	drag:       Drag,         // a press of the pointer in the text, until its release
 	hover_mark: int,          // the line whose change the margin's preview shows (-1: none)
 	colours:    u64,          // moves when colours come or go (what reads them, the bracket's pair, is found again)

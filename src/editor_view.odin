@@ -47,6 +47,8 @@ Editor_Draw :: struct {
 	pal:       Palette,
 	focused:   bool,
 	caret_on:  bool,
+	now:       f64,       // the build's time: the caret's glide reads it
+	feel:      ui.Feel,   // the window's caret motion (none when it does not animate)
 	gutter_w:  f32,
 	digits:    int,
 	g:         Gutter_Layout,
@@ -157,6 +159,7 @@ editor_build :: proc(app: ^App, d: ^Doc) {
 		}
 	}
 	caret_blink(app, d, draw_data)
+	caret_glide_follow(d, draw_data)
 	if es.brackets && len(d.sels) == 1 {
 		at, pair, ok := doc_bracket(d)
 		draw_data.bracket, draw_data.has_bracket = {at, pair}, ok
@@ -196,6 +199,16 @@ WRAP_MAX_BYTES :: 16 * 1024 * 1024
 d_tab :: proc(app: ^App, d: ^Doc) -> int {
 	if d != nil && d.tab_width > 0 { return d.tab_width }
 	return max(app.settings.editor.tab_width, 1)
+}
+
+// The caret's glide: the build asks for frames while it moves, since a draw cannot (src/md/features/editor.md).
+@(private = "file")
+caret_glide_follow :: proc(d: ^Doc, e: ^Editor_Draw) {
+	v := &d.view
+	e.now, e.feel = ui.now_ms(), ui.caret_feel(ui.current_state())
+	head := doc_primary(d).head
+	if v.gliding || head != v.glide_seen { ui.keep_animating() }
+	v.glide_seen = head
 }
 
 // The caret's on and off: blinking only while the window has the keyboard, waking the window at each change.
@@ -434,14 +447,23 @@ content_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 				for r in dots { draw.rect(dc, r, e.pal.gutter_text, radius = (r.max.x - r.min.x) * 0.5) }
 			}
 			// the carets
-			if e.caret_on {
+			if e.caret_on || v.gliding {
 				for k := sels_from_line(d, line); k < len(d.sels); k += 1 {
 					s := d.sels[k]
 					if sel_lo(s).line > line { break }
 					h := s.head
 					if h.line != line || h.col < max(a, rv.av) || h.col > min(z, zv) || (h.col == z && !last_row) { continue }
 					x := x_of(e, l, h.col, base, origin.x, rv)
-					caret_draw(dc, e, x, y, l, h.col)
+					r, c := caret_rect(e, x, y, l, h.col)
+					if len(d.sels) == 1 {
+						// (in the content's coordinates: a scroll moves the origin, not the caret's place)
+						shape, moving := ui.caret_glide(&v.glide, {r.min - origin, r.max - origin}, e.now, e.feel)
+						v.gliding = moving
+						ui.caret_draw(dc, shape, origin, c)
+					} else {
+						v.glide.set, v.gliding = false, false   // (several jump; a single one again starts where it is)
+						draw.rect(dc, r, c)
+					}
 				}
 			}
 			vrow += 1
@@ -541,19 +563,21 @@ fold_marker :: proc(x, y, cell, lh, size: f32) -> (box: ui.Rect, dots: [3]ui.Rec
 	return
 }
 
+// A caret's rectangle at x on the row at y, in the shape the settings choose, and its colour.
 @(private = "file")
-caret_draw :: proc(dc: ^draw.Context, e: ^Editor_Draw, x, y: f32, l: string, col: int) {
+caret_rect :: proc(e: ^Editor_Draw, x, y: f32, l: string, col: int) -> (r: ui.Rect, c: ui.Color) {
 	w := max(1, math.round(e.size / 8))
+	c = e.pal.caret
 	switch e.app.settings.editor.cursor {
-	case .Line:      draw.rect(dc, {{math.round(x), y}, {math.round(x) + w, y + e.lh}}, e.pal.caret)
-	case .Underline: draw.rect(dc, {{x, y + e.lh - w}, {x + e.cell, y + e.lh}}, e.pal.caret)
+	case .Line:      r = {{math.round(x), y}, {math.round(x) + w, y + e.lh}}
+	case .Underline: r = {{x, y + e.lh - w}, {x + e.cell, y + e.lh}}
 	case .Block:
-		c := e.pal.caret
 		c.a *= 0.55
 		cells := 1
-		if col < len(l) { r, _ := utf8.decode_rune_in_string(l[col:]); cells = max(text.rune_cells(r), 1) }
-		draw.rect(dc, {{x, y}, {x + e.cell * f32(cells), y + e.lh}}, c)
+		if col < len(l) { ch, _ := utf8.decode_rune_in_string(l[col:]); cells = max(text.rune_cells(ch), 1) }
+		r = {{x, y}, {x + e.cell * f32(cells), y + e.lh}}
 	}
+	return
 }
 
 // The bytes [a, z) of a line, from its cell "base" on, coloured by its spans: each piece at its cell, so that the grid

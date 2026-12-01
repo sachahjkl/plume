@@ -228,6 +228,34 @@ a_floating_tab_closes_by_its_cross :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(app.docs), 0)
 }
 
+// The caret's glide is in the content's coordinates: a key moves its target by a cell, a scroll does not move it (a
+// scroll in the window's coordinates would make every scroll a glide).
+@(test)
+the_caret_glides_with_the_text_not_the_scroll :: proc(t: ^testing.T) {
+	b := strings.builder_make(context.temp_allocator)
+	for i in 0 ..< 200 { fmt.sbprintf(&b, "line %d\n", i) }
+	s, _, d := open_text(t, strings.to_string(b))
+	doc_caret(d, {12, 0})   // (in view before and after the scroll)
+	session.frames(s, 3)
+	v := &d.view
+	testing.expect(t, v.glide.set, "the caret has a place")
+	at := v.glide.to
+	session.key(s, .Right)
+	session.frames(s, 2)
+	testing.expect(t, v.glide.to.min.x > at.min.x, "a key moves the target right")
+	testing.expect_value(t, v.glide.to.min.y, at.min.y)
+	at = v.glide.to
+	sb := ui.box_from_key(ui.Key(v.box_key))
+	testing.expect(t, sb != nil, "the text's scroll box")
+	if sb == nil { return }
+	before := sb.view_off.y
+	session.wheel(s, (sb.rect.min + sb.rect.max) * 0.5, {0, 1})
+	session.frames(s, 3)
+	sb = ui.box_from_key(ui.Key(v.box_key))   // (each frame builds its boxes again)
+	testing.expectf(t, sb != nil && sb.view_off.y != before, "the text scrolled (%v)", sb != nil ? sb.view_off.y : -1)
+	testing.expect_value(t, v.glide.to, at)
+}
+
 // The commands that read the whole text answer from a worker, as one undo step.
 @(test)
 whole_text_commands_run_on_a_worker :: proc(t: ^testing.T) {

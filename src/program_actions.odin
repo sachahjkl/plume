@@ -9,7 +9,6 @@ import "core:fmt"
 import "core:strings"
 import config "gt:config"
 import i18n "gt:i18n"
-import lucide "gt:lucide"
 import "gt:platform"
 import prefs_page "gt:prefs_page"
 import "gt:render"
@@ -77,7 +76,6 @@ about_build :: proc(app: ^App) {
 		version      = APP_VERSION,
 		licence      = "MIT",
 		copyright    = "Copyright (c) 2026 sachahjkl · Froment Software",
-		icon         = lucide.FEATHER,
 		on_whats_new = proc(user: rawptr) { settings_open_whats_new((^App)(user)) },
 		website_url  = SITE_URL,
 		releases_url = REPOSITORY_URL + "/releases",

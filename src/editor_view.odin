@@ -429,8 +429,9 @@ content_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 			// a fold's mark at its line's end
 			if last_row && fold_at(d, line) >= 0 {
 				x := x_of(e, l, len(l), base, origin.x, rv) + e.cell
-				draw.rect(dc, {{x, y + e.lh * 0.2}, {x + e.cell * 3, y + e.lh * 0.8}}, e.pal.guide, radius = 3)
-				draw.text(dc, e.mono, e.size, {x + e.cell * 0.5, y + e.baseline}, e.pal.gutter_text, "...")
+				box, dots := fold_marker(x, y, e.cell, e.lh, e.size)
+				draw.rect(dc, box, e.pal.guide, radius = 3)
+				for r in dots { draw.rect(dc, r, e.pal.gutter_text, radius = (r.max.x - r.min.x) * 0.5) }
 			}
 			// the carets
 			if e.caret_on {
@@ -525,6 +526,20 @@ peek_lines :: proc(old: string) -> []string {
 }
 
 PEEK_LINES :: 14
+
+// A folded line's marker after its text, at x on the row at y: a box three cells wide, and its three dots. The dots are
+// drawn, not the glyphs "...": a font puts them on its baseline, low in the box, and its advance overflows the box.
+fold_marker :: proc(x, y, cell, lh, size: f32) -> (box: ui.Rect, dots: [3]ui.Rect) {
+	w := cell * 3
+	box = {{x, y + lh * 0.2}, {x + w, y + lh * 0.8}}
+	d := max(math.round(size * 0.14), 2)
+	dy := math.round(y + lh * 0.5 - d * 0.5)
+	for k in 0 ..< 3 {
+		dx := math.round(x + w * f32(2 * k + 1) / 6 - d * 0.5)
+		dots[k] = {{dx, dy}, {dx + d, dy + d}}
+	}
+	return
+}
 
 @(private = "file")
 caret_draw :: proc(dc: ^draw.Context, e: ^Editor_Draw, x, y: f32, l: string, col: int) {

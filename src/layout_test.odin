@@ -3,9 +3,25 @@ package plume
 // The rows of a view against its document's version, with no window.
 
 import "base:runtime"
+import "core:math"
 import "core:strings"
 import "core:testing"
 import text "text"
+
+// A folded line's dots sit inside their box, centred in it, whatever the font's size.
+@(test)
+the_fold_marker_centres_its_dots :: proc(t: ^testing.T) {
+	for size in ([]f32{10, 13, 16, 24}) {
+		cell, lh := size * 0.6, math.round(size * 1.5)
+		box, dots := fold_marker(100, 40, cell, lh, size)
+		box_mid := (box.min + box.max) * 0.5
+		dots_mid := (dots[0].min + dots[2].max) * 0.5
+		testing.expectf(t, abs(dots_mid.x - box_mid.x) <= 1 && abs(dots_mid.y - box_mid.y) <= 1, "size %v: the dots at %v, the box's middle at %v", size, dots_mid, box_mid)
+		for d in dots {
+			testing.expectf(t, d.min.x >= box.min.x && d.max.x <= box.max.x && d.min.y >= box.min.y && d.max.y <= box.max.y, "size %v: a dot %v in the box %v", size, d, box)
+		}
+	}
+}
 
 // The margin draws after the build: an edit or a reload made in between gives the document a version with more blocks
 // than the rows the build counted. A row asked then is of the new version, not a read past the old count.

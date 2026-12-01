@@ -188,6 +188,8 @@
         preCommitCheck.shellHook
         + ''
           export LD_LIBRARY_PATH=${lib.makeLibraryPath runtime}
+          # the tests draw on lavapipe, which the toolkit looks for in XDG_DATA_DIRS: a machine with no system driver has it
+          export XDG_DATA_DIRS=${pkgs.mesa}/share''${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}
         '';
     };
   };

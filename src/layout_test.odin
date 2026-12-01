@@ -51,3 +51,23 @@ rows_follow_a_version_that_grows :: proc(t: ^testing.T) {
 	testing.expect_value(t, urow_of_line(d, 19_999), 19_999)
 	testing.expect_value(t, d.view.visible, 20_001)
 }
+
+// The same, read first through a line's row (a fold's or a peek's place): an index into the prefix, not a slice of it.
+@(test)
+a_line_s_row_follows_a_version_that_grows :: proc(t: ^testing.T) {
+	d := new(Doc, runtime.heap_allocator())
+	defer { view_destroy(&d.view); doc_destroy(d) }
+	small := text.from_text("one\ntwo\nthree\n")
+	doc_set_version(d, small, true)
+	text.release(small)
+	view_prepare(d, 0, 4)
+
+	b: strings.Builder
+	strings.builder_init(&b, context.temp_allocator)
+	for _ in 0 ..< 20_000 { strings.write_string(&b, "a line of text that fills the blocks\n") }
+	large := text.from_text(strings.to_string(b))
+	doc_set_version(d, large, true)
+	text.release(large)
+
+	testing.expect_value(t, urow_of_line(d, 15_000), 15_000)
+}

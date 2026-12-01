@@ -310,6 +310,7 @@ content_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	v := &d.view
 	sb := e.scroll
 	if sb == nil || d.version == nil { return }
+	view_sync(d)
 	es := &e.app.settings.editor
 	fonts := &e.app.shared.fonts
 	clip := sb.rect
@@ -699,6 +700,7 @@ gutter_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	v := &d.view
 	sb := e.scroll
 	if sb == nil || d.version == nil { return }
+	view_sync(d)
 	es := &e.app.settings.editor
 	draw.rect(dc, b.rect, e.pal.background)
 	draw.push_clip(dc, b.rect)
@@ -809,6 +811,7 @@ minimap_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	d := e.d
 	sb := e.scroll
 	if sb == nil || d.version == nil { return }
+	view_sync(d)
 	draw.rect(dc, b.rect, e.pal.background)
 	draw.push_clip(dc, b.rect)
 	defer draw.pop_clip(dc)

@@ -15,6 +15,10 @@ its autohide. The margin and the minimap read the scroll box's offset when they 
   counted (`Block_Info.rows`). A block not counted counts one row per line until it comes into view; the blocks in view
   (and `COUNT_AHEAD_LINES` after) are counted in the frame, a few KB each. The prefix (rows before each block) is made
   again only when the version or a count changed: a pass over the blocks, not the lines.
+- The prefix belongs to a version, not to a build. Each read of it (`urow_of_line`, `line_of_urow`) first makes it
+  again when the document's revision moved since: the margin and the text draw after the build, and an edit or a reload
+  in the build gives the document a version the build did not count (plume 0.4.1 crashed there, the margin reading past
+  the old prefix). Refused: clamping the block index, which hides the mismatch and draws rows of the old version.
 - A fold hides the lines after its line, by their indentation (`text.fold_end`, bounded by `SCAN_LINES`). The rows it hides
   are subtracted from the rows shown; an edit above it moves it, an edit inside it opens it.
 - Files past `WRAP_MAX_BYTES` do not wrap.

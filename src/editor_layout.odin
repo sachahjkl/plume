@@ -127,7 +127,14 @@ view_prepare :: proc(d: ^Doc, wrap, tab: int) {
 		for _, info in v.cache { spans_free(info.spans); info.spans = nil; info.spans_stale = false; info.asked = false }
 		v.colours += 1
 	}
-	if v.made_for != d.revision || v.dirty || len(v.prefix) == 0 { view_count(d) }
+	view_sync(d)
+}
+
+// The prefix made again when it is not of the document's version: every read of it goes through here, since a draw
+// after the build can meet a version the build did not count.
+view_sync :: proc(d: ^Doc) {
+	v := &d.view
+	if v.made_for != d.revision || v.dirty || len(v.prefix) != len(d.version.blocks) + 1 { view_count(d) }
 }
 
 @(private = "file")
@@ -154,6 +161,8 @@ view_count :: proc(d: ^Doc) {
 		total += n
 	}
 	append(&v.prefix, total)
+	// (before the folds: they read the prefix through urow_of_line)
+	v.made_for, v.dirty = d.revision, false
 	// the cache keeps the blocks of this version, and a few more (an undo comes back to them)
 	if len(v.cache) > 2 * len(ver.blocks) + 64 { cache_trim(d) }
 	clear(&v.folds)
@@ -174,7 +183,6 @@ view_count :: proc(d: ^Doc) {
 		v.peek_v = folded_vrow(d, v.peek_at >= n ? total : urow_of_line(d, v.peek_at))
 		v.visible += v.peek_rows
 	}
-	v.made_for, v.dirty = d.revision, false
 }
 
 @(private = "file")
@@ -198,6 +206,7 @@ rows_before :: proc(v: ^Doc_View, b: ^text.Block, k: int) -> int {
 
 // The row of the text with no fold where a line starts.
 urow_of_line :: proc(d: ^Doc, line: int) -> int {
+	view_sync(d)
 	v := &d.view
 	n := text.line_count(d.version)
 	if line >= n { return v.prefix[len(v.prefix) - 1] }
@@ -207,6 +216,7 @@ urow_of_line :: proc(d: ^Doc, line: int) -> int {
 
 // The line at a row of the text with no fold, and the row of the line it is.
 line_of_urow :: proc(d: ^Doc, urow: int) -> (line, sub: int) {
+	view_sync(d)
 	v := &d.view
 	ver := d.version
 	total := v.prefix[len(v.prefix) - 1]

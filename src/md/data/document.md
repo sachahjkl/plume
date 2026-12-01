@@ -14,4 +14,11 @@ changes and its find's matches. It is the interface's thread's alone.
   builds its edits and calls it: one undo step per command.
 - **A version made elsewhere** (a replace of every match, a save that trimmed) is taken with `doc_take_version` or, for a
   save, only when nothing was typed since it was asked.
+- **A removed document lives to the end of its frame.** `doc_remove` takes it out of `App.docs` and the dock at once, and
+  puts it in `App.docs_gone`. The next `app_step` frees it, before it builds. Why: a tab's close (its cross, a middle
+  click, the stack's menu) comes from `dock_end`, after the panels of that frame are built, and the frame's draw reads
+  their documents. plume 0.4.2 freed the document there and crashed in the draw. In the tests, `doc_destroy` fills the
+  freed `Doc` with a poison pattern, so that a read after the free crashes at once. Refused: a close only at the next frame (the
+  tab stays a frame after its cross), and an editor's draw that looks its document up by id (each draw pays for a rare
+  case).
 - **Untitled** documents have no path; their text lives in the session until they are saved.

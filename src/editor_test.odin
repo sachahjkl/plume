@@ -216,6 +216,18 @@ folds_hide_their_lines :: proc(t: ^testing.T) {
 	testing.expect_value(t, d.view.visible, 5)
 }
 
+// A tab closed by its cross in a floating panel: the press comes in the build, after the editor's panel is built, and
+// the frame's draw still reads that document. plume 0.4.2 freed it there and crashed in the draw.
+@(test)
+a_floating_tab_closes_by_its_cross :: proc(t: ^testing.T) {
+	s, app, d := open_text(t, "one\ntwo\n")
+	testing.expect(t, ui.dock_float(&app.dock, d.id, {{80, 80}, {480, 380}}), "the tab floats")
+	session.frames(s, 2)
+	session.click(s, "dock_close")
+	session.frames(s, 2)
+	testing.expect_value(t, len(app.docs), 0)
+}
+
 // The commands that read the whole text answer from a worker, as one undo step.
 @(test)
 whole_text_commands_run_on_a_worker :: proc(t: ^testing.T) {

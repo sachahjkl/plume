@@ -97,6 +97,7 @@ App :: struct {
 
 	// the documents and the panels
 	docs:          [dynamic]^Doc,
+	docs_gone:     [dynamic]^Doc,   // removed this frame, freed at the next step: the frame's draw still reads them
 	next_id:       u32,
 	current:       u32,          // the document the keys and the find act on (0: none)
 	dock:          ui.Dock,
@@ -247,6 +248,7 @@ app_after_first_frame :: proc(app: ^App) {
 
 // One turn of the program's loop after the wait.
 app_step :: proc(app: ^App) {
+	docs_gone_free(app)
 	if app.updates.updater != nil { app_updates_follow(app) }
 	if !app.headless {
 		prefs_page.placement_track(&app.placement, &app.prefs, app.main.win, ui.now_ms())
@@ -260,6 +262,12 @@ app_step :: proc(app: ^App) {
 		app.first_text_frame = time.tick_since(app.started)
 		app_after_first_frame(app)
 	}
+}
+
+// The documents removed since the last step: their frame is drawn, nothing reads them now.
+docs_gone_free :: proc(app: ^App) {
+	for d in app.docs_gone { view_destroy(&d.view); doc_destroy(d) }
+	clear(&app.docs_gone)
 }
 
 app_close :: proc(app: ^App) {
@@ -295,6 +303,8 @@ app_free :: proc(app: ^App) {
 	git_preview_close(app)
 	for d in app.docs { view_destroy(&d.view); doc_destroy(d) }
 	delete(app.docs)
+	docs_gone_free(app)
+	delete(app.docs_gone)
 	ui.dock_destroy(&app.dock)
 	side_destroy(app)
 	search_destroy(&app.search)
@@ -478,8 +488,7 @@ doc_remove :: proc(app: ^App, d: ^Doc) {
 		if app.current == 0 && len(app.docs) > 0 { app.current = app.docs[len(app.docs) - 1].id }
 	}
 	if app.find.doc == d.id { find_result_clear(&d.find) }
-	view_destroy(&d.view)
-	doc_destroy(d)
+	append(&app.docs_gone, d)
 	doc_titles(app)
 	doc_watch_follow(app)
 	session_dirty(app)

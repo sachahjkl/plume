@@ -107,6 +107,8 @@ doc_destroy :: proc(d: ^Doc) {
 	git_marks_clear(&d.marks)
 	find_result_clear(&d.find)
 	markdown_preview_destroy(&d.preview)
+	// (in the tests, a read after the free crashes at once instead of reading what the allocator left there)
+	when ODIN_TEST { runtime.memset(d, 0xa5, size_of(Doc)) }
 	free(d)
 }
 

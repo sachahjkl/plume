@@ -3,6 +3,14 @@
 All notable changes to plume are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.6.0] - 2026-12-02 23:30
+
+### Changed
+- **Settings tooltips, Vulkan/Direct3D 12, and smaller Linux binaries**: updated to gui_toolkit v0.375.0. Setting rows stay on one line and show their descriptions in delayed hover tooltips instead of inline paragraphs. Linux renders directly on Vulkan and Windows uses Direct3D 12 with runtime Vulkan fallback (no wgpu-native). Linux release binaries strip unused native code with `-Wl,--gc-sections`, and builds reuse prebuilt `gt_native` archives.
+
+### Fixed
+- **Reverting a changed block from the git margin preview**: clicking Put it back applies the commit lines before freeing the preview buffer, preventing corrupted text in the reverted lines.
+
 ## [0.5.0] - 2026-12-01 12:59
 
 ### Added
@@ -76,6 +84,7 @@ and the versions follow [semantic versioning](https://semver.org/).
 ### Added
 - **Plume, a text editor for code and prose.** A file opens with its text in the first frame, a large one shows its start while the rest is read. Tabs and panes, colour schemes dark and light, several carets and a column, find and replace with patterns and inside the selection, find in the folder's files, the folder's tree, the lines changed since the last commit with their preview, folding, wrap, minimap, rulers and guides. The session keeps the tabs and their unsaved text; a file changed on the disk is read again or you choose. Encodings and line endings are kept and switched from the status bar. plume file:12:5 opens a file at a line, in the running window, and a name with no file opens empty for the save to make it. A save never leaves a file half written, keeps its mode and its links, never writes over what another program wrote since, and never writes a character its encoding cannot hold.
 
+[0.6.0]: https://github.com/sachahjkl/plume/releases/tag/v0.6.0
 [0.5.0]: https://github.com/sachahjkl/plume/releases/tag/v0.5.0
 [0.4.4]: https://github.com/sachahjkl/plume/releases/tag/v0.4.4
 [0.4.3]: https://github.com/sachahjkl/plume/releases/tag/v0.4.3

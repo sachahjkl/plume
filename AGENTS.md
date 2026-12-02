@@ -19,7 +19,7 @@ Every step is a command of `tools/plumetool` (`help` lists them):
   scopes, `odin check -vet` for this system, Windows and macOS, the tests, a release build.
 - `startup [file] [runs]`: the opening's times of the release build. `shots`: the README's and the site's pictures.
 - `changelog new|check|preview`, `logo`, `ship`.
-- Linux: `nix develop` first (`flake.nix`: the pinned Odin, Rust, the hooks).
+- Linux: `nix develop` first (`flake.nix`: the pinned Odin, prebuilt `gt_native`, the hooks).
 
 ## Rules
 

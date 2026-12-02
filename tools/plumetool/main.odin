@@ -3,8 +3,8 @@
 //   odin run tools/plumetool -collection:gt=ext/gui_toolkit/src -out:build/plumetool -- <command>
 //   (build.sh and build.bat are its shortcuts for "build")
 //
-// What it needs is on the path: git, odin, cargo (the toolkit's text library), tar; gh for what is published; cwebp for
-// the site. GT=<folder>: another checkout of gui_toolkit (its root, not its src).
+// What it needs is on the path: git, odin, tar; gh for what is published; cwebp for the site; cargo only for
+// `notices` or a local native build. GT=<folder>: another checkout of gui_toolkit (its root, not its src).
 package plumetool
 
 import changelog "gt:changelog"

@@ -5,11 +5,11 @@
 ```sh
 git clone --recurse-submodules https://github.com/sachahjkl/plume
 cd plume
-nix develop        # the pinned Odin with wgpu-native, Rust (the toolkit's native library: text), the git hooks
+nix develop        # the pinned Odin, prebuilt gt_native (GT_NATIVE_PREBUILT), the git hooks
 ```
 
-Without Nix: Odin `dev-2026-11a` (`odin.version`), clang and lld, cargo, wgpu-native's static library in Odin's
-`vendor/wgpu/lib` (`odin run ext/gui_toolkit/tools/tk -- fetch_wgpu`), fontconfig.
+Without Nix: Odin `dev-2026-11a` (`odin.version`), clang and lld, fontconfig. `tk build_native` fetches `gui_toolkit`'s
+prebuilt `gt_native` archive automatically (set `GT_NATIVE_BUILD_LOCAL=1` with cargo to compile it locally).
 
 ## plumetool
 
@@ -28,7 +28,7 @@ odin run tools/plumetool -collection:gt=ext/gui_toolkit/src -out:build/plumetool
 | `check` | the changelog and the roadmap, the scopes, `odin check -vet` for this system, Windows and macOS and of the tool, the tests, a release build |
 | `changelog new <type> <text>`, `check`, `preview` | a fragment of `changelog.d/`, their check, what the next version brings |
 | `logo` | `assets/logo*.png`, `assets/plume.ico` and `.project/image.png` (a quill), drawn by the toolkit's paint package |
-| `notices [--check]` | `THIRD-PARTY-NOTICES`: the licences of the toolkit, its fonts and icons, Odin's core library, wgpu-native, the native library's crates; `check` checks it is up to date |
+| `notices [--check]` | `THIRD-PARTY-NOTICES`: the licences of the toolkit, its fonts and icons, Odin's core library, the native library's crates (run when bumping `gui_toolkit`, needs `cargo`) |
 | `site build\|check\|card` | the site; `check` also checks that each system's browser is offered its own download |
 | `i18n fr [-check]` | `i18n/fr.txt` from the code's texts |
 

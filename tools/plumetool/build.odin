@@ -12,5 +12,5 @@ build_options :: proc() -> toolbox.Build_Options {
 	p := project()
 	// (THIRD-PARTY-NOTICES is regenerated with `plumetool notices` when bumping gui_toolkit;
 	// check omits it so CI, release and nix develop need no Cargo toolchain.)
-	return {project = p, changelog_command = changelog.command(p), tests = TESTS[:], catalogues = I18N}
+	return {project = p, changelog_command = changelog.command(p), tests = TESTS[:], catalogues = I18N, prepare = prepare_windows_warp}
 }

@@ -367,6 +367,8 @@ git_revert :: proc(app: ^App, d: ^Doc) {
 			edit = {text.end_pos(d.version), text.end_pos(d.version), strings.concatenate({"\n", p.old}, context.temp_allocator)}
 		}
 	}
+	// (apply before closing the preview: git_preview_close frees p.old, which edit.text aliases for .Changed)
+	applied := doc_apply(d, {edit}, .Other)
 	git_preview_close(app)
-	if doc_apply(d, {edit}, .Other) { after_command(app, d) }
+	if applied { after_command(app, d) }
 }

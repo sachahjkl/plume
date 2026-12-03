@@ -43,15 +43,47 @@ run
 
 ## A place in the output
 
-A finder turns a row of the terminal into places: a file, a line, a column, and how bad (error, warning, note). Built in:
-Odin (`path(line:col) Error:`), gcc and clang, rustc's `--> path:line:col`, Go, tsc's `path(line,col)`, Python's
-`File "path", line N`, and lex and formula (the author's languages, whose errors say `path:line:col:`). A path is
-taken relative to the recipe's folder, then the project's root; a path that is no file is no link. `.plume/finders`
-adds a project's own patterns (one per line: a name, then a pattern with `{file}`, `{line}`, `{col}`, `{message}`).
+A finder turns a row of the terminal into places: a file, a line, a column, how bad (error, warning, note), its message.
+Built in: Odin (`path(line:col) Error:`), gcc and clang, rustc's `--> path:line:col`, Go, tsc's `path(line,col)`,
+Python's `File "path", line N`, and Lex and Formula (the author's languages, whose errors say `path:line:col:`). A path is
+taken relative to the recipe's folder, then the project's root; a path that is no file is no place.
 
 - Ctrl and a click on a place opens its file at its line and column.
 - The places of the last run are a list (the palette's `!`), and F8 and Shift+F8 go to the next and the previous one.
-- A place in an open file marks its line in the margin, with its message on the pointer.
+
+### A project's own finders: `.plume/finders`
+
+A linter or a script plume does not know says its places its own way. One finder per line: its name, then its pattern,
+the text it matches with holes in braces, no regular expression to write:
+
+```
+# name     pattern
+eslint     {file}:{line}:{col}: {kind} {message}
+mypy       {file}:{line}: {kind}: {message}
+shellcheck In {file} line {line}:
+```
+
+- `{file}` a path (no space), `{line}` and `{col}` numbers, `{kind}` a word (error, warning, note, info, hint; any
+  case; another word is a note), `{message}` the rest of the row, `{any}` text skipped. Every other character is
+  itself. `{file}` and `{line}` are required.
+- A pattern becomes a regular expression of Odin's `core:text/regex` (each hole a group, the rest escaped), made on
+  the worker that reads the output. A row is tried against the project's finders first, then the built-in ones.
+- A line plume does not understand is said in the palette with its number, as the recipes' are.
+- Refused: raw regular expressions in the file (a person writes `{file}:{line}`, not `([^:]+):(\d+)`; the holes say
+  what each group is, which a regex's numbered groups do not); TOML or JSON (the suite's files are lines).
+
+## Hints in the editor
+
+After a run, each place with a kind (an error, a warning, a note) shows in its file when it is open, or when it opens:
+
+- a mark in the margin, in the kind's colour (the scheme's removed colour for an error, its changed colour for a
+  warning, the margin's text for a note);
+- a wavy line under the word at the place's column (the line's first word when no column is said);
+- the message after the line's end, dim, in the kind's colour, cut at the view's edge (as VS Code's Error Lens).
+
+An edit moves the hints of the lines below it, as the folds move; an edit on a hint's own line takes it away (what it
+said may no longer hold). The next run of a recipe replaces them all; a run with no place clears them. A find's matches
+are places for F8, never hints: they say nothing is wrong.
 
 ## Decisions
 

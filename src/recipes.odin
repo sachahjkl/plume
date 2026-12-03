@@ -5,6 +5,7 @@ package plume
 
 import "base:runtime"
 import "core:encoding/json"
+import "core:fmt"
 import "core:strings"
 
 // Where a recipe comes from: its command is made from it.
@@ -19,10 +20,12 @@ Recipe :: struct {
 	commands: []string,   // run in order, the first that fails stops the rest
 }
 
-// A line of .plume/recipes that plume does not understand: said with its number, never dropped silently.
+// A line of .plume/recipes or .plume/finders that plume does not understand: said with its number, never dropped
+// silently.
 Recipe_Problem :: struct {
-	line: int,   // from 1 (0: the file as a whole)
+	line: int,      // from 1 (0: the file as a whole)
 	what: string,
+	file: string,   // ".plume/finders" ("": .plume/recipes)
 }
 
 // The recipes of a .plume/recipes text. The strings are slices of `text` or made in `allocator`.
@@ -49,14 +52,14 @@ recipes_parse :: proc(text: string, allocator := context.allocator) -> (out: [dy
 		trimmed := strings.trim_left(l, " \t")
 		if trimmed == "" || trimmed[0] == '#' { continue }
 		if l[0] == ' ' || l[0] == '\t' {
-			if current < 0 { append(&problems, Recipe_Problem{n, "a command before any recipe"}); continue }
+			if current < 0 { append(&problems, Recipe_Problem{line = n, what = "a command before any recipe"}); continue }
 			switch {
 			case strings.has_prefix(trimmed, "dir "):
-				if len(commands) > 0 { append(&problems, Recipe_Problem{n, "dir after a command"}); continue }
+				if len(commands) > 0 { append(&problems, Recipe_Problem{line = n, what = "dir after a command"}); continue }
 				out[current].dir = strings.trim_space(trimmed[4:])
 			case strings.has_prefix(trimmed, "env "):
 				v := strings.trim_space(trimmed[4:])
-				if len(commands) > 0 || strings.index_byte(v, '=') <= 0 { append(&problems, Recipe_Problem{n, "env wants NAME=value, before the commands"}); continue }
+				if len(commands) > 0 || strings.index_byte(v, '=') <= 0 { append(&problems, Recipe_Problem{line = n, what = "env wants NAME=value, before the commands"}); continue }
 				append(&env, v)
 			case:
 				append(&commands, trimmed)
@@ -66,12 +69,12 @@ recipes_parse :: proc(text: string, allocator := context.allocator) -> (out: [dy
 		close(&out, current, &commands, &env, allocator)
 		name, words := l, ""
 		if i := strings.index_any(l, " \t"); i >= 0 { name, words = l[:i], strings.trim_space(l[i:]) }
-		if recipe_index(out[:], name) >= 0 { append(&problems, Recipe_Problem{n, "a second recipe of this name"}) }
+		if recipe_index(out[:], name) >= 0 { append(&problems, Recipe_Problem{line = n, what = "a second recipe of this name"}) }
 		append(&out, Recipe{name = name, words = words, origin = .Plume})
 		current = len(out) - 1
 	}
 	close(&out, current, &commands, &env, allocator)
-	for r in out { if len(r.commands) == 0 { append(&problems, Recipe_Problem{0, "a recipe with no command"}) } }
+	for r in out { if len(r.commands) == 0 { append(&problems, Recipe_Problem{line = 0, what = "a recipe with no command"}) } }
 	return
 }
 
@@ -181,4 +184,83 @@ recipe_command :: proc(allocator: runtime.Allocator, words: ..string) -> []strin
 	out := make([]string, 1, allocator)
 	out[0] = strings.to_string(b)
 	return out
+}
+////////////////////////////////
+// A project's own finders (.plume/finders: src/md/features/recipes.md)
+
+// What a hole of a finder's pattern is.
+Finder_Role :: enum u8 { File, Line, Col, Kind, Message }
+
+Finder :: struct {
+	name:    string,
+	pattern: string,             // as written: "{file}:{line}: {kind}: {message}"
+	source:  string,             // the regular expression made of it
+	roles:   []Finder_Role,      // its groups, in order
+}
+
+// The finders of a .plume/finders text: a name at the line's start, then the pattern. A pattern without {file} and
+// {line}, or with a hole plume does not know, is a problem with its line's number.
+finders_parse :: proc(text: string, allocator := context.allocator) -> (out: [dynamic]Finder, problems: [dynamic]Recipe_Problem) {
+	out = make([dynamic]Finder, allocator)
+	problems = make([dynamic]Recipe_Problem, allocator)
+	rest := text
+	n := 0
+	for line in strings.split_lines_iterator(&rest) {
+		n += 1
+		l := strings.trim_space(line)
+		if l == "" || l[0] == '#' { continue }
+		i := strings.index_any(l, " \t")
+		if i < 0 { append(&problems, Recipe_Problem{file = ".plume/finders", line = n, what = "a name with no pattern"}); continue }
+		name, pattern := l[:i], strings.trim_space(l[i:])
+		source, roles, why := finder_regex(pattern, allocator)
+		if why != "" { append(&problems, Recipe_Problem{file = ".plume/finders", line = n, what = why}); continue }
+		append(&out, Finder{name = name, pattern = pattern, source = source, roles = roles})
+	}
+	return
+}
+
+// A pattern's regular expression: each hole a group, every other character itself (escaped). why: what is wrong ("": none).
+finder_regex :: proc(pattern: string, allocator := context.allocator) -> (source: string, roles: []Finder_Role, why: string) {
+	b := strings.builder_make(allocator)
+	list := make([dynamic]Finder_Role, allocator)
+	seen: bit_set[Finder_Role]
+	i := 0
+	for i < len(pattern) {
+		c := pattern[i]
+		if c == '{' {
+			end := strings.index_byte(pattern[i:], '}')
+			if end < 0 { return "", nil, "a { with no }" }
+			hole := pattern[i + 1:i + end]
+			i += end + 1
+			role: Finder_Role
+			switch hole {
+			case "file":    role = .File;    strings.write_string(&b, `([^\s:()"']+)`)
+			case "line":    role = .Line;    strings.write_string(&b, `(\d+)`)
+			case "col":     role = .Col;     strings.write_string(&b, `(\d+)`)
+			case "kind":    role = .Kind;    strings.write_string(&b, `([A-Za-z]+)`)
+			case "message": role = .Message; strings.write_string(&b, `(.*)`)
+			case "any":     strings.write_string(&b, `.*?`); continue
+			case:           return "", nil, fmt.tprintf("{%s} is no hole (file, line, col, kind, message, any)", hole)
+			}
+			if role in seen { return "", nil, fmt.tprintf("{%s} twice", hole) }
+			seen += {role}
+			append(&list, role)
+			continue
+		}
+		if strings.contains_rune(`\.^$|?*+()[]{}`, rune(c)) { strings.write_byte(&b, '\\') }
+		strings.write_byte(&b, c)
+		i += 1
+	}
+	if .File not_in seen || .Line not_in seen { return "", nil, "a pattern needs {file} and {line}" }
+	return strings.to_string(b), list[:], ""
+}
+
+// A {kind}'s word as a place's kind: error, warning, note, info and hint in any case; another word is a note.
+finder_kind :: proc(word: string) -> Place_Kind {
+	w := strings.to_lower(word, context.temp_allocator)
+	switch {
+	case strings.has_prefix(w, "err"), strings.has_prefix(w, "fatal"): return .Error
+	case strings.has_prefix(w, "warn"):                                return .Warning
+	}
+	return .Note
 }

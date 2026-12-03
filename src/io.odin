@@ -193,6 +193,7 @@ load_done :: proc(data: rawptr, _: u64) {
 	d.language, d.has_language = l.language, l.has_language
 	restored := l.restore != ""
 	doc_set_version(d, l.version, !restored)
+	hints_apply(l.app, d)   // (the last run's places in this file, if it named it)
 	doc_clear_history(d)
 	d.state = l.partial ? .Partial : .Ready
 	d.disk_changed = false

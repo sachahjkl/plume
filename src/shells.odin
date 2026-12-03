@@ -8,6 +8,7 @@ import "base:runtime"
 import "core:fmt"
 import "core:os"
 import "core:path/filepath"
+import "core:slice"
 import "core:strings"
 import "core:unicode/utf8"
 import "gt:platform"
@@ -22,6 +23,8 @@ import lucide "gt:lucide"
 import "gt:ui"
 
 VIEW_TERMINAL :: "terminal"
+// The indented rows under a place that go with it (its code and caret, as Odin and gcc write them).
+PLACE_DETAIL_ROWS :: 6
 // The panel's height, in ems.
 TERMINAL_EM :: 14
 
@@ -43,6 +46,8 @@ Found_Place :: struct {
 	line, col: int,
 	kind:      Place_Kind,
 	message:   string,
+	detail:    string,   // the indented rows the compiler wrote under it (its code, its caret)
+	recipe:    string,   // the recipe whose run said it ("": a find)
 }
 
 Shells :: struct {
@@ -58,8 +63,11 @@ Shells :: struct {
 	reading:  int,                  // the ask in flight (answers of an older one are dropped)
 	source:   ui.Palette_Source,
 	last:     string,               // the last recipe run (owned; "": none)
-	places:   [dynamic]Found_Place, // the last run's
+	places:   [dynamic]Found_Place, // what F8 walks: the last run's places, or the last find's matches
 	places_arena: runtime.Arena,
+	diagnostics: [dynamic]Found_Place, // the last recipe's places: the editor's hints (hints.odin)
+	diag_arena:  runtime.Arena,
+	finders:  [dynamic]Finder,      // .plume/finders (in `arena`)
 	place_at: int,                  // where F8 went last (-1: none)
 }
 
@@ -83,6 +91,8 @@ shells_destroy :: proc(app: ^App) {
 	runtime.arena_destroy(&s.arena)
 	runtime.arena_destroy(&s.places_arena)
 	delete(s.recipes); delete(s.problems); delete(s.places)
+	runtime.arena_destroy(&s.diag_arena)
+	delete(s.diagnostics); delete(s.finders)
 	delete(s.read_for); delete(s.last)
 }
 
@@ -297,7 +307,7 @@ recipes_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Pale
 		append(&items, ui.palette_item_clone({id = r.name, title = r.name, detail = detail, icon = lucide.PLAY}, al))
 	}
 	for pr in app.shells.problems {
-		append(&items, ui.palette_item_clone({id = "", title = fmt.tprintf(".plume/recipes:%d", pr.line), detail = pr.what, icon = lucide.ALERT_TRIANGLE}, al))
+		append(&items, ui.palette_item_clone({id = "", title = fmt.tprintf("%s:%d", pr.file != "" ? pr.file : ".plume/recipes", pr.line), detail = pr.what, icon = lucide.ALERT_TRIANGLE}, al))
 	}
 	a.items = items[:]
 	ui.palette_answer(q, &a)
@@ -329,6 +339,7 @@ Recipes_Job :: struct {
 	arena:     runtime.Arena,
 	recipes:   [dynamic]Recipe,
 	problems:  [dynamic]Recipe_Problem,
+	finders:   [dynamic]Finder,
 }
 
 @(private = "file")
@@ -346,6 +357,7 @@ recipes_job_run :: proc(data: rawptr) {
 	context.allocator = al
 	j.recipes = make([dynamic]Recipe, al)
 	j.problems = make([dynamic]Recipe_Problem, al)
+	j.finders = make([dynamic]Finder, al)
 	read :: proc(folder: string, names: ..string) -> (text: string, ok: bool) {
 		for n in names {
 			path, _ := filepath.join({folder, n}, context.temp_allocator)
@@ -357,6 +369,11 @@ recipes_job_run :: proc(data: rawptr) {
 	if text, ok := read(j.folder, ".plume/recipes"); ok {
 		list, problems := recipes_parse(text, al)
 		append(&j.recipes, ..list[:])
+		append(&j.problems, ..problems[:])
+	}
+	if text, ok := read(j.folder, ".plume/finders"); ok {
+		list, problems := finders_parse(text, al)
+		append(&j.finders, ..list[:])
 		append(&j.problems, ..problems[:])
 	}
 	if text, ok := read(j.folder, "justfile", "Justfile", ".justfile"); ok { recipes_of_just(text, &j.recipes, al) }
@@ -406,9 +423,10 @@ recipes_job_done :: proc(data: rawptr, _: u64) {
 	runtime.arena_destroy(&s.arena)
 	s.arena = j.arena
 	j.arena = {}
-	clear(&s.recipes); clear(&s.problems)
+	clear(&s.recipes); clear(&s.problems); clear(&s.finders)
 	append(&s.recipes, ..j.recipes[:])
 	append(&s.problems, ..j.problems[:])
+	append(&s.finders, ..j.finders[:])
 	s.source.version += 1
 	recipes_job_free(j)
 }
@@ -424,11 +442,15 @@ shell_exited :: proc(sh: ^Shell, code: int) {
 	context.allocator = runtime.heap_allocator()
 	j := new(Places_Job)
 	j^ = {app = app, text = strings.clone(terminal.text(sh.t)), dir = strings.clone(sh.dir), code = code, name = strings.clone(sh.title)}
+	// (the finders' patterns, for the worker to compile: a regular expression is not shared between threads)
+	j.finders = make([]Finder, len(app.shells.finders))
+	for f, i in app.shells.finders { j.finders[i] = {name = strings.clone(f.name), pattern = strings.clone(f.pattern), source = strings.clone(f.source), roles = slice.clone(f.roles)} }
 	if !tasks.add(&app.pool, places_job_run, j) { places_job_free(j) }
 }
 
 Places_Job :: struct {
 	app:    ^App,
+	finders: []Finder,   // (heap)
 	text:   string,
 	dir:    string,
 	name:   string,
@@ -441,6 +463,8 @@ Places_Job :: struct {
 places_job_free :: proc(j: ^Places_Job) {
 	context.allocator = runtime.heap_allocator()
 	delete(j.text); delete(j.dir); delete(j.name)
+	for f in j.finders { delete(f.name); delete(f.pattern); delete(f.source); delete(f.roles) }
+	delete(j.finders)
 	runtime.arena_destroy(&j.arena)
 	free(j)
 }
@@ -450,12 +474,24 @@ places_job_run :: proc(data: rawptr) {
 	j := (^Places_Job)(data)
 	al := runtime.arena_allocator(&j.arena)
 	j.places = make([dynamic]Found_Place, al)
-	rest := j.text
-	for row in strings.split_lines_iterator(&rest) {
-		for p in places_in_row(row) {
+	ready := finders_ready(j.finders, runtime.heap_allocator())
+	defer finders_ready_destroy(ready, runtime.heap_allocator())
+	rows := strings.split_lines(j.text, context.allocator)
+	defer delete(rows)
+	for row, k in rows {
+		for p in places_in_row_with(row, ready) {
 			path := place_path(j.dir, p.path)
 			if !os.exists(path) { continue }   // (a name that is no file of this machine is no place)
-			append(&j.places, Found_Place{path = strings.clone(path, al), line = p.line, col = max(p.col, 1), kind = p.kind, message = strings.clone(p.message, al)})
+			// (the indented rows under it: the compiler's code and caret, a few at most)
+			detail := strings.builder_make(context.temp_allocator)
+			for n in k + 1 ..< min(k + 1 + PLACE_DETAIL_ROWS, len(rows)) {
+				r := rows[n]
+				if r == "" || (r[0] != ' ' && r[0] != '\t') { break }
+				if strings.builder_len(detail) > 0 { strings.write_byte(&detail, '\n') }
+				strings.write_string(&detail, strings.trim_right_space(r))
+			}
+			append(&j.places, Found_Place{path = strings.clone(path, al), line = p.line, col = p.col, kind = p.kind, message = strings.clone(p.message, al),
+				detail = strings.clone(strings.to_string(detail), al), recipe = strings.clone(j.name, al)})
 		}
 		free_all(context.temp_allocator)
 	}
@@ -473,6 +509,16 @@ places_job_done :: proc(data: rawptr, _: u64) {
 	clear(&s.places)
 	append(&s.places, ..j.places[:])
 	s.place_at = -1
+	// (the same places are the editor's hints: kept apart, a find replaces F8's list, never the hints)
+	runtime.arena_destroy(&s.diag_arena)
+	clear(&s.diagnostics)
+	dal := runtime.arena_allocator(&s.diag_arena)
+	for p in s.places {
+		q := p
+		q.path, q.message, q.detail, q.recipe = strings.clone(p.path, dal), strings.clone(p.message, dal), strings.clone(p.detail, dal), strings.clone(p.recipe, dal)
+		append(&s.diagnostics, q)
+	}
+	hints_apply_all(app)
 	warnings := 0
 	for p in s.places { if p.kind == .Warning { warnings += 1 } }
 	switch {
@@ -492,6 +538,5 @@ place_step :: proc(app: ^App, back: bool) {
 	if n == 0 { return }
 	s.place_at = back ? (s.place_at <= 0 ? n - 1 : s.place_at - 1) : (s.place_at + 1) % n
 	p := s.places[s.place_at]
-	open_request(app, {path = p.path, line = p.line, col = p.col})
-	if p.message != "" { say(app, "%s", p.message) }
+	open_request(app, {path = p.path, line = p.line, col = max(p.col, 1)})
 }

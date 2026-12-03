@@ -7,6 +7,7 @@ package plume
 
 import "core:strconv"
 import "core:strings"
+import "core:text/regex"
 
 Place_Kind :: enum u8 { Other, Error, Warning, Note }
 
@@ -141,3 +142,53 @@ leading_int :: proc(s: string) -> (n, used: int) {
 
 @(private = "file") is_digit :: proc(c: u8) -> bool { return c >= '0' && c <= '9' }
 @(private = "file") is_letter :: proc(c: u8) -> bool { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
+// A finder made ready on the worker that reads an output: its regular expression compiled.
+Finder_Ready :: struct {
+	re:    regex.Regular_Expression,
+	roles: []Finder_Role,
+}
+
+// The finders compiled (a pattern the regex package refuses is left out: finders_parse checked its holes).
+finders_ready :: proc(list: []Finder, allocator := context.allocator) -> []Finder_Ready {
+	out := make([dynamic]Finder_Ready, allocator)
+	for f in list {
+		re, err := regex.create(f.source, {}, allocator, context.temp_allocator)
+		if err != nil { continue }
+		append(&out, Finder_Ready{re = re, roles = f.roles})
+	}
+	return out[:]
+}
+
+finders_ready_destroy :: proc(list: []Finder_Ready, allocator := context.allocator) {
+	for f in list { regex.destroy_regex(f.re, allocator) }
+	delete(list, allocator)
+}
+
+// The places of `row`: the project's finders first (the first that matches), then the built-in ones.
+places_in_row_with :: proc(row: string, finders: []Finder_Ready, allocator := context.temp_allocator) -> []Place {
+	for f in finders {
+		cap, ok := regex.match_and_allocate_capture(f.re, row, context.temp_allocator, context.temp_allocator)
+		if !ok { continue }
+		p := Place{kind = .Error}
+		has_kind := false
+		for role, k in f.roles {
+			g := k + 1   // (group 0 is the whole match)
+			if g >= len(cap.groups) { break }
+			v := cap.groups[g]
+			switch role {
+			case .File:    p.path = v; p.from = cap.pos[g][0]; p.to = cap.pos[g][1]
+			case .Line:    p.line, _ = strconv.parse_int(v); p.to = max(p.to, cap.pos[g][1])
+			case .Col:     p.col, _ = strconv.parse_int(v); p.to = max(p.to, cap.pos[g][1])
+			case .Kind:    p.kind = finder_kind(v); has_kind = true
+			case .Message: p.message = strings.trim_space(v)
+			}
+		}
+		// (no {kind}: what a project's finder finds is a problem; say "note" in the row to make it one)
+		_ = has_kind
+		if p.path == "" || p.line <= 0 { continue }
+		out := make([]Place, 1, allocator)
+		out[0] = p
+		return out
+	}
+	return places_in_row(row, allocator)
+}

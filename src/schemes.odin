@@ -88,6 +88,7 @@ Palette :: struct {
 	classes:      [6]ui.Color,   // by syntax.Class: plain, keyword, string, comment, call, type
 	guide, whitespace, ruler, match, match_current, bracket: ui.Color,
 	added, changed, removed: ui.Color,
+	warning:      ui.Color,   // the theme's warn (palette_of sets it; a hint of a warning: hints.odin)
 }
 
 // The palette of the scheme "id" in the theme shown (light or dark). An unknown id is the first scheme.
@@ -101,12 +102,14 @@ palette_of :: proc(id: string, light: bool) -> (p: Palette) {
 	p.classes = {h(c.text), h(c.keyword), h(c.str), h(c.comment), h(c.func), h(c.type_)}
 	p.guide, p.whitespace, p.ruler, p.match, p.match_current, p.bracket = h(c.guide), h(c.whitespace), h(c.ruler), h(c.match), h(c.match_current), h(c.bracket)
 	p.added, p.changed, p.removed = h(c.added), h(c.changed), h(c.removed)
+	p.warning = ui.color("warn text")
 	return
 }
 
 // The window's theme's own colours of code (ui.code_color) and its surfaces.
 @(private = "file")
 palette_of_theme :: proc() -> (p: Palette) {
+	p.warning = ui.color("warn text")
 	p.background = ui.color("well")
 	p.text = ui.color("text")
 	p.gutter_text = ui.color("weak text")

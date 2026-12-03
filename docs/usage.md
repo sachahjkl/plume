@@ -13,6 +13,11 @@
 | Ctrl+Shift+T | reopen the tab closed last, its caret where it was |
 | Ctrl+Shift+R, Ctrl+Shift+B | run a recipe of the project (`.plume/recipes`, justfile, Makefile, package.json, the Odin tool); run the last one again |
 | F8, Shift+F8 | the next and the previous error of the last recipe's run; Ctrl and a click on `file:line:col` in a terminal opens it |
+
+After a recipe's run, its errors, warnings and notes show in their files: a mark in the margin, a wavy line under the
+word, the message at the line's end, and the whole message with the compiler's own lines when the pointer rests on
+them. A tool plume does not know gets a finder in `.plume/finders`, one per line: a name, then the text it prints with
+holes, as `eslint  {file}:{line}:{col}: {kind} {message}` (`{file}`, `{line}`, `{col}`, `{kind}`, `{message}`, `{any}`).
 | Ctrl+S, Ctrl+Shift+S, Ctrl+Alt+S | save; save as; save every file |
 | Ctrl+W | close the tab (with edits, Plume asks) |
 | Ctrl+B | the folder's files |

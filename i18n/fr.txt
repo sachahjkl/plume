@@ -421,6 +421,15 @@ fr Le remettre
 en The lines of the last commit in place of these
 fr Les lignes du dernier commit à la place de celles-ci
 
+en Note
+fr Note
+
+en Error
+fr Erreur
+
+en Warning
+fr Avertissement
+
 en Plume in the terminal (on the PATH)
 fr Plume dans le terminal (dans le PATH)
 

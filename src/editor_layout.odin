@@ -377,7 +377,6 @@ folds_follow :: proc(d: ^Doc, edits: []text.Edit) {
 	resize(&d.folds, kept)
 }
 
-@(private = "file")
 count_newlines :: proc(s: string) -> int {
 	n := 0
 	for i in 0 ..< len(s) { if s[i] == '\n' { n += 1 } }

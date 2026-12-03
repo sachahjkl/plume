@@ -161,6 +161,7 @@ editor_build :: proc(app: ^App, d: ^Doc) {
 			c.cursor = .Text
 			if ui.a11y_wanted() { ui.a11y_set(c, {role = .Document, name = doc_title(d)}) }
 			editor_input(app, d, c, sb, draw_data)
+			hints_hover(app, d, c, g, draw_data)
 			draw_data.focused = ui.focus_key() == c.key
 			app.editor_key = c.key
 			if v.peek_rows > 0 && app.git_preview.open && app.git_preview.doc == d.id {
@@ -466,6 +467,22 @@ content_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 				box, dots := fold_marker(x, y, e.cell, e.lh, e.size)
 				draw.rect(dc, box, e.pal.guide, radius = 3)
 				for r in dots { draw.rect(dc, r, e.pal.gutter_text, radius = (r.max.x - r.min.x) * 0.5) }
+			}
+			// a run's hint: a wavy line under its word, its message after the line's end (hints.odin)
+			if len(d.hints) > 0 {
+				if k := hint_at(d, line); k >= 0 {
+					h := d.hints[k]
+					from, to := hint_span(l, h.col)
+					if to > a && from < z || (from == z && last_row) {
+						x0, x1 := x_of(e, l, max(from, a), base, origin.x, rv), x_of(e, l, min(to, z), base, origin.x, rv)
+						hint_wave(dc, x0, max(x1, x0 + e.cell), y + e.lh - max(math.round(2 * ui.scale()), 2), hint_colour(e.pal, h.kind))
+					}
+					if last_row {
+						end_x := x_of(e, l, len(l), base, origin.x, rv) + e.cell * HINT_GAP_CELLS
+						if fold_at(d, line) >= 0 { end_x += e.cell * 4 }
+						hint_message_draw(dc, e, h, end_x, y + e.baseline, vx1)
+					}
+				}
 			}
 			// the carets
 			if e.caret_on || v.gliding {
@@ -817,6 +834,14 @@ gutter_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 				}
 			}
 			if es.git_gutter { git_mark_draw(dc, e, d, line, sub, {marks_x, y}) }
+			// (a run's hint: a dot in its kind's colour, left of the numbers)
+			if sub == 0 && len(d.hints) > 0 {
+				if k := hint_at(d, line); k >= 0 {
+					r := math.round(e.lh * 0.16)
+					cx, cy := b.rect.min.x + math.round(e.size * 0.55), y + math.round(e.lh * 0.5)
+					draw.rect(dc, {{cx - r, cy - r}, {cx + r, cy + r}}, hint_colour(e.pal, d.hints[k].kind), radius = r)
+				}
+			}
 			vrow += 1
 		}
 		if vrow > last_v { break }

@@ -127,6 +127,7 @@ App :: struct {
 	closing:       u32,          // the document whose close waits for an answer (0: none)
 	menu_was_open: bool,
 	git_preview:   Git_Preview,
+	hint_hover:    Hint_Hover,   // the pointer on a hint (hints.odin)
 	shells:        Shells,       // the Terminal panel and the project's recipes (shells.odin)
 	focus_editor:  bool,         // the next build gives the current document's text the keyboard
 	autosave_at:   f64,          // when the save by itself is due (ui clock; 0: none)

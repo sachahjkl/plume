@@ -2,6 +2,7 @@ package plume
 
 // The recipes read from their files, and the places read from a compiler's rows: pure, no window.
 
+import "core:strings"
 import "core:testing"
 
 @(test)
@@ -74,4 +75,26 @@ places_are_read_from_compilers_rows :: proc(t: ^testing.T) {
 	for row in ([]string{"Finished 53 tests in 31.79s at 12:30:00.", "version 1.2.3: done", "see https://x.org:8080/a.b for more", "ratio 3.5:1"}) {
 		testing.expectf(t, len(places_in_row(row)) == 0, "%q: no place", row)
 	}
+}
+@(test)
+a_project_s_finders_are_read_and_found :: proc(t: ^testing.T) {
+	list, problems := finders_parse("# mine\neslint  {file}:{line}:{col}: {kind} {message}\nbad     {line} only\nodd     {file}:{row}\nshell   In {file} line {line}:\n", context.temp_allocator)
+	testing.expect_value(t, len(list), 2)
+	testing.expect_value(t, len(problems), 2)
+	if len(problems) == 2 { testing.expect_value(t, problems[0].line, 3); testing.expect_value(t, problems[1].file, ".plume/finders") }
+	ready := finders_ready(list[:], context.temp_allocator)
+	ps := places_in_row_with("src/app.ts:12:5: warning Unexpected any. Specify a different type", ready)
+	testing.expect_value(t, len(ps), 1)
+	if len(ps) == 1 {
+		p := ps[0]
+		testing.expectf(t, p.path == "src/app.ts" && p.line == 12 && p.col == 5 && p.kind == .Warning && p.message == "Unexpected any. Specify a different type", "%v", p)
+	}
+	ps = places_in_row_with("In deploy.sh line 7:", ready)
+	testing.expect(t, len(ps) == 1 && ps[0].path == "deploy.sh" && ps[0].line == 7 && ps[0].kind == .Error, "shellcheck's row")
+	// a row no finder of the project knows: the built-in ones
+	ps = places_in_row_with("main.c:3:1: error: expected ';'", ready)
+	testing.expect(t, len(ps) == 1 && ps[0].path == "main.c" && ps[0].kind == .Error, "gcc's row, built in")
+	// what a pattern escapes is itself: a '.' is a dot, not any character
+	src, _, why := finder_regex("{file}.{line}", context.temp_allocator)
+	testing.expect(t, why == "" && strings.contains(src, "\\."), src)
 }

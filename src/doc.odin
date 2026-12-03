@@ -61,6 +61,7 @@ Doc :: struct {
 	encoding:      text.Encoding,
 	ending:        text.Ending,
 	read_only:     bool,         // the file cannot be written: no edit
+	hints:         [dynamic]Hint,   // the last recipe's run's places in this file, by line (hints.odin)
 	results:       bool,         // the find's results (search_panel.odin): read only, no session, Enter opens a line's place
 	stamp:         i64,          // the file's time as last read or written (0: none)
 	size:          i64,          // its bytes as read
@@ -102,6 +103,8 @@ doc_destroy :: proc(d: ^Doc) {
 	delete(d.redo)
 	delete(d.sels)
 	delete(d.folds)
+	hints_clear(d)
+	delete(d.hints)
 	delete(d.path)
 	delete(d.title)
 	delete(d.restore)
@@ -176,6 +179,7 @@ doc_apply :: proc(d: ^Doc, edits: []text.Edit, kind: Edit_Kind) -> bool {
 	v := text.replace_many(d.version, edits, afters)
 	view_carry_spans(d, d.version, v, edits)
 	folds_follow(d, edits)
+	hints_follow(d, edits)
 	text.release(d.version)
 	d.version = v
 	d.revision += 1

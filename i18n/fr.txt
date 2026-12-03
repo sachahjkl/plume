@@ -55,6 +55,9 @@ fr Résultat précédent
 en Find in the folder's files
 fr Rechercher dans les fichiers du dossier
 
+en Go to a file…
+fr Aller à un fichier…
+
 en Go to a line…
 fr Aller à une ligne…
 
@@ -504,6 +507,9 @@ fr Fichiers récents
 
 en Open
 fr Ouvrir
+
+en Files of the folder
+fr Fichiers du dossier
 
 en Type a line number (1..%d) or line:column (e.g. 42:10)
 fr Saisissez un numéro de ligne (1..%d) ou ligne:colonne (ex. 42:10)

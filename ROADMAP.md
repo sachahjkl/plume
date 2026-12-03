@@ -2,6 +2,8 @@
 
 ## Now
 
+- **Go to a file (Ctrl+P).** A file of the open folder by its name, typos forgiven, the files opened often first
+  (src/md/features/go-to-file.md). It waits for the index's life in the toolkit, beside `ui.Palette_Files`.
 - **Comments and strings over several lines.** A block comment or a long string is coloured on every line it covers,
   not only the first; it needs the toolkit's lexer to carry its state from line to line.
 - **Find in files that replaces.** Replace a match, or every match of the list, across the folder's files, one undo step

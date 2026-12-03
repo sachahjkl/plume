@@ -3,6 +3,11 @@
 All notable changes to plume are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.9.0] - 2026-12-03 23:54
+
+### Added
+- **A recipe's errors in the editor**: after a run, its errors, warnings and notes show in their files: a mark in the margin, a wavy line under the word, the message at the line's end, and, when the pointer rests on them, a tooltip with the whole message and the compiler's own lines. A tool plume does not know gets its own patterns in .plume/finders, written with holes ({file}:{line}:{col}: {kind} {message}), no regular expression to write.
+
 ## [0.8.1] - 2026-12-03 23:12
 
 ### Fixed
@@ -120,6 +125,7 @@ and the versions follow [semantic versioning](https://semver.org/).
 ### Added
 - **Plume, a text editor for code and prose.** A file opens with its text in the first frame, a large one shows its start while the rest is read. Tabs and panes, colour schemes dark and light, several carets and a column, find and replace with patterns and inside the selection, find in the folder's files, the folder's tree, the lines changed since the last commit with their preview, folding, wrap, minimap, rulers and guides. The session keeps the tabs and their unsaved text; a file changed on the disk is read again or you choose. Encodings and line endings are kept and switched from the status bar. plume file:12:5 opens a file at a line, in the running window, and a name with no file opens empty for the save to make it. A save never leaves a file half written, keeps its mode and its links, never writes over what another program wrote since, and never writes a character its encoding cannot hold.
 
+[0.9.0]: https://github.com/sachahjkl/plume/releases/tag/v0.9.0
 [0.8.1]: https://github.com/sachahjkl/plume/releases/tag/v0.8.1
 [0.8.0]: https://github.com/sachahjkl/plume/releases/tag/v0.8.0
 [0.7.1]: https://github.com/sachahjkl/plume/releases/tag/v0.7.1

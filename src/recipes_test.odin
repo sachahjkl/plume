@@ -28,21 +28,21 @@ plume_recipes_are_read_with_their_options :: proc(t: ^testing.T) {
 @(test)
 the_project_s_own_recipes_are_found :: proc(t: ^testing.T) {
 	out := make([dynamic]Recipe, context.temp_allocator)
-	recipes_of_just("set shell := [\"bash\", \"-c\"]\nversion := \"1\"\n\n# Build it all\nbuild:\n\tcargo build\n\n[private]\n_helper:\n\techo\n\ntest target='all': build\n\tcargo test {{target}}\n", &out)
+	recipes_of_just("set shell := [\"bash\", \"-c\"]\nversion := \"1\"\n\n# Build it all\nbuild:\n\tcargo build\n\n[private]\n_helper:\n\techo\n\ntest target='all': build\n\tcargo test {{target}}\n", &out, context.temp_allocator)
 	testing.expect_value(t, len(out), 2)
 	if len(out) == 2 { testing.expect_value(t, out[0].name, "build"); testing.expect_value(t, out[0].words, "Build it all"); testing.expect_value(t, out[1].name, "test"); testing.expect_value(t, out[0].commands[0], "just build") }
 	clear(&out)
-	recipes_of_make("CC := gcc\n.PHONY: all clean\nall: app\napp: main.o\n\t$(CC) -o $@ $^\n%.o: %.c\n\t$(CC) -c $<\nbuild/out.txt: app\nclean:\n\trm -f app\n", &out)
+	recipes_of_make("CC := gcc\n.PHONY: all clean\nall: app\napp: main.o\n\t$(CC) -o $@ $^\n%.o: %.c\n\t$(CC) -c $<\nbuild/out.txt: app\nclean:\n\trm -f app\n", &out, context.temp_allocator)
 	names := [dynamic]string{}
 	defer delete(names)
 	for r in out { append(&names, r.name) }
 	testing.expectf(t, len(out) == 3 && out[0].name == "all" && out[1].name == "app" && out[2].name == "clean", "make: %v", names[:])
 	clear(&out)
-	recipes_of_package("{\"name\": \"x\", \"scripts\": {\"test\": \"vitest\", \"build\": \"tsc -b\"}}", "bun", &out)
+	recipes_of_package("{\"name\": \"x\", \"scripts\": {\"test\": \"vitest\", \"build\": \"tsc -b\"}}", "bun", &out, context.temp_allocator)
 	testing.expect_value(t, len(out), 2)
 	if len(out) == 2 { testing.expect_value(t, out[0].name, "build"); testing.expect_value(t, out[0].commands[0], "bun run build") }
 	clear(&out)
-	recipes_of_odin_tool("plumetool", "plumetool: plume's tool\n\n  build      [release|debug]: what the program needs built first\n  test       [names]: the tests of the program\n    an indented continuation\n", &out)
+	recipes_of_odin_tool("plumetool", "plumetool: plume's tool\n\n  build      [release|debug]: what the program needs built first\n  test       [names]: the tests of the program\n    an indented continuation\n", &out, context.temp_allocator)
 	testing.expect_value(t, len(out), 2)
 	if len(out) == 2 { testing.expect_value(t, out[0].commands[0], "odin run tools/plumetool -- build"); testing.expect_value(t, out[0].words, "what the program needs built first") }
 }

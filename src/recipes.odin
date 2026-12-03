@@ -3,6 +3,7 @@ package plume
 // The project's recipes (src/md/features/recipes.md): read from .plume/recipes and from what the project already has
 // (justfile, Makefile, package.json, an Odin tool). Reading a text is pure; the files are read by a worker.
 
+import "base:runtime"
 import "core:encoding/json"
 import "core:strings"
 
@@ -81,7 +82,7 @@ recipe_index :: proc(list: []Recipe, name: string) -> int {
 
 // just's recipes: a name at a line's start, its parameters, then ':' (not ':='). Private ones (_name), settings and
 // attributes are left out; a comment line just above is its words, as just --list shows it.
-recipes_of_just :: proc(text: string, out: ^[dynamic]Recipe) {
+recipes_of_just :: proc(text: string, out: ^[dynamic]Recipe, allocator := context.allocator) {
 	rest := text
 	words := ""
 	for line in strings.split_lines_iterator(&rest) {
@@ -100,13 +101,13 @@ recipes_of_just :: proc(text: string, out: ^[dynamic]Recipe) {
 		case "set", "export", "alias", "import", "mod": continue
 		}
 		if name == "" || name[0] == '_' || !recipe_name_like(name) || recipe_index(out[:], name) >= 0 { continue }
-		append(out, Recipe{name = strings.clone(name), words = strings.clone(said), origin = .Just, commands = recipe_command("just", name)})
+		append(out, Recipe{name = strings.clone(name, allocator), words = strings.clone(said, allocator), origin = .Just, commands = recipe_command(allocator, "just", name)})
 	}
 }
 
 // make's targets a person runs: a name at a line's start then ':' (not ':=' nor '::='), no '%' pattern, no '.SPECIAL',
 // no file (a name with '/' or '.'), no variable.
-recipes_of_make :: proc(text: string, out: ^[dynamic]Recipe) {
+recipes_of_make :: proc(text: string, out: ^[dynamic]Recipe, allocator := context.allocator) {
 	rest := text
 	for line in strings.split_lines_iterator(&rest) {
 		l := strings.trim_right(line, " \t\r")
@@ -115,13 +116,13 @@ recipes_of_make :: proc(text: string, out: ^[dynamic]Recipe) {
 		if colon <= 0 || (colon + 1 < len(l) && l[colon + 1] == '=') || strings.contains(l[:colon], "=") { continue }
 		for name in strings.fields(l[:colon], context.temp_allocator) {
 			if !recipe_name_like(name) || strings.contains_any(name, "%/.$") || recipe_index(out[:], name) >= 0 { continue }
-			append(out, Recipe{name = strings.clone(name), origin = .Make, commands = recipe_command("make", name)})
+			append(out, Recipe{name = strings.clone(name, allocator), origin = .Make, commands = recipe_command(allocator, "make", name)})
 		}
 	}
 }
 
 // package.json's scripts, run by the package manager its lock file names (`manager`: bun, pnpm, yarn or npm).
-recipes_of_package :: proc(text, manager: string, out: ^[dynamic]Recipe) {
+recipes_of_package :: proc(text, manager: string, out: ^[dynamic]Recipe, allocator := context.allocator) {
 	v, err := json.parse_string(text, allocator = context.temp_allocator)
 	if err != nil { return }
 	root, ok := v.(json.Object)
@@ -135,13 +136,13 @@ recipes_of_package :: proc(text, manager: string, out: ^[dynamic]Recipe) {
 	for k in names {
 		if recipe_index(out[:], k) >= 0 { continue }
 		said, _ := scripts[k].(json.String)
-		append(out, Recipe{name = strings.clone(k), words = strings.clone(string(said)), origin = .Package, commands = recipe_command(manager, "run", k)})
+		append(out, Recipe{name = strings.clone(k, allocator), words = strings.clone(string(said), allocator), origin = .Package, commands = recipe_command(allocator, manager, "run", k)})
 	}
 }
 
 // An Odin tool's commands, from its `help`: an indented name, then its form and its words (the toolbox's help lists them
 // so: "  build      [release|debug]: what it does").
-recipes_of_odin_tool :: proc(tool, help: string, out: ^[dynamic]Recipe) {
+recipes_of_odin_tool :: proc(tool, help: string, out: ^[dynamic]Recipe, allocator := context.allocator) {
 	rest := help
 	for line in strings.split_lines_iterator(&rest) {
 		if !strings.has_prefix(line, "  ") || strings.has_prefix(line, "   ") { continue }
@@ -151,8 +152,8 @@ recipes_of_odin_tool :: proc(tool, help: string, out: ^[dynamic]Recipe) {
 		if !recipe_name_like(name) || recipe_index(out[:], name) >= 0 { continue }
 		said := end < 0 ? "" : strings.trim_space(l[end:])
 		if c := strings.index(said, ": "); c >= 0 { said = said[c + 2:] }
-		append(out, Recipe{name = strings.clone(name), words = strings.clone(said), origin = .Odin_Tool,
-			commands = recipe_command("odin", "run", strings.concatenate({"tools/", tool}, context.temp_allocator), "--", name)})
+		append(out, Recipe{name = strings.clone(name, allocator), words = strings.clone(said, allocator), origin = .Odin_Tool,
+			commands = recipe_command(allocator, "odin", "run", strings.concatenate({"tools/", tool}, context.temp_allocator), "--", name)})
 	}
 }
 
@@ -165,8 +166,8 @@ recipe_name_like :: proc(s: string) -> bool {
 
 // One command line of words, each quoted for a POSIX shell where it needs it.
 @(private = "file")
-recipe_command :: proc(words: ..string) -> []string {
-	b := strings.builder_make()
+recipe_command :: proc(allocator: runtime.Allocator, words: ..string) -> []string {
+	b := strings.builder_make(allocator)
 	for w, i in words {
 		if i > 0 { strings.write_byte(&b, ' ') }
 		if strings.contains_any(w, " \t'\"$\\`;&|<>()*?[]#~") {
@@ -177,7 +178,7 @@ recipe_command :: proc(words: ..string) -> []string {
 			strings.write_string(&b, w)
 		}
 	}
-	out := make([]string, 1)
+	out := make([]string, 1, allocator)
 	out[0] = strings.to_string(b)
 	return out
 }

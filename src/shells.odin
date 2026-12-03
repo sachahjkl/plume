@@ -269,12 +269,11 @@ recipe_run :: proc(app: ^App, name: string) {
 	}
 	dir := app.folder
 	if r.dir != "" { joined, _ := filepath.join({app.folder, r.dir}, context.temp_allocator); dir = joined }
-	script := strings.join(r.commands, "\n", context.temp_allocator)
 	command: []string
 	when ODIN_OS == .Windows {
 		command = {"cmd.exe", "/d", "/c", strings.join(r.commands, " && ", context.temp_allocator)}
 	} else {
-		command = {"/bin/sh", "-ec", script}
+		command = {"/bin/sh", "-ec", strings.join(r.commands, "\n", context.temp_allocator)}
 	}
 	runtime.arena_free_all(&s.places_arena)
 	clear(&s.places)

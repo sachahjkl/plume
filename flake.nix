@@ -13,7 +13,7 @@
     # as a flake lets us reuse its prebuilt `odin` and `native` (libgt_native.a) derivations directly from
     # https://cache.froment.software.
     gui_toolkit = {
-      url = "github:sachahjkl/gui_toolkit/3338549b29a417a27b38b028047c5923e9046de7";
+      url = "github:sachahjkl/gui_toolkit/d3e747307ffa4a310adcca0794fdd98b5b82639b";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     nixpkgs.url = "https://flakehub.com/f/NixOS/nixpkgs/0.2605";

@@ -10,6 +10,22 @@ import "gt:testkit"
 import session "gt:testkit/session"
 import text "text"
 
+// The side panels open at the right of the documents, inside the window's body: under the title bar (its window
+// buttons stay alone at its end) and over the status bar.
+@(test)
+the_side_panel_opens_at_the_right_of_the_body :: proc(t: ^testing.T) {
+	dir := testkit.temp_folder(t, "plume-side")
+	path := fmt.tprintf("%s/a.txt", dir)
+	_ = os.write_entire_file(path, transmute([]u8)string("a\n"))
+	s, app := start(t, {{path = path}})
+	session.wait_until(s, app, doc_ready, "the file")
+	folder_set(app, strings.clone(dir, context.temp_allocator))
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return session.find(s, "files") != nil && session.find(s, "dock") != nil }, "the tree beside the document")
+	side, docs, bar := session.find(s, "files"), session.find(s, "dock"), session.find(s, "titlebar")
+	testing.expectf(t, side.rect.min.x >= docs.rect.max.x - 1, "the tree (%v) at the right of the documents (%v)", side.rect, docs.rect)
+	testing.expectf(t, side.rect.min.y >= bar.rect.max.y - 1, "the tree (%v) under the title bar (%v)", side.rect, bar.rect)
+}
+
 @(test)
 find_in_files_lists_each_match :: proc(t: ^testing.T) {
 	dir := testkit.temp_folder(t, "plume-folder")

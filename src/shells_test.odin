@@ -65,7 +65,11 @@ a_run_s_error_is_a_hint_in_its_file :: proc(t: ^testing.T) {
 	_ = os.make_directory(fmt.tprintf("%s/src", dir))
 	main := fmt.tprintf("%s/src/main.odin", dir)
 	_ = os.write_entire_file(main, transmute([]u8)string("package main\n\nmain :: proc() {\n\tx := nmae\n}\n"))
-	_ = os.write_entire_file(fmt.tprintf("%s/.plume/recipes", dir), transmute([]u8)string("check\n\techo 'src/main.odin(4:7) Error: Undeclared name: nmae'\n\techo '\tx := nmae'\n\techo '\t     ^~~~'\n\texit 1\n"))
+	// (the compiler's output from a file: cmd.exe's echo keeps quotes and reads ^ as an escape, so the recipe prints it
+	// with the system's own command)
+	_ = os.write_entire_file(fmt.tprintf("%s/out.txt", dir), transmute([]u8)string("src/main.odin(4:7) Error: Undeclared name: nmae\n\tx := nmae\n\t     ^~~~\n"))
+	show := ODIN_OS == .Windows ? "type out.txt" : "cat out.txt"
+	_ = os.write_entire_file(fmt.tprintf("%s/.plume/recipes", dir), transmute([]u8)fmt.tprintf("check\n\t%s\n\texit 1\n", show))
 	s, app := start(t, {{path = main}})
 	session.wait_until(s, app, doc_ready, "the file")
 	folder_set(app, strings.clone(dir, context.temp_allocator))

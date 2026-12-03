@@ -59,14 +59,35 @@ Editor_Draw :: struct {
 	scroll:    ^ui.Box,   // the text's scroll box (its offset)
 }
 
+// The monospace face for the fixed-cell editor grid: Paper Mono's default features enable duospace letters (ss02: m/w
+// wider than one cell) and narrow spaces (ss03: spaces narrower than one cell), which break alignment across syntax
+// spans, selections and the caret. Keep all other features (including user-chosen ones such as ss01 coding ligatures)
+// and force ss02 and ss03 off when the editor face is Paper Mono.
+editor_mono_face :: proc(fonts: ^font.State, state: ^ui.State, fallback: font.Font_Id) -> font.Font_Id {
+	mono := ui.state_text_face(state, .Mono)
+	if mono == 0 { mono = fallback }
+	if mono == 0 || font.family_of(fonts, mono) != font.PAPER_MONO_FAMILY { return mono }
+	plain := font.features_base(fonts, mono)
+	spec, chosen := ui.text_features(state, .Mono)
+	if !chosen { return font.with_features(fonts, plain, font.PAPER_MONO_GRID_FEATURES[:]) }
+	parsed := font.features_parse(spec, context.temp_allocator)
+	feats := make([dynamic]font.Feature, 0, len(parsed) + 2, context.temp_allocator)
+	for f in parsed {
+		if f.tag == {'s', 's', '0', '2'} || f.tag == {'s', 's', '0', '3'} { continue }
+		append(&feats, f)
+	}
+	append(&feats, font.Feature{tag = {'s', 's', '0', '2'}, value = 0})
+	append(&feats, font.Feature{tag = {'s', 's', '0', '3'}, value = 0})
+	return font.with_features(fonts, plain, feats[:])
+}
+
 // The editor of "d", filling its parent. Returns its text's box (the keyboard's).
 editor_build :: proc(app: ^App, d: ^Doc) {
 	es := &app.settings.editor
 	zoom := ui.zoom_zone(&app.zone, "")
-	mono := ui.text_face(.Mono)
-	if mono == 0 { mono = app.shared.font }
-	size := math.round(es.font_size * zoom * ui.scale()) / ui.scale()
 	fonts := &app.shared.fonts
+	mono := editor_mono_face(fonts, &app.main.state, app.shared.font)
+	size := math.round(es.font_size * zoom * ui.scale()) / ui.scale()
 	cell := font.text_width(fonts, mono, size, "0")
 	if cell <= 0 { cell = size * 0.6 }
 	lh := math.round(size * es.line_height)
@@ -507,11 +528,11 @@ peek_draw :: proc(dc: ^draw.Context, e: ^Editor_Draw, clip: ui.Rect, origin: [2]
 		if i + 1 >= v.peek_rows { break }
 		yy := y + f32(i + 1) * e.lh
 		shown, _ := strings.replace_all(l, "	", strings.repeat(" ", v.tab, context.temp_allocator), context.temp_allocator)
-		draw.text(dc, e.mono, e.size, {math.round(origin.x + e.pad), yy + e.baseline}, e.pal.text, shown)
+		draw.text(dc, e.mono, e.size, {origin.x + e.pad, yy + e.baseline}, e.pal.text, shown)
 	}
 	if more := len(strings.split_lines(p.old, context.temp_allocator)) - len(lines); more > 0 && len(lines) + 1 < v.peek_rows {
 		yy := y + f32(len(lines) + 1) * e.lh
-		draw.text(dc, e.mono, e.size, {math.round(origin.x + e.pad), yy + e.baseline}, e.pal.gutter_text, fmt.tprintf("… %d", more))
+		draw.text(dc, e.mono, e.size, {origin.x + e.pad, yy + e.baseline}, e.pal.gutter_text, fmt.tprintf("… %d", more))
 	}
 }
 
@@ -601,7 +622,9 @@ draw_row_text :: proc(dc: ^draw.Context, e: ^Editor_Draw, fonts: ^font.State, l:
 		x := at.x + e.pad + f32(cells - base) * e.cell
 		if x > vx1 { return }
 		if x + f32(to - from) * e.cell * 2 < vx0 { return }
-		draw.text(dc, e.mono, e.size, {math.round(x), at.y}, color, l[from:to])
+		// (keep x unrounded in logical pixels: draw.text places glyphs on the physical subpixel grid, whereas
+		// math.round(x) adds up to ±1 logical px of jitter between adjacent syntax spans on fractional DPI scales)
+		draw.text(dc, e.mono, e.size, {x, at.y}, color, l[from:to])
 	}
 	i := a
 	for i < z {

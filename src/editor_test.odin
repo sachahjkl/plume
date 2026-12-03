@@ -4,9 +4,14 @@ package plume
 
 import "core:fmt"
 import "core:log"
+import "core:math"
 import "core:os"
+import "core:slice"
 import "core:strings"
 import "core:testing"
+import "gt:draw"
+import "gt:font"
+import host "gt:host"
 import session "gt:testkit/session"
 import "gt:ui"
 import text "text"
@@ -540,4 +545,92 @@ document_pickers_are_strictly_scoped :: proc(t: ^testing.T) {
 	session.click_text(s, "Tab width: 2")
 	session.frames(s, 2)
 	testing.expect_value(t, d_tab(app, d), 2)
+}
+
+// Syntax-highlighted runs across columns and fractional DPI scales land on the exact cell grid with zero per-span
+// rounding jitter and strict 1-cell advances (Paper Mono duospace ss02 / narrow space ss03 stay off in the editor).
+@(test)
+syntax_spans_align_to_exact_cell_grid_at_fractional_dpi :: proc(t: ^testing.T) {
+	body := strings.concatenate({
+		"package spacing_test\n",
+		"main :: proc() {\n",
+		"    a.run()\n",
+		"    foo.run()\n",
+		"    foobar.run()\n",
+		"    self.window.run()\n",
+		"    very_long_identifier.run()\n",
+		"}\n",
+	}, context.temp_allocator)
+	s, app, d := open_text(t, body, "spacing.odin")
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		doc := current_doc(app)
+		return doc != nil && len(line_spans(doc, 2)) > 0 && len(line_spans(doc, 6)) > 0
+	}, "syntax spans ready")
+
+	// (disable partial redraw so every captured frame draws all editor rows cleanly)
+	app.main.partial_redraw = false
+	scales := [?]f32{1.0, 1.25, 1.5, 2.0}
+	for sc in scales {
+		session.set_dpi(s, sc)
+		host.host_settle(&app.main)
+		session.frames(s, 3)
+
+		v := &d.view
+		sb := session.get(s, "text100")
+		line_start_x := sb.rect.min.x - sb.view_off.x + v.pad
+
+		// Verify editor_mono_face keeps strict 1-cell advances for spaces and wide letters (m, w).
+		mono := editor_mono_face(&app.shared.fonts, &app.main.state, app.shared.font)
+		size := math.round(app.settings.editor.font_size * sc) / sc
+		for sample in ([]string{" ", "m", "w", "    foo.", "self.window."}) {
+			got := font.text_width(&app.shared.fonts, mono, size, sample)
+			want := f32(len(sample)) * v.cell
+			testing.expectf(t, abs(got - want) < 1e-3, "scale=%.2f sample=%q width=%.4f want=%.4f (strict 1-cell grid)", sc, sample, got, want)
+		}
+
+		// Capture all draw.Text_Marks on a fresh frame at this DPI scale.
+		marks: [dynamic]draw.Text_Mark
+		defer delete(marks)
+		app.shared.dc.text_marks = &marks
+		host.host_settle(&app.main)
+		session.frames(s, 1)
+		app.shared.dc.text_marks = nil
+
+		// Group marks inside the editor text box by baseline y (lines 2..6 are the five .run() lines).
+		row_marks := make([dynamic]draw.Text_Mark, context.temp_allocator)
+		for line_idx in 2 ..= 6 {
+			clear(&row_marks)
+			y_lo := sb.rect.min.y - sb.view_off.y + v.pad + f32(line_idx) * v.line_h
+			y_hi := y_lo + v.line_h
+			for m in marks {
+				if m.pos.x >= sb.rect.min.x && m.pos.x < sb.rect.max.x && m.pos.y >= y_lo && m.pos.y < y_hi {
+					append(&row_marks, m)
+				}
+			}
+			slice.sort_by(row_marks[:], proc(a, b: draw.Text_Mark) -> bool { return a.pos.x < b.pos.x })
+			testing.expectf(t, len(row_marks) >= 2, "scale=%.2f line=%d expected multiple syntax spans, got %d", sc, line_idx, len(row_marks))
+			col := 0
+			for m, idx in row_marks {
+				want_x := line_start_x + f32(col) * v.cell
+				testing.expectf(t, abs(m.pos.x - want_x) < 1e-3,
+					"scale=%.2f line=%d span=%d col=%d pos.x=%.4f want=%.4f (diff=%.4f px)",
+					sc, line_idx, idx, col, m.pos.x, want_x, m.pos.x - want_x)
+				col += m.glyphs
+			}
+			testing.expectf(t, col == len(text.line(d.version, line_idx)),
+				"scale=%.2f line=%d drawn glyphs=%d want=%d", sc, line_idx, col, len(text.line(d.version, line_idx)))
+		}
+	}
+
+	// Even when user-configured mono_features enables ss02/ss03, the editor keeps strict 1-cell advances.
+	ui.use_text_features(&app.main.state, .Mono, "cv01,zero,ss01,ss02,ss03")
+	session.frames(s, 2)
+	mono_custom := editor_mono_face(&app.shared.fonts, &app.main.state, app.shared.font)
+	cell := d.view.cell
+	size_2x := math.round(app.settings.editor.font_size * 2.0) / 2.0
+	for sample in ([]string{" ", "m", "w", "    foo.", "self.window."}) {
+		got := font.text_width(&app.shared.fonts, mono_custom, size_2x, sample)
+		want := f32(len(sample)) * cell
+		testing.expectf(t, abs(got - want) < 1e-3, "custom mono_features sample=%q width=%.4f want=%.4f", sample, got, want)
+	}
 }

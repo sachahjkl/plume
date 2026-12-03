@@ -577,18 +577,6 @@ fr Recherche dans %d fichiers de « %s »
 en %d matches in %d files
 fr %d correspondances dans %d fichiers
 
-en Find in files
-fr Rechercher dans les fichiers
-
-en Stop
-fr Arrêter
-
-en Find again
-fr Rechercher à nouveau
-
-en Clear
-fr Effacer
-
 en Match the case
 fr Respecter la casse
 
@@ -601,8 +589,14 @@ fr Un motif
 en %d found so far…
 fr %d trouvés pour l'instant…
 
+en No folder
+fr Aucun dossier
+
 en %d in %d files
 fr %d dans %d fichiers
+
+en Stop
+fr Arrêter
 
 en The session cannot be written: if plume stops now, the unsaved text is lost
 fr La session ne peut pas être écrite : si plume s'arrête maintenant, le texte non enregistré est perdu
@@ -819,9 +813,6 @@ fr Relire le dossier
 
 en Close every folder
 fr Replier tous les dossiers
-
-en No folder
-fr Aucun dossier
 
 en %s cannot be opened
 fr %s ne peut pas être ouvert

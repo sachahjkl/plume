@@ -63,6 +63,8 @@ find_in_files_lists_each_match :: proc(t: ^testing.T) {
 	folder_set(app, strings.clone(dir, context.temp_allocator))
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return len(app.files.file_rows) >= 2 }, "the tree")
 	search_open(app)
+	session.frames(s, 2)
+	testing.expect(t, session.find(s, "search_needle") != nil, "the bar above the status bar")
 	ui_line_set(&app.search.needle, "needle")
 	search_start(app)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return !app.search.busy }, "the find ends")
@@ -84,6 +86,13 @@ find_in_files_lists_each_match :: proc(t: ^testing.T) {
 	testing.expect(t, results_go(app, r, at), "the line names a place")
 	session.wait_until(s, app, doc_ready, "the file opens")
 	testing.expect_value(t, doc_primary(current_doc(app)).head.line, 2)
+	// Escape in the bar closes it; the keyboard goes back to the text
+	search_open(app)
+	session.frames(s, 2)
+	session.key(s, .Escape)
+	session.frames(s, 2)
+	testing.expect(t, !app.search.open && session.find(s, "search_needle") == nil, "the bar closed")
+	testing.expect(t, ui.focus_key() == app.editor_key, "the text has the keyboard")
 }
 
 @(test)

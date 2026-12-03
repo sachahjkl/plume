@@ -85,6 +85,7 @@ build_page :: proc(app: ^App, em: f32) {
 		ui.next({width = ui.fill(), height = ui.fill()})
 		if ui.row(id = "###body") { dock_build(app, em) }
 	}
+	search_bar_build(app, em)
 	ui.hline(ui.fill())
 	build_status(app, em)
 }

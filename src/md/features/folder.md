@@ -4,9 +4,10 @@ The toolkit's `ui.file_tree` in a side panel (Ctrl+B): indentation guides, icons
 file and new folder, rename and delete, drag and drop to move, a folder read again when the disk changes. plume adds
 git's letter at each changed file's right (M, A, U, D, R; their colours the toolkit's warn, good and bad).
 
-- The side panels (the tree, find in files) are toolkit views docked at the right edge of the body space
-  (`BODY_SPACE`: between the title bar and the status bar, so both bars go across the whole window). They are not
-  documents: the dock holds only documents, and a lone side view has no tab strip.
+- The side panel (the tree) is a toolkit view docked at the right edge of the body space (find in files is a bar at
+  the bottom: src/md/features/find-in-files.md)
+  (`BODY_SPACE`: between the title bar and the status bar, so both bars go across the whole window). It is not a
+  document: the dock holds only documents, and a lone side view has no tab strip.
 - Right, not left: the text starts at the window's left edge, where the eye starts, and opening the tree does not move
   it. Inside the body, not beside the title bar's window buttons: the title bar keeps the whole width. A panel that the
   person dragged elsewhere stays there (the views' memory).

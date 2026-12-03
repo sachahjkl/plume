@@ -1,7 +1,9 @@
 # Find in the folder's files
 
-A panel of the dock (Ctrl+Shift+F) asks the question: the words, case, whole word, a pattern. The answer is a document,
-not a list: the tab **Find results**, read only, filled as the worker finds, as Sublime Text does.
+A bar above the status bar (Ctrl+Shift+F; Escape closes it) asks the question: the words, case, whole word, a pattern.
+The answer is a document, not a list: the tab **Find results**, read only, filled as the worker finds, as Sublime Text
+does. A bar, not a side panel: the question is one row, and the answer takes the editor's room (a panel at the side
+was a narrow column for a list it no longer holds; a view at the bottom would stack with the Terminal as a tab).
 
 ```
 Searching 184 files for "needle"

@@ -1,6 +1,6 @@
 package plume
 
-// Find in the folder's files (src/md/features/find-in-files.md): the panel asks the question, the answer is the document
+// Find in the folder's files (src/md/features/find-in-files.md): a bar above the status bar asks the question, the answer is the document
 // "Find results", read only, filled as a worker finds. The worker lists the files (git's list of the repository's files
 // when the folder is in one: what .gitignore leaves out is left out; else a walk that skips hidden folders), reads each,
 // finds the needle line by line (text.find_in_line), and posts the results' text with the lines around each match; the
@@ -43,6 +43,7 @@ Search_Panel :: struct {
 	error:    bool,
 	focus:    bool,
 	doc:      u32,       // the "Find results" document (0: none yet)
+	open:     bool,      // the bar is shown (above the status bar)
 }
 
 search_destroy :: proc(s: ^Search_Panel) {
@@ -56,7 +57,7 @@ search_open :: proc(app: ^App) {
 	if app.folder == "" {
 		if d := current_doc(app); d != nil && d.path != "" { folder_set(app, filepath.dir(d.path)) }
 	}
-	ui.view_open(&app.views, VIEW_SEARCH, app)
+	s.open = true
 	if d := current_doc(app); d != nil && d.version != nil && !d.results {
 		p := doc_primary(d)
 		if !sel_empty(p) && sel_lo(p).line == sel_hi(p).line {
@@ -398,48 +399,55 @@ results_go :: proc(app: ^App, d: ^Doc, line: int) -> bool {
 	return true
 }
 
-// The panel: its title row, the field and its switches, where the find is.
-search_view :: proc(v: ^ui.View, app: ^App) {
+// The bar above the status bar: the field, its switches, where the find is, and its close button. Escape in the bar
+// closes it and gives the keyboard back to the text. The answer is the document "Find results", not the bar.
+search_bar_build :: proc(app: ^App, em: f32) {
 	s := &app.search
-	em := ui.font_size()
-	ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
-	if ui.column(id = "###search") {
-		if side_header("###search_head", tr("Find in files")) {
-			if s.busy && side_act("search_stop", lucide.SQUARE, tr("Stop")) { search_stop(app) }
-			if side_act("search_again", lucide.REFRESH_CW, tr("Find again")) { search_start(app) }
-			if side_act("search_clear", lucide.X, tr("Clear")) { ui.line_edit_clear(&s.needle); search_start(app) }
+	if !s.open { return }
+	ui.hline(ui.fill())
+	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.2)), bg = ui.color("background")})
+	if ui.row(.Center, id = "###search_bar") {
+		ui.space(ui.SPACE_2)
+		ui.next({width = ui.px(em * 1.2), height = ui.pct(1), font = ui.lucide_icons(), text_align = .Center})
+		if ui.tags("weak") { ui.build_box({.Draw_Text, .No_Text_Trunc}, lucide.FILE_SEARCH + "###search_icon") }
+		ui.space(ui.SPACE_1)
+		ui.next({width = ui.fill()})
+		res := ui.line_edit("###search_needle", &s.needle, {placeholder = tr("Find in the folder's files"), placeholder_focused = true})
+		if s.focus { ui.set_focus(res.box.key); s.focus = false }
+		focused := ui.focus_key() == res.box.key
+		if res.committed || (focused && ui.key_press(.Return)) { search_start(app) }
+		// (the field takes Escape itself: it says so, and lets the keyboard go)
+		if res.cancelled { search_close(app) }
+		toggle :: proc(id, icon, tip: string, on: ^bool) -> bool {
+			if ui.button(id, icon = icon, o = {tip = tip, icon_font = ui.lucide_icons(), lit = on^}).clicked { on^ = !on^; return true }
+			return false
 		}
-		side_header_end()
-		ui.next({width = ui.fill(), height = ui.children_sum()})
-		if ui.row(.Center) {
-			ui.space(ui.SPACE_2)
-			ui.next({width = ui.fill()})
-			res := ui.line_edit("###search_needle", &s.needle, {placeholder = tr("Find in the folder's files"), placeholder_focused = true})
-			if s.focus { ui.set_focus(res.box.key); s.focus = false }
-			if res.committed || (ui.focus_key() == res.box.key && ui.key_press(.Return)) { search_start(app) }
-			toggle :: proc(id, icon, tip: string, on: ^bool) -> bool {
-				if ui.button(id, icon = icon, o = {tip = tip, icon_font = ui.lucide_icons(), lit = on^}).clicked { on^ = !on^; return true }
-				return false
-			}
-			if toggle("search_case", lucide.CASE_SENSITIVE, tr("Match the case"), &s.match_case) { search_start(app) }
-			if toggle("search_word", lucide.WHOLE_WORD, tr("Whole words"), &s.whole_word) { search_start(app) }
-			if toggle("search_regex", lucide.REGEX, tr("A pattern"), &s.regex) { search_start(app) }
-			ui.space(ui.SPACE_1)
+		if toggle("search_case", lucide.CASE_SENSITIVE, tr("Match the case"), &s.match_case) { search_start(app) }
+		if toggle("search_word", lucide.WHOLE_WORD, tr("Whole words"), &s.whole_word) { search_start(app) }
+		if toggle("search_regex", lucide.REGEX, tr("A pattern"), &s.regex) { search_start(app) }
+		ui.space(ui.SPACE_2)
+		words: string
+		switch {
+		case s.error:                 words = tr("Not a pattern")
+		case s.busy:                  words = fmt.tprintf(tr("%d found so far…"), s.matches)
+		case app.folder == "":        words = tr("No folder")
+		case s.matches == 0 && s.serial > 0 && ui.line_edit_string(&s.needle) != "": words = tr("No results")
+		case s.matches > 0:           words = fmt.tprintf(tr("%d in %d files"), s.matches, s.files)
+		case:                         words = filepath.base(app.folder)
 		}
-		ui.next({width = ui.fill(), height = ui.px(em * 1.8)})
-		if ui.row(.Center) {
-			ui.space(ui.SPACE_2)
-			words: string
-			switch {
-			case s.error:                 words = tr("Not a pattern")
-			case s.busy:                  words = fmt.tprintf(tr("%d found so far…"), s.matches)
-			case ui.line_edit_string(&s.needle) == "": words = app.folder != "" ? filepath.base(app.folder) : ""
-			case s.matches == 0 && s.serial > 0: words = tr("No results")
-			case s.matches > 0:           words = fmt.tprintf(tr("%d in %d files"), s.matches, s.files)
-			}
-			if ui.tags(s.error ? "bad" : "weak") { ui.label(fmt.tprintf("%s###search_count", words)) }
-		}
+		ui.next({width = ui.px(em * 9), text_align = .Right})
+		if ui.tags(s.error ? "bad" : "weak") { ui.label(fmt.tprintf("%s###search_count", words)) }
+		ui.space(ui.SPACE_1)
+		if s.busy && ui.button("search_stop", icon = lucide.SQUARE, o = {face = .Ghost, tip = tr("Stop"), icon_font = ui.lucide_icons()}).clicked { search_stop(app) }
+		if ui.button("search_close", icon = lucide.X, o = {face = .Ghost, tip = tr("Close"), icon_font = ui.lucide_icons()}).clicked { search_close(app) }
+		ui.space(ui.SPACE_1)
 	}
+}
+
+// The bar closed; the keyboard back to the text.
+search_close :: proc(app: ^App) {
+	app.search.open = false
+	app.focus_editor = true
 }
 
 // The find under way stopped (what was found stays).

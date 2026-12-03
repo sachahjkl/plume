@@ -18,7 +18,6 @@ import "gt:ui"
 VIEW_FILES  :: "files"
 // The dock space between the title bar and the status bar: the side panels' (the bars go across the whole window).
 BODY_SPACE :: "body"
-VIEW_SEARCH :: "search"
 // The side panels' width, in ems.
 SIDE_EM :: 17
 
@@ -34,7 +33,6 @@ Git_Status :: struct {
 side_views_register :: proc(app: ^App) {
 	vs := &app.views
 	ui.view_register(vs, VIEW_FILES, files_view, ui.View_Options{title = "Files", icon = lucide.FOLDER_TREE, home = .Panel, home_place = {space = BODY_SPACE, edge = .Right}, extent_em = SIDE_EM, min_width_em = 10})
-	ui.view_register(vs, VIEW_SEARCH, search_view, ui.View_Options{title = "Find in files", icon = lucide.FILE_SEARCH, home = .Panel, home_place = {space = BODY_SPACE, edge = .Right}, extent_em = SIDE_EM, min_width_em = 12})
 	settings_view_register(app)
 }
 

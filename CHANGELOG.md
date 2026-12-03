@@ -3,6 +3,14 @@
 All notable changes to plume are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.7.0] - 2026-12-03 16:58
+
+### Added
+- **Go to a file (Ctrl+P)**: type a part of a file's name, typos forgiven, to find a file of the open folder; Enter opens it. The files you open often come first, in every program of the suite. Recent files are in the same list.
+
+### Changed
+- **Side panels at the right**: the folder's files and find in files open at the right of the documents, under the title bar. The text no longer moves when a panel opens. A panel that you moved stays where you put it.
+
 ## [0.6.1] - 2026-12-03 08:45
 
 ### Fixed
@@ -89,6 +97,7 @@ and the versions follow [semantic versioning](https://semver.org/).
 ### Added
 - **Plume, a text editor for code and prose.** A file opens with its text in the first frame, a large one shows its start while the rest is read. Tabs and panes, colour schemes dark and light, several carets and a column, find and replace with patterns and inside the selection, find in the folder's files, the folder's tree, the lines changed since the last commit with their preview, folding, wrap, minimap, rulers and guides. The session keeps the tabs and their unsaved text; a file changed on the disk is read again or you choose. Encodings and line endings are kept and switched from the status bar. plume file:12:5 opens a file at a line, in the running window, and a name with no file opens empty for the save to make it. A save never leaves a file half written, keeps its mode and its links, never writes over what another program wrote since, and never writes a character its encoding cannot hold.
 
+[0.7.0]: https://github.com/sachahjkl/plume/releases/tag/v0.7.0
 [0.6.1]: https://github.com/sachahjkl/plume/releases/tag/v0.6.1
 [0.6.0]: https://github.com/sachahjkl/plume/releases/tag/v0.6.0
 [0.5.0]: https://github.com/sachahjkl/plume/releases/tag/v0.5.0

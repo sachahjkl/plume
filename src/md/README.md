@@ -69,6 +69,7 @@ shape. The plan is [ROADMAP.md](../../ROADMAP.md); the developer's how-to is [do
   margin, the minimap, the carets and the selections
 - [features/find.md](features/find.md): find and replace in a document, patterns, in the selection
 - [features/find-in-files.md](features/find-in-files.md): find in a folder's files, which files, the list
+- [features/recipes.md](features/recipes.md): a project's recipes (`.plume/recipes`, justfile, Makefile, package.json, the Odin tool), run in a terminal; the places a compiler names, opened with Ctrl and a click
 - [features/go-to-file.md](features/go-to-file.md): Ctrl+P, a file of the folder by its name, the index and its life
 - [features/folder.md](features/folder.md): the folder's tree and the side panels, git's letters
 - [features/git-gutter.md](features/git-gutter.md): the lines changed since the last commit, the preview, put back

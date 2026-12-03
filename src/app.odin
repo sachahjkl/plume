@@ -258,6 +258,7 @@ app_step :: proc(app: ^App) {
 	}
 	if !app.quit && !platform.is_closed(app.main.win) { host.host_frame(&app.main) }
 	if app.phases[.First_Frame] == 0 { phase(app, .First_Frame) }
+	go_to_file_follow(app)
 	// (the first frame that drew a file's text, drawn and shown: the opening's number)
 	if app.text_built && app.first_text_frame == 0 {
 		app.first_text_frame = time.tick_since(app.started)
@@ -321,6 +322,7 @@ app_free :: proc(app: ^App) {
 	ui.zoom_zone_destroy(&app.zone)
 	palette_sources_destroy(&app.palette_state.sources)
 	ui.palette_destroy(&app.palette)
+	palette_files_destroy(&app.palette_state.sources)
 	ui.shortcuts_sheet_destroy(&app.sheet)
 	prefs_page.destroy(&app.settings_page)
 	prefs_page.themes_file_destroy(&app.themes_file)

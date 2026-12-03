@@ -6,6 +6,7 @@
 |---|---|
 | Ctrl+N | a new text, with no file yet |
 | Ctrl+O, Ctrl+Alt+O, Ctrl+Shift+O | open a file; a folder (its tree, find in its files); a recent file |
+| Ctrl+P | go to a file of the open folder by its name (typos forgiven), or a recent file |
 | Ctrl+S, Ctrl+Shift+S, Ctrl+Alt+S | save; save as; save every file |
 | Ctrl+W | close the tab (with edits, Plume asks) |
 | Ctrl+B | the folder's files |

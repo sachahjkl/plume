@@ -211,7 +211,7 @@ menus_bar :: proc(app: ^App, em: f32) {
 		item(app, .Theme_Next); item(app, .Text_Bigger); item(app, .Text_Smaller); item(app, .Full_Screen)
 	}
 	if ui.menu(go, w) {
-		item(app, .Go_To_Line); item(app, .Go_To_Bracket)
+		item(app, .Go_To_File); item(app, .Go_To_Line); item(app, .Go_To_Bracket)
 		ui.menu_separator()
 		item(app, .Next_Change); item(app, .Previous_Change); item(app, .Show_Change)
 		ui.menu_separator()

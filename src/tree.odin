@@ -61,6 +61,7 @@ folder_set :: proc(app: ^App, path: string) {
 		app.folder = strings.clone(path)
 	}
 	ui.file_tree_set_root(&app.files, app.folder)
+	app.palette_state.sources.files_due = true
 	app.files.type_filters = false
 	app.files.no_system_drops = true   // (files dropped on the window open in tabs: app_input)
 	files_show(app)

@@ -16,6 +16,7 @@ import text "text"
 
 Action :: enum u8 {
 	New, Open, Open_Folder, Recent, Save, Save_As, Save_All, Reload, Close_Tab,
+	Go_To_File,
 	Undo, Redo, Find, Replace, Find_Next, Find_Previous, Find_In_Files, Go_To_Line,
 	Select_Next, Select_All_Matches, Split_Lines, Select_Line, Delete_Line, Duplicate_Line, Move_Line_Up, Move_Line_Down,
 	Toggle_Comment, Join_Lines, Line_Below, Line_Above, Go_To_Bracket, Upper_Case, Lower_Case, Sort_Lines,
@@ -46,6 +47,7 @@ ACTIONS := [Action]ui.Command{
 	.Find_Next      = {id = "find_next", label = i18n.later("Next match"), group = i18n.later("Find"), keys = {{.F3, {}}}, icon = lucide.ARROW_DOWN, tags = {"search", "again"}, scope = .Window},
 	.Find_Previous  = {id = "find_previous", label = i18n.later("Previous match"), group = i18n.later("Find"), keys = {{.F3, {.Shift}}}, icon = lucide.ARROW_UP, tags = {"search", "back"}, scope = .Window},
 	.Find_In_Files  = {id = "find_in_files", label = i18n.later("Find in the folder's files"), group = i18n.later("Find"), keys = {{.F, {.Ctrl, .Shift}}}, icon = lucide.FILE_SEARCH, tags = {"grep", "search", "project", "all files"}, scope = .Window},
+	.Go_To_File     = {id = "go_to_file", label = i18n.later("Go to a file…"), group = i18n.later("File"), keys = {{.P, {.Ctrl}}}, icon = lucide.FILE_SEARCH_2, tags = {"quick open", "find file", "name"}, scope = .Window},
 	.Go_To_Line     = {id = "go_to_line", label = i18n.later("Go to a line…"), group = i18n.later("Find"), keys = {{.G, {.Ctrl}}}, icon = lucide.HASH, tags = {"line number", "column", "jump"}},
 	.Select_Next    = {id = "select_next", label = i18n.later("Select the next one too"), group = i18n.later("Selection"), keys = {{.D, {.Ctrl}}}, icon = lucide.TEXT_CURSOR_INPUT, tags = {"multiple cursors", "occurrence", "word"}},
 	.Select_All_Matches = {id = "select_all_matches", label = i18n.later("Select every one"), group = i18n.later("Selection"), keys = {{.L, {.Ctrl, .Shift}}}, icon = lucide.SQUARE_DASHED_TEXT, tags = {"multiple cursors", "occurrences", "all"}},
@@ -167,6 +169,7 @@ action_run :: proc(app: ^App, a: Action) {
 	case .Open:           open_dialog(app)
 	case .Open_Folder:    folder_dialog(app)
 	case .Recent:         palette_open_on(app, .Paths)
+	case .Go_To_File:     palette_open_on(app, .Paths)
 	case .Save:           save_doc(app, d, false)
 	case .Save_As:        save_doc(app, d, true)
 	case .Save_All:       for x in app.docs { if doc_edited(x) && x.state == .Ready { save_doc(app, x, false) } }
@@ -456,6 +459,7 @@ palette_keys :: proc(app: ^App) -> bool {
 actions_build :: proc(app: ^App) {
 	if c, ok := ui.palette_chosen(&app.palette); ok {
 		if i, is := ui.palette_chosen_command(&app.palette, c); is && i >= 0 && i < len(Action) { action_run(app, Action(i)) }
+		if files := &app.palette_state.sources.files; c.source == &files.source { go_to_file_chosen(app, c.id) }
 	}
 	go_to_peek_follow(app)
 	confirms_follow(app)

@@ -1,7 +1,7 @@
 package plume
 
 // plume's own sources of the command palette: '@' a line and a column of the current document ("120", "120:5", ":120"),
-// '/' the recent files. The commands and the settings are the toolkit's sources (actions.odin). Language, encoding,
+// '/' the recent files and the open folder's files (the toolkit's file index: src/md/features/go-to-file.md). The commands and the settings are the toolkit's sources (actions.odin). Language, encoding,
 // line ending and indentation use dedicated scoped picker menus (menus.odin). Each answers at once, from what the
 // interface holds: no file is read.
 
@@ -30,6 +30,8 @@ Go_To_Peek :: struct {
 Palette_Sources :: struct {
 	go_to:      ui.Palette_Source,
 	recent:     ui.Palette_Source,
+	files:      ui.Palette_Files,   // the folder's files, its index opened and closed by the toolkit
+	files_due:  bool,               // the folder changed: its index follows once the first frame is drawn
 	go_to_doc:  u32,
 	go_to_rev:  u64,
 	go_to_line: int,
@@ -42,6 +44,30 @@ palette_sources_destroy :: proc(ps: ^Palette_Sources) {
 	ps.peek = {peek_line = -1}
 }
 
+// After the palette: the source is registered on it until then. Closes the folder's index.
+palette_files_destroy :: proc(ps: ^Palette_Sources) { ui.palette_files_destroy(&ps.files) }
+
+// The folder's index follows app.folder, never before the first frame (src/md/features/opening.md): a folder restored by
+// the session waits for it. Called at each step: nothing to do but a check while the folder does not change.
+go_to_file_follow :: proc(app: ^App) {
+	ps := &app.palette_state.sources
+	if !ps.files_due || app.phases[.First_Frame] == 0 { return }
+	ps.files_due = false
+	// (a test writes nothing in the person's data folder, and its folder is gone at its end: no frecency, no watcher)
+	frecency := app.headless ? "" : ui.palette_files_frecency_dir()
+	ui.palette_files_root(&ps.files, &app.main.state, app.folder, {frecency_dir = frecency, watch = !app.headless, wait_ms = app.headless ? GO_TO_FILE_TEST_WAIT_MS : 0})
+}
+
+// (headless, the first scan ends on the chore before the index comes: a test's first search finds the whole folder)
+GO_TO_FILE_TEST_WAIT_MS :: 5_000
+
+// A file of the folder chosen: noted (it ranks higher next time), then opened, or its tab shown.
+go_to_file_chosen :: proc(app: ^App, path: string) {
+	ps := &app.palette_state.sources
+	if !app.headless { ui.palette_files_opened(&app.main.state, ps.files.index, path) }
+	open_request(app, {path = path})
+}
+
 palette_sources_add :: proc(app: ^App) {
 	ps := &app.palette_state.sources
 	ps.peek.peek_line = -1
@@ -49,6 +75,7 @@ palette_sources_add :: proc(app: ^App) {
 	ps.recent = {name = "recent", title = i18n.later("Recent files"), prefix = .Paths, plain = true, enter = i18n.later("Open"), read = recent_read, poll = recent_poll, act = recent_act, user = app}
 	ui.palette_add(&app.palette, &ps.go_to)
 	ui.palette_add(&app.palette, &ps.recent)
+	ui.palette_files_add(&app.palette, &ps.files, {title = i18n.later("Files of the folder"), enter = i18n.later("Open")})
 }
 
 // The palette opened on a source, with words already typed after its prefix.

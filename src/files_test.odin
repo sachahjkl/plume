@@ -8,7 +8,32 @@ import "core:strings"
 import "core:testing"
 import "gt:testkit"
 import session "gt:testkit/session"
+import "gt:ui"
 import text "text"
+
+// Ctrl+P finds a file of the folder by its name, a typo forgiven, and Enter opens it.
+@(test)
+ctrl_p_opens_a_file_of_the_folder :: proc(t: ^testing.T) {
+	dir := testkit.temp_folder(t, "plume-goto")
+	_ = os.make_directory(fmt.tprintf("%s/models", dir))
+	_ = os.write_entire_file(fmt.tprintf("%s/models/schema.odin", dir), transmute([]u8)string("package models\n"))
+	_ = os.write_entire_file(fmt.tprintf("%s/readme.md", dir), transmute([]u8)string("# readme\n"))
+	s, app := start(t)
+	folder_set(app, strings.clone(dir, context.temp_allocator))
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		f := &app.palette_state.sources.files
+		return !f.opening && f.index != 0
+	}, "the folder's index")
+	session.key(s, .P, {.Ctrl})
+	testing.expect(t, ui.palette_is_open(&app.palette), "Ctrl+P opens the palette")
+	session.type_text(s, "shcema")
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return ui.palette_ranked_for(&app.palette, "/shcema") && ui.palette_row_count(&app.palette) > 0 }, "the palette's answer")
+	src, id, _ := ui.palette_row(&app.palette, 0)
+	testing.expect(t, src == &app.palette_state.sources.files.source && strings.has_suffix(id, "schema.odin"), "the folder's file first")
+	session.key(s, .Return)
+	session.wait_until(s, app, doc_ready, "the file opens")
+	testing.expect(t, strings.has_suffix(current_doc(app).path, "schema.odin"), "schema.odin is the tab shown")
+}
 
 // The side panels open at the right of the documents, inside the window's body: under the title bar (its window
 // buttons stay alone at its end) and over the status bar.

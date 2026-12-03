@@ -30,7 +30,7 @@ project :: proc() -> toolbox.Project {
 		// (only the icons plume names are compiled in; screen readers on Windows through AccessKit. No .Devtools: the
 		// DevTools endpoint stays out of a release; the debug window, Ctrl+Alt+Shift+D, is in every build from the
 		// toolkit's v0.368.0 on, TOOLKIT_DEBUG_WINDOW)
-		features = {.Lucide_Subset, .Accessibility, .Filesearch},
+		features = {.Lucide_Subset, .Accessibility, .Filesearch, .Vt},
 		// (plume.com, the console launcher: files, or none, open a window and give the prompt back; the install's
 		// commands, the probe and the help wait and give their output and exit code through)
 		launcher = {default_rule = "detach", others = "install,--install,uninstall,--uninstall,status,--status,version,--version,help,-h,--help,--probe-start"},

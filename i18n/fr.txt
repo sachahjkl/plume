@@ -55,6 +55,21 @@ fr Résultat précédent
 en Find in the folder's files
 fr Rechercher dans les fichiers du dossier
 
+en Run a recipe…
+fr Lancer une recette…
+
+en Terminal
+fr Terminal
+
+en Run the last recipe again
+fr Relancer la dernière recette
+
+en Next error
+fr Erreur suivante
+
+en Previous error
+fr Erreur précédente
+
 en Go to a file…
 fr Aller à un fichier…
 
@@ -753,6 +768,24 @@ fr Mises à jour
 
 en Rendering
 fr Rendu
+
+en Recipes
+fr Recettes
+
+en Run
+fr Lancer
+
+en %s: done
+fr %s : terminé
+
+en %s: done, %d warnings (F8)
+fr %s : terminé, %d avertissements (F8)
+
+en %s: failed
+fr %s : échec
+
+en %s: failed, %d errors (F8)
+fr %s : échec, %d erreurs (F8)
 
 en The text changed meanwhile: nothing was done
 fr Le texte a changé entre-temps : rien n'a été fait

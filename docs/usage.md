@@ -7,6 +7,9 @@
 | Ctrl+N | a new text, with no file yet |
 | Ctrl+O, Ctrl+Alt+O, Ctrl+Shift+O | open a file; a folder (its tree, find in its files); a recent file |
 | Ctrl+P | go to a file of the open folder by its name (typos forgiven), or a recent file |
+| Ctrl+Shift+T | the Terminal panel: a shell in the folder |
+| Ctrl+Shift+R, Ctrl+Shift+B | run a recipe of the project (`.plume/recipes`, justfile, Makefile, package.json, the Odin tool); run the last one again |
+| F8, Shift+F8 | the next and the previous error of the last recipe's run; Ctrl and a click on `file:line:col` in a terminal opens it |
 | Ctrl+S, Ctrl+Shift+S, Ctrl+Alt+S | save; save as; save every file |
 | Ctrl+W | close the tab (with edits, Plume asks) |
 | Ctrl+B | the folder's files |

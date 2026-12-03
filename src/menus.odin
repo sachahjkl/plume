@@ -209,11 +209,15 @@ menus_bar :: proc(app: ^App, em: f32) {
 		item(app, .Fold); item(app, .Unfold); item(app, .Fold_All); item(app, .Unfold_All)
 		ui.menu_separator()
 		item(app, .Theme_Next); item(app, .Text_Bigger); item(app, .Text_Smaller); item(app, .Full_Screen)
+		ui.menu_separator()
+		item(app, .Terminal); item(app, .Run_Recipe); item(app, .Rerun_Recipe)
 	}
 	if ui.menu(go, w) {
 		item(app, .Go_To_File); item(app, .Go_To_Line); item(app, .Go_To_Bracket)
 		ui.menu_separator()
 		item(app, .Next_Change); item(app, .Previous_Change); item(app, .Show_Change)
+		ui.menu_separator()
+		item(app, .Next_Place); item(app, .Previous_Place)
 		ui.menu_separator()
 		item(app, .Recent)
 	}

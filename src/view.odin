@@ -35,6 +35,8 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 	session_follow(app)
 	autosave_follow(app)
 	app.settings_open = ui.view_is_open(&app.views, VIEW_SETTINGS)
+	shells_build_begin(app)
+	defer shells_build_end(app)
 	if ui.views_frame(&app.views) {
 		window_keys(app)
 		if !app.settings_open && !app.about_open && ui.focus_key() == app.editor_key && app.editor_key != 0 {

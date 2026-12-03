@@ -126,6 +126,7 @@ App :: struct {
 	closing:       u32,          // the document whose close waits for an answer (0: none)
 	menu_was_open: bool,
 	git_preview:   Git_Preview,
+	shells:        Shells,       // the Terminal panel and the project's recipes (shells.odin)
 	focus_editor:  bool,         // the next build gives the current document's text the keyboard
 	autosave_at:   f64,          // when the save by itself is due (ui clock; 0: none)
 	frames:        int,          // the frames built
@@ -233,6 +234,7 @@ app_open :: proc(o: App_Options) -> ^App {
 		}, app)
 	}
 	palette_init(app)
+	shells_register(app)
 	doc_watch_start(app)
 	debug_panel_register(app)
 	// the answers of the workers may come now: the window is there
@@ -259,6 +261,7 @@ app_step :: proc(app: ^App) {
 	if !app.quit && !platform.is_closed(app.main.win) { host.host_frame(&app.main) }
 	if app.phases[.First_Frame] == 0 { phase(app, .First_Frame) }
 	go_to_file_follow(app)
+	shells_follow(app)
 	// (the first frame that drew a file's text, drawn and shown: the opening's number)
 	if app.text_built && app.first_text_frame == 0 {
 		app.first_text_frame = time.tick_since(app.started)
@@ -287,6 +290,8 @@ app_close :: proc(app: ^App) {
 	prefs_page.install_end(&app.install)
 	prefs_page.changelog_destroy(&app.changelog)
 	crash_bar.destroy(&app.crash_bar)
+	// (the terminals before the views and the window: a grid's box is the window's until its next build)
+	shells_destroy(app)
 	ui.views_destroy(&app.views)
 	host.host_close(&app.main)
 	prefs_page.install_launch(&app.install)
@@ -544,7 +549,7 @@ app_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
 		}
 		append(&kept, e)
 	}
-	return kept[:]
+	return shells_input(app, &h.state, kept[:])
 }
 
 // Every named document with edits, saved (the save by itself).

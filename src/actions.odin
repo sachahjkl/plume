@@ -17,6 +17,7 @@ import text "text"
 Action :: enum u8 {
 	New, Open, Open_Folder, Recent, Save, Save_As, Save_All, Reload, Close_Tab,
 	Go_To_File,
+	Run_Recipe, Rerun_Recipe, Terminal, Next_Place, Previous_Place,
 	Undo, Redo, Find, Replace, Find_Next, Find_Previous, Find_In_Files, Go_To_Line,
 	Select_Next, Select_All_Matches, Split_Lines, Select_Line, Delete_Line, Duplicate_Line, Move_Line_Up, Move_Line_Down,
 	Toggle_Comment, Join_Lines, Line_Below, Line_Above, Go_To_Bracket, Upper_Case, Lower_Case, Sort_Lines,
@@ -47,6 +48,11 @@ ACTIONS := [Action]ui.Command{
 	.Find_Next      = {id = "find_next", label = i18n.later("Next match"), group = i18n.later("Find"), keys = {{.F3, {}}}, icon = lucide.ARROW_DOWN, tags = {"search", "again"}, scope = .Window},
 	.Find_Previous  = {id = "find_previous", label = i18n.later("Previous match"), group = i18n.later("Find"), keys = {{.F3, {.Shift}}}, icon = lucide.ARROW_UP, tags = {"search", "back"}, scope = .Window},
 	.Find_In_Files  = {id = "find_in_files", label = i18n.later("Find in the folder's files"), group = i18n.later("Find"), keys = {{.F, {.Ctrl, .Shift}}}, icon = lucide.FILE_SEARCH, tags = {"grep", "search", "project", "all files"}, scope = .Window},
+	.Run_Recipe     = {id = "run_recipe", label = i18n.later("Run a recipe…"), group = i18n.later("Terminal"), keys = {{.R, {.Ctrl, .Shift}}}, icon = lucide.PLAY, tags = {"task", "build", "make", "just", "npm"}, scope = .Window},
+	.Rerun_Recipe   = {id = "rerun_recipe", label = i18n.later("Run the last recipe again"), group = i18n.later("Terminal"), keys = {{.B, {.Ctrl, .Shift}}}, icon = lucide.PLAY, tags = {"build", "again", "task"}, scope = .Window},
+	.Terminal       = {id = "terminal", label = i18n.later("Terminal"), group = i18n.later("Terminal"), keys = {{.T, {.Ctrl, .Shift}}}, icon = lucide.TERMINAL, tags = {"shell", "console", "command line"}, scope = .Window},
+	.Next_Place     = {id = "next_place", label = i18n.later("Next error"), group = i18n.later("Terminal"), keys = {{.F8, {}}}, icon = lucide.ALERT_TRIANGLE, tags = {"problem", "warning", "compiler"}, scope = .Window},
+	.Previous_Place = {id = "previous_place", label = i18n.later("Previous error"), group = i18n.later("Terminal"), keys = {{.F8, {.Shift}}}, icon = lucide.ALERT_TRIANGLE, tags = {"problem", "warning", "compiler"}, scope = .Window},
 	.Go_To_File     = {id = "go_to_file", label = i18n.later("Go to a file…"), group = i18n.later("File"), keys = {{.P, {.Ctrl}}}, icon = lucide.FILE_SEARCH_2, tags = {"quick open", "find file", "name"}, scope = .Window},
 	.Go_To_Line     = {id = "go_to_line", label = i18n.later("Go to a line…"), group = i18n.later("Find"), keys = {{.G, {.Ctrl}}}, icon = lucide.HASH, tags = {"line number", "column", "jump"}},
 	.Select_Next    = {id = "select_next", label = i18n.later("Select the next one too"), group = i18n.later("Selection"), keys = {{.D, {.Ctrl}}}, icon = lucide.TEXT_CURSOR_INPUT, tags = {"multiple cursors", "occurrence", "word"}},
@@ -141,6 +147,7 @@ action_enabled :: proc(app: ^App, a: Action) -> bool {
 	case .Find_In_Files:   return app.folder != "" || named
 	case .Reveal, .Copy_Path, .Open_With: return named
 	case .Recent:          return len(app.memory.recent) > 0
+	case .Next_Place, .Previous_Place: return len(app.shells.places) > 0
 	case .Check_Updates:   return has_updater(app)
 	case .Update_Install:  return update_available(app)
 	case .Update_Restart:  return update_installed(app)
@@ -170,6 +177,11 @@ action_run :: proc(app: ^App, a: Action) {
 	case .Open_Folder:    folder_dialog(app)
 	case .Recent:         palette_open_on(app, .Paths)
 	case .Go_To_File:     palette_open_on(app, .Paths)
+	case .Run_Recipe:     palette_open_on(app, .Commands)
+	case .Rerun_Recipe:   recipe_rerun(app)
+	case .Terminal:       terminal_toggle(app)
+	case .Next_Place:     place_step(app, false)
+	case .Previous_Place: place_step(app, true)
 	case .Save:           save_doc(app, d, false)
 	case .Save_As:        save_doc(app, d, true)
 	case .Save_All:       for x in app.docs { if doc_edited(x) && x.state == .Ready { save_doc(app, x, false) } }

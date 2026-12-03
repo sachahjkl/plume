@@ -17,7 +17,7 @@ import text "text"
 Action :: enum u8 {
 	New, Open, Open_Folder, Recent, Save, Save_As, Save_All, Reload, Close_Tab,
 	Go_To_File,
-	Run_Recipe, Rerun_Recipe, Terminal, Next_Place, Previous_Place,
+	Run_Recipe, Rerun_Recipe, Terminal, Next_Place, Previous_Place, Reopen_Tab,
 	Undo, Redo, Find, Replace, Find_Next, Find_Previous, Find_In_Files, Go_To_Line,
 	Select_Next, Select_All_Matches, Split_Lines, Select_Line, Delete_Line, Duplicate_Line, Move_Line_Up, Move_Line_Down,
 	Toggle_Comment, Join_Lines, Line_Below, Line_Above, Go_To_Bracket, Upper_Case, Lower_Case, Sort_Lines,
@@ -50,9 +50,10 @@ ACTIONS := [Action]ui.Command{
 	.Find_In_Files  = {id = "find_in_files", label = i18n.later("Find in the folder's files"), group = i18n.later("Find"), keys = {{.F, {.Ctrl, .Shift}}}, icon = lucide.FILE_SEARCH, tags = {"grep", "search", "project", "all files"}, scope = .Window},
 	.Run_Recipe     = {id = "run_recipe", label = i18n.later("Run a recipe…"), group = i18n.later("Terminal"), keys = {{.R, {.Ctrl, .Shift}}}, icon = lucide.PLAY, tags = {"task", "build", "make", "just", "npm"}, scope = .Window},
 	.Rerun_Recipe   = {id = "rerun_recipe", label = i18n.later("Run the last recipe again"), group = i18n.later("Terminal"), keys = {{.B, {.Ctrl, .Shift}}}, icon = lucide.PLAY, tags = {"build", "again", "task"}, scope = .Window},
-	.Terminal       = {id = "terminal", label = i18n.later("Terminal"), group = i18n.later("Terminal"), keys = {{.T, {.Ctrl, .Shift}}}, icon = lucide.TERMINAL, tags = {"shell", "console", "command line"}, scope = .Window},
+	.Terminal       = {id = "terminal", label = i18n.later("Terminal"), group = i18n.later("Terminal"), keys = {{.Grave, {.Ctrl}}}, icon = lucide.TERMINAL, tags = {"shell", "console", "command line"}, scope = .Window},
 	.Next_Place     = {id = "next_place", label = i18n.later("Next error"), group = i18n.later("Terminal"), keys = {{.F8, {}}}, icon = lucide.ALERT_TRIANGLE, tags = {"problem", "warning", "compiler"}, scope = .Window},
 	.Previous_Place = {id = "previous_place", label = i18n.later("Previous error"), group = i18n.later("Terminal"), keys = {{.F8, {.Shift}}}, icon = lucide.ALERT_TRIANGLE, tags = {"problem", "warning", "compiler"}, scope = .Window},
+	.Reopen_Tab     = {id = "reopen_tab", label = i18n.later("Reopen the closed tab"), group = i18n.later("File"), keys = {{.T, {.Ctrl, .Shift}}}, icon = lucide.HISTORY, tags = {"undo close", "restore", "last"}, scope = .Window},
 	.Go_To_File     = {id = "go_to_file", label = i18n.later("Go to a file…"), group = i18n.later("File"), keys = {{.P, {.Ctrl}}}, icon = lucide.FILE_SEARCH_2, tags = {"quick open", "find file", "name"}, scope = .Window},
 	.Go_To_Line     = {id = "go_to_line", label = i18n.later("Go to a line…"), group = i18n.later("Find"), keys = {{.G, {.Ctrl}}}, icon = lucide.HASH, tags = {"line number", "column", "jump"}},
 	.Select_Next    = {id = "select_next", label = i18n.later("Select the next one too"), group = i18n.later("Selection"), keys = {{.D, {.Ctrl}}}, icon = lucide.TEXT_CURSOR_INPUT, tags = {"multiple cursors", "occurrence", "word"}},
@@ -148,6 +149,7 @@ action_enabled :: proc(app: ^App, a: Action) -> bool {
 	case .Reveal, .Copy_Path, .Open_With: return named
 	case .Recent:          return len(app.memory.recent) > 0
 	case .Next_Place, .Previous_Place: return len(app.shells.places) > 0
+	case .Reopen_Tab:      return len(app.closed) > 0
 	case .Check_Updates:   return has_updater(app)
 	case .Update_Install:  return update_available(app)
 	case .Update_Restart:  return update_installed(app)
@@ -180,6 +182,7 @@ action_run :: proc(app: ^App, a: Action) {
 	case .Run_Recipe:     palette_open_on(app, .Commands)
 	case .Rerun_Recipe:   recipe_rerun(app)
 	case .Terminal:       terminal_toggle(app)
+	case .Reopen_Tab:     reopen_tab(app)
 	case .Next_Place:     place_step(app, false)
 	case .Previous_Place: place_step(app, true)
 	case .Save:           save_doc(app, d, false)

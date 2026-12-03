@@ -97,6 +97,7 @@ App :: struct {
 
 	// the documents and the panels
 	docs:          [dynamic]^Doc,
+	closed:        [dynamic]Open_Request,   // the files of the tabs closed, the last at the end (Ctrl+Shift+T; paths owned)
 	docs_gone:     [dynamic]^Doc,   // removed this frame, freed at the next step: the frame's draw still reads them
 	next_id:       u32,
 	current:       u32,          // the document the keys and the find act on (0: none)
@@ -269,6 +270,17 @@ app_step :: proc(app: ^App) {
 	}
 }
 
+// The tabs closed that Ctrl+Shift+T reopens, the oldest forgotten first.
+CLOSED_KEPT :: 20
+
+// The last tab closed, opened again at its place (a file opened since is shown).
+reopen_tab :: proc(app: ^App) {
+	if len(app.closed) == 0 { return }
+	r := pop(&app.closed)
+	defer delete(r.path, runtime.heap_allocator())
+	open_request(app, r)
+}
+
 // The documents removed since the last step: their frame is drawn, nothing reads them now.
 docs_gone_free :: proc(app: ^App) {
 	for d in app.docs_gone { view_destroy(&d.view); doc_destroy(d) }
@@ -312,6 +324,8 @@ app_free :: proc(app: ^App) {
 	delete(app.docs)
 	docs_gone_free(app)
 	delete(app.docs_gone)
+	for r in app.closed { delete(r.path, runtime.heap_allocator()) }
+	delete(app.closed)
 	ui.dock_destroy(&app.dock)
 	side_destroy(app)
 	search_destroy(&app.search)
@@ -496,6 +510,12 @@ doc_remove :: proc(app: ^App, d: ^Doc) {
 		if app.current == 0 && len(app.docs) > 0 { app.current = app.docs[len(app.docs) - 1].id }
 	}
 	if app.find.doc == d.id { find_result_clear(&d.find) }
+	if d.path != "" && d.version != nil {
+		// (its place too: reopened, the caret is where it was)
+		if len(app.closed) >= CLOSED_KEPT { delete(app.closed[0].path, runtime.heap_allocator()); ordered_remove(&app.closed, 0) }
+		head := doc_primary(d).head
+		append(&app.closed, Open_Request{path = strings.clone(d.path, runtime.heap_allocator()), line = head.line + 1, col = head.col + 1})
+	}
 	append(&app.docs_gone, d)
 	doc_titles(app)
 	doc_watch_follow(app)

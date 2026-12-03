@@ -2,7 +2,7 @@
 
 A recipe is a command of the project that plume runs: build, test, run. The palette lists them (Ctrl+Shift+R), each
 runs in a terminal of the toolkit (gui_toolkit's local-terminal.md) in the Terminal panel along the body's bottom edge
-(Ctrl+Shift+T opens a shell there), and a place a compiler names in its output
+(Ctrl+` opens a shell there, as in other editors), and a place a compiler names in its output
 (`src/main.odin(12:5)`, `main.c:12:5:`) opens with Ctrl and a click. Ctrl+Shift+B runs the last one again. It is light
 project management: the commands a person types every day, one key away, and the errors one click away.
 

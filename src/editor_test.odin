@@ -261,6 +261,45 @@ the_caret_glides_with_the_text_not_the_scroll :: proc(t: ^testing.T) {
 	testing.expect_value(t, v.glide.to, at)
 }
 
+// The usual keys of tabs, the text with the keyboard: the document shown becomes the current one and its text takes the
+// keys; a tab closed comes back with Ctrl+Shift+T, its caret where it was.
+@(test)
+tabs_follow_the_usual_keys :: proc(t: ^testing.T) {
+	a := write_file(t, "a.txt", transmute([]u8)string("alpha\nsecond line\n"))
+	b := write_file(t, "b.txt", transmute([]u8)string("b\n"))
+	c := write_file(t, "c.txt", transmute([]u8)string("c\n"))
+	s, app := start(t, {{path = a}, {path = b}, {path = c}})
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return len(app.docs) == 3 && doc_ready(s, app) }, "the three files")
+	session.frames(s, 3)
+	title :: proc(app: ^App) -> string { d := current_doc(app); return d == nil ? "" : d.title }
+	testing.expect_value(t, title(app), "c.txt")
+	session.key(s, .Tab, {.Ctrl})
+	session.frames(s, 2)
+	testing.expect_value(t, title(app), "a.txt")
+	testing.expect(t, ui.focus_key() == app.editor_key && app.editor_key != 0, "the text has the keyboard")
+	session.key(s, .Page_Down, {.Ctrl})
+	session.frames(s, 2)
+	testing.expect_value(t, title(app), "b.txt")
+	session.key(s, .N9, {.Alt})
+	session.frames(s, 2)
+	testing.expect_value(t, title(app), "c.txt")
+	session.key(s, .N1, {.Alt})
+	session.frames(s, 2)
+	testing.expect_value(t, title(app), "a.txt")
+	session.type_text(s, "x")   // (the keys reach the document shown)
+	testing.expect_value(t, whole(current_doc(app)), "xalpha\nsecond line\n")
+	// closed and reopened, the caret where it was
+	session.key(s, .Z, {.Ctrl})
+	doc_caret(current_doc(app), {1, 3})
+	session.key(s, .W, {.Ctrl})
+	session.frames(s, 2)
+	testing.expect_value(t, len(app.docs), 2)
+	session.key(s, .T, {.Ctrl, .Shift})
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return len(app.docs) == 3 && doc_ready(s, app) }, "a.txt again")
+	testing.expect_value(t, title(app), "a.txt")
+	testing.expect_value(t, doc_primary(current_doc(app)).head, text.Pos{1, 3})
+}
+
 // The commands that read the whole text answer from a worker, as one undo step.
 @(test)
 whole_text_commands_run_on_a_worker :: proc(t: ^testing.T) {

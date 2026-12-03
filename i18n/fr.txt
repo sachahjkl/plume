@@ -70,6 +70,9 @@ fr Erreur suivante
 en Previous error
 fr Erreur précédente
 
+en Reopen the closed tab
+fr Rouvrir l'onglet fermé
+
 en Go to a file…
 fr Aller à un fichier…
 

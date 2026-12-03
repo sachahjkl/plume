@@ -171,6 +171,16 @@ dock_build :: proc(app: ^App, em: f32) {
 		if ui.dock_panel(&app.dock, d.id) { doc_build(app, d, em) }
 	}
 	res := ui.dock_end(&app.dock)
+	// (a key showed another panel of the current document's stack, Ctrl+Tab or Alt+2: that document becomes the current
+	// one, and its text takes the keyboard)
+	if d := doc_by_id(app, app.current); d != nil && !ui.dock_shown(&app.dock, d.id) {
+		if leaf := ui.dock_leaf_of(&app.dock, d.id); leaf != ui.DOCK_NONE {
+			if shown := app.dock.nodes[leaf].active; shown != d.id && doc_by_id(app, shown) != nil {
+				app.current = shown
+				app.focus_editor = true
+			}
+		}
+	}
 	if res.closed != 0 {
 		// (the dock let the tab go: a document with edits comes back and asks first)
 		if d := doc_by_id(app, res.closed); d != nil {

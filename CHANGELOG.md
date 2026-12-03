@@ -3,6 +3,19 @@
 All notable changes to plume are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.8.0] - 2026-12-03 22:45
+
+### Added
+- **The usual keys of tabs**: Ctrl+Tab, Ctrl+Page Down and Page Up go to the next and the previous tab, Alt+1 to Alt+9 to a tab by its place, Ctrl+Shift+Page Down and Page Up move a tab along its strip, and Ctrl+Shift+T reopens the tab closed last at its place. The text of the tab shown takes the keyboard.
+- **Terminal and recipes**: Ctrl+` opens a shell in the folder, in a panel along the bottom. Ctrl+Shift+R runs a recipe of the project: those of .plume/recipes, a justfile, a Makefile, package.json's scripts or the project's Odin tool; Ctrl+Shift+B runs the last one again. Ctrl and a click on a file:line:col in a terminal opens it, and F8 and Shift+F8 go through the errors of the last run.
+
+### Changed
+- **Find in files in a bar, its answer a document**: Ctrl+Shift+F opens a one-row bar above the status bar (Escape closes it), and the results are the tab Find results, as Sublime Text shows them: each file a header, each match its line with the lines around it (find.context_lines, 2 by default), the matches coloured. Enter, a double click or Ctrl and a click on a line opens the file there, and F8 and Shift+F8 go through the matches.
+
+### Fixed
+- **Short tab titles stay whole**: when the tabs need room, the widest give way first; a short file name keeps all its letters while a long one is cut.
+- **A truncated tab's close button**: the cross follows the tab's words or their ellipsis closely, with no wide blank before it.
+
 ## [0.7.1] - 2026-12-03 19:16
 
 ### Added
@@ -102,6 +115,7 @@ and the versions follow [semantic versioning](https://semver.org/).
 ### Added
 - **Plume, a text editor for code and prose.** A file opens with its text in the first frame, a large one shows its start while the rest is read. Tabs and panes, colour schemes dark and light, several carets and a column, find and replace with patterns and inside the selection, find in the folder's files, the folder's tree, the lines changed since the last commit with their preview, folding, wrap, minimap, rulers and guides. The session keeps the tabs and their unsaved text; a file changed on the disk is read again or you choose. Encodings and line endings are kept and switched from the status bar. plume file:12:5 opens a file at a line, in the running window, and a name with no file opens empty for the save to make it. A save never leaves a file half written, keeps its mode and its links, never writes over what another program wrote since, and never writes a character its encoding cannot hold.
 
+[0.8.0]: https://github.com/sachahjkl/plume/releases/tag/v0.8.0
 [0.7.1]: https://github.com/sachahjkl/plume/releases/tag/v0.7.1
 [0.7.0]: https://github.com/sachahjkl/plume/releases/tag/v0.7.0
 [0.6.1]: https://github.com/sachahjkl/plume/releases/tag/v0.6.1

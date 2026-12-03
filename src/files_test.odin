@@ -67,14 +67,21 @@ find_in_files_lists_each_match :: proc(t: ^testing.T) {
 	search_start(app)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return !app.search.busy }, "the find ends")
 	testing.expect_value(t, app.search.files, 2)
-	testing.expect_value(t, len(app.search.hits) - app.search.files, 3)
-	// a match opens its file at its line
-	for h in app.search.hits {
-		if !h.file && h.line == 2 {
-			open_request(app, {path = h.path, line = h.line + 1, col = 1})
-			break
-		}
-	}
+	testing.expect_value(t, app.search.matches, 3)
+	// the answer: a document, each file a header, each match its line with the lines around it
+	r := doc_by_id(app, app.search.doc)
+	testing.expect(t, r != nil && r.results && r.read_only, "the results' document")
+	if r == nil { return }
+	body := whole(r)
+	testing.expect(t, strings.contains(body, "a.txt:\n     1: a needle\n     2  nothing\n     3: needle again\n"), "a.txt's matches and the line between them")
+	testing.expect(t, strings.contains(body, "b.md:\n     1: # Needle\n"), "b.md's match")
+	testing.expect(t, strings.contains(body, "3 matches in 2 files"), "the count")
+	testing.expect_value(t, len(r.find.ranges), 3)
+	testing.expect_value(t, len(app.shells.places), 3)
+	// a line of the results opens its file at its line
+	at := -1
+	for l, i in strings.split_lines(body, context.temp_allocator) { if strings.has_suffix(l, "needle again") { at = i } }
+	testing.expect(t, results_go(app, r, at), "the line names a place")
 	session.wait_until(s, app, doc_ready, "the file opens")
 	testing.expect_value(t, doc_primary(current_doc(app)).head.line, 2)
 }

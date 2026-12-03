@@ -78,6 +78,10 @@ pointer_input :: proc(app: ^App, d: ^Doc, c: ^ui.Box, sb: ^ui.Box, sig: ui.Signa
 		case clicks >= 3:
 			select_lines(d, p.line, p.line, {})
 			v.drag = .Line
+		case d.results && (clicks == 2 || sig.mods == {.Ctrl}):
+			doc_caret(d, p)
+			v.drag = .None
+			results_go(app, d, p.line)
 		case clicks == 2:
 			lo, hi := word_at(text.line(d.version, p.line), p.col)
 			clear(&d.sels)
@@ -193,6 +197,10 @@ keys_typing :: proc(app: ^App, d: ^Doc) {
 		for r in st.typed { if r >= ' ' && r != 0x7f { strings.write_rune(&b, r) } }
 		clear(&st.typed)
 		if s := strings.to_string(b); s != "" { insert_text(app, d, s, .Insert) }
+	}
+	if d.results {
+		if ui.key_press(.Return) { results_go(app, d, doc_primary(d).head.line) }
+		return
 	}
 	if ui.key_press(.Return) || ui.key_press(.Return, {.Shift}) { newline(app, d) }
 	if ui.key_press(.Tab) { tab_key(app, d, false) }

@@ -115,6 +115,7 @@ session_job_make :: proc(app: ^App) -> ^Session_Job {
 	j^ = {app = app, folder = strings.clone(app.folder), active = app.current, dir = session_folder(app, context.allocator), post = true}
 	j.dock = ui.dock_format(&app.dock, session_panel_name, app, context.allocator)
 	for d in app.docs {
+		if d.results { continue }   // (a find's answer, not a text of the person's)
 		t := Session_Tab{id = d.id, path = strings.clone(d.path), encoding = d.encoding, ending = d.ending, stamp = d.stamp}
 		if d.version != nil {
 			t.caret = doc_primary(d).head

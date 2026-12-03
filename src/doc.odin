@@ -61,6 +61,7 @@ Doc :: struct {
 	encoding:      text.Encoding,
 	ending:        text.Ending,
 	read_only:     bool,         // the file cannot be written: no edit
+	results:       bool,         // the find's results (search_panel.odin): read only, no session, Enter opens a line's place
 	stamp:         i64,          // the file's time as last read or written (0: none)
 	size:          i64,          // its bytes as read
 	disk_changed:  bool,         // the file changed on the disk while the document holds edits: the person chooses

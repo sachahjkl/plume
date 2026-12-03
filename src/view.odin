@@ -203,7 +203,7 @@ dock_title :: proc(user: rawptr, panel: u32) -> string {
 	if d := doc_by_id(app, panel); d != nil {
 		switch {
 		case doc_edited(d): return fmt.tprintf("%s ●", d.title)
-		case d.read_only:   return fmt.tprintf("%s 🔒", d.title)
+		case d.read_only && !d.results: return fmt.tprintf("%s 🔒", d.title)
 		}
 		return d.title
 	}

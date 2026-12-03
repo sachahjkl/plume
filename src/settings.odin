@@ -61,6 +61,7 @@ PREF_DEFS := [?]config.Def{
 	{name = "editor.cursor", title = i18n.later("Caret"), description = i18n.later("A line, a block or an underline."), kind = .String, default = {s = "line"}, choices = CURSOR_CHOICES[:], tags = {"cursor", "insertion point"}},
 	{name = "editor.cursor_blink", title = i18n.later("Blinking caret"), description = i18n.later("The caret blinks while the window has the keyboard."), kind = .Bool, default = {b = true}, tags = {"cursor", "blink"}},
 	{name = "editor.scroll_past_end", title = i18n.later("Scroll past the end"), description = i18n.later("The last line can come up to the top of the view."), kind = .Bool, default = {b = true}, tags = {"scrolling", "end"}},
+	{name = "find.context_lines", title = i18n.later("Lines around a match"), description = i18n.later("In the results of a find in the folder's files, the lines shown before and after each match."), kind = .Int, default = {i = 2}, min = 0, max = 10, bounded = true, tags = {"find in files", "context", "search"}},
 	{name = "files.autosave", title = i18n.later("Save by itself"), description = i18n.later("Off; when the window loses the keyboard; or a moment after the last edit. Only files that have a name are saved."), kind = .String, default = {s = "off"}, choices = AUTOSAVE_CHOICES[:], tags = {"auto save", "automatic"}},
 	{name = "files.autosave_delay", title = i18n.later("Save delay"), description = i18n.later("How long after the last edit a file is saved, when Save by itself is Delay."), kind = .Int, default = {i = 1000}, min = 100, max = 60000, bounded = true, value_kind = .Duration, unit = .Millisecond, tags = {"auto save"}},
 	{name = "files.trim_whitespace", title = i18n.later("Trim trailing whitespace"), description = i18n.later("Spaces and tabs at the end of lines are removed when a file is saved."), kind = .Bool, default = {b = false}, tags = {"spaces", "save", "clean"}},
@@ -104,6 +105,7 @@ Settings :: struct {
 	size:            [2]int,
 	system_title:    bool,
 	messages:        ui.Announce_Mode,
+	find_context:    int,      // the lines around a match in the find's results
 }
 
 prefs_file :: proc(allocator := context.temp_allocator) -> string {
@@ -161,6 +163,7 @@ prefs_read :: proc(p: ^config.Prefs, allocator := context.allocator) -> (s: Sett
 	s.restore = config.bool_of(p, RESTORE_PREF)
 	s.autosave = Autosave_Mode(choice_index(config.string_of(p, "files.autosave"), AUTOSAVE_CHOICES[:]))
 	s.autosave_ms = int(config.int_of(p, "files.autosave_delay"))
+	s.find_context = int(config.int_of(p, "find.context_lines"))
 	s.trim_whitespace = config.bool_of(p, "files.trim_whitespace")
 	s.final_newline = config.bool_of(p, "files.final_newline")
 	s.look = prefs_page.appearance_read(p, allocator)

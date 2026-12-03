@@ -32,6 +32,7 @@ monospace font of the editor is the toolkit's `appearance.text.mono_font`. plume
 | `editor.scroll_past_end` | true | The last line can come up to the view's top |
 | `files.autosave` | off | Save by itself: off, focus (when the window loses the keyboard), delay (after the edits rest) |
 | `files.autosave_delay` | 1000 | Milliseconds after the last edit, with `delay` |
+| `find.context_lines` | 2 | Lines shown before and after each match in the find's results (0 to 10) |
 | `files.trim_whitespace` | false | Spaces and tabs at the end of lines go when a file is saved |
 | `files.final_newline` | false | A saved file ends with a line break |
 | `window.width` | 1100 | The window's width at its first start |

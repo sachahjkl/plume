@@ -219,7 +219,8 @@ panel_folder :: proc(app: ^App) {
 		s := &app.search
 		debug.watch("needle", ui.line_edit_string(&s.needle))
 		debug.watch("files", s.files)
-		debug.watch("matches", len(s.hits) - s.files)
+		debug.watch("matches", s.matches)
+		debug.watch("files read", s.searched)
 		debug.watch("busy", s.busy)
 		if debug.act("Find again") { search_start(app) }
 		if s.busy && debug.act("Stop") { search_stop(app) }

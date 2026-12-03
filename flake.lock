@@ -85,13 +85,13 @@
         "narHash": "sha256-HrHvfdPM2e8FCX+kQsB86oBFdOCnBmkFNLwmizHKAcQ=",
         "owner": "sachahjkl",
         "repo": "gui_toolkit",
-        "rev": "9f8a71aa04521697bb4c2ad6974b2c4ce87fd9c0",
+        "rev": "dd58196ac214345f55a46973ed0523b0a326ad6c",
         "type": "github"
       },
       "original": {
         "owner": "sachahjkl",
         "repo": "gui_toolkit",
-        "rev": "9f8a71aa04521697bb4c2ad6974b2c4ce87fd9c0",
+        "rev": "dd58196ac214345f55a46973ed0523b0a326ad6c",
         "type": "github"
       }
     },

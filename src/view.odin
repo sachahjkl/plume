@@ -251,13 +251,41 @@ failure_text :: proc(f: Failure) -> string {
 
 @(private = "file")
 empty_view :: proc(app: ^App) {
-	e := ui.Empty_State{icon = lucide.FEATHER, title = tr("Plume"), note = tr("Drop files here, or open one."),
-		actions = {{text = tr("New text"), icon = lucide.FILE_PLUS, intent = .Primary}, {text = tr("Open a file…"), icon = lucide.FOLDER_OPEN}, {text = tr("Open a folder…"), icon = lucide.FOLDER_TREE}}}
-	ui.next({width = ui.fill(), height = ui.fill()})
-	switch ui.empty_state("###empty", e) {
-	case 0: action_run(app, .New)
-	case 1: action_run(app, .Open)
-	case 2: action_run(app, .Open_Folder)
+	em := ui.font_size()
+	actions := [?]ui.Empty_Action{
+		{text = tr("New text"), icon = lucide.FILE_PLUS, intent = .Primary},
+		{text = tr("Open a file…"), icon = lucide.FOLDER_OPEN},
+		{text = tr("Open a folder…"), icon = lucide.FOLDER_TREE},
+	}
+	ui.next({width = ui.fill(), height = ui.fill(), axis = .Y, cross = .Center})
+	if ui.parent(ui.build_box({}, "###empty")) {
+		ui.spacer(ui.fill())
+		// Draw Plume's real embedded logo instead of a Lucide glyph.
+		ui.logo("###empty_logo", math.round(em * 4.5))
+		ui.spacer(ui.px(em * 0.6))
+		ui.next({width = ui.fill(), height = ui.px(em * 1.8), font_size = em * 1.1, text_align = .Center, flags = {.Selectable}})
+		ui.label(fmt.tprintf("%s###empty_title", ui.text_shown(tr("Plume"))))
+		if ui.tags("weak") {
+			ui.next({width = ui.px(em * ui.EMPTY_STATE_NOTE_EM, 0), text_align = .Center})
+			ui.paragraph(fmt.tprintf("%s###empty_note", ui.text_shown(tr("Drop files here, or open one."))))
+		}
+		ui.spacer(ui.px(em * 1.0))
+		ui.next({width = ui.children_sum(), height = ui.px(ui.dense(em * 2.2))})
+		if ui.row(.Center, {}, "###empty_actions") {
+			clicked := -1
+			for a, i in actions {
+				if i > 0 { ui.spacer(ui.px(em * 0.6)) }
+				if ui.button(fmt.tprintf("empty_action%d", i), a.text, a.icon, {icon_font = ui.lucide_icons(), intent = a.intent}).clicked { clicked = i }
+			}
+			switch clicked {
+			case 0: action_run(app, .New)
+			case 1: action_run(app, .Open)
+			case 2: action_run(app, .Open_Folder)
+			}
+		}
+		// (a little above the middle: the eye reads the top half first)
+		ui.spacer(ui.fill())
+		ui.spacer(ui.fill())
 	}
 }
 

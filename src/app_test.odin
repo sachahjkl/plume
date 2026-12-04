@@ -103,6 +103,17 @@ about_opens_a_modal_and_closes_with_escape :: proc(t: ^testing.T) {
 	session.wait_text(s, "What's new")
 }
 
+@(test)
+first_open_shows_program_logo_not_lucide_icon :: proc(t: ^testing.T) {
+	s, app := start(t)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return ui.logo_ready(&app.main.state)
+	}, "program logo decodes")
+	session.wait_box(s, "empty_logo")
+	testing.expect(t, session.find(s, "empty_icon") == nil, "first-open view must not draw a Lucide icon")
+	testing.expect(t, session.find(s, "empty_action0") != nil, "New text action is present")
+}
+
 ui_Box :: ui.Box
 
 ui_line_set :: proc(e: ^ui.Line_Edit, s: string) { ui.line_edit_set(e, s) }

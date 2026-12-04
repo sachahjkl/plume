@@ -219,7 +219,7 @@ app_open :: proc(o: App_Options) -> ^App {
 	prefs_page.standard_watch(&app.standard, &app.prefs, &h.state, {renderer = &app.shared.r, fonts = &app.shared.fonts, partial_redraw = &h.partial_redraw, pacer = &h.pacer, keymap = &app.keymap, faces = {.Interface = 0, .Mono = mono, .Prose = 0}})
 	phase(app, .Watch)
 	h.state.icon_font = ui.lucide_icons()
-	ui.set_logo(&h.state, {ICON_PNGS[1].png, ICON_PNGS[2].png, ICON_PNGS[4].png})
+	ui.set_logo(&h.state, {ICON_PNGS[0].png, ICON_PNGS[1].png, ICON_PNGS[2].png, ICON_PNGS[3].png, ICON_PNGS[4].png})
 	h.params = app_params
 	h.input = app_input
 	h.close_asked = proc(h: ^host.Host) { quit_asked((^App)(h.user)) }
@@ -245,9 +245,15 @@ app_open :: proc(o: App_Options) -> ^App {
 	return app
 }
 
-// After the first frame: what can wait (the updates, the other tabs of the session).
+// After the first frame: what can wait (the setup modal's logo, the updates, the other tabs of the session).
 app_after_first_frame :: proc(app: ^App) {
 	if app.headless { return }
+	if app.install.logo == nil {
+		if l, ok := setup.logo_make(&app.shared.r, ICON_PNGS[4].png); ok {
+			app.install.logo = l
+			if app.install.dialog.open { setup.set_logo(&app.install.dialog, l) }
+		}
+	}
 	updates_init(app)
 }
 
@@ -301,6 +307,7 @@ app_close :: proc(app: ^App) {
 	devtools.stop(app.devtools)
 	ui.chores_stop()
 	prefs_page.install_end(&app.install)
+	setup.logo_destroy(&app.shared.r, &app.install.logo)
 	prefs_page.changelog_destroy(&app.changelog)
 	crash_bar.destroy(&app.crash_bar)
 	// (the terminals before the views and the window: a grid's box is the window's until its next build)

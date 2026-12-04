@@ -132,4 +132,13 @@ the_margin_marks_what_changed_since_the_commit :: proc(t: ^testing.T) {
 	session.click_text(s, "Put it back")
 	testing.expect_value(t, text.line(d.version, 0), "one")
 	testing.expect_value(t, text.line(d.version, 1), "two")
+	// find in files inside a git repository exercises git_run_cmd (gt:process) for ls-files and git status
+	folder_set(app, strings.clone(dir, context.temp_allocator))
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return app.git_status.top != "" }, "git status runs")
+	search_open(app)
+	session.frames(s, 2)
+	ui_line_set(&app.search.needle, "three")
+	search_start(app)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return !app.search.busy }, "git-backed find ends")
+	testing.expect_value(t, app.search.matches, 1)
 }

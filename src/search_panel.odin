@@ -8,7 +8,6 @@ package plume
 
 import "base:runtime"
 import "core:fmt"
-import "core:os"
 import "core:path/filepath"
 import "core:strconv"
 import "core:strings"
@@ -280,9 +279,8 @@ search_run :: proc(data: rawptr) {
 // (no repository, or git lists nothing) a walk that skips hidden folders. (heap)
 search_files :: proc(folder: string) -> [dynamic]string {
 	out := make([dynamic]string)
-	state, stdout, _, err := os.process_exec({working_dir = folder, command = {"git", GIT_SAFE[0], GIT_SAFE[1], "ls-files", "-co", "--exclude-standard"}}, context.temp_allocator)
-	if err == nil && state.success {
-		for line in strings.split_lines(string(stdout), context.temp_allocator) {
+	if stdout, ok := git_run_cmd(folder, "ls-files", "-co", "--exclude-standard"); ok {
+		for line in strings.split_lines(stdout, context.temp_allocator) {
 			// (git writes '/' on every system, and "\r\n" may end its lines on Windows: the path made the system's)
 			name := strings.trim_right(line, "\r")
 			if name == "" { continue }

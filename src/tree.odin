@@ -7,7 +7,6 @@ package plume
 
 import "base:runtime"
 import "core:fmt"
-import "core:os"
 import "core:path/filepath"
 import "core:strings"
 import host "gt:host"
@@ -203,15 +202,13 @@ git_status_job_free :: proc(j: ^Git_Status_Job) {
 git_status_run :: proc(data: rawptr) {
 	j := (^Git_Status_Job)(data)
 	context.allocator = runtime.heap_allocator()
-	st, out, _, err := os.process_exec({working_dir = j.folder, command = {"git", "rev-parse", "--show-toplevel"}}, context.temp_allocator)
-	if err == nil && st.success {
-		j.top = strings.clone(strings.trim_space(string(out)))
-		if st3, out3, _, err3 := os.process_exec({working_dir = j.top, command = {"git", "branch", "--show-current"}}, context.temp_allocator); err3 == nil && st3.success {
-			j.branch = strings.clone(strings.trim_space(string(out3)))
+	if out, ok := git_run_cmd(j.folder, "rev-parse", "--show-toplevel"); ok {
+		j.top = strings.clone(strings.trim_space(out))
+		if out3, ok3 := git_run_cmd(j.top, "branch", "--show-current"); ok3 {
+			j.branch = strings.clone(strings.trim_space(out3))
 		}
-		st2, out2, _, err2 := os.process_exec({working_dir = j.top, command = {"git", "status", "--porcelain=v1", "-uall"}}, context.temp_allocator)
-		if err2 == nil && st2.success {
-			for line in strings.split_lines(string(out2), context.temp_allocator) {
+		if out2, ok2 := git_run_cmd(j.top, "status", "--porcelain=v1", "-uall"); ok2 {
+			for line in strings.split_lines(out2, context.temp_allocator) {
 				if len(line) < 4 { continue }
 				x, y := line[0], line[1]
 				path := line[3:]

@@ -17,6 +17,7 @@ import cdiff "core:diff"
 import "gt:draw"
 import host "gt:host"
 import lucide "gt:lucide"
+import process "gt:process"
 import tasks "gt:tasks"
 import "gt:ui"
 import text "text"
@@ -127,6 +128,16 @@ git_run :: proc(data: rawptr) {
 // fsmonitor); a file opened from a repository someone else made must not start it.
 GIT_SAFE :: [2]string{"-c", "core.fsmonitor=false"}
 
+// Runs git in `dir` with `GIT_SAFE` through gt:process (PATH-only resolution, isolated handles, and CREATE_NO_WINDOW
+// on Windows so no console window flashes). Never call on the interface thread.
+git_run_cmd :: proc(dir: string, args: ..string, allocator := context.temp_allocator) -> (stdout: string, ok: bool) {
+	cmd := make([dynamic]string, 0, 3 + len(args), context.temp_allocator)
+	append(&cmd, "git", GIT_SAFE[0], GIT_SAFE[1])
+	append(&cmd, ..args)
+	ran := process.run(cmd[:], {dir = dir}, allocator)
+	return ran.stdout, ran.ok
+}
+
 // The repository's root (a folder that holds ".git", from the file's up) and the file's path in it.
 repo_of :: proc(path: string, allocator := context.temp_allocator) -> (root, rel: string, ok: bool) {
 	dir := filepath.dir(path)
@@ -148,9 +159,9 @@ git_read_base :: proc(j: ^Git_Job) {
 	root, rel, ok := repo_of(j.path)
 	if !ok { return }
 	j.tracked = true
-	state, out, _, err := os.process_exec({working_dir = root, command = {"git", GIT_SAFE[0], GIT_SAFE[1], "show", fmt.tprintf("HEAD:%s", rel)}}, context.temp_allocator)
-	if err != nil || !state.success { return }
-	decoded, _, _, derr := text.decode(out, runtime.heap_allocator())
+	out, git_ok := git_run_cmd(root, "show", fmt.tprintf("HEAD:%s", rel))
+	if !git_ok { return }
+	decoded, _, _, derr := text.decode(transmute([]u8)out, runtime.heap_allocator())
 	if derr != .None { delete(decoded, runtime.heap_allocator()); return }
 	j.base, j.has_base = decoded, true
 }

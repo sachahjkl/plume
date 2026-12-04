@@ -78,4 +78,3 @@ shape. The plan is [ROADMAP.md](../../ROADMAP.md); the developer's how-to is [do
 - [features/file-watch.md](features/file-watch.md): a file changed on the disk
 - [features/desktop.md](features/desktop.md): the install, the single instance, open at a line from a terminal
 - [features/markdown-preview.md](features/markdown-preview.md): Markdown preview and live side-by-side preview parsed on a worker
-- [infrastructure/formula-port.md](infrastructure/formula-port.md): pure-Formula port (`src_fm/`) on `gui_toolkit/src_fm`, async channels, buffer slabs, and headless tests

@@ -1,0 +1,187 @@
+module plume
+
+// CLI entry point for pure-Formula Plume:
+//   --frames=N   Run strictly headless (zero OS windows) for N frames at 1280x720
+//   --seed=N     Seed a synthetic N-line Formula document + Markdown note + workspace
+//   --bench      Shortcut for headless benchmark (--frames=100 --seed=5000 defaults)
+//   [path]       Optional file or directory to open asynchronously on `gt:tasks`
+
+import "formula:format"
+import "formula:memory"
+import "formula:os"
+import "formula:path"
+import "formula:strings"
+import "gt:base"
+import "gt:host"
+import "gt:platform"
+import "gt:prefs_page"
+import "gt:render"
+import "gt:tasks"
+import "gt:ui"
+
+DEFAULT_WIDTH  :: 1280
+DEFAULT_HEIGHT :: 720
+
+main :: proc() -> int {
+	arg_buf: [8192]u8
+	arg_arena := memory.arena_make(arg_buf[:])
+	args, _ := os.command_line_arguments(&arg_arena)
+
+	headless_frames := 0
+	seed_lines := 0
+	bench_mode := false
+	target_path := ""
+
+	if len(args) > 1 {
+		for a in args[1:] {
+			if strings.has_prefix(a, "--frames=") {
+				if parsed, ok := strings.parse_int(a[len("--frames="):]); ok && parsed > 0 {
+					headless_frames = int(parsed)
+				}
+			} else if strings.has_prefix(a, "--seed=") {
+				if parsed, ok := strings.parse_int(a[len("--seed="):]); ok && parsed > 0 {
+					seed_lines = int(parsed)
+				}
+			} else if a == "--bench" {
+				bench_mode = true
+			} else if !strings.has_prefix(a, "--") && len(target_path) == 0 {
+				target_path = a
+			}
+		}
+	}
+
+	if bench_mode {
+		if headless_frames <= 0 do headless_frames = 100
+		if seed_lines <= 0 do seed_lines = 5000
+	}
+
+	app_bytes, alloc_ok := os.memory_allocate(size_of(Plume_App))
+	if !alloc_ok do return 1
+	defer _ = os.memory_free(app_bytes)
+	app := (^Plume_App)(raw_data(app_bytes))
+	plume_init(app, .Dark)
+	defer plume_destroy(app)
+
+	is_headless := headless_frames > 0
+	opts := host.Window_Options{
+		title    = "Plume",
+		size     = base.vec2(f32(DEFAULT_WIDTH), f32(DEFAULT_HEIGHT)),
+		headless = is_headless,
+		preset   = .Dark,
+	}
+	if !host.host_open(&app.main, &app.shared, opts, plume_build, rawptr(app)) do return 1
+	defer host.shared_destroy(&app.shared)
+	defer host.host_close(&app.main)
+
+	// Start worker pool in interactive mode; headless mode steps tasks inline deterministically.
+	if !is_headless {
+		if tasks.pool_start(app.shared.pool, 2) {
+			app.shared.pool_started = true
+		}
+	}
+
+	// Populate initial buffers and workspace explorer.
+	if seed_lines > 0 {
+		code_slot, md_slot := workspace_seed_synthetic(&app.ws, seed_lines)
+		if md_slot >= 0 do _ = plume_attach_tab(app, md_slot)
+		if code_slot >= 0 do _ = plume_attach_tab(app, code_slot)
+	} else if len(target_path) > 0 {
+		if os.is_directory(target_path) {
+			_ = workspace_load_tree_async(&app.ws, app.shared.pool, target_path)
+			slot := workspace_open_memory(&app.ws, "", "", "", .Formula)
+			if slot >= 0 do _ = plume_attach_tab(app, slot)
+		} else {
+			parent_dir := path.parent(target_path)
+			if len(parent_dir) > 0 {
+				_ = workspace_load_tree_async(&app.ws, app.shared.pool, parent_dir)
+			}
+			plume_open_or_focus_path(app, app.shared.pool, target_path)
+		}
+	} else {
+		code_slot, md_slot := workspace_seed_synthetic(&app.ws, 60)
+		if md_slot >= 0 do _ = plume_attach_tab(app, md_slot)
+		if code_slot >= 0 do _ = plume_attach_tab(app, code_slot)
+	}
+
+	if is_headless {
+		// Drain initial async workspace/file tasks deterministically without OS threads.
+		for tasks.pool_step_inline(app.shared.pool) {}
+		_ = plume_poll_tasks(app, app.shared.pool)
+
+		vp := base.rect(0.0, 0.0, f32(DEFAULT_WIDTH), f32(DEFAULT_HEIGHT))
+		// Warmup 2 frames to populate font glyph atlas.
+		for _ in 0 ..< 2 {
+			platform.window_advance_clock(&app.main.win, 16_666_667)
+			if !host.host_frame(&app.main) do return 1
+		}
+
+		total_layout_ns := i64(0)
+		total_raster_ns := i64(0)
+		for f in 0 ..< headless_frames {
+			// Scroll slightly through the active document across frames to exercise live syntax rendering.
+			if b := plume_active_buffer(app); b != nil && b.line_count > 60 {
+				b.ta.scroll_y = f32((f * 3) % (b.line_count - 40)) * 20.0
+			}
+			platform.window_advance_clock(&app.main.win, 16_666_667)
+
+			t0 := os.monotonic_nanoseconds()
+			render.draw_list_clear(&app.main.draw_list)
+			ui.begin_frame(app.main.state, vp, &app.main.win.events, 1.0 / 60.0, app.shared.font_sys, &app.main.draw_list)
+			plume_build(&app.main, base.vec2(f32(DEFAULT_WIDTH), f32(DEFAULT_HEIGHT)))
+			ui.end_frame(app.main.state)
+			t1 := os.monotonic_nanoseconds()
+
+			render.framebuffer_clear(&app.main.fb, app.main.background)
+			render.rasterize(&app.main.fb, &app.main.draw_list, app.shared.font_sys)
+			t2 := os.monotonic_nanoseconds()
+
+			l_ns := t1 - t0
+			r_ns := t2 - t1
+			total_layout_ns += l_ns
+			total_raster_ns += r_ns
+			app.last_layout_us = f32(l_ns) / 1000.0
+			app.last_raster_us = f32(r_ns) / 1000.0
+			prefs_page.frame_ring_push(&app.prefs.diagnostics, app.last_layout_us, app.last_raster_us)
+		}
+
+		checksum := render.framebuffer_checksum(&app.main.fb)
+		layout_us := f64(total_layout_ns) / (f64(headless_frames) * 1000.0)
+		raster_us := f64(total_raster_ns) / (f64(headless_frames) * 1000.0)
+		total_us := layout_us + raster_us
+		doc_lines := 0
+		if b := plume_active_buffer(app); b != nil do doc_lines = b.line_count
+
+		out_buf: [512]u8
+		out_arena := memory.arena_make(out_buf[:])
+		fmt_args := [8]format.Value{
+			format.value(headless_frames),
+			format.value(doc_lines),
+			format.value(app.main.state.boxes_built),
+			format.value(app.main.draw_list.count),
+			format.value(layout_us),
+			format.value(raster_us),
+			format.value(total_us),
+			format.value(checksum),
+		}
+		if line, ok := format.format_arena(
+			&out_arena,
+			"plume_fm: {0} headless frames (1280x720, {1}-line syntax doc)\n  boxes={2}, draw_cmds={3}\n  layout+draw={4:.1f} us/frame, raster={5:.1f} us/frame, total={6:.1f} us/frame\n  checksum=0x{7:016x}\n",
+			fmt_args[:],
+		); ok {
+			_ = os.write_standard_output(line)
+		}
+		return 0
+	}
+
+	// Native interactive event loop (0% CPU at rest via `hosts_wait`).
+	hosts := [1]^host.Host{&app.main}
+	for !platform.window_is_closed(&app.main.win) {
+		t0 := os.monotonic_nanoseconds()
+		if !host.host_frame(&app.main) do break
+		t1 := os.monotonic_nanoseconds()
+		app.last_raster_us = f32(t1 - t0) / 1000.0
+		prefs_page.frame_ring_push(&app.prefs.diagnostics, 0.0, app.last_raster_us)
+		host.hosts_wait(hosts[:], 16)
+	}
+	return 0
+}

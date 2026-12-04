@@ -1,0 +1,1448 @@
+module plume
+
+// Multi-document buffer manager, incremental `gt:syntax` line-state cache,
+// find/replace index with grouped `gt:undo` transactions, Myers `gt:diff`
+// against saved snapshots, and non-blocking `gt:tasks` workers for directory
+// tree walks, file loads, atomic saves (`gt:fsx.write_file_atomic`), and
+// recursive workspace grep. Zero globals and zero UI-thread disk I/O.
+
+import "formula:format"
+import "formula:hash"
+import "formula:memory"
+import "formula:os"
+import "formula:path"
+import "formula:strings"
+import "gt:diff"
+import "gt:fsx"
+import "gt:syntax"
+import "gt:tasks"
+import "gt:ui"
+import "gt:undo"
+
+MAX_BUFFERS      :: 16
+BUF_TEXT_CAP     :: 512 * 1024
+BUF_UNDO_CAP     :: 64 * 1024
+BUF_MAX_LINES    :: 16384
+MAX_PATH_LEN     :: 512
+MAX_TITLE_LEN    :: 96
+MAX_FIND_MATCHES :: 2048
+
+TREE_PATH_CAP    :: 256
+TREE_NAME_CAP    :: 64
+MAX_TREE_NODES   :: 256
+MAX_GREP_HITS    :: 256
+GREP_PREVIEW_CAP :: 96
+
+// Dedicated `gt:tasks` channels (0..63).
+CH_TREE_WALK      :: u32(1)
+CH_WORKSPACE_GREP :: u32(2)
+CH_CONFIG_SAVE    :: u32(3)
+CH_FILE_LOAD_BASE :: u32(16) // 16..31: one per buffer slot
+CH_FILE_SAVE_BASE :: u32(32) // 32..47: one per buffer slot
+
+Buffer_State :: enum u8 {
+	Empty   = 0,
+	Loading = 1,
+	Ready   = 2,
+	Saving  = 3,
+	Error   = 4,
+}
+
+Find_Match :: struct {
+	start: int,
+	end:   int,
+	line:  int, // 0-based line index
+}
+
+File_Load_Job :: struct {
+	buf_idx:   int,
+	buf_id:    u64,
+	path_buf:  [MAX_PATH_LEN]u8,
+	path_len:  int,
+	dst_buf:   []u8,
+	bytes_len: int,
+	ok:        bool,
+}
+
+File_Save_Job :: struct {
+	buf_idx:   int,
+	buf_id:    u64,
+	version:   u64,
+	path_buf:  [MAX_PATH_LEN]u8,
+	path_len:  int,
+	src_buf:   []u8,
+	bytes_len: int,
+	ok:        bool,
+}
+
+Buffer :: struct {
+	id:                 u64,
+	used:               bool,
+	state:              Buffer_State,
+
+	path_buf:           [MAX_PATH_LEN]u8,
+	path_len:           int,
+	title_buf:          [MAX_TITLE_LEN]u8,
+	title_len:          int,
+
+	lang:               syntax.Language,
+	ta:                 ui.Text_Area,
+	undo_stack:         undo.Stack,
+
+	// Single contiguous OS virtual allocation per open buffer (freed on close).
+	slab:               []u8,
+	saved_buf:          []u8,
+	saved_len:          int,
+	has_saved:          bool,
+	io_stage_buf:       []u8,
+
+	// Incremental line index and `gt:syntax` entry state per line.
+	line_offsets:       []u32,
+	line_states:        []syntax.Line_State,
+	line_count:         int,
+	syntax_valid_lines: int,
+	word_count:         int,
+	version:            u64,
+	dirty_cached:       bool,
+	dirty_checked_ver:  u64,
+
+	// Cached find-in-file matches.
+	find_matches:       [MAX_FIND_MATCHES]Find_Match,
+	find_count:         int,
+	find_active:        int,
+	find_query_hash:    u64,
+	find_version:       u64,
+
+	// Per-buffer async I/O job records (safe across concurrent tabs).
+	load_job:           File_Load_Job,
+	save_job:           File_Save_Job,
+}
+
+Tree_Node :: struct {
+	id:       u64,
+	path_buf: [TREE_PATH_CAP]u8,
+	path_len: int,
+	rel_buf:  [TREE_PATH_CAP]u8,
+	rel_len:  int,
+	name_buf: [TREE_NAME_CAP]u8,
+	name_len: int,
+	depth:    u16,
+	is_dir:   bool,
+	expanded: bool,
+}
+
+Tree_Walk_Job :: struct {
+	root_buf:   [MAX_PATH_LEN]u8,
+	root_len:   int,
+	max_depth:  int,
+	nodes:      [MAX_TREE_NODES]Tree_Node,
+	node_count: int,
+	ok:         bool,
+}
+
+Grep_Hit :: struct {
+	path_buf:    [TREE_PATH_CAP]u8,
+	path_len:    int,
+	rel_buf:     [TREE_PATH_CAP]u8,
+	rel_len:     int,
+	preview_buf: [GREP_PREVIEW_CAP]u8,
+	preview_len: int,
+	line:        int, // 1-based line number
+	col:         int, // 0-based byte offset in line
+}
+
+Grep_Job :: struct {
+	root_buf:       [MAX_PATH_LEN]u8,
+	root_len:       int,
+	needle_buf:     [128]u8,
+	needle_len:     int,
+	case_sensitive: bool,
+	hits:           [MAX_GREP_HITS]Grep_Hit,
+	hit_count:      int,
+	files_scanned:  int,
+	ok:             bool,
+}
+
+Workspace :: struct {
+	root_buf:        [MAX_PATH_LEN]u8,
+	root_len:        int,
+
+	buffers:         [MAX_BUFFERS]Buffer,
+	next_buf_id:     u64,
+	untitled_seq:    int,
+
+	// Full workspace tree and visible flattened `gt:ui.tree_view` slice.
+	nodes:           [MAX_TREE_NODES]Tree_Node,
+	node_count:      int,
+	tree_rows:       [MAX_TREE_NODES]ui.Tree_Row,
+	tree_node_map:   [MAX_TREE_NODES]int,
+	tree_parents:    [MAX_TREE_NODES]int,
+	tree_ends:       [MAX_TREE_NODES]int,
+	tree_idx:        ui.Tree_Index,
+	tree_vis_count:  int,
+	tree_loading:    bool,
+
+	// Quick-open file items rebuilt from workspace tree nodes.
+	quick_items:     [MAX_TREE_NODES]ui.Command_Item,
+	quick_paths:     [MAX_TREE_NODES]int, // node index for each quick item
+	quick_count:     int,
+
+	// Workspace grep results.
+	grep_hits:       [MAX_GREP_HITS]Grep_Hit,
+	grep_count:      int,
+	grep_files:      int,
+	grep_running:    bool,
+
+	// Double-buffered async walk/grep jobs (zero leaks on serial cancel).
+	tree_jobs:       [2]Tree_Walk_Job,
+	tree_job_slot:   int,
+	grep_jobs:       [2]Grep_Job,
+	grep_job_slot:   int,
+}
+
+// ============================================================================
+// String / Buffer Utilities
+// ============================================================================
+
+@(private)
+copy_str_into :: proc "contextless" (dst: []u8, src: string) -> int {
+	n := len(src)
+	if n > len(dst) do n = len(dst)
+	if n > 0 do _ = memory.bytes_copy(dst[:n], (transmute([]u8)src)[:n])
+	return n
+}
+
+@(private)
+ascii_lower :: proc "contextless" (b: u8) -> u8 {
+	if b >= 'A' && b <= 'Z' do return b + 32
+	return b
+}
+
+@(private)
+bytes_equal :: proc "contextless" (a: []u8, b: []u8) -> bool {
+	if len(a) != len(b) do return false
+	for i in 0 ..< len(a) {
+		if a[i] != b[i] do return false
+	}
+	return true
+}
+
+@(private)
+line_state_equal :: proc "contextless" (a: syntax.Line_State, b: syntax.Line_State) -> bool {
+	return a.comment_depth == b.comment_depth &&
+		a.in_raw_string == b.in_raw_string &&
+		a.in_code_fence == b.in_code_fence
+}
+
+buffer_path :: proc "contextless" (b: ^Buffer) -> string {
+	if b == nil || b.path_len <= 0 do return ""
+	return transmute(string)(b.path_buf[:b.path_len])
+}
+
+buffer_title :: proc "contextless" (b: ^Buffer) -> string {
+	if b == nil || b.title_len <= 0 do return "untitled"
+	return transmute(string)(b.title_buf[:b.title_len])
+}
+
+buffer_text :: proc "contextless" (b: ^Buffer) -> string {
+	if b == nil do return ""
+	return ui.text_area_string(&b.ta)
+}
+
+buffer_saved_text :: proc "contextless" (b: ^Buffer) -> string {
+	if b == nil || !b.has_saved || b.saved_len <= 0 do return ""
+	return transmute(string)(b.saved_buf[:b.saved_len])
+}
+
+workspace_root :: proc "contextless" (ws: ^Workspace) -> string {
+	if ws == nil || ws.root_len <= 0 do return ""
+	return transmute(string)(ws.root_buf[:ws.root_len])
+}
+
+tree_node_path :: proc "contextless" (n: ^Tree_Node) -> string {
+	if n == nil || n.path_len <= 0 do return ""
+	return transmute(string)(n.path_buf[:n.path_len])
+}
+
+tree_node_rel :: proc "contextless" (n: ^Tree_Node) -> string {
+	if n == nil || n.rel_len <= 0 do return ""
+	return transmute(string)(n.rel_buf[:n.rel_len])
+}
+
+tree_node_name :: proc "contextless" (n: ^Tree_Node) -> string {
+	if n == nil || n.name_len <= 0 do return ""
+	return transmute(string)(n.name_buf[:n.name_len])
+}
+
+grep_hit_path :: proc "contextless" (h: ^Grep_Hit) -> string {
+	if h == nil || h.path_len <= 0 do return ""
+	return transmute(string)(h.path_buf[:h.path_len])
+}
+
+grep_hit_rel :: proc "contextless" (h: ^Grep_Hit) -> string {
+	if h == nil || h.rel_len <= 0 do return ""
+	return transmute(string)(h.rel_buf[:h.rel_len])
+}
+
+grep_hit_preview :: proc "contextless" (h: ^Grep_Hit) -> string {
+	if h == nil || h.preview_len <= 0 do return ""
+	return transmute(string)(h.preview_buf[:h.preview_len])
+}
+
+language_label :: proc "contextless" (lang: syntax.Language) -> string {
+	switch lang {
+	case .Plain:    return "Plain"
+	case .Formula:  return "Formula"
+	case .Odin:     return "Odin"
+	case .C:        return "C"
+	case .Markdown: return "Markdown"
+	case .Json:     return "JSON"
+	case .Lex:      return "Lex"
+	case .Shell:    return "Shell"
+	}
+	return "Plain"
+}
+
+// ============================================================================
+// Buffer Allocation, Incremental Line/Syntax Cache, and Word Count
+// ============================================================================
+
+@(private)
+buffer_slab_bytes :: proc "contextless" () -> int {
+	return BUF_TEXT_CAP +
+		BUF_TEXT_CAP +
+		BUF_TEXT_CAP +
+		BUF_UNDO_CAP +
+		BUF_MAX_LINES * size_of(u32) +
+		BUF_MAX_LINES * size_of(syntax.Line_State) +
+		256
+}
+
+@(private)
+buffer_alloc_slab :: proc(b: ^Buffer) -> bool {
+	if b == nil do return false
+	if len(b.slab) > 0 do return true
+	raw, ok := os.memory_allocate(buffer_slab_bytes())
+	if !ok do return false
+
+	arena := memory.arena_make(raw)
+	text_buf, ok1 := memory.arena_allocate_bytes(&arena, BUF_TEXT_CAP, 16)
+	saved_buf, ok2 := memory.arena_allocate_bytes(&arena, BUF_TEXT_CAP, 16)
+	stage_buf, ok3 := memory.arena_allocate_bytes(&arena, BUF_TEXT_CAP, 16)
+	undo_buf, ok4 := memory.arena_allocate_bytes(&arena, BUF_UNDO_CAP, 16)
+	offsets, ok5 := memory.arena_allocate_slice(&arena, u32, BUF_MAX_LINES)
+	states, ok6 := memory.arena_allocate_slice(&arena, syntax.Line_State, BUF_MAX_LINES)
+	if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 || !ok6 {
+		_ = os.memory_free(raw)
+		return false
+	}
+
+	b.slab = raw
+	b.saved_buf = saved_buf
+	b.io_stage_buf = stage_buf
+	b.line_offsets = offsets
+	b.line_states = states
+	undo.stack_init(&b.undo_stack, undo_buf)
+	ui.text_area_init(&b.ta, text_buf, b.lang, &b.undo_stack, true)
+	return true
+}
+
+buffer_destroy :: proc(b: ^Buffer) {
+	if b == nil do return
+	if len(b.slab) > 0 {
+		_ = os.memory_free(b.slab)
+	}
+	b^ = Buffer{}
+}
+
+// Rebuilds `line_offsets`, `word_count`, and incrementally updates `gt:syntax`
+// line entry states from `dirty_from_line` until consecutive line states match.
+buffer_refresh_derived :: proc "contextless" (b: ^Buffer, dirty_from_line: int = 0) {
+	if b == nil || len(b.line_offsets) == 0 do return
+	txt := b.ta.buf[:b.ta.length]
+
+	// 1. Rebuild line start byte offsets and word count in one linear pass.
+	lines := 0
+	b.line_offsets[0] = 0
+	lines = 1
+	words := 0
+	in_word := false
+	for i in 0 ..< len(txt) {
+		ch := txt[i]
+		is_ws := ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r'
+		if !is_ws && !in_word {
+			words += 1
+			in_word = true
+		} else if is_ws {
+			in_word = false
+		}
+		if ch == '\n' && lines < len(b.line_offsets) {
+			b.line_offsets[lines] = u32(i + 1)
+			lines += 1
+		}
+	}
+	b.line_count = lines
+	b.word_count = words
+
+	// 2. Incrementally propagate `gt:syntax.Line_State` from `start_line`.
+	start_line := dirty_from_line
+	if start_line < 0 do start_line = 0
+	if start_line > b.syntax_valid_lines do start_line = b.syntax_valid_lines
+	if start_line >= lines do start_line = 0
+
+	if b.lang == .Plain || b.lang == .Json {
+		b.syntax_valid_lines = lines
+		return
+	}
+
+	cur_state := syntax.Line_State{}
+	if start_line > 0 && start_line < len(b.line_states) {
+		cur_state = b.line_states[start_line]
+	} else {
+		b.line_states[0] = syntax.Line_State{}
+	}
+
+	spans: [64]syntax.Span
+	for li := start_line; li < lines; li += 1 {
+		b.line_states[li] = cur_state
+		ls := int(b.line_offsets[li])
+		le := len(txt)
+		if li + 1 < lines {
+			le = int(b.line_offsets[li + 1]) - 1
+			if le < ls do le = ls
+		}
+		if le > ls && txt[le - 1] == '\r' do le -= 1
+		line_str := transmute(string)(txt[ls:le])
+		_ = syntax.tokenize_line(b.lang, line_str, &cur_state, spans[:])
+
+		// Stop early when next line's cached entry state already matches!
+		if li + 1 < b.syntax_valid_lines && li + 1 < lines {
+			if line_state_equal(cur_state, b.line_states[li + 1]) {
+				b.syntax_valid_lines = lines
+				return
+			}
+		}
+	}
+	b.syntax_valid_lines = lines
+}
+
+// Tokenizes line `line_idx` in O(line_len) using the cached entry `Line_State`.
+buffer_tokenize_line :: proc "contextless" (b: ^Buffer, line_idx: int, out: []syntax.Span) -> (count: int, line_text: string) {
+	if b == nil || line_idx < 0 || line_idx >= b.line_count do return 0, ""
+	ls := int(b.line_offsets[line_idx])
+	le := b.ta.length
+	if line_idx + 1 < b.line_count {
+		le = int(b.line_offsets[line_idx + 1]) - 1
+		if le < ls do le = ls
+	}
+	if le > ls && b.ta.buf[le - 1] == '\r' do le -= 1
+	line_text = transmute(string)(b.ta.buf[ls:le])
+	st := b.line_states[line_idx] if line_idx < len(b.line_states) else syntax.Line_State{}
+	count = syntax.tokenize_line(b.lang, line_text, &st, out)
+	return count, line_text
+}
+
+buffer_line_of_offset :: proc "contextless" (b: ^Buffer, offset: int) -> int {
+	if b == nil || b.line_count <= 1 do return 0
+	off := u32(offset) if offset >= 0 else u32(0)
+	lo := 0
+	hi := b.line_count - 1
+	for lo < hi {
+		mid := (lo + hi + 1) >> 1
+		if b.line_offsets[mid] <= off {
+			lo = mid
+		} else {
+			hi = mid - 1
+		}
+	}
+	return lo
+}
+
+buffer_cursor_row_col :: proc "contextless" (b: ^Buffer) -> (row: int, col: int) {
+	if b == nil || b.line_count <= 0 do return 0, 0
+	row = buffer_line_of_offset(b, b.ta.cursor)
+	col = b.ta.cursor - int(b.line_offsets[row])
+	if col < 0 do col = 0
+	return row, col
+}
+
+buffer_is_dirty :: proc "contextless" (b: ^Buffer) -> bool {
+	if b == nil || !b.used do return false
+	if b.state == .Loading do return false
+	if b.dirty_checked_ver == b.version {
+		return b.dirty_cached
+	}
+	dirty := false
+	if !b.has_saved {
+		dirty = b.ta.length > 0 || undo.stack_is_dirty(&b.undo_stack)
+	} else if b.ta.length != b.saved_len {
+		dirty = true
+	} else {
+		dirty = !bytes_equal(b.ta.buf[:b.ta.length], b.saved_buf[:b.saved_len])
+	}
+	b.dirty_cached = dirty
+	b.dirty_checked_ver = b.version
+	return dirty
+}
+
+buffer_mark_saved_snapshot :: proc "contextless" (b: ^Buffer) {
+	if b == nil || len(b.saved_buf) == 0 do return
+	n := b.ta.length
+	if n > len(b.saved_buf) do n = len(b.saved_buf)
+	if n > 0 do _ = memory.bytes_copy(b.saved_buf[:n], b.ta.buf[:n])
+	b.saved_len = n
+	b.has_saved = true
+	undo.stack_mark_saved(&b.undo_stack)
+	b.dirty_cached = false
+	b.dirty_checked_ver = b.version
+}
+
+buffer_on_edited :: proc "contextless" (b: ^Buffer, dirty_from_line: int = 0) {
+	if b == nil do return
+	b.version += 1
+	buffer_refresh_derived(b, dirty_from_line)
+}
+
+// ============================================================================
+// Find-in-File Index, Navigation, and Grouped-Undo Replace / Replace-All
+// ============================================================================
+
+@(private)
+pack_ta_meta :: proc "contextless" (offset: int, cursor_pos: int) -> i64 {
+	return (i64(u32(offset)) << 32) | i64(u32(cursor_pos))
+}
+
+// Direct buffer edit compatible with `gt:ui.text_area_undo` / `text_area_redo`.
+buffer_replace_range :: proc "contextless" (
+	b:           ^Buffer,
+	start:       int,
+	end:         int,
+	replacement: []u8,
+	record_undo: bool = true,
+) -> bool {
+	if b == nil || len(b.ta.buf) == 0 do return false
+	a := start
+	e := end
+	if a < 0 do a = 0
+	if e > b.ta.length do e = b.ta.length
+	if e < a do e = a
+
+	del_len := e - a
+	ins_len := len(replacement)
+	new_len := b.ta.length - del_len + ins_len
+	if new_len > len(b.ta.buf) do return false
+
+	old_cursor := b.ta.cursor
+	if record_undo {
+		deleted := b.ta.buf[a:e]
+		_ = undo.stack_push(
+			&b.undo_stack,
+			ui.TEXT_AREA_UNDO_REPLACE,
+			deleted,
+			replacement,
+			pack_ta_meta(a, old_cursor),
+			pack_ta_meta(a, a + ins_len),
+			0,
+			0,
+		)
+	}
+
+	tail_len := b.ta.length - e
+	if ins_len > del_len {
+		shift := ins_len - del_len
+		for i := tail_len - 1; i >= 0; i -= 1 {
+			b.ta.buf[e + shift + i] = b.ta.buf[e + i]
+		}
+	} else if ins_len < del_len {
+		for i in 0 ..< tail_len {
+			b.ta.buf[a + ins_len + i] = b.ta.buf[e + i]
+		}
+	}
+	if ins_len > 0 {
+		_ = memory.bytes_copy(b.ta.buf[a : a + ins_len], replacement)
+	}
+	b.ta.length = new_len
+	b.ta.cursor = a + ins_len
+	b.ta.select_anchor = b.ta.cursor
+	return true
+}
+
+// Rebuilds the buffer's find-in-file match index for `needle`.
+buffer_find :: proc "contextless" (b: ^Buffer, needle: string, case_sensitive: bool = false) -> int {
+	if b == nil do return 0
+	if len(needle) == 0 {
+		b.find_count = 0
+		b.find_active = 0
+		b.find_query_hash = 0
+		b.find_version = b.version
+		return 0
+	}
+
+	qh := hash.fnv1a_64_string(needle) ~ (u64(1) if case_sensitive else u64(0))
+	if b.find_query_hash == qh && b.find_version == b.version {
+		return b.find_count
+	}
+
+	hay := b.ta.buf[:b.ta.length]
+	nb := transmute([]u8)needle
+	nlen := len(nb)
+	count := 0
+	line := 0
+	i := 0
+	for i + nlen <= len(hay) && count < MAX_FIND_MATCHES {
+		matched := true
+		if case_sensitive {
+			for k in 0 ..< nlen {
+				if hay[i + k] != nb[k] {
+					matched = false
+					break
+				}
+			}
+		} else {
+			for k in 0 ..< nlen {
+				if ascii_lower(hay[i + k]) != ascii_lower(nb[k]) {
+					matched = false
+					break
+				}
+			}
+		}
+		if matched {
+			b.find_matches[count] = Find_Match{start = i, end = i + nlen, line = line}
+			count += 1
+			for k in 0 ..< nlen {
+				if hay[i + k] == '\n' do line += 1
+			}
+			i += nlen
+		} else {
+			if hay[i] == '\n' do line += 1
+			i += 1
+		}
+	}
+
+	b.find_count = count
+	if b.find_active >= count do b.find_active = 0
+	if b.find_active < 0 do b.find_active = 0
+	b.find_query_hash = qh
+	b.find_version = b.version
+	return count
+}
+
+buffer_select_match :: proc "contextless" (b: ^Buffer, match_idx: int, line_height: f32 = 20.0) -> bool {
+	if b == nil || b.find_count <= 0 do return false
+	idx := match_idx % b.find_count
+	if idx < 0 do idx += b.find_count
+	b.find_active = idx
+	m := b.find_matches[idx]
+	b.ta.select_anchor = m.start
+	b.ta.cursor = m.end
+	target_y := f32(m.line) * line_height - line_height * 3.0
+	if target_y < 0.0 do target_y = 0.0
+	b.ta.scroll_y = target_y
+	return true
+}
+
+buffer_find_next :: proc "contextless" (b: ^Buffer, line_height: f32 = 20.0) -> bool {
+	if b == nil || b.find_count <= 0 do return false
+	return buffer_select_match(b, (b.find_active + 1) % b.find_count, line_height)
+}
+
+buffer_find_prev :: proc "contextless" (b: ^Buffer, line_height: f32 = 20.0) -> bool {
+	if b == nil || b.find_count <= 0 do return false
+	return buffer_select_match(b, (b.find_active - 1 + b.find_count) % b.find_count, line_height)
+}
+
+buffer_jump_to_line :: proc "contextless" (b: ^Buffer, line_1based: int, line_height: f32 = 20.0) {
+	if b == nil || b.line_count <= 0 do return
+	li := line_1based - 1
+	if li < 0 do li = 0
+	if li >= b.line_count do li = b.line_count - 1
+	off := int(b.line_offsets[li])
+	b.ta.cursor = off
+	b.ta.select_anchor = off
+	target_y := f32(li) * line_height - line_height * 3.0
+	if target_y < 0.0 do target_y = 0.0
+	b.ta.scroll_y = target_y
+}
+
+// Replaces the active find match as one undoable step.
+buffer_replace_current :: proc "contextless" (
+	b:              ^Buffer,
+	needle:         string,
+	replacement:    string,
+	case_sensitive: bool = false,
+) -> bool {
+	if b == nil || len(needle) == 0 do return false
+	if buffer_find(b, needle, case_sensitive) <= 0 do return false
+	m := b.find_matches[b.find_active]
+	if !buffer_replace_range(b, m.start, m.end, transmute([]u8)replacement, true) do return false
+	buffer_on_edited(b, m.line)
+	_ = buffer_find(b, needle, case_sensitive)
+	return true
+}
+
+// Replaces every match from end to start inside one `gt:undo` group so a single
+// `Ctrl+Z` restores the entire document cleanly.
+buffer_replace_all :: proc "contextless" (
+	b:              ^Buffer,
+	needle:         string,
+	replacement:    string,
+	case_sensitive: bool = false,
+) -> int {
+	if b == nil || len(needle) == 0 do return 0
+	n := buffer_find(b, needle, case_sensitive)
+	if n <= 0 do return 0
+
+	first_line := b.find_matches[0].line
+	rep_bytes := transmute([]u8)replacement
+	replaced := 0
+
+	undo.stack_begin_group(&b.undo_stack)
+	for i := n - 1; i >= 0; i -= 1 {
+		m := b.find_matches[i]
+		if buffer_replace_range(b, m.start, m.end, rep_bytes, true) {
+			replaced += 1
+		}
+	}
+	undo.stack_end_group(&b.undo_stack)
+
+	if replaced > 0 {
+		buffer_on_edited(b, first_line)
+		_ = buffer_find(b, needle, case_sensitive)
+	}
+	return replaced
+}
+
+// Computes a Myers line diff between the buffer's saved disk snapshot and live text.
+buffer_compute_diff :: proc "contextless" (b: ^Buffer, arena: ^memory.Arena) -> diff.Result {
+	if b == nil || arena == nil do return diff.Result{ok = false}
+	old_lines, ok1 := diff.split_lines(arena, buffer_saved_text(b))
+	new_lines, ok2 := diff.split_lines(arena, buffer_text(b))
+	if !ok1 || !ok2 do return diff.Result{ok = false}
+	return diff.diff_lines(arena, old_lines, new_lines, 2)
+}
+
+// ============================================================================
+// Workspace Lifecycle & Multi-Buffer Management
+// ============================================================================
+
+workspace_init :: proc "contextless" (ws: ^Workspace) {
+	if ws == nil do return
+	ws^ = Workspace{next_buf_id = 1}
+}
+
+workspace_destroy :: proc(ws: ^Workspace) {
+	if ws == nil do return
+	for i in 0 ..< MAX_BUFFERS {
+		if ws.buffers[i].used {
+			buffer_destroy(&ws.buffers[i])
+		}
+	}
+	ws^ = Workspace{}
+}
+
+workspace_find_buffer_by_path :: proc "contextless" (ws: ^Workspace, file_path: string) -> int {
+	if ws == nil || len(file_path) == 0 do return -1
+	for i in 0 ..< MAX_BUFFERS {
+		if ws.buffers[i].used && buffer_path(&ws.buffers[i]) == file_path {
+			return i
+		}
+	}
+	return -1
+}
+
+@(private)
+workspace_alloc_slot :: proc(ws: ^Workspace) -> int {
+	if ws == nil do return -1
+	for i in 0 ..< MAX_BUFFERS {
+		if !ws.buffers[i].used {
+			b := &ws.buffers[i]
+			b^ = Buffer{
+				id   = ws.next_buf_id,
+				used = true,
+			}
+			ws.next_buf_id += 1
+			if !buffer_alloc_slab(b) {
+				b.used = false
+				return -1
+			}
+			return i
+		}
+	}
+	return -1
+}
+
+workspace_close_buffer :: proc(ws: ^Workspace, slot: int) -> bool {
+	if ws == nil || slot < 0 || slot >= MAX_BUFFERS || !ws.buffers[slot].used do return false
+	buffer_destroy(&ws.buffers[slot])
+	return true
+}
+
+// Opens an in-memory buffer (used for new untitled tabs, synthetic seeds, and tests).
+workspace_open_memory :: proc(
+	ws:        ^Workspace,
+	title:     string,
+	file_path: string,
+	content:   string,
+	lang_hint: syntax.Language = .Plain,
+) -> int {
+	if ws == nil do return -1
+	if len(file_path) > 0 {
+		if existing := workspace_find_buffer_by_path(ws, file_path); existing >= 0 {
+			return existing
+		}
+	}
+	slot := workspace_alloc_slot(ws)
+	if slot < 0 do return -1
+	b := &ws.buffers[slot]
+
+	b.path_len = copy_str_into(b.path_buf[:], file_path)
+	eff_title := title
+	if len(eff_title) == 0 && len(file_path) > 0 {
+		eff_title = path.base_name(file_path)
+	}
+	if len(eff_title) == 0 {
+		ws.untitled_seq += 1
+		tbuf: [32]u8
+		ta := memory.arena_make(tbuf[:])
+		args := [1]format.Value{format.value(ws.untitled_seq)}
+		if s, ok := format.format_arena(&ta, "untitled-{0}.fm", args[:]); ok {
+			b.title_len = copy_str_into(b.title_buf[:], s)
+		} else {
+			b.title_len = copy_str_into(b.title_buf[:], "untitled.fm")
+		}
+	} else {
+		b.title_len = copy_str_into(b.title_buf[:], eff_title)
+	}
+
+	detected := syntax.language_from_path(file_path if len(file_path) > 0 else buffer_title(b))
+	b.lang = lang_hint if lang_hint != .Plain else detected
+	b.ta.language = b.lang
+	ui.text_area_set(&b.ta, content)
+	b.ta.cursor = 0
+	b.ta.select_anchor = 0
+	undo.stack_clear(&b.undo_stack)
+	buffer_mark_saved_snapshot(b)
+	b.state = .Ready
+	b.version = 1
+	buffer_refresh_derived(b, 0)
+	return slot
+}
+
+// ============================================================================
+// Non-Blocking Async File Load & Atomic Save via `gt:tasks` + `gt:fsx`
+// ============================================================================
+
+@(private)
+file_load_worker :: proc "contextless" (user_data: rawptr, res: ^tasks.Task_Result) {
+	ctx := context_default()
+	push_context ctx {
+		job := (^File_Load_Job)(user_data)
+		if job == nil || job.path_len <= 0 || len(job.dst_buf) == 0 {
+			res.ok = false
+			return
+		}
+		fpath := transmute(string)(job.path_buf[:job.path_len])
+		// Read into a local scratch allocation so `dst_buf` receives exact bounded bytes.
+		scratch_bytes, alloc_ok := os.memory_allocate(BUF_TEXT_CAP + 4096)
+		if !alloc_ok {
+			job.ok = false
+			res.ok = false
+			return
+		}
+		defer _ = os.memory_free(scratch_bytes)
+		arena := memory.arena_make(scratch_bytes)
+		raw, read_ok := os.read_entire_file(&arena, fpath)
+		if !read_ok {
+			job.ok = false
+			res.ok = false
+			return
+		}
+		n := len(raw)
+		if n > len(job.dst_buf) do n = len(job.dst_buf)
+		if n > 0 do _ = memory.bytes_copy(job.dst_buf[:n], raw[:n])
+		job.bytes_len = n
+		job.ok = true
+		res.ok = true
+		res.value_int = i64(job.buf_idx)
+		res.value_ptr = user_data
+	}
+}
+
+@(private)
+file_save_worker :: proc "contextless" (user_data: rawptr, res: ^tasks.Task_Result) {
+	ctx := context_default()
+	push_context ctx {
+		job := (^File_Save_Job)(user_data)
+		if job == nil || job.path_len <= 0 {
+			res.ok = false
+			return
+		}
+		fpath := transmute(string)(job.path_buf[:job.path_len])
+		data := job.src_buf[:job.bytes_len]
+		ok := fsx.write_file_atomic(fpath, data)
+		job.ok = ok
+		res.ok = ok
+		res.value_int = i64(job.buf_idx)
+		res.value_ptr = user_data
+	}
+}
+
+// Opens `file_path` asynchronously on `pool` without blocking the UI thread.
+// If already open, returns its existing buffer slot immediately.
+workspace_open_file_async :: proc(ws: ^Workspace, pool: ^tasks.Task_Pool, file_path: string) -> (slot: int, submitted: bool) {
+	if ws == nil || len(file_path) == 0 do return -1, false
+	if existing := workspace_find_buffer_by_path(ws, file_path); existing >= 0 {
+		return existing, false
+	}
+	slot = workspace_alloc_slot(ws)
+	if slot < 0 do return -1, false
+
+	b := &ws.buffers[slot]
+	b.path_len = copy_str_into(b.path_buf[:], file_path)
+	b.title_len = copy_str_into(b.title_buf[:], path.base_name(file_path))
+	b.lang = syntax.language_from_path(file_path)
+	b.ta.language = b.lang
+	b.state = .Loading
+	b.version = 1
+
+	b.load_job = File_Load_Job{
+		buf_idx = slot,
+		buf_id  = b.id,
+		dst_buf = b.io_stage_buf,
+	}
+	b.load_job.path_len = copy_str_into(b.load_job.path_buf[:], file_path)
+	if pool == nil {
+		b.state = .Error
+		return slot, false
+	}
+	tk := tasks.pool_submit(pool, CH_FILE_LOAD_BASE + u32(slot), file_load_worker, rawptr(&b.load_job))
+	if !tk.ok {
+		b.state = .Error
+		return slot, false
+	}
+	return slot, true
+}
+
+// Applies a completed `CH_FILE_LOAD_BASE + slot` worker result on the UI thread.
+workspace_finish_file_load :: proc "contextless" (ws: ^Workspace, job: ^File_Load_Job) -> bool {
+	if ws == nil || job == nil || job.buf_idx < 0 || job.buf_idx >= MAX_BUFFERS do return false
+	b := &ws.buffers[job.buf_idx]
+	if !b.used || b.id != job.buf_id do return false
+	if !job.ok {
+		b.state = .Error
+		return false
+	}
+	n := job.bytes_len
+	if n > len(b.ta.buf) do n = len(b.ta.buf)
+	if n > 0 do _ = memory.bytes_copy(b.ta.buf[:n], job.dst_buf[:n])
+	b.ta.length = n
+	b.ta.cursor = 0
+	b.ta.select_anchor = 0
+	b.ta.scroll_y = 0.0
+	undo.stack_clear(&b.undo_stack)
+	buffer_mark_saved_snapshot(b)
+	b.state = .Ready
+	b.version += 1
+	buffer_refresh_derived(b, 0)
+	return true
+}
+
+// Snapshots buffer bytes on the UI thread and submits an atomic save to `pool`.
+workspace_save_buffer_async :: proc "contextless" (ws: ^Workspace, pool: ^tasks.Task_Pool, slot: int) -> bool {
+	if ws == nil || pool == nil || slot < 0 || slot >= MAX_BUFFERS do return false
+	b := &ws.buffers[slot]
+	if !b.used || b.path_len <= 0 || b.state == .Loading do return false
+
+	n := b.ta.length
+	if n > len(b.io_stage_buf) do n = len(b.io_stage_buf)
+	if n > 0 do _ = memory.bytes_copy(b.io_stage_buf[:n], b.ta.buf[:n])
+
+	b.save_job = File_Save_Job{
+		buf_idx   = slot,
+		buf_id    = b.id,
+		version   = b.version,
+		src_buf   = b.io_stage_buf,
+		bytes_len = n,
+	}
+	b.save_job.path_len = copy_str_into(b.save_job.path_buf[:], buffer_path(b))
+	b.state = .Saving
+	tk := tasks.pool_submit(pool, CH_FILE_SAVE_BASE + u32(slot), file_save_worker, rawptr(&b.save_job))
+	if !tk.ok {
+		b.state = .Ready
+		return false
+	}
+	return true
+}
+
+// Applies a completed `CH_FILE_SAVE_BASE + slot` worker result on the UI thread.
+workspace_finish_file_save :: proc "contextless" (ws: ^Workspace, job: ^File_Save_Job) -> bool {
+	if ws == nil || job == nil || job.buf_idx < 0 || job.buf_idx >= MAX_BUFFERS do return false
+	b := &ws.buffers[job.buf_idx]
+	if !b.used || b.id != job.buf_id do return false
+	b.state = .Ready
+	if !job.ok do return false
+
+	// Update saved snapshot from the exact bytes written so concurrent edits stay dirty.
+	n := job.bytes_len
+	if n > len(b.saved_buf) do n = len(b.saved_buf)
+	if n > 0 do _ = memory.bytes_copy(b.saved_buf[:n], job.src_buf[:n])
+	b.saved_len = n
+	b.has_saved = true
+	if b.version == job.version {
+		undo.stack_mark_saved(&b.undo_stack)
+		b.dirty_cached = false
+		b.dirty_checked_ver = b.version
+	} else {
+		b.dirty_checked_ver = 0
+	}
+	return true
+}
+
+// ============================================================================
+// Non-Blocking Workspace Tree Loader & Visible Row Index
+// ============================================================================
+
+@(private)
+should_skip_dir_name :: proc "contextless" (name: string) -> bool {
+	if len(name) == 0 do return true
+	if name[0] == '.' do return true
+	if name == "build" || name == "node_modules" || name == "result" || name == "ext" do return true
+	return false
+}
+
+@(private)
+walk_tree_dfs :: proc(
+	arena:      ^memory.Arena,
+	dir_path:   string,
+	rel_prefix: string,
+	depth:      int,
+	max_depth:  int,
+	job:        ^Tree_Walk_Job,
+) {
+	if depth > max_depth || job.node_count >= MAX_TREE_NODES do return
+	mark := memory.arena_mark(arena)
+	defer memory.arena_reset(arena, mark)
+
+	entries, ok := fsx.list_directory_sorted(arena, dir_path, false, true, .Name)
+	if !ok do return
+
+	for e in entries {
+		if job.node_count >= MAX_TREE_NODES do return
+		if e.is_directory && should_skip_dir_name(e.name) do continue
+
+		rel := e.name
+		if len(rel_prefix) > 0 {
+			if joined, j_ok := path.join(arena, rel_prefix, e.name); j_ok {
+				rel = joined
+			}
+		}
+
+		idx := job.node_count
+		node := &job.nodes[idx]
+		node^ = Tree_Node{
+			id       = hash.fnv1a_64_string(e.full_path),
+			depth    = u16(depth),
+			is_dir   = e.is_directory,
+			expanded = e.is_directory && depth < 2,
+		}
+		if node.id == 0 do node.id = u64(idx + 1)
+		node.path_len = copy_str_into(node.path_buf[:], e.full_path)
+		node.rel_len = copy_str_into(node.rel_buf[:], rel)
+		node.name_len = copy_str_into(node.name_buf[:], e.name)
+		job.node_count += 1
+
+		if e.is_directory && depth < max_depth {
+			walk_tree_dfs(arena, e.full_path, rel, depth + 1, max_depth, job)
+		}
+	}
+}
+
+@(private)
+tree_walk_worker :: proc "contextless" (user_data: rawptr, res: ^tasks.Task_Result) {
+	ctx := context_default()
+	push_context ctx {
+		job := (^Tree_Walk_Job)(user_data)
+		if job == nil || job.root_len <= 0 {
+			res.ok = false
+			return
+		}
+		scratch, a_ok := os.memory_allocate(262144)
+		if !a_ok {
+			job.ok = false
+			res.ok = false
+			return
+		}
+		defer _ = os.memory_free(scratch)
+		arena := memory.arena_make(scratch)
+		job.node_count = 0
+		root := transmute(string)(job.root_buf[:job.root_len])
+		walk_tree_dfs(&arena, root, "", 0, job.max_depth, job)
+		job.ok = true
+		res.ok = true
+		res.value_int = i64(job.node_count)
+		res.value_ptr = user_data
+	}
+}
+
+// Rebuilds the visible flattened `gt:ui.Tree_Row` list and `Tree_Index` from `ws.nodes`,
+// plus the Quick-Open file list for `Ctrl+P` fuzzy + Frecency search.
+workspace_rebuild_tree_view :: proc "contextless" (ws: ^Workspace) {
+	if ws == nil do return
+	vis := 0
+	q_cnt := 0
+	collapsed_depth := -1
+
+	for i in 0 ..< ws.node_count {
+		n := &ws.nodes[i]
+		if !n.is_dir && q_cnt < MAX_TREE_NODES {
+			rel := tree_node_rel(n)
+			ws.quick_items[q_cnt] = ui.Command_Item{
+				id       = tree_node_path(n),
+				label    = rel if len(rel) > 0 else tree_node_name(n),
+				shortcut = language_label(syntax.language_from_path(tree_node_name(n))),
+			}
+			ws.quick_paths[q_cnt] = i
+			q_cnt += 1
+		}
+
+		if collapsed_depth >= 0 {
+			if int(n.depth) > collapsed_depth {
+				continue
+			}
+			collapsed_depth = -1
+		}
+
+		ws.tree_rows[vis] = ui.Tree_Row{
+			id           = n.id,
+			label        = tree_node_name(n),
+			depth        = n.depth,
+			has_children = n.is_dir,
+			expanded     = n.expanded,
+		}
+		ws.tree_node_map[vis] = i
+		vis += 1
+
+		if n.is_dir && !n.expanded {
+			collapsed_depth = int(n.depth)
+		}
+	}
+
+	ws.tree_vis_count = vis
+	ws.quick_count = q_cnt
+	ws.tree_idx = ui.tree_index_build(ws.tree_rows[:vis], ws.tree_parents[:vis], ws.tree_ends[:vis])
+}
+
+workspace_toggle_tree_row :: proc "contextless" (ws: ^Workspace, vis_row: int) {
+	if ws == nil || vis_row < 0 || vis_row >= ws.tree_vis_count do return
+	ni := ws.tree_node_map[vis_row]
+	if ni < 0 || ni >= ws.node_count do return
+	if ws.nodes[ni].is_dir {
+		ws.nodes[ni].expanded = !ws.nodes[ni].expanded
+		workspace_rebuild_tree_view(ws)
+	}
+}
+
+workspace_load_tree_async :: proc "contextless" (ws: ^Workspace, pool: ^tasks.Task_Pool, root_dir: string, max_depth: int = 5) -> bool {
+	if ws == nil || pool == nil || len(root_dir) == 0 do return false
+	ws.root_len = copy_str_into(ws.root_buf[:], root_dir)
+	slot := ws.tree_job_slot & 1
+	ws.tree_job_slot += 1
+	job := &ws.tree_jobs[slot]
+	job.root_len = copy_str_into(job.root_buf[:], root_dir)
+	job.max_depth = max_depth
+	job.node_count = 0
+	job.ok = false
+	ws.tree_loading = true
+	tk := tasks.pool_submit(pool, CH_TREE_WALK, tree_walk_worker, rawptr(job))
+	if !tk.ok {
+		ws.tree_loading = false
+		return false
+	}
+	return true
+}
+
+workspace_finish_tree_walk :: proc "contextless" (ws: ^Workspace, job: ^Tree_Walk_Job) -> bool {
+	if ws == nil || job == nil do return false
+	ws.tree_loading = false
+	if !job.ok do return false
+	n := job.node_count
+	if n > MAX_TREE_NODES do n = MAX_TREE_NODES
+	for i in 0 ..< n {
+		ws.nodes[i] = job.nodes[i]
+	}
+	ws.node_count = n
+	workspace_rebuild_tree_view(ws)
+	return true
+}
+
+// ============================================================================
+// Non-Blocking Workspace Find-in-Files via `gt:tasks`
+// ============================================================================
+
+@(private)
+find_substr_in_line :: proc "contextless" (line: string, needle: string, case_sensitive: bool) -> int {
+	if len(needle) == 0 || len(needle) > len(line) do return -1
+	hb := transmute([]u8)line
+	nb := transmute([]u8)needle
+	for i := 0; i + len(nb) <= len(hb); i += 1 {
+		ok := true
+		if case_sensitive {
+			for k in 0 ..< len(nb) {
+				if hb[i + k] != nb[k] {
+					ok = false
+					break
+				}
+			}
+		} else {
+			for k in 0 ..< len(nb) {
+				if ascii_lower(hb[i + k]) != ascii_lower(nb[k]) {
+					ok = false
+					break
+				}
+			}
+		}
+		if ok do return i
+	}
+	return -1
+}
+
+@(private)
+grep_file_scan :: proc(arena: ^memory.Arena, full_path: string, rel_path: string, needle: string, case_sensitive: bool, job: ^Grep_Job) {
+	if job.hit_count >= MAX_GREP_HITS do return
+	sz, sz_ok := os.file_size(full_path)
+	if !sz_ok || sz <= 0 || sz > i64(BUF_TEXT_CAP) do return
+
+	mark := memory.arena_mark(arena)
+	defer memory.arena_reset(arena, mark)
+
+	bytes, ok := os.read_entire_file(arena, full_path)
+	if !ok || len(bytes) == 0 do return
+	// Skip binary files by checking first 512 bytes for NUL.
+	probe := len(bytes) if len(bytes) < 512 else 512
+	for k in 0 ..< probe {
+		if bytes[k] == 0 do return
+	}
+
+	job.files_scanned += 1
+	line_no := 1
+	pos := 0
+	for pos < len(bytes) && job.hit_count < MAX_GREP_HITS {
+		ls := pos
+		for pos < len(bytes) && bytes[pos] != '\n' do pos += 1
+		le := pos
+		if le > ls && bytes[le - 1] == '\r' do le -= 1
+		line_str := transmute(string)(bytes[ls:le])
+		col := find_substr_in_line(line_str, needle, case_sensitive)
+		if col >= 0 {
+			hit := &job.hits[job.hit_count]
+			hit^ = Grep_Hit{line = line_no, col = col}
+			hit.path_len = copy_str_into(hit.path_buf[:], full_path)
+			hit.rel_len = copy_str_into(hit.rel_buf[:], rel_path)
+			trimmed := strings.trim_space(line_str)
+			hit.preview_len = copy_str_into(hit.preview_buf[:], trimmed)
+			job.hit_count += 1
+		}
+		if pos < len(bytes) do pos += 1
+		line_no += 1
+	}
+}
+
+@(private)
+grep_walk_dfs :: proc(
+	dir_arena:  ^memory.Arena,
+	file_arena: ^memory.Arena,
+	dir_path:   string,
+	rel_prefix: string,
+	depth:      int,
+	needle:     string,
+	job:        ^Grep_Job,
+) {
+	if depth > 5 || job.hit_count >= MAX_GREP_HITS do return
+	mark := memory.arena_mark(dir_arena)
+	defer memory.arena_reset(dir_arena, mark)
+
+	entries, ok := fsx.list_directory_sorted(dir_arena, dir_path, false, true, .Name)
+	if !ok do return
+
+	for e in entries {
+		if job.hit_count >= MAX_GREP_HITS do return
+		if e.is_directory && should_skip_dir_name(e.name) do continue
+		rel := e.name
+		if len(rel_prefix) > 0 {
+			if joined, j_ok := path.join(dir_arena, rel_prefix, e.name); j_ok {
+				rel = joined
+			}
+		}
+		if e.is_directory {
+			grep_walk_dfs(dir_arena, file_arena, e.full_path, rel, depth + 1, needle, job)
+		} else {
+			grep_file_scan(file_arena, e.full_path, rel, needle, job.case_sensitive, job)
+		}
+	}
+}
+
+@(private)
+workspace_grep_worker :: proc "contextless" (user_data: rawptr, res: ^tasks.Task_Result) {
+	ctx := context_default()
+	push_context ctx {
+		job := (^Grep_Job)(user_data)
+		if job == nil || job.root_len <= 0 || job.needle_len <= 0 {
+			res.ok = false
+			return
+		}
+		scratch, a_ok := os.memory_allocate(BUF_TEXT_CAP + 262144)
+		if !a_ok {
+			job.ok = false
+			res.ok = false
+			return
+		}
+		defer _ = os.memory_free(scratch)
+		dir_arena := memory.arena_make(scratch[:262144])
+		file_arena := memory.arena_make(scratch[262144:])
+
+		job.hit_count = 0
+		job.files_scanned = 0
+		root := transmute(string)(job.root_buf[:job.root_len])
+		needle := transmute(string)(job.needle_buf[:job.needle_len])
+		grep_walk_dfs(&dir_arena, &file_arena, root, "", 0, needle, job)
+		job.ok = true
+		res.ok = true
+		res.value_int = i64(job.hit_count)
+		res.value_ptr = user_data
+	}
+}
+
+workspace_grep_async :: proc "contextless" (ws: ^Workspace, pool: ^tasks.Task_Pool, needle: string, case_sensitive: bool = false) -> bool {
+	if ws == nil || pool == nil || ws.root_len <= 0 || len(needle) == 0 do return false
+	slot := ws.grep_job_slot & 1
+	ws.grep_job_slot += 1
+	job := &ws.grep_jobs[slot]
+	job.root_len = copy_str_into(job.root_buf[:], workspace_root(ws))
+	job.needle_len = copy_str_into(job.needle_buf[:], needle)
+	job.case_sensitive = case_sensitive
+	job.hit_count = 0
+	job.files_scanned = 0
+	job.ok = false
+	ws.grep_running = true
+	tk := tasks.pool_submit(pool, CH_WORKSPACE_GREP, workspace_grep_worker, rawptr(job))
+	if !tk.ok {
+		ws.grep_running = false
+		return false
+	}
+	return true
+}
+
+workspace_finish_grep :: proc "contextless" (ws: ^Workspace, job: ^Grep_Job) -> bool {
+	if ws == nil || job == nil do return false
+	ws.grep_running = false
+	if !job.ok do return false
+	n := job.hit_count
+	if n > MAX_GREP_HITS do n = MAX_GREP_HITS
+	for i in 0 ..< n {
+		ws.grep_hits[i] = job.hits[i]
+	}
+	ws.grep_count = n
+	ws.grep_files = job.files_scanned
+	return true
+}
+
+// ============================================================================
+// Synthetic N-Line Document + Workspace Seeding (`--seed=N`)
+// ============================================================================
+
+SEED_MARKDOWN_DOC :: "# Plume (Pure Formula)\n\nWrite code and prose in a window that **never waits**.\n\n> All file loads, tree walks, workspace searches, and atomic saves run on `gt:tasks` workers.\n\n## Highlights\n\n- Incremental `gt:syntax` highlighting across 7 languages\n- Live side-by-side Markdown preview and Myers `gt:diff` hunk viewer\n- Grouped `gt:undo` transactions for single-step Replace All undo\n\n| Feature | Module | Guarantee |\n| --- | --- | --- |\n| Atomic save | gt:fsx | Temp + rename |\n| Quick Open | gt:ui | Fuzzy + Frecency |\n| Diff view | gt:diff | Myers O((N+M)D) |\n\n```formula\nmodule example\n\nsave_doc :: proc(path: string, data: []u8) -> bool {\n    return fsx.write_file_atomic(path, data)\n}\n```\n"
+
+// Generates a realistic synthetic `line_count`-line Formula document plus a
+// Markdown prose tab and a populated synthetic workspace tree (zero disk I/O).
+workspace_seed_synthetic :: proc(ws: ^Workspace, line_count: int) -> (code_slot: int, md_slot: int) {
+	if ws == nil do return -1, -1
+	n_lines := line_count
+	if n_lines < 20 do n_lines = 20
+	if n_lines > 10000 do n_lines = 10000
+
+	code_slot = workspace_open_memory(ws, "benchmark.fm", "src_fm/benchmark.fm", "", .Formula)
+	if code_slot >= 0 {
+		b := &ws.buffers[code_slot]
+		pos := 0
+		append_bytes :: proc "contextless" (dst: []u8, pos: ^int, src: string) -> bool {
+			if pos^ + len(src) > len(dst) do return false
+			if len(src) > 0 do _ = memory.bytes_copy(dst[pos^ : pos^ + len(src)], transmute([]u8)src)
+			pos^ += len(src)
+			return true
+		}
+		_ = append_bytes(b.ta.buf, &pos, "module benchmark\n\nimport \"gt:ui\"\nimport \"gt:syntax\"\n\n")
+		cur_lines := 6
+		fn_idx := 0
+		lbuf: [128]u8
+		for cur_lines < n_lines {
+			la := memory.arena_make(lbuf[:])
+			args := [1]format.Value{format.value(fn_idx)}
+			line_s := ""
+			switch cur_lines % 6 {
+			case 0:
+				if s, ok := format.format_arena(&la, "// Compute synthetic editor frame metrics for block {0}\n", args[:]); ok {
+					line_s = s
+				}
+			case 1:
+				if s, ok := format.format_arena(&la, "compute_block_{0} :: proc(count: int, scale: f32) -> f32 {{\n", args[:]); ok {
+					line_s = s
+				}
+			case 2:
+				if s, ok := format.format_arena(&la, "    acc := f32({0}) * scale + 1.5\n", args[:]); ok {
+					line_s = s
+				}
+			case 3:
+				line_s = "    if count > 0 { acc += f32(count) * 0.25 }\n"
+			case 4:
+				line_s = "    return acc // deterministic result\n"
+			case 5:
+				line_s = "}\n"
+				fn_idx += 1
+			}
+			if !append_bytes(b.ta.buf, &pos, line_s) do break
+			cur_lines += 1
+		}
+		// Final line without trailing newline so `line_count` equals exact `n_lines`.
+		_ = append_bytes(b.ta.buf, &pos, "// end of benchmark file")
+		b.ta.length = pos
+		b.ta.cursor = 0
+		b.ta.select_anchor = 0
+		buffer_mark_saved_snapshot(b)
+		b.version = 1
+		buffer_refresh_derived(b, 0)
+	}
+
+	md_slot = workspace_open_memory(ws, "notes.md", "docs/notes.md", SEED_MARKDOWN_DOC, .Markdown)
+
+	// Populate a synthetic workspace explorer tree if none was loaded from disk.
+	if ws.node_count == 0 {
+		synth_names := [10]string{
+			"src_fm", "benchmark.fm", "workspace.fm", "app.fm", "main.fm",
+			"docs", "notes.md", "architecture.md",
+			"tests_fm", "test_plume.fm",
+		}
+		synth_dirs := [10]bool{true, false, false, false, false, true, false, false, true, false}
+		synth_depths := [10]u16{0, 1, 1, 1, 1, 0, 1, 1, 0, 1}
+		synth_rels := [10]string{
+			"src_fm", "src_fm/benchmark.fm", "src_fm/workspace.fm", "src_fm/app.fm", "src_fm/main.fm",
+			"docs", "docs/notes.md", "docs/architecture.md",
+			"tests_fm", "tests_fm/test_plume.fm",
+		}
+		for i in 0 ..< 10 {
+			node := &ws.nodes[i]
+			node^ = Tree_Node{
+				id       = u64(i + 1),
+				depth    = synth_depths[i],
+				is_dir   = synth_dirs[i],
+				expanded = synth_dirs[i],
+			}
+			node.name_len = copy_str_into(node.name_buf[:], synth_names[i])
+			node.path_len = copy_str_into(node.path_buf[:], synth_rels[i])
+			node.rel_len = copy_str_into(node.rel_buf[:], synth_rels[i])
+		}
+		ws.node_count = 10
+		workspace_rebuild_tree_view(ws)
+	}
+
+	return code_slot, md_slot
+}

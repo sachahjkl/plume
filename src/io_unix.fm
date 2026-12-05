@@ -1,7 +1,12 @@
 #+build !windows
 #module plume
 
+#import "std:os"
 #import "std:sys/posix"
 
 // The process runs as root: the system lets it write whatever the modes say (a release built in a container).
 running_as_root :: proc() -> bool { return posix.geteuid() == 0 }
+
+set_read_only :: proc(path: string, ro: bool) {
+	_ = os.chmod(path, ro ? {.Read_User, .Read_Group, .Read_Other} : {.Read_User, .Write_User})
+}

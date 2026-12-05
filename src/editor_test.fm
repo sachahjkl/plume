@@ -140,14 +140,14 @@ a_read_only_file_takes_no_edit :: proc(t: ^testing.T) {
 the_system_says_what_cannot_be_written :: proc(t: ^testing.T) {
 	path := write_file(t, "locked.txt", transmute([]u8)string("keep\n"))
 	testing.expect(t, writable(path), "a file of the test's is writable")
-	_ = os.chmod(path, {.Read_User, .Read_Group, .Read_Other})
+	set_read_only(path, true)
 	if running_as_root() {
 		log.info("as root, a file of mode 444 is writable: its read-only case is not checked here")
 		testing.expect(t, writable(path), "root writes it")
 	} else {
 		testing.expect(t, !writable(path), "mode 444 is read-only")
 	}
-	_ = os.chmod(path, {.Read_User, .Write_User})
+	set_read_only(path, false)
 }
 
 @(test)

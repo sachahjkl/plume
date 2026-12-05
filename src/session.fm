@@ -1,0 +1,372 @@
+#module plume
+
+// The session (src/md/features/session.md): the tabs, where each one's caret and view were, the panes, the folder, and
+// the text of every tab that holds unsaved edits. A worker writes it a moment after a change rests and when plume ends:
+// "session.txt" in the state folder, and the unsaved texts beside it in "unsaved/" (the model's lines byte for byte, one
+// file per tab; their encoding, their ending and the file's time in the list). With no
+// file given at the start, a worker reads it while the window opens; the shown tab is read first, the others after the
+// first frame. Quitting with unsaved edits loses nothing: they come back at the next start.
+
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:strings"
+time :: #import "std:temporal"
+#import "std:text/strconv"
+fsx :: #import "trame:fsx"
+host :: #import "trame:host"
+tasks :: #import "trame:tasks"
+#import "trame:ui"
+text :: #import "text"
+
+SESSION_VERSION :: "plume-session 2"
+// The rest before the session is written after a change.
+SESSION_REST_MS :: 1500
+
+Session :: struct {
+	dirty:   bool,
+	due_ms:  f64,
+	writing: bool,
+	lazy:    bool,   // tabs of the session still to read after the first frame
+	dir:     string, // where it is written (heap; "": the state folder; a test's folder)
+	run:     i64,    // this run's mark in the names of the unsaved texts: a name of an earlier run is never taken again
+	kept:    collections.Map(u32, ^text.Version),   // each tab's unsaved text as last written (held): the same text is not written again
+	failed:  bool,   // the last write failed (said once)
+}
+
+session_destroy :: proc(s: ^Session) {
+	heap := os.heap_allocator()
+	for e in s.kept.entries {
+		if e.state == .Occupied { text.release(e.value) }
+	}
+	collections.map_alloc_destroy(&s.kept)
+	memory.allocator_free_string(heap, s.dir)
+}
+
+@(private = "file")
+session_folder :: proc(app: ^App, allocator: Allocator = context.temp_allocator) -> string {
+	if app.session.dir != "" { return strings.clone_or_empty(allocator, app.session.dir) }
+	return state_path("session", allocator)
+}
+
+// A change the session keeps: written once the changes rest.
+session_dirty :: proc(app: ^App) {
+	if app.headless && app.session.dir == "" { return }
+	app.session.dirty = true
+	app.session.due_ms = ui.now_ms() + SESSION_REST_MS
+	ui.wake_within(&app.main.state, SESSION_REST_MS + 1)
+}
+
+// At each build: the session written when it is due.
+session_follow :: proc(app: ^App) {
+	s := &app.session
+	if !s.dirty || s.writing { return }
+	now := ui.now_ms()
+	if now < s.due_ms { ui.wake_within(&app.main.state, int(s.due_ms - now + 1)); return }
+	s.dirty = false
+	j := session_job_make(app)
+	s.writing = true
+	if !tasks.add(&app.io, session_write_run, j) { session_job_free(j); s.writing = false }
+}
+
+// At the end: written now, on the worker, waited for (tasks.stop waits for it).
+session_write_now :: proc(app: ^App) {
+	if app.headless && app.session.dir == "" { return }
+	j := session_job_make(app)
+	j.post = false
+	if !tasks.add(&app.io, session_write_run, j) { session_job_free(j) }
+}
+
+Session_Tab :: struct {
+	id:       u32,
+	path:     string,          // (heap)
+	caret:    text.Pos,
+	scroll:   f32,
+	unsaved:  ^text.Version,   // the text, when it holds edits (held)
+	write:    bool,            // the text changed since it was last written
+	name:     string,          // its file in unsaved/ ("": none; heap)
+	encoding: text.Encoding,
+	ending:   text.Ending,
+	stamp:    i64,             // the file's time the edits were made on
+	written:  bool,            // (the answer) the text is on the disk
+}
+
+Session_Job :: struct {
+	app:    ^App,
+	folder: string,
+	dock:   string,
+	active: u32,
+	dir:    string,
+	tabs:   collections.Array(Session_Tab),
+	post:   bool,
+	failed: bool,   // (the answer) a file of the session could not be written
+}
+
+// The name of a tab's unsaved text: this run's mark and its id.
+@(private = "file")
+unsaved_name :: proc(app: ^App, id: u32, allocator: Allocator) -> string {
+	if app.session.run == 0 { app.session.run = time.now()._nsec }
+	return fmt.printf_alloc(allocator, "%x-%d.txt", fmt.value(u64(app.session.run)), fmt.value(id))
+}
+
+@(private = "file")
+session_job_make :: proc(app: ^App) -> ^Session_Job {
+	heap := os.heap_allocator()
+	j := memory.allocator_new(heap, Session_Job)
+	j^ = {
+		app = app, folder = strings.clone_or_empty(heap, app.folder), active = app.current,
+		dir = session_folder(app, heap), tabs = collections.array_alloc_make(heap, Session_Tab, app.docs.count), post = true,
+	}
+	j.dock = ui.dock_format(&app.dock, session_panel_name, app, heap)
+	for d in collections.array_alloc_slice(&app.docs) {
+		if d.results { continue }   // (a find's answer, not a text of the person's)
+		t := Session_Tab{id = d.id, path = strings.clone_or_empty(heap, d.path), encoding = d.encoding, ending = d.ending, stamp = d.stamp}
+		if d.version != nil {
+			t.caret = doc_primary(d).head
+			if doc_edited(d) || d.path == "" {
+				t.unsaved = text.retain(d.version)
+				t.name = unsaved_name(app, d.id, heap)
+				prev, _ := collections.map_alloc_get(&app.session.kept, d.id)
+				t.write = prev != d.version
+			}
+		} else if d.sels.count > 0 {
+			t.caret = d.sels.data[0].head
+		}
+		t.scroll = d.scroll.y
+		// (a tab not read yet keeps the unsaved text it came with: its file, not written again)
+		if d.version == nil && d.restore != "" { t.name = strings.clone_or_empty(heap, filepath.base_name(d.restore)) }
+		collections.array_alloc_append(&j.tabs, t)
+	}
+	return j
+}
+
+// A document's name in the session's layout: its id. (The side panels are views: the views keep their own places.)
+session_panel_name :: proc(user: rawptr, panel: u32) -> string {
+	return fmt.printf_alloc(context.temp_allocator, "d%d", fmt.value(panel))
+}
+
+@(private = "file")
+session_job_free :: proc(j: ^Session_Job) {
+	heap := os.heap_allocator()
+	for t in collections.array_alloc_slice(&j.tabs) {
+		memory.allocator_free_string(heap, t.path)
+		memory.allocator_free_string(heap, t.name)
+		text.release(t.unsaved)
+	}
+	collections.array_alloc_destroy(&j.tabs)
+	memory.allocator_free_string(heap, j.folder)
+	memory.allocator_free_string(heap, j.dock)
+	memory.allocator_free_string(heap, j.dir)
+	memory.allocator_free_ptr(heap, j)
+}
+
+// The unsaved texts first (each the model's lines joined by '\n', byte for byte, on the disk before the list names it),
+// then the list, then the texts no tab names any more.
+@(private = "file")
+session_write_run :: proc(data: rawptr) {
+	j := (^Session_Job)(data)
+	unsaved_dir := path_join({j.dir, "unsaved"}, context.temp_allocator)
+	if !fsx.make_dirs(unsaved_dir) { j.failed = true }
+	b := strings.allocator_builder_make(context.temp_allocator)
+	strings.allocator_builder_append_string(&b, fmt.printf_alloc(context.temp_allocator, "%s\nfolder\t%s\nactive\t%d\ndock\t%s\n",
+		fmt.value(SESSION_VERSION), fmt.value(j.folder), fmt.value(j.active), fmt.value(j.dock)))
+	kept := collections.map_alloc_make(context.temp_allocator, string, bool, j.tabs.count)
+	for &t in collections.array_alloc_slice(&j.tabs) {
+		if t.unsaved != nil && t.write {
+			bytes := text.whole_text(t.unsaved, "\n", context.temp_allocator)
+			t.written = fsx.write_atomic(path_join({unsaved_dir, t.name}, context.temp_allocator), bytes, {flush = true, private = true})
+			if !t.written { j.failed = true }
+		}
+		if t.name != "" { collections.map_alloc_set(&kept, t.name, true) }
+		strings.allocator_builder_append_string(&b, fmt.printf_alloc(context.temp_allocator, "tab\t%d\t%s\t%d\t%d\t%d\t%s\t%d\t%d\t%d\n",
+			fmt.value(t.id), fmt.value(t.path), fmt.value(t.caret.line), fmt.value(t.caret.col), fmt.value(int(t.scroll)),
+			fmt.value(t.name), fmt.value(int(t.encoding)), fmt.value(int(t.ending)), fmt.value(t.stamp)))
+	}
+	if !fsx.write_atomic(path_join({j.dir, "session.txt"}, context.temp_allocator), transmute([]u8)strings.allocator_builder_to_string(&b), {flush = true, private = true}) {
+		j.failed = true
+	} else if !j.failed {
+		// (the texts of tabs gone or saved since: only once the list that no longer names them is on the disk)
+		for f in fsx.list_files(unsaved_dir) {
+			if _, ok := collections.map_alloc_get(&kept, f.name); !ok { fsx.delete_file(path_join({unsaved_dir, f.name}, context.temp_allocator)) }
+		}
+	}
+	if !j.post || !ui.post(&j.app.main.state, session_written, j) { session_job_free(j) }
+}
+
+@(private = "file")
+session_written :: proc(data: rawptr, _: u64) {
+	j := (^Session_Job)(data)
+	defer session_job_free(j)
+	app := j.app
+	s := &app.session
+	s.writing = false
+	// (what is on the disk now: the same text is not written again)
+	gone := collections.array_alloc_make(context.temp_allocator, u32, s.kept.count)
+	for e in s.kept.entries {
+		if e.state == .Occupied { collections.array_alloc_append(&gone, e.key) }
+	}
+	tabs := collections.array_alloc_slice(&j.tabs)
+	for id in collections.array_alloc_slice(&gone) {
+		still := false
+		for t in tabs { if t.id == id && t.unsaved != nil { still = true } }
+		if !still {
+			if prev, ok := collections.map_alloc_get(&s.kept, id); ok { text.release(prev) }
+			collections.map_alloc_delete_key(&s.kept, id)
+		}
+	}
+	for t in tabs {
+		if !t.written { continue }
+		if prev, ok := collections.map_alloc_get(&s.kept, t.id); ok { text.release(prev) }
+		collections.map_alloc_set(&s.kept, t.id, text.retain(t.unsaved))
+	}
+	if j.failed && !s.failed { say(app, tr("The session cannot be written: if plume stops now, the unsaved text is lost")) }
+	s.failed = j.failed
+	// (a failed write tries again at the next change)
+}
+
+////////////////////////////////
+// Reading it at the start
+
+Session_Read :: struct {
+	app:          ^App,
+	dir:          string,
+	folder:       string,
+	folder_there: bool,
+	dock:         string,
+	active:       u32,
+	tabs:         collections.Array(Session_Entry),
+}
+
+Session_Entry :: struct {
+	id:       u32,
+	path:     string,
+	caret:    text.Pos,
+	scroll:   f32,
+	unsaved:  string,   // the full path of its unsaved text ("": none)
+	encoding: text.Encoding,
+	ending:   text.Ending,
+	stamp:    i64,
+}
+
+session_read_ask :: proc(app: ^App) {
+	heap := os.heap_allocator()
+	r := memory.allocator_new(heap, Session_Read)
+	r^ = {app = app, dir = session_folder(app, heap), tabs = collections.array_alloc_make(heap, Session_Entry, 0)}
+	if !tasks.add(&app.io, session_read_run, r, {urgent = true}) { session_read_free(r) }
+}
+
+@(private = "file")
+session_read_free :: proc(r: ^Session_Read) {
+	heap := os.heap_allocator()
+	for t in collections.array_alloc_slice(&r.tabs) {
+		memory.allocator_free_string(heap, t.path)
+		memory.allocator_free_string(heap, t.unsaved)
+	}
+	collections.array_alloc_destroy(&r.tabs)
+	memory.allocator_free_string(heap, r.dir)
+	memory.allocator_free_string(heap, r.folder)
+	memory.allocator_free_string(heap, r.dock)
+	memory.allocator_free_ptr(heap, r)
+}
+
+@(private = "file")
+session_read_run :: proc(data: rawptr) {
+	r := (^Session_Read)(data)
+	bytes, ok := fsx.read_all(path_join({r.dir, "session.txt"}, context.temp_allocator), context.temp_allocator)
+	if ok { session_parse(r, string(bytes)) }
+	r.folder_there = r.folder != "" && fsx.path_kind(r.folder) == .Directory
+	// (the window opens meanwhile: its posts wait for it)
+	ready_wait(&r.app.ready)
+	if !ui.post(&r.app.main.state, session_read_done, r) { session_read_free(r) }
+}
+
+// The session's lines read into "r" (a line it does not know is skipped).
+session_parse :: proc(r: ^Session_Read, s: string) {
+	heap := os.heap_allocator()
+	lines := strings.split_lines_alloc(context.temp_allocator, s)
+	if len(lines) == 0 || lines[0] != SESSION_VERSION { return }
+	for line in lines[1:] {
+		parts := strings.split_alloc(context.temp_allocator, line, "\t")
+		if len(parts) == 0 { continue }
+		switch parts[0] {
+		case "folder": if len(parts) > 1 { r.folder = strings.clone_or_empty(heap, parts[1]) }
+		case "dock":   if len(parts) > 1 { r.dock = strings.clone_or_empty(heap, parts[1]) }
+		case "active": if len(parts) > 1 { n, _ := strconv.parse_int(parts[1]); r.active = u32(n) }
+		case "tab":
+			if len(parts) < 10 { continue }
+			e: Session_Entry
+			n, _ := strconv.parse_int(parts[1])
+			e.id = u32(n)
+			e.caret.line, _ = strconv.parse_int(parts[3])
+			e.caret.col, _ = strconv.parse_int(parts[4])
+			sc, _ := strconv.parse_int(parts[5])
+			e.scroll = f32(sc)
+			enc, _ := strconv.parse_int(parts[7])
+			ending, _ := strconv.parse_int(parts[8])
+			e.encoding = text.Encoding(clamp(enc, 0, len(text.Encoding) - 1))
+			e.ending = text.Ending(clamp(ending, 0, len(text.Ending) - 1))
+			st, _ := strconv.parse_i64(parts[9])
+			e.stamp = st
+			// (a name of the folder alone: the list cannot point a read elsewhere)
+			if parts[6] != "" && parts[6] == filepath.base_name(parts[6]) { e.unsaved = path_join({r.dir, "unsaved", parts[6]}, heap) }
+			if parts[2] == "" && e.unsaved == "" { continue }
+			e.path = strings.clone_or_empty(heap, parts[2])
+			collections.array_alloc_append(&r.tabs, e)
+		}
+	}
+}
+
+// On the interface's thread: the tabs made (not read), the dock as it was, the shown tab read first.
+@(private = "file")
+session_read_done :: proc(data: rawptr, _: u64) {
+	r := (^Session_Read)(data)
+	defer session_read_free(r)
+	app := r.app
+	heap := os.heap_allocator()
+	if app.docs.count > 0 || r.tabs.count == 0 { return }   // (a file opened meanwhile: the session waits for another start)
+	if r.folder_there { folder_set(app, r.folder) }
+	ids := collections.map_alloc_make(context.temp_allocator, u32, u32, r.tabs.count)   // the session's ids to the new ones
+	active: ^Doc
+	for e in collections.array_alloc_slice(&r.tabs) {
+		d := doc_new(app, e.path)
+		d.state = .Lazy
+		memory.allocator_free_string(heap, d.restore)
+		d.restore = strings.clone_or_empty(heap, e.unsaved)
+		// (the format and the file's time the unsaved text was kept with: load_run takes them)
+		d.encoding, d.ending, d.stamp = e.encoding, e.ending, e.stamp
+		collections.array_alloc_append(&d.sels, Sel{anchor = e.caret, head = e.caret, cells = -1})
+		d.go_to = e.caret
+		collections.map_alloc_set(&ids, e.id, d.id)
+		if e.id == r.active { active = d }
+	}
+	if r.dock != "" {
+		Mapping :: struct { app: ^App, ids: ^collections.Map(u32, u32) }
+		m := Mapping{app, &ids}
+		id_of :: proc(user: rawptr, name: string) -> (u32, bool) {
+			m := (^Mapping)(user)
+			if len(name) > 1 && name[0] == 'd' {
+				n, ok := strconv.parse_int(name[1:])
+				if ok { if id, has := collections.map_alloc_get(m.ids, u32(n)); has { return id, true } }
+			}
+			return 0, false
+		}
+		ui.dock_parse(&app.dock, r.dock, id_of, &m)
+		for d in collections.array_alloc_slice(&app.docs) { if !ui.dock_has(&app.dock, d.id) { ui.dock_add(&app.dock, d.id, ui.dock_with(&app.dock, 0)) } }
+	}
+	if active == nil { active = app.docs.data[app.docs.count - 1] }
+	ui.dock_activate(&app.dock, active.id)
+	app.current = active.id
+	load_ask(app, active)
+	app.session.lazy = true
+	doc_titles(app)
+	host.host_settle(&app.main)
+}
+
+// After the first frame that drew the text: the session's other tabs read, one after the other.
+session_lazy_follow :: proc(app: ^App) {
+	if !app.session.lazy || app.first_text_frame == 0 { return }
+	app.session.lazy = false
+	for d in collections.array_alloc_slice(&app.docs) { if d.state == .Lazy { load_ask(app, d) } }
+}

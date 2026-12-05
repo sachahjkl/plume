@@ -1,0 +1,65 @@
+#module plume
+
+// The files plume remembers: the recent ones, the most recent first, in a small file of the state folder (trame:store),
+// read once at the start and written by its store's worker: a frame reads and changes it in memory only.
+
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:strings"
+store :: #import "trame:store"
+
+RECENT_KEPT :: 50
+
+Memory :: struct {
+	files:   store.Store,              // path -> "" (the order is the list's)
+	recent:  collections.Array(string), // (owned)
+	version: u64,
+}
+
+memory_open :: proc(app: ^App) {
+	app.memory.recent = collections.array_alloc_make(os.heap_allocator(), string, 0)
+	store.open(&app.memory.files, app.headless ? "" : state_path("recent.txt"))
+	recent_mirror(app)
+}
+
+memory_close :: proc(app: ^App) {
+	heap := os.heap_allocator()
+	m := &app.memory
+	store.close(&m.files)
+	for p in collections.array_alloc_slice(&m.recent) { memory.allocator_free_string(heap, p) }
+	collections.array_alloc_destroy(&m.recent)
+}
+
+// A file first of the list (and of the desktop's recent files).
+recent_add :: proc(app: ^App, path: string) {
+	if path == "" { return }
+	m := &app.memory
+	entries := collections.array_alloc_make(context.temp_allocator, store.Entry, RECENT_KEPT)
+	collections.array_alloc_append(&entries, store.Entry{path, "1"})
+	for e in store.list(&m.files) {
+		if e.key == path { continue }
+		if entries.count < RECENT_KEPT { collections.array_alloc_append(&entries, e) }
+	}
+	store.replace(&m.files, collections.array_alloc_slice(&entries))
+	recent_mirror(app)
+	launch(app, .Recent, path)
+}
+
+recent_forget :: proc(app: ^App, path: string) {
+	store.remove(&app.memory.files, path)
+	recent_mirror(app)
+}
+
+@(private = "file")
+recent_mirror :: proc(app: ^App) {
+	heap := os.heap_allocator()
+	m := &app.memory
+	for p in collections.array_alloc_slice(&m.recent) { memory.allocator_free_string(heap, p) }
+	collections.array_alloc_clear(&m.recent)
+	for k in store.keys(&m.files) { collections.array_alloc_append(&m.recent, strings.clone_or_empty(heap, k)) }
+	m.version += 1
+}
+
+recent_label :: proc(path: string) -> (name, folder: string) { return filepath.base_name(path), filepath.parent(path) }

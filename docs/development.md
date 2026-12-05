@@ -5,18 +5,22 @@
 ```sh
 git clone --recurse-submodules https://github.com/sachahjkl/plume
 cd plume
-nix develop        # the pinned Odin, prebuilt gt_native (GT_NATIVE_PREBUILT), the git hooks
+nix develop        # the pinned Formula compiler, prebuilt trame_native (TRAME_NATIVE_PREBUILT), the git hooks
 ```
 
-Without Nix: Odin `dev-2026-11a` (`odin.version`), clang and lld, fontconfig. `tk build_native` fetches `gui_toolkit`'s
-prebuilt `gt_native` archive automatically (set `GT_NATIVE_BUILD_LOCAL=1` with cargo to compile it locally).
+Without Nix: Formula, clang and lld, fontconfig. `trame build_native` fetches `gui_toolkit`'s
+prebuilt `trame_native` archive automatically (set `TRAME_NATIVE_BUILD_LOCAL=1` with cargo to compile it locally).
 
 ## plumetool
 
 Every step is a command of `tools/plumetool`. `./build.sh` is its shortcut for `build`.
 
 ```sh
-odin run tools/plumetool -collection:gt=ext/gui_toolkit/src -out:build/plumetool -keep-executable -- help
+mkdir -p build
+formula build --emit-obj --collection trame=ext/gui_toolkit/src --collection vendor=ext/gui_toolkit/vendor tools/plumetool -o build/plumetool.o
+cc -no-pie build/plumetool.o -lm -ldl -lpthread -o build/plumetool
+rm -f build/plumetool.o
+./build/plumetool help
 ```
 
 | Command | What it does |
@@ -25,14 +29,14 @@ odin run tools/plumetool -collection:gt=ext/gui_toolkit/src -out:build/plumetool
 | `test [names]` | the tests of `src`, `src/text` and the tool, with no window of the system |
 | `startup [file] [runs]` | the opening's times of the release build (`--probe-start`), their medians (src/md/features/opening.md) |
 | `shots [--out folder]` | the README's and the site's pictures, the program's own frames, headless |
-| `check` | the changelog and the roadmap, the scopes, `odin check -vet` for this system, Windows and macOS and of the tool, the tests, a release build |
+| `check` | the changelog and the roadmap, the scopes, `formula check` for Linux and Windows and of the tool, the tests, a release build |
 | `changelog new <type> <text>`, `check`, `preview` | a fragment of `changelog.d/`, their check, what the next version brings |
 | `logo` | `assets/logo*.png`, `assets/plume.ico` and `.project/image.png` (a quill), drawn by the toolkit's paint package |
-| `notices [--check]` | `THIRD-PARTY-NOTICES`: the licences of the toolkit, its fonts and icons, Odin's core library, the native library's crates (run when bumping `gui_toolkit`, needs `cargo`) |
+| `notices [--check]` | `THIRD-PARTY-NOTICES`: the licences of the toolkit, its fonts and icons, Formula's library, the native library's crates (run when bumping `gui_toolkit`, needs `cargo`) |
 | `site build\|check\|card` | the site; `check` also checks that each system's browser is offered its own download |
 | `i18n fr [-check]` | `i18n/fr.txt` from the code's texts |
 
-`build`, `test` and `check` are gui_toolkit's (`toolbox.build_commands`). `GT=<folder>` builds against another checkout
+`build`, `test` and `check` are gui_toolkit's (`toolbox.build_commands`). `TRAME=<folder>` builds against another checkout
 of gui_toolkit.
 
 The flake's package does not read the submodule: `nix run github:sachahjkl/plume` fetches a tarball, which has no

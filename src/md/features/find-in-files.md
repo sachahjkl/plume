@@ -44,7 +44,7 @@ edit, blocks shared: src/md/data/text.md). A newer find stops it and starts the 
 
 ## Refused
 
-- The toolkit's `gt:filesearch` finds files by their names, not words in them.
+- The toolkit's `trame:filesearch` finds files by their names, not words in them.
 - A list of rows, Sublime's "Find Results" being the model the person asked for: a fixed view of matches, no context,
   nothing a text gives.
 - An editable results document that writes back to the files (Sublime's "replace in results"): it waits for Find in

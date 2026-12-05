@@ -1,0 +1,6 @@
+#+build !windows
+#module plumetool
+
+toolbox :: #import "trame:toolbox"
+
+prepare_windows_warp :: proc(_: toolbox.Project) -> bool { return true }

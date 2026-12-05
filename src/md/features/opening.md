@@ -12,7 +12,7 @@ to the first frame that drew the file's text, for a file of a usual length and a
   the read runs beside the window's start. A worker waits for the window (`App.ready`) before it posts.
 - **The graphics driver loads on a thread** (`host.program_start` calls `render.preload_device` after DLL search
   restriction) from the moment plume knows it is the first start, while the settings and the files are read.
-- **A second start costs no window.** It hands its files to the first (gt:instance) and ends: no settings, no font, no
+- **A second start costs no window.** It hands its files to the first (trame:instance) and ends: no settings, no font, no
   driver. The first opens them in tabs.
 - **A large file shows its start.** Past `PARTIAL_FROM` the worker reads `PARTIAL_BYTES` first and posts them (the document
   is Partial: shown, not edited), then reads the rest.

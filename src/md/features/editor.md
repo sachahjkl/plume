@@ -1,6 +1,6 @@
 # The editor
 
-plume's editor is its own (src/editor_*.odin). The toolkit's `text_edit` lays out the whole text at each frame and holds
+plume's editor is its own (src/editor_*.fm). The toolkit's `text_edit` lays out the whole text at each frame and holds
 one caret: fine for a field, not for a 100 MB file nor for several carets.
 
 ## The boxes
@@ -102,6 +102,6 @@ drag moves the view.
 
 ## Colours
 
-A scheme (src/schemes.odin) gives each class of gt:syntax its colour, and the editor's own (ground, caret, selection,
+A scheme (src/schemes.fm) gives each class of trame:syntax its colour, and the editor's own (ground, caret, selection,
 guides, matches). Each scheme has a dark and a light version; the theme's light or dark chooses. "Theme" takes the
 window's theme's colours of code. The matches are a light tint and an edge, so the letters keep their colour on them.

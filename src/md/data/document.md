@@ -1,6 +1,6 @@
 # A document
 
-`Doc` (src/doc.odin) is a file as plume edits it: its path, its version (held), the version its file holds (`saved`,
+`Doc` (src/doc.fm) is a file as plume edits it: its path, its version (held), the version its file holds (`saved`,
 held), its encoding and ending, its selections, its undo and redo steps, its view's caches, its folds, its margin's
 changes and its find's matches. It is the interface's thread's alone.
 

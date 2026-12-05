@@ -1,0 +1,276 @@
+#module plume
+
+// The project's recipes (src/md/features/recipes.md): read from .plume/recipes and from what the project already has
+// (justfile, Makefile, package.json, an Odin tool). Reading a text is pure; the files are read by a worker.
+
+#import "std:collections"
+json :: #import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:strings"
+
+// Where a recipe comes from: its command is made from it.
+Recipe_Origin :: enum u8 { Plume, Just, Make, Package, Odin_Tool }
+
+Recipe :: struct {
+	name:     string,
+	words:    string,     // what it does ("": none said)
+	origin:   Recipe_Origin,
+	dir:      string,     // relative to the project's root ("": the root)
+	env:      []string,   // NAME=value
+	commands: []string,   // run in order, the first that fails stops the rest
+}
+
+// A line of .plume/recipes or .plume/finders that plume does not understand: said with its number, never dropped
+// silently.
+Recipe_Problem :: struct {
+	line: int,      // from 1 (0: the file as a whole)
+	what: string,
+	file: string,   // ".plume/finders" ("": .plume/recipes)
+}
+
+// The recipes of a .plume/recipes text. The strings are slices of `text` or made in `allocator`.
+recipes_parse :: proc(text: string, allocator: Allocator = context.allocator) -> (out: collections.Array(Recipe), problems: collections.Array(Recipe_Problem)) {
+	out = collections.array_alloc_make(allocator, Recipe, 0)
+	problems = collections.array_alloc_make(allocator, Recipe_Problem, 0)
+	commands := collections.array_alloc_make(context.temp_allocator, string, 0)
+	env := collections.array_alloc_make(context.temp_allocator, string, 0)
+	current := -1
+	close :: proc(out: ^collections.Array(Recipe), current: int, commands, env: ^collections.Array(string), allocator: Allocator) {
+		if current < 0 { return }
+		cs := collections.array_alloc_slice(commands)
+		out.data[current].commands = memory.allocator_make_slice(allocator, string, len(cs))
+		copy(out.data[current].commands, cs)
+		es := collections.array_alloc_slice(env)
+		out.data[current].env = memory.allocator_make_slice(allocator, string, len(es))
+		copy(out.data[current].env, es)
+		collections.array_alloc_clear(commands)
+		collections.array_alloc_clear(env)
+	}
+	rest := text
+	n := 0
+	for line in strings.split_lines_iterator(&rest) {
+		n += 1
+		l := strings.trim_right(line, " \t\r")
+		trimmed := strings.trim_left(l, " \t")
+		if trimmed == "" || trimmed[0] == '#' { continue }
+		if l[0] == ' ' || l[0] == '\t' {
+			if current < 0 { collections.array_alloc_append(&problems, Recipe_Problem{line = n, what = "a command before any recipe"}); continue }
+			switch {
+			case strings.has_prefix(trimmed, "dir "):
+				if commands.count > 0 { collections.array_alloc_append(&problems, Recipe_Problem{line = n, what = "dir after a command"}); continue }
+				out.data[current].dir = strings.trim_space(trimmed[4:])
+			case strings.has_prefix(trimmed, "env "):
+				v := strings.trim_space(trimmed[4:])
+				if commands.count > 0 || strings.index_byte(v, '=') <= 0 { collections.array_alloc_append(&problems, Recipe_Problem{line = n, what = "env wants NAME=value, before the commands"}); continue }
+				collections.array_alloc_append(&env, v)
+			case:
+				collections.array_alloc_append(&commands, trimmed)
+			}
+			continue
+		}
+		close(&out, current, &commands, &env, allocator)
+		name, words := l, ""
+		if i := strings.index_any(l, " \t"); i >= 0 { name, words = l[:i], strings.trim_space(l[i:]) }
+		if recipe_index(collections.array_alloc_slice(&out), name) >= 0 { collections.array_alloc_append(&problems, Recipe_Problem{line = n, what = "a second recipe of this name"}) }
+		collections.array_alloc_append(&out, Recipe{name = name, words = words, origin = .Plume})
+		current = out.count - 1
+	}
+	close(&out, current, &commands, &env, allocator)
+	for r in collections.array_alloc_slice(&out) { if len(r.commands) == 0 { collections.array_alloc_append(&problems, Recipe_Problem{line = 0, what = "a recipe with no command"}) } }
+	return
+}
+
+recipe_index :: proc(list: []Recipe, name: string) -> int {
+	for r, i in list { if r.name == name { return i } }
+	return -1
+}
+
+// just's recipes: a name at a line's start, its parameters, then ':' (not ':='). Private ones (_name), settings and
+// attributes are left out; a comment line just above is its words, as just --list shows it.
+recipes_of_just :: proc(text: string, out: ^collections.Array(Recipe), allocator: Allocator = context.allocator) {
+	rest := text
+	words := ""
+	for line in strings.split_lines_iterator(&rest) {
+		l := strings.trim_right(line, " \t\r")
+		if strings.has_prefix(l, "# ") { words = l[2:]; continue }
+		if strings.has_prefix(l, "[") { continue }   // (an attribute keeps the comment above it)
+		said := words
+		words = ""
+		if l == "" || l[0] == ' ' || l[0] == '\t' || l[0] == '#' { continue }
+		colon := strings.index_byte(l, ':')
+		if colon <= 0 || (colon + 1 < len(l) && l[colon + 1] == '=') { continue }
+		head := strings.fields_alloc(context.temp_allocator, l[:colon])
+		if len(head) == 0 { continue }
+		name := strings.trim_prefix(head[0], "@")
+		switch name {
+		case "set", "export", "alias", "import", "mod": continue
+		}
+		if name == "" || name[0] == '_' || !recipe_name_like(name) || recipe_index(collections.array_alloc_slice(out), name) >= 0 { continue }
+		collections.array_alloc_append(out, Recipe{name = strings.clone_or_empty(allocator, name), words = strings.clone_or_empty(allocator, said), origin = .Just, commands = recipe_command(allocator, "just", name)})
+	}
+}
+
+// make's targets a person runs: a name at a line's start then ':' (not ':=' nor '::='), no '%' pattern, no '.SPECIAL',
+// no file (a name with '/' or '.'), no variable.
+recipes_of_make :: proc(text: string, out: ^collections.Array(Recipe), allocator: Allocator = context.allocator) {
+	rest := text
+	for line in strings.split_lines_iterator(&rest) {
+		l := strings.trim_right(line, " \t\r")
+		if l == "" || l[0] == '\t' || l[0] == ' ' || l[0] == '#' || l[0] == '.' { continue }
+		colon := strings.index_byte(l, ':')
+		if colon <= 0 || (colon + 1 < len(l) && l[colon + 1] == '=') || strings.contains(l[:colon], "=") { continue }
+		for name in strings.fields_alloc(context.temp_allocator, l[:colon]) {
+			if !recipe_name_like(name) || strings.contains_any(name, "%/.$") || recipe_index(collections.array_alloc_slice(out), name) >= 0 { continue }
+			collections.array_alloc_append(out, Recipe{name = strings.clone_or_empty(allocator, name), origin = .Make, commands = recipe_command(allocator, "make", name)})
+		}
+	}
+}
+
+// package.json's scripts, run by the package manager its lock file names (`manager`: bun, pnpm, yarn or npm).
+recipes_of_package :: proc(text, manager: string, out: ^collections.Array(Recipe), allocator: Allocator = context.allocator) {
+	v, err := json.parse_value(context.temp_allocator, transmute([]u8)text)
+	if err.kind != .None { return }
+	root, ok := v.(json.Object)
+	if !ok { return }
+	sv, has_scripts := json.object_get(&root, "scripts")
+	if !has_scripts { return }
+	scripts, sok := sv.(json.Object)
+	if !sok { return }
+	names := collections.array_alloc_make(context.temp_allocator, string, scripts.count)
+	for e in scripts.entries {
+		if e.state == .Occupied { collections.array_alloc_append(&names, e.key) }
+	}
+	ns := collections.array_alloc_slice(&names)
+	// (an object has no order once parsed: by name, as npm lists them)
+	for i in 1 ..< len(ns) { for j := i; j > 0 && ns[j] < ns[j - 1]; j -= 1 { ns[j], ns[j - 1] = ns[j - 1], ns[j] } }
+	for k in ns {
+		if recipe_index(collections.array_alloc_slice(out), k) >= 0 { continue }
+		val, _ := json.object_get(&scripts, k)
+		said, _ := val.(string)
+		collections.array_alloc_append(out, Recipe{name = strings.clone_or_empty(allocator, k), words = strings.clone_or_empty(allocator, said), origin = .Package, commands = recipe_command(allocator, manager, "run", k)})
+	}
+}
+
+// An Odin tool's commands, from its `help`: an indented name, then its form and its words (the toolbox's help lists them
+// so: "  build      [release|debug]: what it does").
+recipes_of_odin_tool :: proc(tool, help: string, out: ^collections.Array(Recipe), allocator: Allocator = context.allocator) {
+	rest := help
+	for line in strings.split_lines_iterator(&rest) {
+		if !strings.has_prefix(line, "  ") || strings.has_prefix(line, "   ") { continue }
+		l := strings.trim_space(line)
+		end := strings.index_any(l, " \t")
+		name := end < 0 ? l : l[:end]
+		if !recipe_name_like(name) || recipe_index(collections.array_alloc_slice(out), name) >= 0 { continue }
+		said := end < 0 ? "" : strings.trim_space(l[end:])
+		if c := strings.index_string(said, ": "); c >= 0 { said = said[c + 2:] }
+		collections.array_alloc_append(out, Recipe{name = strings.clone_or_empty(allocator, name), words = strings.clone_or_empty(allocator, said), origin = .Odin_Tool,
+			commands = recipe_command(allocator, "odin", "run", strings.concatenate(context.temp_allocator, []string{"tools/", tool}) or_else "", "--", name)})
+	}
+}
+
+@(private = "file")
+recipe_name_like :: proc(s: string) -> bool {
+	if s == "" { return false }
+	for c in s { if !(c == '-' || c == '_' || c == ':' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) { return false } }
+	return true
+}
+
+// One command line of words, each quoted for a POSIX shell where it needs it.
+@(private = "file")
+recipe_command :: proc(allocator: Allocator, words: ..string) -> []string {
+	b := strings.allocator_builder_make(allocator)
+	for w, i in words {
+		if i > 0 { strings.allocator_builder_append_byte(&b, ' ') }
+		if strings.contains_any(w, " \t'\"$\\`;&|<>()*?[]#~") {
+			strings.allocator_builder_append_byte(&b, '\'')
+			for c in w { if c == '\'' { strings.allocator_builder_append_string(&b, "'\\''") } else { strings.allocator_builder_append_rune(&b, u32(c)) } }
+			strings.allocator_builder_append_byte(&b, '\'')
+		} else {
+			strings.allocator_builder_append_string(&b, w)
+		}
+	}
+	out := memory.allocator_make_slice(allocator, string, 1)
+	out[0] = strings.allocator_builder_to_string(&b)
+	return out
+}
+
+////////////////////////////////
+// A project's own finders (.plume/finders: src/md/features/recipes.md)
+
+// What a hole of a finder's pattern is.
+Finder_Role :: enum u8 { File, Line, Col, Kind, Message }
+
+Finder :: struct {
+	name:    string,
+	pattern: string,             // as written: "{file}:{line}: {kind}: {message}"
+	source:  string,             // the regular expression made of it
+	roles:   []Finder_Role,      // its groups, in order
+}
+
+// The finders of a .plume/finders text: a name at the line's start, then the pattern. A pattern without {file} and
+// {line}, or with a hole plume does not know, is a problem with its line's number.
+finders_parse :: proc(text: string, allocator: Allocator = context.allocator) -> (out: collections.Array(Finder), problems: collections.Array(Recipe_Problem)) {
+	out = collections.array_alloc_make(allocator, Finder, 0)
+	problems = collections.array_alloc_make(allocator, Recipe_Problem, 0)
+	rest := text
+	n := 0
+	for line in strings.split_lines_iterator(&rest) {
+		n += 1
+		l := strings.trim_space(line)
+		if l == "" || l[0] == '#' { continue }
+		i := strings.index_any(l, " \t")
+		if i < 0 { collections.array_alloc_append(&problems, Recipe_Problem{file = ".plume/finders", line = n, what = "a name with no pattern"}); continue }
+		name, pattern := l[:i], strings.trim_space(l[i:])
+		source, roles, why := finder_regex(pattern, allocator)
+		if why != "" { collections.array_alloc_append(&problems, Recipe_Problem{file = ".plume/finders", line = n, what = why}); continue }
+		collections.array_alloc_append(&out, Finder{name = name, pattern = pattern, source = source, roles = roles})
+	}
+	return
+}
+
+// A pattern's regular expression: each hole a group, every other character itself (escaped). why: what is wrong ("": none).
+finder_regex :: proc(pattern: string, allocator: Allocator = context.allocator) -> (source: string, roles: []Finder_Role, why: string) {
+	b := strings.allocator_builder_make(allocator)
+	list := collections.array_alloc_make(allocator, Finder_Role, 0)
+	seen: bit_set[Finder_Role]
+	i := 0
+	for i < len(pattern) {
+		c := pattern[i]
+		if c == '{' {
+			end := strings.index_byte(pattern[i:], '}')
+			if end < 0 { return "", nil, "a { with no }" }
+			hole := pattern[i + 1:i + end]
+			i += end + 1
+			role: Finder_Role
+			switch hole {
+			case "file":    role = .File;    strings.allocator_builder_append_string(&b, `([^\s:()"']+)`)
+			case "line":    role = .Line;    strings.allocator_builder_append_string(&b, `(\d+)`)
+			case "col":     role = .Col;     strings.allocator_builder_append_string(&b, `(\d+)`)
+			case "kind":    role = .Kind;    strings.allocator_builder_append_string(&b, `([A-Za-z]+)`)
+			case "message": role = .Message; strings.allocator_builder_append_string(&b, `(.*)`)
+			case "any":     strings.allocator_builder_append_string(&b, `.*?`); continue
+			case:           return "", nil, fmt.printf_alloc(context.temp_allocator, "{%s} is no hole (file, line, col, kind, message, any)", fmt.value(hole))
+			}
+			if role in seen { return "", nil, fmt.printf_alloc(context.temp_allocator, "{%s} twice", fmt.value(hole)) }
+			seen += {role}
+			collections.array_alloc_append(&list, role)
+			continue
+		}
+		if strings.contains_rune(`\.^$|?*+()[]{}`, rune(c)) { strings.allocator_builder_append_byte(&b, '\\') }
+		strings.allocator_builder_append_byte(&b, c)
+		i += 1
+	}
+	if .File not_in seen || .Line not_in seen { return "", nil, "a pattern needs {file} and {line}" }
+	return strings.allocator_builder_to_string(&b), collections.array_alloc_slice(&list), ""
+}
+
+// A {kind}'s word as a place's kind: error, warning, note, info and hint in any case; another word is a note.
+finder_kind :: proc(word: string) -> Place_Kind {
+	w := strings.to_lower_alloc(context.temp_allocator, word)
+	switch {
+	case strings.has_prefix(w, "err"), strings.has_prefix(w, "fatal"): return .Error
+	case strings.has_prefix(w, "warn"):                                return .Warning
+	}
+	return .Note
+}

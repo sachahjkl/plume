@@ -1,0 +1,20 @@
+#+build windows
+#module plumetool
+
+fmt :: #import "std:format"
+#import "std:os"
+toolbox :: #import "trame:toolbox"
+
+// Places WARP 1.0.22 (Shader Model 6.9, fetched by build_native -> trame fetch_d3d12) beside the test executables in
+// build/ so Windows CI runners with an older system d3d10warp.dll run D3D12 SM 6.9 tests; RELEASE_FILES never ships it.
+prepare_windows_warp :: proc(p: toolbox.Project) -> bool {
+	src := fmt.printf_alloc(context.temp_allocator, "%s/build/d3d10warp.dll", fmt.value(toolbox.toolkit_dir(p)))
+	if !os.path_exists(src) { return true }
+	_ = os.make_directory_all(toolbox.BUILD_DIR)
+	dst := fmt.printf_alloc(context.temp_allocator, "%s/d3d10warp.dll", fmt.value(toolbox.BUILD_DIR))
+	if err := os.copy_file_paths(dst, src); err != .None && !os.path_exists(dst) {
+		_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "prepare: %s cannot be copied to %s: %d\n", fmt.value(src), fmt.value(dst), fmt.value(int(err))))
+		return false
+	}
+	return true
+}

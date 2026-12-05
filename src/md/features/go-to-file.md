@@ -3,7 +3,7 @@
 Ctrl+P opens the palette on `/`: the files of the open folder, found by name as one types, and the recent files. Enter
 opens the file; a file already open shows its tab.
 
-- **The index is the toolkit's `gt:filesearch`**, through `ui.Palette_Files`: typo tolerant ("shcema" finds
+- **The index is the toolkit's `trame:filesearch`**, through `ui.Palette_Files`: typo tolerant ("shcema" finds
   `schema.odin`), ranked by what the person opens often and lately, kept current by a watcher of the folder. Its
   frecency store is the suite's (`FromentSoftware/filesearch`): a file opened in classeur ranks higher in plume.
 - **The index follows the folder.** It opens on a worker when a folder is set, never before the first frame

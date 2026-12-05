@@ -1,0 +1,682 @@
+#module plume_text
+
+// Regular expression compiler and PikeVM matcher: linear-time NFA simulation over UTF-8 lines.
+// Supports literals, `.`, character classes `[...]` / `[^...]`, shorthand classes (`\d`, `\w`, `\s` and negated),
+// anchors (`^`, `$`, `\b`, `\B`), capturing `(...)` and non-capturing `(?:...)` groups, alternation `|`,
+// and greedy/lazy quantifiers (`*`, `+`, `?`, `{m}`, `{m,}`, `{m,n}`).
+
+#import "std:collections"
+#import "std:memory"
+#import "std:text/unicode"
+#import "std:text/utf8"
+
+@(private = "file")
+RE_MAX_REPEAT :: 256
+
+Regex_Op :: enum u8 {
+	Match,
+	Rune,          // literal rune (case-folded when case_insensitive)
+	Any,           // `.` (any rune except '\n')
+	Class,         // character class index in `classes`
+	Anchor_Start,  // `^`
+	Anchor_End,    // `$`
+	Word_Bound,    // `\b`
+	Non_Word_Bound,// `\B`
+	Split,         // branch to `x` (preferred) then `y`
+	Jmp,           // unconditional jump to `x`
+	Save,          // record byte offset in slot `x` (2*g for start, 2*g+1 for end)
+}
+
+Regex_Inst :: struct {
+	op: Regex_Op,
+	r:  rune,
+	x:  int,
+	y:  int,
+}
+
+Char_Range :: struct {
+	lo, hi: rune,
+}
+
+Char_Class :: struct {
+	negated: bool,
+	ranges:  []Char_Range,
+	flags:   u8, // bit 0: \d, bit 1: \D, bit 2: \w, bit 3: \W, bit 4: \s, bit 5: \S
+}
+
+Regex :: struct {
+	insts:            []Regex_Inst,
+	classes:          []Char_Class,
+	num_groups:       int,
+	case_insensitive: bool,
+}
+
+@(private = "file")
+re_fold :: proc(r: rune, ci: bool) -> rune {
+	if !ci { return r }
+	return rune(unicode.to_lower(r))
+}
+
+@(private = "file")
+re_is_space :: proc(r: rune) -> bool {
+	return r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '\f' || r == '\v' || unicode.is_space(r)
+}
+
+@(private = "file")
+re_is_digit :: proc(r: rune) -> bool {
+	return r >= '0' && r <= '9'
+}
+
+@(private = "file")
+re_class_match :: proc(c: ^Char_Class, r: rune, ci: bool) -> bool {
+	matched := false
+	if (c.flags & 1) != 0 && re_is_digit(r) { matched = true }
+	if (c.flags & 2) != 0 && !re_is_digit(r) { matched = true }
+	if (c.flags & 4) != 0 && is_word(r) { matched = true }
+	if (c.flags & 8) != 0 && !is_word(r) { matched = true }
+	if (c.flags & 16) != 0 && re_is_space(r) { matched = true }
+	if (c.flags & 32) != 0 && !re_is_space(r) { matched = true }
+	if !matched {
+		fr := re_fold(r, ci)
+		for rg in c.ranges {
+			if ci {
+				flo, fhi := re_fold(rg.lo, true), re_fold(rg.hi, true)
+				if (fr >= flo && fr <= fhi) || (r >= rg.lo && r <= rg.hi) { matched = true; break }
+			} else {
+				if r >= rg.lo && r <= rg.hi { matched = true; break }
+			}
+		}
+	}
+	return c.negated ? !matched : matched
+}
+
+// Recursive-descent parser emitting PikeVM bytecode directly.
+@(private = "file")
+Re_Parser :: struct {
+	src:              string,
+	pos:              int,
+	ci:               bool,
+	alloc:            Allocator,
+	insts:            collections.Array(Regex_Inst),
+	classes:          collections.Array(Char_Class),
+	num_groups:       int,
+	err:              bool,
+}
+
+@(private = "file")
+re_peek :: proc(p: ^Re_Parser) -> (r: rune, ok: bool) {
+	if p.pos >= len(p.src) { return 0, false }
+	cp, sz := utf8.decode_rune(p.src[p.pos:])
+	if sz <= 0 { return 0, false }
+	return rune(cp), true
+}
+
+@(private = "file")
+re_next :: proc(p: ^Re_Parser) -> (r: rune, ok: bool) {
+	if p.pos >= len(p.src) { return 0, false }
+	cp, sz := utf8.decode_rune(p.src[p.pos:])
+	if sz <= 0 { return 0, false }
+	p.pos += sz
+	return rune(cp), true
+}
+
+@(private = "file")
+re_emit :: proc(p: ^Re_Parser, inst: Regex_Inst) -> int {
+	idx := p.insts.count
+	collections.array_alloc_append(&p.insts, inst)
+	return idx
+}
+
+@(private = "file")
+re_parse_alt :: proc(p: ^Re_Parser) {
+	start := p.insts.count
+	re_parse_concat(p)
+	if p.err { return }
+	for p.pos < len(p.src) && p.src[p.pos] == '|' {
+		p.pos += 1
+		// Insert Split at `start` (shift instructions [start..count) right by 1, adjusting internal jump targets).
+		old_count := p.insts.count
+		collections.array_alloc_append(&p.insts, Regex_Inst{})
+		for i := old_count; i > start; i -= 1 {
+			inst := p.insts.data[i - 1]
+			if inst.op == .Jmp || inst.op == .Split {
+				if inst.x >= start { inst.x += 1 }
+			}
+			if inst.op == .Split {
+				if inst.y >= start { inst.y += 1 }
+			}
+			p.insts.data[i] = inst
+		}
+		jmp_idx := re_emit(p, Regex_Inst{op = .Jmp, x = 0})
+		rhs_start := p.insts.count
+		p.insts.data[start] = Regex_Inst{op = .Split, x = start + 1, y = rhs_start}
+		re_parse_concat(p)
+		if p.err { return }
+		p.insts.data[jmp_idx].x = p.insts.count
+	}
+}
+
+@(private = "file")
+re_parse_concat :: proc(p: ^Re_Parser) {
+	for p.pos < len(p.src) {
+		c := p.src[p.pos]
+		if c == '|' || c == ')' { break }
+		re_parse_quantified(p)
+		if p.err { return }
+	}
+}
+
+@(private = "file")
+re_parse_uint :: proc(p: ^Re_Parser) -> (val: int, ok: bool) {
+	start := p.pos
+	v := 0
+	for p.pos < len(p.src) && p.src[p.pos] >= '0' && p.src[p.pos] <= '9' {
+		v = v * 10 + int(p.src[p.pos] - '0')
+		if v > RE_MAX_REPEAT { v = RE_MAX_REPEAT }
+		p.pos += 1
+	}
+	if p.pos == start { return 0, false }
+	return v, true
+}
+
+@(private = "file")
+re_clone_range :: proc(p: ^Re_Parser, from, to: int) {
+	delta := p.insts.count - from
+	for i in from ..< to {
+		inst := p.insts.data[i]
+		if inst.op == .Jmp || inst.op == .Split {
+			if inst.x >= from && inst.x <= to { inst.x += delta }
+		}
+		if inst.op == .Split {
+			if inst.y >= from && inst.y <= to { inst.y += delta }
+		}
+		re_emit(p, inst)
+	}
+}
+
+@(private = "file")
+re_parse_quantified :: proc(p: ^Re_Parser) {
+	atom_start := p.insts.count
+	re_parse_atom(p)
+	if p.err { return }
+	atom_end := p.insts.count
+	if p.pos >= len(p.src) { return }
+	c := p.src[p.pos]
+	if c != '*' && c != '+' && c != '?' && c != '{' { return }
+	if atom_end == atom_start { p.err = true; return }
+
+	min_rep, max_rep := 0, -1
+	if c == '*' {
+		p.pos += 1
+		min_rep, max_rep = 0, -1
+	} else if c == '+' {
+		p.pos += 1
+		min_rep, max_rep = 1, -1
+	} else if c == '?' {
+		p.pos += 1
+		min_rep, max_rep = 0, 1
+	} else if c == '{' {
+		save_pos := p.pos
+		p.pos += 1
+		lo, lok := re_parse_uint(p)
+		if !lok { p.pos = save_pos; return }
+		hi := lo
+		if p.pos < len(p.src) && p.src[p.pos] == ',' {
+			p.pos += 1
+			if p.pos < len(p.src) && p.src[p.pos] == '}' {
+				hi = -1
+			} else {
+				h, hok := re_parse_uint(p)
+				if !hok { p.pos = save_pos; return }
+				hi = h
+			}
+		}
+		if p.pos >= len(p.src) || p.src[p.pos] != '}' { p.pos = save_pos; return }
+		p.pos += 1
+		if hi >= 0 && hi < lo { p.err = true; return }
+		min_rep, max_rep = lo, hi
+	}
+
+	lazy := false
+	if p.pos < len(p.src) && p.src[p.pos] == '?' {
+		lazy = true
+		p.pos += 1
+	}
+
+	// Fast paths for *, +, ?
+	if min_rep == 0 && max_rep == -1 {
+		// Split at atom_start -> (atom_start+1, after_jmp) or lazy (after_jmp, atom_start+1); Jmp back to atom_start
+		old_count := p.insts.count
+		collections.array_alloc_append(&p.insts, Regex_Inst{})
+		for i := old_count; i > atom_start; i -= 1 {
+			inst := p.insts.data[i - 1]
+			if inst.op == .Jmp || inst.op == .Split {
+				if inst.x >= atom_start { inst.x += 1 }
+			}
+			if inst.op == .Split {
+				if inst.y >= atom_start { inst.y += 1 }
+			}
+			p.insts.data[i] = inst
+		}
+		_ = re_emit(p, Regex_Inst{op = .Jmp, x = atom_start})
+		after := p.insts.count
+		if lazy {
+			p.insts.data[atom_start] = Regex_Inst{op = .Split, x = after, y = atom_start + 1}
+		} else {
+			p.insts.data[atom_start] = Regex_Inst{op = .Split, x = atom_start + 1, y = after}
+		}
+		return
+	}
+	if min_rep == 1 && max_rep == -1 {
+		after := p.insts.count + 1
+		if lazy {
+			_ = re_emit(p, Regex_Inst{op = .Split, x = after, y = atom_start})
+		} else {
+			_ = re_emit(p, Regex_Inst{op = .Split, x = atom_start, y = after})
+		}
+		return
+	}
+	if min_rep == 0 && max_rep == 1 {
+		old_count := p.insts.count
+		collections.array_alloc_append(&p.insts, Regex_Inst{})
+		for i := old_count; i > atom_start; i -= 1 {
+			inst := p.insts.data[i - 1]
+			if inst.op == .Jmp || inst.op == .Split {
+				if inst.x >= atom_start { inst.x += 1 }
+			}
+			if inst.op == .Split {
+				if inst.y >= atom_start { inst.y += 1 }
+			}
+			p.insts.data[i] = inst
+		}
+		after := p.insts.count
+		if lazy {
+			p.insts.data[atom_start] = Regex_Inst{op = .Split, x = after, y = atom_start + 1}
+		} else {
+			p.insts.data[atom_start] = Regex_Inst{op = .Split, x = atom_start + 1, y = after}
+		}
+		return
+	}
+
+	// General {min_rep, max_rep}
+	// Save a copy of the original atom instructions before modifying.
+	atom_len := atom_end - atom_start
+	saved := memory.allocator_make_slice(context.temp_allocator, Regex_Inst, atom_len)
+	for i in 0 ..< atom_len { saved[i] = p.insts.data[atom_start + i] }
+	p.insts.count = atom_start
+
+	emit_saved :: proc(p: ^Re_Parser, saved: []Regex_Inst, orig_start: int) -> (s, e: int) {
+		s = p.insts.count
+		delta := s - orig_start
+		for inst in saved {
+			it := inst
+			if it.op == .Jmp || it.op == .Split {
+				if it.x >= orig_start && it.x <= orig_start + len(saved) { it.x += delta }
+			}
+			if it.op == .Split {
+				if it.y >= orig_start && it.y <= orig_start + len(saved) { it.y += delta }
+			}
+			_ = re_emit(p, it)
+		}
+		e = p.insts.count
+		return
+	}
+
+	for _ in 0 ..< min_rep {
+		_, _ = emit_saved(p, saved, atom_start)
+	}
+	if max_rep < 0 {
+		// Unbounded tail: 0 or more
+		sp := re_emit(p, Regex_Inst{op = .Split})
+		body_s, _ := emit_saved(p, saved, atom_start)
+		_ = re_emit(p, Regex_Inst{op = .Jmp, x = sp})
+		after := p.insts.count
+		if lazy {
+			p.insts.data[sp] = Regex_Inst{op = .Split, x = after, y = body_s}
+		} else {
+			p.insts.data[sp] = Regex_Inst{op = .Split, x = body_s, y = after}
+		}
+	} else {
+		for _ in min_rep ..< max_rep {
+			sp := re_emit(p, Regex_Inst{op = .Split})
+			body_s, body_e := emit_saved(p, saved, atom_start)
+			if lazy {
+				p.insts.data[sp] = Regex_Inst{op = .Split, x = body_e, y = body_s}
+			} else {
+				p.insts.data[sp] = Regex_Inst{op = .Split, x = body_s, y = body_e}
+			}
+		}
+	}
+}
+
+@(private = "file")
+re_parse_escape_rune :: proc(p: ^Re_Parser) -> (r: rune, flag: u8, ok: bool) {
+	c, has := re_next(p)
+	if !has { p.err = true; return 0, 0, false }
+	switch c {
+	case 'd': return 0, 1, true
+	case 'D': return 0, 2, true
+	case 'w': return 0, 4, true
+	case 'W': return 0, 8, true
+	case 's': return 0, 16, true
+	case 'S': return 0, 32, true
+	case 'n': return '\n', 0, true
+	case 'r': return '\r', 0, true
+	case 't': return '\t', 0, true
+	case 'f': return '\f', 0, true
+	case 'v': return '\v', 0, true
+	case:     return c, 0, true
+	}
+}
+
+@(private = "file")
+re_parse_class :: proc(p: ^Re_Parser) {
+	negated := false
+	if p.pos < len(p.src) && p.src[p.pos] == '^' {
+		negated = true
+		p.pos += 1
+	}
+	ranges := collections.array_alloc_make(p.alloc, Char_Range, 4)
+	flags: u8 = 0
+	first := true
+	for p.pos < len(p.src) {
+		if !first && p.src[p.pos] == ']' {
+			p.pos += 1
+			idx := p.classes.count
+			collections.array_alloc_append(&p.classes, Char_Class{
+				negated = negated,
+				ranges  = collections.array_alloc_slice(&ranges),
+				flags   = flags,
+			})
+			_ = re_emit(p, Regex_Inst{op = .Class, x = idx})
+			return
+		}
+		first = false
+		lo: rune
+		fl: u8
+		if p.src[p.pos] == '\\' {
+			p.pos += 1
+			ok: bool
+			lo, fl, ok = re_parse_escape_rune(p)
+			if !ok { collections.array_alloc_destroy(&ranges); return }
+			if fl != 0 {
+				flags |= fl
+				continue
+			}
+		} else {
+			ok: bool
+			lo, ok = re_next(p)
+			if !ok { p.err = true; collections.array_alloc_destroy(&ranges); return }
+		}
+		// Check for range `lo-hi`
+		if p.pos + 1 < len(p.src) && p.src[p.pos] == '-' && p.src[p.pos + 1] != ']' {
+			p.pos += 1
+			hi: rune
+			hfl: u8
+			if p.src[p.pos] == '\\' {
+				p.pos += 1
+				ok: bool
+				hi, hfl, ok = re_parse_escape_rune(p)
+				if !ok || hfl != 0 { p.err = true; collections.array_alloc_destroy(&ranges); return }
+			} else {
+				ok: bool
+				hi, ok = re_next(p)
+				if !ok { p.err = true; collections.array_alloc_destroy(&ranges); return }
+			}
+			if hi < lo { p.err = true; collections.array_alloc_destroy(&ranges); return }
+			collections.array_alloc_append(&ranges, Char_Range{lo = lo, hi = hi})
+		} else {
+			collections.array_alloc_append(&ranges, Char_Range{lo = lo, hi = lo})
+		}
+	}
+	// Unclosed '['
+	collections.array_alloc_destroy(&ranges)
+	p.err = true
+}
+
+@(private = "file")
+re_parse_atom :: proc(p: ^Re_Parser) {
+	if p.pos >= len(p.src) { return }
+	c := p.src[p.pos]
+	switch c {
+	case '(':
+		p.pos += 1
+		capturing := true
+		if p.pos + 1 < len(p.src) && p.src[p.pos] == '?' && p.src[p.pos + 1] == ':' {
+			capturing = false
+			p.pos += 2
+		}
+		g := -1
+		if capturing {
+			g = p.num_groups
+			p.num_groups += 1
+			if g < GROUPS { _ = re_emit(p, Regex_Inst{op = .Save, x = 2 * g}) }
+		}
+		re_parse_alt(p)
+		if p.err { return }
+		if p.pos >= len(p.src) || p.src[p.pos] != ')' { p.err = true; return }
+		p.pos += 1
+		if capturing && g >= 0 && g < GROUPS {
+			_ = re_emit(p, Regex_Inst{op = .Save, x = 2 * g + 1})
+		}
+	case '[':
+		p.pos += 1
+		re_parse_class(p)
+	case '.':
+		p.pos += 1
+		_ = re_emit(p, Regex_Inst{op = .Any})
+	case '^':
+		p.pos += 1
+		_ = re_emit(p, Regex_Inst{op = .Anchor_Start})
+	case '$':
+		p.pos += 1
+		_ = re_emit(p, Regex_Inst{op = .Anchor_End})
+	case '*', '+', '?':
+		p.err = true
+	case '\\':
+		p.pos += 1
+		if p.pos >= len(p.src) { p.err = true; return }
+		if p.src[p.pos] == 'b' { p.pos += 1; _ = re_emit(p, Regex_Inst{op = .Word_Bound}); return }
+		if p.src[p.pos] == 'B' { p.pos += 1; _ = re_emit(p, Regex_Inst{op = .Non_Word_Bound}); return }
+		r, fl, ok := re_parse_escape_rune(p)
+		if !ok { return }
+		if fl != 0 {
+			idx := p.classes.count
+			collections.array_alloc_append(&p.classes, Char_Class{flags = fl})
+			_ = re_emit(p, Regex_Inst{op = .Class, x = idx})
+		} else {
+			_ = re_emit(p, Regex_Inst{op = .Rune, r = re_fold(r, p.ci)})
+		}
+	case:
+		r, ok := re_next(p)
+		if !ok { p.err = true; return }
+		_ = re_emit(p, Regex_Inst{op = .Rune, r = re_fold(r, p.ci)})
+	}
+}
+
+regex_compile :: proc(pattern: string, case_insensitive: bool, allocator: Allocator) -> (re: Regex, ok: bool) {
+	p := Re_Parser{
+		src        = pattern,
+		ci         = case_insensitive,
+		alloc      = allocator,
+		insts      = collections.array_alloc_make(allocator, Regex_Inst, 16),
+		classes    = collections.array_alloc_make(allocator, Char_Class, 4),
+		num_groups = 1, // group 0 is the whole match
+	}
+	_ = re_emit(&p, Regex_Inst{op = .Save, x = 0})
+	re_parse_alt(&p)
+	if !p.err && p.pos != len(pattern) { p.err = true }
+	if p.err {
+		for cls in collections.array_alloc_slice(&p.classes) {
+			memory.allocator_free_slice(allocator, cls.ranges)
+		}
+		collections.array_alloc_destroy(&p.classes)
+		collections.array_alloc_destroy(&p.insts)
+		return {}, false
+	}
+	_ = re_emit(&p, Regex_Inst{op = .Save, x = 1})
+	_ = re_emit(&p, Regex_Inst{op = .Match})
+	return Regex{
+		insts            = collections.array_alloc_slice(&p.insts),
+		classes          = collections.array_alloc_slice(&p.classes),
+		num_groups       = min(p.num_groups, GROUPS),
+		case_insensitive = case_insensitive,
+	}, true
+}
+
+regex_destroy :: proc(re: ^Regex, allocator: Allocator) {
+	if re == nil { return }
+	for cls in re.classes {
+		memory.allocator_free_slice(allocator, cls.ranges)
+	}
+	memory.allocator_free_slice(allocator, re.classes)
+	memory.allocator_free_slice(allocator, re.insts)
+	re^ = {}
+}
+
+@(private = "file")
+Re_Slots :: [GROUPS * 2]int
+
+@(private = "file")
+Re_Thread :: struct {
+	pc:    int,
+	slots: Re_Slots,
+}
+
+@(private = "file")
+re_is_word_boundary :: proc(s: string, pos: int) -> bool {
+	left_word := false
+	if pos > 0 {
+		// Find start of previous UTF-8 rune.
+		i := pos - 1
+		for i > 0 && (s[i] & 0xc0) == 0x80 { i -= 1 }
+		cp, _ := utf8.decode_rune(s[i:pos])
+		left_word = is_word(rune(cp))
+	}
+	right_word := false
+	if pos < len(s) {
+		cp, _ := utf8.decode_rune(s[pos:])
+		right_word = is_word(rune(cp))
+	}
+	return left_word != right_word
+}
+
+@(private = "file")
+re_add_thread :: proc(
+	re: ^Regex,
+	list: ^collections.Array(Re_Thread),
+	visited: []int,
+	gen: int,
+	pc: int,
+	slots: Re_Slots,
+	s: string,
+	pos: int,
+) {
+	if pc < 0 || pc >= len(re.insts) || visited[pc] == gen { return }
+	visited[pc] = gen
+	inst := re.insts[pc]
+	switch inst.op {
+	case .Jmp:
+		re_add_thread(re, list, visited, gen, inst.x, slots, s, pos)
+	case .Split:
+		re_add_thread(re, list, visited, gen, inst.x, slots, s, pos)
+		re_add_thread(re, list, visited, gen, inst.y, slots, s, pos)
+	case .Save:
+		ns := slots
+		if inst.x >= 0 && inst.x < GROUPS * 2 { ns[inst.x] = pos }
+		re_add_thread(re, list, visited, gen, pc + 1, ns, s, pos)
+	case .Anchor_Start:
+		if pos == 0 { re_add_thread(re, list, visited, gen, pc + 1, slots, s, pos) }
+	case .Anchor_End:
+		if pos == len(s) { re_add_thread(re, list, visited, gen, pc + 1, slots, s, pos) }
+	case .Word_Bound:
+		if re_is_word_boundary(s, pos) { re_add_thread(re, list, visited, gen, pc + 1, slots, s, pos) }
+	case .Non_Word_Bound:
+		if !re_is_word_boundary(s, pos) { re_add_thread(re, list, visited, gen, pc + 1, slots, s, pos) }
+	case .Match, .Rune, .Any, .Class:
+		collections.array_alloc_append(list, Re_Thread{pc = pc, slots = slots})
+	}
+}
+
+// Finds the leftmost-first match of `re` in line `s` starting at or after byte offset `at`.
+// Anchors (`^`, `$`, `\b`, `\B`) inspect the full line `s`. Writes capture group spans to `groups`.
+regex_find :: proc(re: ^Regex, s: string, at: int, groups: ^[GROUPS][2]int, scratch: Allocator) -> bool {
+	if re == nil || len(re.insts) == 0 || at < 0 || at > len(s) { return false }
+	n_insts := len(re.insts)
+	cur := collections.array_alloc_make(scratch, Re_Thread, n_insts)
+	nxt := collections.array_alloc_make(scratch, Re_Thread, n_insts)
+	visited := memory.allocator_make_slice(scratch, int, n_insts)
+	gen := 0
+
+	empty_slots: Re_Slots
+	for i in 0 ..< GROUPS * 2 { empty_slots[i] = -1 }
+
+	matched := false
+	best: Re_Slots
+
+	pos := at
+	for {
+		// Decode rune at `pos` (or EOF when pos == len(s)).
+		r: rune = -1
+		step := 0
+		if pos < len(s) {
+			cp, sz := utf8.decode_rune(s[pos:])
+			if sz <= 0 { break }
+			r = rune(cp)
+			step = sz
+		}
+
+		// Spawn a new start thread at `pos` only if no match has been recorded yet (leftmost semantics).
+		if !matched {
+			gen += 1
+			// Mark already-active PCs in `cur` as visited for this generation so lower-priority start thread doesn't duplicate them.
+			for th in collections.array_alloc_slice(&cur) { visited[th.pc] = gen }
+			re_add_thread(re, &cur, visited, gen, 0, empty_slots, s, pos)
+		}
+
+		if cur.count == 0 {
+			if matched || pos >= len(s) { break }
+			pos += step
+			continue
+		}
+
+		collections.array_alloc_clear(&nxt)
+		gen += 1
+		fr := r >= 0 ? re_fold(r, re.case_insensitive) : -1
+
+		thread_loop: for th in collections.array_alloc_slice(&cur) {
+			inst := re.insts[th.pc]
+			switch inst.op {
+			case .Match:
+				matched = true
+				best = th.slots
+				// Discard all lower-priority threads in `cur`.
+				break thread_loop
+			case .Rune:
+				if r >= 0 && fr == inst.r {
+					re_add_thread(re, &nxt, visited, gen, th.pc + 1, th.slots, s, pos + step)
+				}
+			case .Any:
+				if r >= 0 && r != '\n' {
+					re_add_thread(re, &nxt, visited, gen, th.pc + 1, th.slots, s, pos + step)
+				}
+			case .Class:
+				if r >= 0 && re_class_match(&re.classes[inst.x], r, re.case_insensitive) {
+					re_add_thread(re, &nxt, visited, gen, th.pc + 1, th.slots, s, pos + step)
+				}
+			case .Anchor_Start, .Anchor_End, .Word_Bound, .Non_Word_Bound, .Split, .Jmp, .Save:
+				// Already expanded by re_add_thread.
+			}
+		}
+
+		cur, nxt = nxt, cur
+		if pos >= len(s) { break }
+		pos += step
+	}
+
+	if !matched { return false }
+	for g in 0 ..< GROUPS {
+		groups[g] = {best[2 * g], best[2 * g + 1]}
+	}
+	return groups[0][0] >= 0
+}

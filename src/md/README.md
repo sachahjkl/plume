@@ -7,7 +7,7 @@ shape. The plan is [ROADMAP.md](../../ROADMAP.md); the developer's how-to is [do
 
 ## Overview
 
-- Odin on gui_toolkit (collection `gt`), for Windows and Linux.
+- Formula on Trame (collection `trame`), for Windows and Linux.
 - The text is a **version**: lines in blocks of about 16 KB that never change once made (`src/text`). An edit makes a new
   version that shares every block it did not touch. So:
   - a worker reads a version (a save, a find, the session's copy, git's comparison) while the person types the next one,
@@ -15,7 +15,7 @@ shape. The plan is [ROADMAP.md](../../ROADMAP.md); the developer's how-to is [do
   - an undo step is a version kept: undo is a swap of two pointers, whatever the edit;
   - the editor's caches (rows, colours) are kept per block, and a block that did not change keeps them.
 - The interface's thread owns the documents and builds the window each frame; it reads only the rows in view. Every
-  read of the disk, every colour, every find, every call to git runs on a worker of `gt:tasks`; the answers come back
+  read of the disk, every colour, every find, every call to git runs on a worker of `trame:tasks`; the answers come back
   with `ui.post` and find their document by its id.
 - The editor is plume's own: the toolkit's `text_edit` lays out the whole text at each frame (features/editor.md).
   The editor sits in a scroll box of the toolkit (its wheel, its glide, its bar) around one box drawn by plume.
@@ -43,7 +43,7 @@ shape. The plan is [ROADMAP.md](../../ROADMAP.md); the developer's how-to is [do
   after the edits rest; one at a time, one more when the text changed during it.
 - The session: dirty → written after SESSION_REST_MS by a worker → clean; written at the end, waited for. Read at a start
   with no file, while the window opens; the shown tab is read first, the others after the first frame.
-- The start: a second start hands its files to the first (gt:instance) and ends; else the first → the files read by
+- The start: a second start hands its files to the first (`trame:instance`) and ends; else the first → the files read by
   workers while the window opens → the first frame with the text → the updates and the rest.
 - The pointer in the text: none → text (a press), word (a double press), line (a triple press or the margin), column
   (Alt+Shift) → none at the release.

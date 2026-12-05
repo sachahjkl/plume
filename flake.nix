@@ -10,10 +10,10 @@
   inputs = {
     # The toolkit, at the submodule's commit: a flake fetched from GitHub is a tarball without submodules
     # (gui_toolkit docs/toolbox.md, "The flake's toolkit"; plumetool check holds the two equal). Keeping it
-    # as a flake lets us reuse its prebuilt `odin` and `native` (libgt_native.a) derivations directly from
-    # https://cache.froment.software.
+    # as a flake lets us reuse its prebuilt `formula` and `native` (libtrame_native.a, libghostty-vt.a)
+    # derivations directly from https://cache.froment.software.
     gui_toolkit = {
-      url = "github:sachahjkl/gui_toolkit/112bd29b6aa279ec2d6d89bc4693d2dff8013c48";
+      url = "github:sachahjkl/trame/77ac7805d4126a07fba56c55dc8bcf42f671433c";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     nixpkgs.url = "https://flakehub.com/f/NixOS/nixpkgs/0.2605";
@@ -33,8 +33,8 @@
     pkgs = nixpkgs.legacyPackages.${system};
     inherit (pkgs) lib;
 
-    inherit (gui_toolkit.packages.${system}) odin;
-    gtNative = gui_toolkit.packages.${system}.native;
+    inherit (gui_toolkit.packages.${system}) formula;
+    trameNative = gui_toolkit.packages.${system}.native;
 
     runtime = with pkgs; [
       vulkan-loader
@@ -47,12 +47,12 @@
       fontconfig
       freetype
       dbus
-      curl # (gt:http opens libcurl at run time)
+      curl # (trame:http opens libcurl at run time)
     ];
 
-    # APP_VERSION of src/main.odin
+    # APP_VERSION of src/main.fm
     version = let
-      line = lib.findFirst (lib.hasPrefix "APP_VERSION ::") "" (lib.splitString "\n" (builtins.readFile ./src/main.odin));
+      line = lib.findFirst (lib.hasPrefix "APP_VERSION ::") "" (lib.splitString "\n" (builtins.readFile ./src/main.fm));
     in
       builtins.head (builtins.match ''APP_VERSION +:: "([^"]+)".*'' line);
 
@@ -64,26 +64,31 @@
         root = ./.;
         fileset = lib.fileset.difference ./. (lib.fileset.unions [(lib.fileset.maybeMissing ./build) (lib.fileset.maybeMissing ./ext/gui_toolkit)]);
       };
-      # (the toolkit from its input, where the submodule goes; tk build_native reuses GT_NATIVE_PREBUILT directly)
+      # (the toolkit from its input, where the submodule goes; trame build_native reuses TRAME_NATIVE_PREBUILT directly)
       postUnpack = ''
         mkdir -p $sourceRoot/ext
         cp -r ${gui_toolkit} $sourceRoot/ext/gui_toolkit
         chmod -R u+w $sourceRoot/ext/gui_toolkit
       '';
 
-      GT_NATIVE_PREBUILT = gtNative;
+      TRAME_NATIVE_PREBUILT = trameNative;
 
-      nativeBuildInputs = [odin pkgs.clang pkgs.lld pkgs.autoPatchelfHook pkgs.copyDesktopItems];
+      nativeBuildInputs = [formula pkgs.clang pkgs.lld pkgs.autoPatchelfHook pkgs.copyDesktopItems];
       buildInputs = [pkgs.fontconfig pkgs.freetype pkgs.stdenv.cc.cc.lib];
       # what it opens with dlopen goes in its RUNPATH; the Vulkan driver is the system's
       runtimeDependencies = runtime;
-      # Odin links a foreign library as -l:<absolute path> with -L/, which the purity check of the linker wrapper drops
       NIX_ENFORCE_PURITY = 0;
 
       buildPhase = ''
         runHook preBuild
         mkdir -p build
-        odin run tools/plumetool -collection:gt=ext/gui_toolkit/src -out:build/plumetool -- build release
+        formula build --emit-obj \
+          --collection trame=ext/gui_toolkit/src \
+          --collection vendor=ext/gui_toolkit/vendor \
+          tools/plumetool -o build/plumetool.o
+        cc -no-pie build/plumetool.o -lm -ldl -lpthread -o build/plumetool
+        rm -f build/plumetool.o
+        ./build/plumetool build release
         runHook postBuild
       '';
 
@@ -132,8 +137,8 @@
     };
   in {
     packages.${system} = {
-      inherit plume odin;
-      gt-native = gtNative;
+      inherit plume formula;
+      trame-native = trameNative;
       default = plume;
     };
     apps.${system}.default = {
@@ -147,15 +152,15 @@
     formatter.${system} = pkgs.alejandra;
 
     devShells.${system}.default = pkgs.mkShell {
-      packages = [odin] ++ preCommitCheck.enabledPackages;
+      packages = [formula] ++ (with pkgs; [clang lld libwebp]) ++ preCommitCheck.enabledPackages;
       buildInputs = [pkgs.fontconfig];
       shellHook =
         preCommitCheck.shellHook
         + ''
-          export GT_NATIVE_PREBUILT=${gtNative}
+          export TRAME_NATIVE_PREBUILT=${trameNative}
           export LD_LIBRARY_PATH=${lib.makeLibraryPath runtime}
-          # the tests draw on lavapipe, which the toolkit looks for in XDG_DATA_DIRS: a machine with no system driver has it
-          export XDG_DATA_DIRS=${pkgs.mesa}/share''${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}
+          export XDG_DATA_DIRS="${pkgs.mesa}/share''${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"
+          export TRAME_TEST_LAVAPIPE=${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.x86_64.json
         '';
     };
   };

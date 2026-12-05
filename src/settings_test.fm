@@ -1,0 +1,92 @@
+#module plume
+
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:strings"
+#import "std:testing"
+session :: #import "trame:testkit/session"
+#import "trame:ui"
+
+// Every preference of plume's own has its line in docs/configuration.md.
+@(test)
+every_preference_is_documented :: proc(t: ^testing.T) {
+	doc :: #load("../docs/configuration.md", string)
+	for d in PREF_DEFS {
+		testing.expectf(t, strings.contains(doc, fmt.printf_alloc(context.temp_allocator, "| `%s` |", fmt.value(d.name))), "docs/configuration.md has no line for %s", fmt.value(d.name))
+	}
+}
+
+// Each scheme of the list has its colours, and the settings' choice names them all.
+@(test)
+every_scheme_has_its_colours :: proc(t: ^testing.T) {
+	testing.expect_value(t, len(SCHEME_IDS), len(SCHEMES) + 1)
+	for s, i in SCHEMES {
+		testing.expect_value(t, SCHEME_IDS[i + 1], s.id)
+		testing.expect(t, s.dark.background != s.light.background, "a dark and a light version")
+	}
+}
+
+// No two actions share a shortcut, and none takes the toolkit's debug chords (D, W, E with Ctrl+Alt+Shift).
+@(test)
+actions_shortcuts_do_not_collide :: proc(t: ^testing.T) {
+	seen := collections.map_alloc_make(context.temp_allocator, ui.Chord, Action)
+	reserved := [3]ui.Chord{
+		{.D, {.Ctrl, .Shift, .Alt}},
+		{.W, {.Ctrl, .Shift, .Alt}},
+		{.E, {.Ctrl, .Shift, .Alt}},
+	}
+	for a in Action {
+		for k in ACTIONS[a].keys {
+			if k.key == .None { continue }
+			if prev, dup := collections.map_alloc_get(&seen, k); dup {
+				testing.expectf(t, false, "actions %d and %d share shortcut key %d", fmt.value(int(prev)), fmt.value(int(a)), fmt.value(int(k.key)))
+			}
+			collections.map_alloc_set(&seen, k, a)
+			for r in reserved {
+				testing.expectf(t, k != r, "action %d collides with reserved toolkit chord key %d", fmt.value(int(a)), fmt.value(int(r.key)))
+			}
+		}
+	}
+	testing.expect_value(t, len(ACTIONS[.Density].keys), 1)
+	testing.expect_value(t, ACTIONS[.Density].keys[0], ui.Chord{.R, {.Ctrl, .Shift, .Alt}})
+}
+
+// Settings opens as a resizable modal dialog so the editor stays built and visible live behind it.
+@(test)
+settings_opens_in_a_modal_over_the_editor :: proc(t: ^testing.T) {
+	path := write_file(t, "behind.odin", transmute([]u8)string("package behind\n\nmain :: proc() {\n\tx := 1\n}\n"))
+	s, app := start(t, []Open_Request{{path = path}}, {1200, 760})
+	session.wait_until(s, app, doc_ready, "the file is ready")
+	d := current_doc(app)
+
+	// Open Settings with Ctrl+,
+	session.key(s, .Comma, {.Ctrl})
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return app.settings_open && ui.view_is_open(&app.views, VIEW_SETTINGS)
+	}, "settings modal opens")
+	session.frames(s, 4)
+
+	// Editor scroll box is STILL built this very frame behind the open Settings modal.
+	sb := collections.map_alloc_get_or_zero(&app.main.state.boxes, ui.Key(d.view.box_key))
+	testing.expect(t, sb != nil && sb.last_build == app.main.state.build_index, "editor stays rendered behind open settings modal")
+
+	// Live setting change updates editor settings immediately while modal stays open.
+	before_mm := app.settings.editor.minimap
+	pref_set_string(app, "editor.minimap", before_mm ? "false" : "true")
+	session.frames(s, 2)
+	testing.expect(t, app.settings.editor.minimap != before_mm, "minimap toggles live behind settings")
+	testing.expect(t, app.settings_open, "settings modal remains open")
+
+	// Ctrl+, closes Settings cleanly.
+	session.key(s, .Comma, {.Ctrl})
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return !app.settings_open && !ui.view_is_open(&app.views, VIEW_SETTINGS)
+	}, "Ctrl+, closes settings modal")
+
+	// Re-open and close with Escape.
+	session.key(s, .Comma, {.Ctrl})
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return app.settings_open }, "settings re-opens")
+	session.frames(s, 4)
+	session.key(s, .Escape)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return !app.settings_open }, "Escape closes settings modal")
+}

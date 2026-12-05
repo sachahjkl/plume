@@ -1,0 +1,94 @@
+#module plumetool
+
+// shots: the pictures of the README and the site. They are the program's own frames, made by src/shots_test.fm in
+// the program's headless session (the software renderer, the fonts compiled in: the same pixels on every machine).
+// Written to docs/screenshots, then copied to site/img for the site.
+
+#import "base:target"
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+#import "std:text/strconv"
+base :: #import "trame:base"
+cli :: #import "trame:cli"
+fsx :: #import "trame:fsx"
+toolbox :: #import "trame:toolbox"
+
+SHOTS_OUT  :: "docs/screenshots"
+SHOTS_SITE :: "site/img"
+
+@(private = "file")
+shots_env :: proc() -> []string {
+	#if target.OS != .Linux { return nil }
+	given, _ := os.lookup_env(context.temp_allocator, "VK_DRIVER_FILES")
+	if strings.contains(given, "lvp_icd") { return nil }
+	lvp, found := base.software_vulkan_driver()
+	if !found { return nil }
+	return toolbox.env_with({"VK_ICD_FILENAMES"}, strings.concatenate(context.temp_allocator, []string{"VK_DRIVER_FILES=", lvp}) or_else "")
+}
+
+run_shots :: proc(args: []string) -> cli.Exit {
+	out := SHOTS_OUT
+	size := [2]int{1280, 800}
+	for i := 0; i < len(args); i += 1 {
+		if args[i] == "--out" && i + 1 < len(args) { i += 1; out = args[i]; continue }
+		if args[i] == "--size" && i + 1 < len(args) {
+			i += 1
+			parts := strings.split_alloc(context.temp_allocator, args[i], "x")
+			if len(parts) == 2 {
+				size.x, _ = strconv.parse_int(parts[0])
+				size.y, _ = strconv.parse_int(parts[1])
+			}
+			continue
+		}
+		_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "shots: what is %s?\n", fmt.value(args[i])))
+		return .Usage
+	}
+	_ = os.make_directory_all(out)
+	abs, err := os.get_absolute_path(out, context.temp_allocator)
+	if err != .None {
+		_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "shots: %s cannot be made\n", fmt.value(out)))
+		return .Failed
+	}
+	o := build_options()
+	if !toolbox.build_native(o.project) { return .Failed }
+	if !prepare_windows_warp(o.project) { return .Failed }
+	lucide := ""
+	if os.path_exists(toolbox.LUCIDE_SUBSET_FILE) {
+		if labs, lerr := os.get_absolute_path(toolbox.LUCIDE_SUBSET_FILE, context.temp_allocator); lerr == .None {
+			lucide, _ = strings.replace_all(context.temp_allocator, labs, "\\", "/")
+		}
+	}
+	exe := fmt.printf_alloc(context.temp_allocator, "%s/test_shots%s", fmt.value(toolbox.BUILD_DIR), fmt.value(toolbox.EXE_SUFFIX))
+	defs := collections.array_alloc_make(context.temp_allocator, string, 16)
+	collections.array_alloc_append_slice(&defs, toolbox.project_defines(o.project, target.OS, linked = false, lucide = lucide))
+	collections.array_alloc_append(&defs, fmt.printf_alloc(context.temp_allocator, "PLUME_SHOTS=%s", fmt.value(abs)))
+	collections.array_alloc_append(&defs, fmt.printf_alloc(context.temp_allocator, "PLUME_SHOT_W=%d", fmt.value(size.x)))
+	collections.array_alloc_append(&defs, fmt.printf_alloc(context.temp_allocator, "PLUME_SHOT_H=%d", fmt.value(size.y)))
+	opts := toolbox.Formula_Build_Options{
+		pkg             = "src",
+		out             = exe,
+		root            = toolbox.toolkit_dir(o.project),
+		collections     = toolbox.project_collections(o.project),
+		defines         = collections.array_alloc_slice(&defs),
+		test            = true,
+		link_native     = true,
+		link_vt         = .Vt in o.project.features,
+		link_fontconfig = target.OS == .Linux,
+	}
+	if !toolbox.formula_build_exe(opts, {echo = true}) { return .Failed }
+	if !toolbox.run({exe}, {echo = true, env = shots_env()}) { return .Failed }
+	if out == SHOTS_OUT && size.x == 1280 && size.y == 800 {
+		_ = os.make_directory_all(SHOTS_SITE)
+		files, _ := os.read_directory_entries_err(context.temp_allocator, out)
+		for f in files {
+			if !strings.has_suffix(f.name, ".png") { continue }
+			data, ok := fsx.read_all(f.fullpath, context.temp_allocator)
+			if !ok { continue }
+			_ = os.write_entire_file(fmt.printf_alloc(context.temp_allocator, "%s/%s", fmt.value(SHOTS_SITE), fmt.value(f.name)), data)
+		}
+	}
+	_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "shots: %s\n", fmt.value(out)))
+	return .Done
+}

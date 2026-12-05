@@ -1,0 +1,158 @@
+#module plume
+
+// The session: the tabs, their carets and their unsaved text come back at the next start.
+
+#import "std:collections"
+#import "std:os"
+#import "std:strings"
+time :: #import "std:temporal"
+#import "std:testing"
+#import "trame:platform"
+#import "trame:testkit"
+session :: #import "trame:testkit/session"
+text :: #import "text"
+
+// Frames of an app with no session of the tests, until "done" or a bound.
+@(private = "file")
+step_until :: proc(app: ^App, done: proc(app: ^App) -> bool) -> bool {
+	start_tick := os.tick_now()
+	for !done(app) {
+		if os.tick_since(start_tick) > 10 * time.SECOND { return false }
+		app_step(app)
+		platform.precise_sleep(time.MILLISECOND)
+	}
+	return true
+}
+
+@(test)
+the_session_keeps_the_tabs_and_their_unsaved_text :: proc(t: ^testing.T) {
+	saved := write_file(t, "saved.txt", transmute([]u8)string("first line\nsecond line\n"))
+	edited := write_file(t, "edited.txt", transmute([]u8)string("as on the disk\n"))
+	dir := testkit.temp_folder(t, "plume-session")
+	heap := os.heap_allocator()
+	{
+		app := app_open({paths = []Open_Request{{path = saved, line = 2, col = 3}, {path = edited}}, headless = true, size = {900, 640}})
+		app.session.dir = strings.clone_or_empty(heap, dir)
+		ok := step_until(app, proc(app: ^App) -> bool {
+			docs := collections.array_alloc_slice(&app.docs)
+			return len(docs) == 2 && docs[0].state == .Ready && docs[1].state == .Ready
+		})
+		testing.expect(t, ok, "both files are read")
+		e := doc_by_path(app, edited)
+		insert_text(app, e, "typed, never saved ", .Insert)
+		u := doc_untitled(app)
+		insert_text(app, u, "a text with no file", .Insert)
+		// (the end writes the session, on its worker, waited for)
+		app_close(app)
+	}
+	data, read_ok := test_read_file(edited, context.temp_allocator)
+	testing.expect(t, read_ok && string(data) == "as on the disk\n", "the file is left as it was")
+
+	// the next start, with no file: the session comes back
+	app := app_open({headless = true, size = {900, 640}})
+	app.session.dir = strings.clone_or_empty(heap, dir)
+	session_read_ask(app)
+	testing.cleanup(t, proc(p: rawptr) { app_close((^App)(p)) }, app)
+	s := session.attach(t, {win = app.main.win, state = &app.main.state, renderer = &app.shared.r, user = app, allocator = heap,
+		frame = proc(user: rawptr) { app_step((^App)(user)) }})
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		docs := collections.array_alloc_slice(&app.docs)
+		if len(docs) != 3 { return false }
+		for d in docs { if d.state != .Ready { return false } }
+		return true
+	}, "the three tabs, read")
+	e := doc_by_path(app, edited)
+	testing.expect(t, e != nil && doc_edited(e), "the edited tab holds its edits")
+	if e != nil { testing.expect_value(t, text.line(e.version, 0), "typed, never saved as on the disk") }
+	var_u: ^Doc
+	for d in collections.array_alloc_slice(&app.docs) { if d.path == "" { var_u = d } }
+	testing.expect(t, var_u != nil && text.line(var_u.version, 0) == "a text with no file", "the text with no file is back")
+	sv := doc_by_path(app, saved)
+	testing.expect(t, sv != nil && !doc_edited(sv), "the saved tab is as its file")
+	if sv != nil { testing.expect_value(t, doc_primary(sv).head, text.Pos{1, 2}) }
+}
+
+// A first run on these files, an edit in each and in a new text, then its end (the session written); the next start
+// with no file, as a session of the tests.
+@(private = "file")
+two_runs :: proc(t: ^testing.T, dir: string, paths: []Open_Request, edit: proc(app: ^App), between: proc(t: ^testing.T) = nil) -> (^session.Session, ^App) {
+	heap := os.heap_allocator()
+	{
+		app := app_open({paths = paths, headless = true, size = {900, 640}})
+		app.session.dir = strings.clone_or_empty(heap, dir)
+		ok := step_until(app, proc(app: ^App) -> bool {
+			for d in collections.array_alloc_slice(&app.docs) { if d.state != .Ready { return false } }
+			return true
+		})
+		testing.expect(t, ok, "the files are read")
+		edit(app)
+		app_close(app)
+	}
+	if between != nil { between(t) }
+	app := app_open({headless = true, size = {900, 640}})
+	app.session.dir = strings.clone_or_empty(heap, dir)
+	session_read_ask(app)
+	testing.cleanup(t, proc(p: rawptr) { app_close((^App)(p)) }, app)
+	s := session.attach(t, {win = app.main.win, state = &app.main.state, renderer = &app.shared.r, user = app, allocator = heap,
+		frame = proc(user: rawptr) { app_step((^App)(user)) }})
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		docs := collections.array_alloc_slice(&app.docs)
+		if len(docs) == 0 { return false }
+		for d in docs { if d.state != .Ready { return false } }
+		return true
+	}, "the tabs, read")
+	return s, app
+}
+
+@(test)
+the_session_keeps_every_byte_and_the_encoding :: proc(t: ^testing.T) {
+	// UTF-8 with a character across the 16 KB a start is guessed from; Latin-1 whose start is ASCII alone
+	b := strings.allocator_builder_make(context.temp_allocator)
+	for _ in 0 ..< 16383 { strings.allocator_builder_append_byte(&b, 'a') }
+	strings.allocator_builder_append_string(&b, "é\nend\n")
+	utf := write_file(t, "utf.txt", transmute([]u8)strings.allocator_builder_to_string(&b))
+	strings.allocator_builder_clear(&b)
+	for _ in 0 ..< 16500 { strings.allocator_builder_append_byte(&b, 'b') }
+	strings.allocator_builder_append_string(&b, "\ncaf\xe9\n")
+	latin := write_file(t, "latin.txt", transmute([]u8)strings.allocator_builder_to_string(&b))
+	dir := testkit.temp_folder(t, "plume-session-bytes")
+	s, app := two_runs(t, dir, []Open_Request{{path = utf}, {path = latin}}, proc(app: ^App) {
+		for d in collections.array_alloc_slice(&app.docs) { insert_text(app, d, "x", .Insert) }
+		u := doc_untitled(app)
+		insert_text(app, u, "a nul \x00 and \xff kept", .Insert)
+	})
+	_ = s
+	u, l := doc_by_path(app, utf), doc_by_path(app, latin)
+	if !testing.expect(t, u != nil && l != nil, "both files are back") { return }
+	testing.expect_value(t, u.encoding, text.Encoding.Utf8)
+	testing.expect_value(t, l.encoding, text.Encoding.Latin1)
+	testing.expect_value(t, text.line(u.version, 0)[16384:], "é")
+	testing.expect_value(t, text.line(l.version, 1), "café")
+	n: ^Doc
+	for d in collections.array_alloc_slice(&app.docs) { if d.path == "" { n = d } }
+	testing.expect(t, n != nil && text.line(n.version, 0) == "a nul \x00 and \xff kept", "the new text, every byte")
+}
+
+@(private = "file")
+session_test_shared_path: string
+
+@(test)
+a_file_changed_since_the_session_is_not_written_over :: proc(t: ^testing.T) {
+	path := write_file(t, "f.txt", transmute([]u8)string("first\n"))
+	session_test_shared_path = path
+	dir := testkit.temp_folder(t, "plume-session-changed")
+	s, app := two_runs(t, dir, []Open_Request{{path = path}}, proc(app: ^App) {
+		insert_text(app, collections.array_alloc_slice(&app.docs)[0], "mine ", .Insert)
+	}, proc(t: ^testing.T) {
+		testing.expect(t, os.write_entire_file(session_test_shared_path, transmute([]u8)string("theirs\n")), "another program writes it")
+		_ = test_bump_mtime(session_test_shared_path, 10)
+	})
+	d := doc_by_path(app, path)
+	if !testing.expect(t, d != nil, "the tab is back") { return }
+	testing.expect(t, d.disk_changed, "the person is told")
+	testing.expect_value(t, text.line(d.version, 0), "mine first")
+	save_ask(app, d, d.path)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return app.saving == 0 }, "the save ends")
+	data, _ := test_read_file(path, context.temp_allocator)
+	testing.expect_value(t, string(data), "theirs\n")
+}

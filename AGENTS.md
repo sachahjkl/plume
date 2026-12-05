@@ -1,6 +1,6 @@
 # plume
 
-A text editor for code and prose, in Odin, on the `ext/gui_toolkit` submodule (collection `gt`), for Windows and Linux
+A text editor for code and prose, in Formula, on the `ext/gui_toolkit` submodule (collection `trame`), for Windows and Linux
 (Wayland and X11). Tabs and panes, colours of the toolkit's languages, several carets, find and replace with patterns,
 find in a folder's files, the lines changed since the last commit, a session that keeps unsaved text. One version,
 everything in it.
@@ -10,28 +10,28 @@ Read first: [README.md](README.md), [src/md/README.md](src/md/README.md) (the in
 
 ## Build and test
 
-Every step is a command of `tools/plumetool` (`help` lists them):
+Every step is a command of `tools/plumetool` (`help` lists them). Build `tools/plumetool` once:
 
-    odin run tools/plumetool -collection:gt=ext/gui_toolkit/src -out:build/plumetool -keep-executable -- <command>
+    mkdir -p build && formula build --emit-obj --collection trame=ext/gui_toolkit/src --collection vendor=ext/gui_toolkit/vendor tools/plumetool -o build/plumetool.o && cc -no-pie build/plumetool.o -lm -ldl -lpthread -o build/plumetool && rm -f build/plumetool.o
 
-- `build [release]` builds `build/plume` (`build.sh` and `build.bat` are shortcuts).
-- `test [names]`: the tests of `src`, `src/text` and the tool, headless. `check`: the changelog and the roadmap, the
-  scopes, `odin check -vet` for this system, Windows and macOS, the tests, a release build.
-- `startup [file] [runs]`: the opening's times of the release build. `shots`: the README's and the site's pictures.
-- `changelog new|check|preview`, `logo`, `ship`.
-- Linux: `nix develop` first (`flake.nix`: the pinned Odin, prebuilt `gt_native`, the hooks).
+- `./build/plumetool build [release]` builds `build/plume` (`build.sh` and `build.bat` are shortcuts).
+- `./build/plumetool test [names]`: the tests of `src`, `src/text` and the tool, headless. `check`: the changelog and the roadmap, the
+  scopes, `formula check` for Linux and Windows and of the tool, the tests, a release build.
+- `./build/plumetool startup [file] [runs]`: the opening's times of the release build. `shots`: the README's and the site's pictures.
+- `./build/plumetool changelog new|check|preview`, `logo`, `ship`.
+- Linux: `nix develop` first (`flake.nix`: the pinned Formula compiler, prebuilt `trame_native`, the hooks).
 
 ## Rules
 
 - The interface's thread never waits. No disk, network, process or system call runs there, not even a `stat`: files are
-  read and written, colours made, git asked, finds run by workers (`gt:tasks`); their answers come back with `ui.post`.
+  read and written, colours made, git asked, finds run by workers (`trame:tasks`); their answers come back with `ui.post`.
   A frame does no work in proportion to a file's length: it reads the rows in view (src/md/features/editor.md).
 - The opening has a budget (src/md/features/opening.md): the file's text in the first frame, nothing optional before it.
   A change that adds work before the first frame says why in that file and keeps the tests of the opening green.
 - The text model is `src/text`: versions that share immutable blocks. It moves to gui_toolkit when a second program needs
   it. What more than one program needs goes in gui_toolkit, generic, with its docs, test and changelog fragment; plume
   then points to the toolkit's new commit, in the submodule and in `flake.nix`'s `gui_toolkit` input (docs/development.md).
-- A preference is a `config.Def` in `src/settings.odin` with its line in `docs/configuration.md`.
+- A preference is a `config.Def` in `src/settings.fm` with its line in `docs/configuration.md`.
 - Tests never read or write the person's files or desktop: they write their files in their own folders, and the window is
   headless.
 - Automation is a command of `tools/plumetool`, never a shell, batch, PowerShell, Python or Node script.

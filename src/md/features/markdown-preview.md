@@ -1,7 +1,7 @@
 # Markdown preview
 
 Markdown documents (`.md`, `.markdown`, `.mdown`, `.mkd`, or a document whose language is set to Markdown) can be
-viewed rendered with `gt:markdown`, either in place of the editor (Ctrl+Shift+V) or side by side with live updates
+viewed rendered with `trame:markdown`, either in place of the editor (Ctrl+Shift+V) or side by side with live updates
 (Ctrl+Alt+V).
 
 ## Off the interface thread

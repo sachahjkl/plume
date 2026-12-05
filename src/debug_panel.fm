@@ -1,0 +1,250 @@
+#module plume
+
+// plume's panels in the toolkit's debug window (Ctrl+Alt+Shift+D, trame:debug): one per area of its own state, with acts
+// that do things and values that change live. They read only what the interface's thread holds; an act that waits on
+// the disk asks a worker, as the program's own commands do. Tools reach the same paths through the devtools
+// ("Document/Read again"). The tests press and set them on a headless window (debug_panel_test.fm).
+
+#import "std:collections"
+reflect :: #import "std:reflect"
+#import "std:strings"
+time :: #import "std:temporal"
+debug :: #import "trame:debug"
+host :: #import "trame:host"
+tasks :: #import "trame:tasks"
+#import "trame:ui"
+text :: #import "text"
+
+PANEL_OPENING  :: "Opening"
+PANEL_DOCUMENT :: "Document"
+PANEL_EDITOR   :: "Editor"
+PANEL_WORKERS  :: "Workers"
+PANEL_FIND     :: "Find"
+PANEL_GIT      :: "Git"
+PANEL_SESSION  :: "Session"
+PANEL_FOLDER   :: "Folder"
+
+debug_panel_register :: proc(app: ^App) {
+	s := &app.main.state
+	debug.panel(s, PANEL_OPENING, panel_opening, app)
+	debug.panel(s, PANEL_DOCUMENT, panel_document, app)
+	debug.panel(s, PANEL_EDITOR, panel_editor, app)
+	debug.panel(s, PANEL_WORKERS, panel_workers, app)
+	debug.panel(s, PANEL_FIND, panel_find, app)
+	debug.panel(s, PANEL_GIT, panel_git, app)
+	debug.panel(s, PANEL_SESSION, panel_session, app)
+	debug.panel(s, PANEL_FOLDER, panel_folder, app)
+}
+
+ms :: proc(d: time.Duration) -> f64 { return time.duration_milliseconds(d) }
+
+@(private = "file")
+watch_val :: proc(label: string, val: $T) {
+	v := val
+	debug.watch(label, reflect.Any{data = &v, id = typeid_of(T)})
+}
+
+// The opening's steps, the frames' builds, and the switch that holds the optional work back.
+@(private = "file")
+panel_opening :: proc(app: ^App) {
+	watch_val("first text frame (ms)", ms(app.first_text_frame))
+	watch_val("first build (ms)", ms(app.first_build))
+	if debug.section("Steps (ms from the start)") {
+		for d, p in app.phases { watch_val(strings.to_lower_alloc(context.temp_allocator, open_phase_name(p)), ms(d)) }
+	}
+	watch_val("frames", app.frames)
+	debug.plot("build (ms)", &app.build_ms)
+	debug.toggle("hold colours, git and the tree", &app.hold_optional)
+}
+
+open_phase_name :: proc(p: Phase) -> string {
+	switch p {
+	case .Settings:    return "Settings"
+	case .Window:      return "Window"
+	case .Watch:       return "Watch"
+	case .Ready:       return "Ready"
+	case .First_Frame: return "First_Frame"
+	}
+	return ""
+}
+
+// The current document: its file, its text, its format (switched live), its history; acts on it.
+@(private = "file")
+panel_document :: proc(app: ^App) {
+	d := current_doc(app)
+	watch_val("documents", app.docs.count)
+	if d == nil { debug.note("No document"); return }
+	watch_val("path", d.path)
+	watch_val("state", d.state)
+	watch_val("failure", d.failure)
+	watch_val("edited", doc_edited(d))
+	watch_val("revision", d.revision)
+	if d.version != nil {
+		watch_val("lines", text.line_count(d.version))
+		watch_val("bytes", d.version.bytes)
+		watch_val("blocks", len(d.version.blocks))
+	}
+	enc := d.encoding
+	if debug.choice("encoding", &enc) { doc_set_encoding(app, d, enc) }
+	ending := d.ending
+	if debug.choice("ending", &ending) { doc_set_ending(app, d, ending) }
+	debug.toggle("read-only", &d.read_only)
+	watch_val("language", d.has_language ? d.language.label : "")
+	watch_val("selections", d.sels.count)
+	watch_val("undo / redo", [2]int{d.undo.count, d.redo.count})
+	watch_val("read in (ms)", d.loaded_ms - d.opened_ms)
+	if debug.act("Read again") { load_ask(app, d) }
+	if d.path != "" && d.state == .Ready && debug.act("Save") { save_ask(app, d, d.path) }
+	if debug.act("One caret") { if d.sels.count > 0 { doc_caret(d, doc_primary(d).head) } }
+	if debug.act("Forget the undo steps") { doc_clear_history(d) }
+	if debug.act("Simulate a change on the disk") { disk_changed(app, d.path, d.stamp + 1) }
+	if debug.act("Simulate an unreadable file") {
+		d.state, d.failure = .Failed, .Unreadable
+		host.host_settle(&app.main)
+	}
+}
+
+// The editor's look, changed live for this run (the settings keep theirs), and the view's caches.
+@(private = "file")
+panel_editor :: proc(app: ^App) {
+	es := &app.settings.editor
+	changed := false
+	changed |= debug.number("font size", &es.font_size, lo = 6, hi = 72, step = 0.5)
+	changed |= debug.number("line height", &es.line_height, lo = 1, hi = 3, step = 0.05)
+	changed |= debug.number("tab width", &es.tab_width, lo = 1, hi = 16)
+	changed |= debug.choice("wrap", &es.wrap)
+	changed |= debug.number("wrap column", &es.wrap_column, lo = 20, hi = 400)
+	changed |= debug.choice("line numbers", &es.numbers)
+	changed |= debug.choice("whitespace", &es.whitespace)
+	changed |= debug.choice("caret", &es.cursor)
+	changed |= debug.toggle("minimap", &es.minimap)
+	changed |= debug.toggle("folding", &es.folding)
+	changed |= debug.toggle("indent guides", &es.indent_guides)
+	changed |= debug.toggle("changes in the margin", &es.git_gutter)
+	changed |= debug.toggle("scroll past the end", &es.scroll_past_end)
+	if changed {
+		for d in collections.array_alloc_slice(&app.docs) { d.view.dirty = true }
+		host.host_settle(&app.main)
+	}
+	d := current_doc(app)
+	if d == nil { return }
+	if debug.section("View") {
+		watch_val("cached blocks", d.view.cache.count)
+		watch_val("rows shown", d.view.visible)
+		watch_val("wrap (cells)", d.view.wrap)
+		watch_val("widest line (cells)", d.view.max_cells)
+		watch_val("folds", d.folds.count)
+		if debug.act("Drop the cache") { view_drop(d); host.host_settle(&app.main) }
+		if debug.act("Fold every block") && d.version != nil { fold_all(app, d) }
+		if debug.act("Unfold everything") { folds_clear(d) }
+	}
+}
+
+// A document's view emptied: its rows counted and its colours asked again.
+view_drop :: proc(d: ^Doc) {
+	view_destroy(&d.view)
+	d.view = {hover_mark = -1, peek_at = -1}
+	d.revision += 1
+}
+
+@(private = "file")
+value_val :: proc(label: string, val: $T) {
+	v := val
+	debug.value(label, reflect.Any{data = &v, id = typeid_of(T)})
+}
+
+// The pools of workers: what waits and what runs.
+@(private = "file")
+panel_workers :: proc(app: ^App) {
+	if debug.section("Files (io)") { value_val("counts", tasks.counts(&app.io)) }
+	if debug.section("Colours, git, finds (bg)") { value_val("counts", tasks.counts(&app.bg)) }
+	if debug.section("Launches") { value_val("counts", tasks.counts(&app.pool)) }
+	watch_val("saves under way", app.saving)
+	if debug.act("Colour again") {
+		if d := current_doc(app); d != nil {
+			for e in d.view.cache.entries {
+				if e.state != .Occupied { continue }
+				info := e.value
+				spans_free(info.spans)
+				info.spans = nil
+				info.spans_stale = false
+				info.asked = false
+			}
+		}
+		host.host_settle(&app.main)
+	}
+}
+
+// The find of the current document: its switches (live), its matches, its acts.
+@(private = "file")
+panel_find :: proc(app: ^App) {
+	f := &app.find
+	debug.toggle("open", &f.open)
+	watch_val("needle", ui.line_edit_string(&f.needle))
+	changed := false
+	changed |= debug.toggle("pattern", &f.regex)
+	changed |= debug.toggle("match case", &f.match_case)
+	changed |= debug.toggle("whole words", &f.whole_word)
+	if changed { f.asked_rev = 0 }
+	watch_val("not a pattern", f.error)
+	d := current_doc(app)
+	if d == nil { return }
+	watch_val("matches", d.find.ranges.count)
+	watch_val("current", d.find.current)
+	watch_val("busy", d.find.busy)
+	if debug.act("Find again") { f.asked_rev = 0; find_refresh(app, d) }
+	if debug.act("Next match") { find_step(app, 1) }
+	if debug.act("Replace all") { find_replace_all(app) }
+}
+
+// The margin's changes of the current document.
+@(private = "file")
+panel_git :: proc(app: ^App) {
+	d := current_doc(app)
+	if d == nil { debug.note("No document"); return }
+	m := &d.marks
+	watch_val("in a repository", m.tracked)
+	watch_val("commit's text read", m.has_base)
+	watch_val("runs", m.runs.count)
+	watch_val("comparing", m.busy)
+	watch_val("due", m.dirty)
+	if debug.act("Read the commit again") { git_ask(app, d, base = true) }
+	if debug.act("Compare now") { m.dirty, m.due_ms = true, 0; host.host_settle(&app.main) }
+	if debug.act("Forget the marks") { collections.array_alloc_clear(&m.runs); host.host_settle(&app.main) }
+}
+
+// The session: where it is written, whether a write is due, and the acts that write it.
+@(private = "file")
+panel_session :: proc(app: ^App) {
+	s := &app.session
+	watch_val("folder", s.dir != "" ? s.dir : state_path("session"))
+	watch_val("due", s.dirty)
+	watch_val("writing", s.writing)
+	watch_val("tabs still to read", s.lazy)
+	if debug.act("Write it now") { s.dirty, s.due_ms = true, 0; session_follow(app) }
+	if debug.act("Read the other tabs") { s.lazy = false; for d in collections.array_alloc_slice(&app.docs) { if d.state == .Lazy { load_ask(app, d) } } }
+}
+
+// The folder: its tree and find in its files.
+@(private = "file")
+panel_folder :: proc(app: ^App) {
+	watch_val("folder", app.folder)
+	t := &app.files
+	watch_val("rows", t.file_rows.count)
+	watch_val("folders read", t.folders.count)
+	watch_val("git letters", app.git_status.letters.count)
+	if app.folder != "" && debug.act("Read the tree again") {
+		ui.file_tree_refresh(t)
+		git_status_ask(app)
+	}
+	if debug.section("Find in files") {
+		s := &app.search
+		watch_val("needle", ui.line_edit_string(&s.needle))
+		watch_val("files", s.files)
+		watch_val("matches", s.matches)
+		watch_val("files read", s.searched)
+		watch_val("busy", s.busy)
+		if debug.act("Find again") { search_start(app) }
+		if s.busy && debug.act("Stop") { search_stop(app) }
+	}
+}

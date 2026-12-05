@@ -1,0 +1,54 @@
+#module plumetool
+
+// startup: the opening's times, measured (src/md/features/opening.md). The release build is run with --probe-start on a
+// file (a source of the toolkit's, of a usual length, by default) several times: each run prints the time from the
+// process's start to the window, and to the first frame that drew the file's text; the median of each is printed.
+// The window is the headless one (the software renderer): the numbers compare builds on one machine; a window of the
+// system on a graphics card opens faster.
+
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:slice"
+#import "std:strings"
+time :: #import "std:temporal"
+#import "std:text/strconv"
+cli :: #import "trame:cli"
+toolbox :: #import "trame:toolbox"
+
+STARTUP_FILE_DEFAULT :: "ext/gui_toolkit/src/ui/text_edit.fm"
+STARTUP_RUNS_DEFAULT :: 9
+
+run_startup :: proc(args: []string) -> cli.Exit {
+	file := STARTUP_FILE_DEFAULT
+	runs := STARTUP_RUNS_DEFAULT
+	if len(args) > 0 { file = args[0] }
+	if len(args) > 1 { runs, _ = strconv.parse_int(args[1]) }
+	window := collections.array_alloc_make(context.temp_allocator, f64, max(runs, 1))
+	text := collections.array_alloc_make(context.temp_allocator, f64, max(runs, 1))
+	wall := collections.array_alloc_make(context.temp_allocator, f64, max(runs, 1))
+	for _ in 0 ..< max(runs, 1) {
+		t0 := os.tick_now()
+		out, code := toolbox.capture({PROGRAM, "--probe-start", file})
+		took := time.duration_milliseconds(os.tick_since(t0))
+		if code != 0 {
+			_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "startup: the probe failed: %s\n", fmt.value(out)))
+			return .Failed
+		}
+		// "window 41.2 ms, first text frame 63.0 ms"
+		parts := strings.fields_alloc(context.temp_allocator, strings.trim_space(out))
+		if len(parts) < 8 {
+			_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "startup: what is %s\n", fmt.value(out)))
+			return .Failed
+		}
+		w, _ := strconv.parse_f64(parts[1])
+		f, _ := strconv.parse_f64(parts[6])
+		collections.array_alloc_append(&window, w)
+		collections.array_alloc_append(&text, f)
+		collections.array_alloc_append(&wall, took)
+	}
+	median :: proc(v: []f64) -> f64 { slice.sort(v); return v[len(v) / 2] }
+	_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "startup (%d runs, %s): window %.1f ms, first text frame %.1f ms, whole process %.1f ms (medians)\n",
+		fmt.value(text.count), fmt.value(file), fmt.value(median(collections.array_alloc_slice(&window))), fmt.value(median(collections.array_alloc_slice(&text))), fmt.value(median(collections.array_alloc_slice(&wall)))))
+	return .Done
+}

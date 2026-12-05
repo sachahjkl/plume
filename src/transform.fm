@@ -1,0 +1,123 @@
+#module plume
+
+// The commands that read the whole text (sort the lines, convert the indentation, select every same text) run on a
+// worker: the interface's thread never goes over a file. The worker gets the version shown (held) and the selections;
+// its answer is taken only if the text did not change meanwhile, as one undo step.
+
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:slice"
+#import "std:strings"
+host :: #import "trame:host"
+tasks :: #import "trame:tasks"
+#import "trame:ui"
+text :: #import "text"
+
+Transform_Kind :: enum u8 { Sort, Indent_Spaces, Indent_Tabs, Matches }
+
+Transform :: struct {
+	app:         ^App,
+	id:          u32,
+	kind:        Transform_Kind,
+	revision:    u64,
+	version:     ^text.Version,     // (held)
+	first, last: int,               // Sort: the lines
+	tab:         int,
+	needle:      string,            // Matches (heap)
+	result:      ^text.Version,     // Sort, Indent (held)
+	ranges:      collections.Array(text.Range),
+}
+
+transform_ask :: proc(app: ^App, d: ^Doc, kind: Transform_Kind, first: int = 0, last: int = 0, needle: string = "") {
+	if d.version == nil { return }
+	heap := os.heap_allocator()
+	j := memory.allocator_new(heap, Transform)
+	j^ = {
+		app = app, id = d.id, kind = kind, revision = d.revision,
+		version = text.retain(d.version), first = first, last = last,
+		tab = d_tab(app, d), needle = strings.clone_or_empty(heap, needle),
+		ranges = collections.array_alloc_make(heap, text.Range, 0),
+	}
+	if !tasks.add(&app.bg, transform_run, j, {urgent = true}) { transform_free(j) }
+}
+
+@(private = "file")
+transform_free :: proc(j: ^Transform) {
+	heap := os.heap_allocator()
+	text.release(j.version)
+	text.release(j.result)
+	memory.allocator_free_string(heap, j.needle)
+	collections.array_alloc_destroy(&j.ranges)
+	memory.allocator_free_ptr(heap, j)
+}
+
+@(private = "file")
+transform_run :: proc(data: rawptr) {
+	j := (^Transform)(data)
+	v := j.version
+	switch j.kind {
+	case .Sort:
+		lines := memory.allocator_make_slice(context.temp_allocator, string, j.last - j.first + 1)
+		for i in j.first ..= j.last { lines[i - j.first] = text.line(v, i) }
+		slice.sort(lines)
+		joined := strings.join(context.temp_allocator, lines, "\n") or_else ""
+		j.result, _ = text.replace(v, {j.first, 0}, {j.last, len(text.line(v, j.last))}, joined)
+	case .Indent_Spaces, .Indent_Tabs:
+		edits := collections.array_alloc_make(context.temp_allocator, text.Edit, 0)
+		n := text.line_count(v)
+		for i in 0 ..< n {
+			l := text.line(v, i)
+			cells, bytes := text.indent_of(l, j.tab)
+			if bytes == 0 { continue }
+			want: string
+			if j.kind == .Indent_Spaces {
+				want = strings.repeat_alloc(context.temp_allocator, " ", cells)
+			} else {
+				want = strings.concatenate(context.temp_allocator, []string{
+					strings.repeat_alloc(context.temp_allocator, "\t", cells / j.tab),
+					strings.repeat_alloc(context.temp_allocator, " ", cells % j.tab),
+				}) or_else ""
+			}
+			if want != l[:bytes] { collections.array_alloc_append(&edits, text.Edit{{i, 0}, {i, bytes}, want}) }
+		}
+		if edits.count > 0 { j.result = text.replace_many(v, collections.array_alloc_slice(&edits)) }
+	case .Matches:
+		f, err := text.finder_make({needle = j.needle, match_case = true})
+		if err == .None {
+			text.find_all(v, &f, &j.ranges)
+			text.finder_destroy(&f)
+		}
+	}
+	if !ui.post(&j.app.main.state, transform_done, j) { transform_free(j) }
+}
+
+@(private = "file")
+transform_done :: proc(data: rawptr, _: u64) {
+	j := (^Transform)(data)
+	defer transform_free(j)
+	app := j.app
+	d := doc_by_id(app, j.id)
+	if d == nil { return }
+	if d.revision != j.revision { say(app, tr("The text changed meanwhile: nothing was done")); return }
+	switch j.kind {
+	case .Sort:
+		doc_take_version(d, j.result)
+		collections.array_alloc_clear(&d.sels)
+		collections.array_alloc_append(&d.sels, Sel{anchor = {j.first, 0}, head = {j.last, len(text.line(d.version, j.last))}, cells = -1})
+		d.primary = 0
+		after_command(app, d)
+	case .Indent_Spaces, .Indent_Tabs:
+		if j.result == nil { return }
+		doc_take_version(d, j.result)
+		after_command(app, d)
+	case .Matches:
+		if j.ranges.count == 0 { return }
+		collections.array_alloc_clear(&d.sels)
+		for r in collections.array_alloc_slice(&j.ranges) { collections.array_alloc_append(&d.sels, Sel{anchor = r.from, head = r.to, cells = -1}) }
+		d.primary = 0
+		sels_normalize(d)
+		app.follow_caret = true
+	}
+	host.host_settle(&app.main)
+}

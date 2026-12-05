@@ -1,0 +1,30 @@
+#module plume
+
+// Updates: Trame's (prefs_page.updates_*, trame:update's Updater). It checks plume's latest release a while after
+// the start and then every day, downloads the program it names, checks it against its signed manifest (src/update) and
+// puts it in place of this one; the new plume runs at the next start (the settings' Restart now, or the next time).
+// Only the installed copy does it by itself (update.auto; `plume --install` or the Setup installs it, on Linux and
+// Windows): a build, or a copy run where it was unpacked, is updated when the settings' Check now asks. A copy from the
+// Nix store is left to Nix (the Updater says so).
+
+fmt :: #import "std:format"
+#import "trame:host"
+prefs_page :: #import "trame:prefs_page"
+update :: #import "trame:update"
+plume_update :: #import "update"
+
+updates_init :: proc(app: ^App) {
+	prefs_page.updates_start(&app.updates, {
+		product = plume_update.PRODUCT, repository = "sachahjkl/plume", version = APP_VERSION,
+		prefs = &app.prefs, install = &app.install, state = &app.main.state, window = app.main.win,
+	})
+}
+
+// At each turn of the loop: what changed is said.
+app_updates_follow :: proc(app: ^App) {
+	changed, st := prefs_page.updates_follow(&app.updates)
+	if changed {
+		host.host_settle(&app.main)
+		if words, _ := update.notice(st); words != "" { say(app, "%s", fmt.value(words)) }
+	}
+}

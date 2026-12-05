@@ -1,0 +1,256 @@
+#module plume
+
+// The side panels (src/md/features/folder.md): the folder's files and find in its files, two views of the toolkit docked
+// at the window's left edge (one alone has no tab strip; both, the toolkit's tabs). The files are the toolkit's
+// ui.file_tree: folders read on its chores, its filter, its file acts and drags; plume gives it the open file and git's
+// letters. Each panel's top is a dense title row whose acts show while the pointer is on it.
+
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:strings"
+host :: #import "trame:host"
+lucide :: #import "trame:lucide"
+tasks :: #import "trame:tasks"
+#import "trame:ui"
+
+VIEW_FILES  :: "files"
+// The dock space between the title bar and the status bar: the side panels' (the bars go across the whole window).
+BODY_SPACE :: "body"
+// The side panels' width, in ems.
+SIDE_EM :: 17
+
+// Git's state of the folder's files: a letter per changed file, by its path relative to the repository's top.
+Git_Status :: struct {
+	letters: collections.Map(string, u8),   // (heap keys)
+	top:     string,                        // the repository's top (heap; "": none)
+	branch:  string,                        // its branch (heap; "": none, or not a repository)
+	asked:   bool,
+	serial:  u64,
+}
+
+side_views_register :: proc(app: ^App) {
+	vs := &app.views
+	ui.view_register(vs, VIEW_FILES, files_view, ui.View_Options{title = "Files", icon = lucide.FOLDER_TREE, home = .Panel, home_place = {space = BODY_SPACE, edge = .Right}, extent_em = SIDE_EM, min_width_em = 10})
+	settings_view_register(app)
+}
+
+side_destroy :: proc(app: ^App) {
+	ui.file_tree_destroy(&app.files)
+	git_status_clear(&app.git_status)
+	collections.map_alloc_destroy(&app.git_status.letters)
+}
+
+@(private = "file")
+git_status_clear :: proc(g: ^Git_Status) {
+	heap := os.heap_allocator()
+	for e in g.letters.entries {
+		if e.state == .Occupied { memory.allocator_free_string(heap, e.key) }
+	}
+	collections.map_alloc_clear(&g.letters)
+	memory.allocator_free_string(heap, g.top)
+	memory.allocator_free_string(heap, g.branch)
+	g.top, g.branch = "", ""
+}
+
+// The folder of the tree and of find in files; its panel shown.
+folder_set :: proc(app: ^App, path: string) {
+	heap := os.heap_allocator()
+	if app.folder != path {
+		memory.allocator_free_string(heap, app.folder)
+		app.folder = strings.clone_or_empty(heap, path)
+	}
+	ui.file_tree_set_root(&app.files, app.folder)
+	app.palette_state.sources.files_due = true
+	app.files.type_filters = false
+	app.files.no_system_drops = true   // (files dropped on the window open in tabs: app_input)
+	files_show(app)
+	git_status_ask(app)
+	session_dirty(app)
+	host.host_settle(&app.main)
+}
+
+files_show :: proc(app: ^App) {
+	if !ui.view_is_open(&app.views, VIEW_FILES) { ui.view_open(&app.views, VIEW_FILES, app) }
+}
+
+files_shown :: proc(app: ^App) -> bool { return ui.view_is_open(&app.views, VIEW_FILES) }
+
+files_toggle :: proc(app: ^App) {
+	if files_shown(app) { ui.view_close(&app.views, VIEW_FILES); return }
+	if app.folder == "" {
+		if d := current_doc(app); d != nil && d.path != "" { folder_set(app, filepath.parent(d.path)); return }
+		folder_dialog(app)
+		return
+	}
+	files_show(app)
+}
+
+// A panel's top: its title in small capitals, weak, and its acts at the right while the pointer is on the row (or the
+// keyboard is in it). Returns the row's box: a caller builds its acts in it.
+side_header :: proc(id, title: string) -> (shown: bool) {
+	em := ui.font_size()
+	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.1))})
+	row := ui.build_box({.Hot_Within}, id)
+	ui.push_parent(row)
+	ui.space(ui.SPACE_3)
+	ui.next({width = ui.fill(), height = ui.pct(1), font_size = em * 0.8})
+	if ui.tags("weak") { ui.label(fmt.printf_alloc(context.temp_allocator, "%s###title", fmt.value(strings.to_upper_alloc(context.temp_allocator, title)))) }
+	return ui.hot_within(row.key)
+}
+
+side_header_end :: proc() {
+	ui.space(ui.SPACE_2)
+	ui.pop_parent()
+}
+
+// A small act of a panel's title row: its icon, its words as a tooltip.
+side_act :: proc(id, icon, tip: string) -> bool {
+	em := ui.font_size()
+	ui.next({width = ui.px(em * 1.7), height = ui.px(em * 1.7), radius = em * 0.3})
+	return ui.button(id, icon = icon, o = {face = .Ghost, tip = tip, icon_font = ui.lucide_icons()}).clicked
+}
+
+// The folder's files.
+files_view :: proc(v: ^ui.View, app: ^App) {
+	ui.view_title(v, app.folder != "" ? filepath.base_name(app.folder) : tr("Files"))
+	t := &app.files
+	ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
+	if ui.column(id = "###files") {
+		if side_header("###files_head", app.folder != "" ? filepath.base_name(app.folder) : tr("Files")) && app.folder != "" {
+			if side_act("files_new", lucide.FILE_PLUS, tr("New file")) { ui.file_tree_command_run(t, "file_tree.new_file") }
+			if side_act("files_new_folder", lucide.FOLDER_PLUS, tr("New folder")) { ui.file_tree_command_run(t, "file_tree.new_folder") }
+			if side_act("files_refresh", lucide.REFRESH_CW, tr("Read the folder again")) { ui.file_tree_refresh(t); git_status_ask(app) }
+			if side_act("files_collapse", lucide.LIST_CHEVRONS_DOWN_UP, tr("Close every folder")) { ui.file_tree_command_run(t, "file_tree.collapse_all") }
+			if side_act("files_open", lucide.FOLDER_OPEN, ui.command_tip(ACTIONS[.Open_Folder])) { folder_dialog(app) }
+		}
+		side_header_end()
+		if app.folder == "" {
+			ui.next({width = ui.fill(), height = ui.fill()})
+			if ui.empty_state("###files_empty", {icon = lucide.FOLDER_TREE, title = tr("No folder"), actions = {{text = tr("Open a folder…"), icon = lucide.FOLDER_OPEN}}}) == 0 { folder_dialog(app) }
+			return
+		}
+		if d := current_doc(app); d != nil && d.path != t.open_file { ui.file_tree_set_open_file(t, d.path) }
+		ui.next({width = ui.fill(), height = ui.fill()})
+		if shown, ok := ui.file_tree("###tree", t); ok {
+			for i in shown.first ..< shown.last {
+				letter, tag := git_letter(app, i)
+				ui.file_tree_row(t, i, {trailing = letter, trailing_tag = tag})
+			}
+		}
+		if t.chosen >= 0 {
+			if p := ui.file_tree_path(t, t.chosen); p != "" { open_request(app, {path = strings.clone_or_empty(context.temp_allocator, p)}) }
+		}
+	}
+}
+
+// Relative path from `base` to `target` with forward slashes (ok = false when target is not under base).
+path_rel :: proc(base, target: string, allocator: Allocator = context.temp_allocator) -> (rel: string, ok: bool) {
+	b, _ := strings.replace_all(context.temp_allocator, base, "\\", "/")
+	t, _ := strings.replace_all(context.temp_allocator, target, "\\", "/")
+	b = strings.trim_right(b, "/")
+	if !strings.has_prefix(t, b) { return "", false }
+	if len(t) == len(b) { return "", true }
+	if t[len(b)] != '/' { return "", false }
+	return strings.clone_or_empty(allocator, t[len(b) + 1:]), true
+}
+
+// A row's git letter and its colour: M changed (warn), A added (good), U not tracked (good), D removed (bad).
+@(private = "file")
+git_letter :: proc(app: ^App, i: int) -> (letter, tag: string) {
+	g := &app.git_status
+	if g.letters.count == 0 || g.top == "" { return "", "" }
+	e := ui.file_tree_entry(&app.files, i)
+	if e.folder { return "", "" }
+	path := ui.file_tree_path(&app.files, i)
+	rel, ok_rel := path_rel(g.top, path, context.temp_allocator)
+	if !ok_rel { return "", "" }
+	c, ok := collections.map_alloc_get(&g.letters, rel)
+	if !ok { return "", "" }
+	switch c {
+	case 'M':      return "M", "warn"
+	case 'A':      return "A", "good"
+	case '?':      return "U", "good"
+	case 'D':      return "D", "bad"
+	case 'R':      return "R", "warn"
+	}
+	return "", ""
+}
+
+////////////////////////////////
+// git status, on a worker
+
+Git_Status_Job :: struct {
+	app:     ^App,
+	serial:  u64,
+	folder:  string,
+	top:     string,
+	branch:  string,
+	letters: collections.Map(string, u8),
+}
+
+// The folder's git letters asked again (a folder set, a save, the tree read again). Held back with the optional work.
+git_status_ask :: proc(app: ^App) {
+	if app.folder == "" || app.hold_optional { return }
+	heap := os.heap_allocator()
+	app.git_status.serial += 1
+	j := memory.allocator_new(heap, Git_Status_Job)
+	j^ = {app = app, serial = app.git_status.serial, folder = strings.clone_or_empty(heap, app.folder), letters = collections.map_alloc_make(heap, string, u8, 0)}
+	if !tasks.add(&app.bg, git_status_run, j) { git_status_job_free(j) }
+}
+
+@(private = "file")
+git_status_job_free :: proc(j: ^Git_Status_Job) {
+	heap := os.heap_allocator()
+	for e in j.letters.entries {
+		if e.state == .Occupied { memory.allocator_free_string(heap, e.key) }
+	}
+	collections.map_alloc_destroy(&j.letters)
+	memory.allocator_free_string(heap, j.folder)
+	memory.allocator_free_string(heap, j.top)
+	memory.allocator_free_string(heap, j.branch)
+	memory.allocator_free_ptr(heap, j)
+}
+
+@(private = "file")
+git_status_run :: proc(data: rawptr) {
+	j := (^Git_Status_Job)(data)
+	heap := os.heap_allocator()
+	if out, ok := git_run_cmd(j.folder, "rev-parse", "--show-toplevel"); ok {
+		j.top = strings.clone_or_empty(heap, strings.trim_space(out))
+		if out3, ok3 := git_run_cmd(j.top, "branch", "--show-current"); ok3 {
+			j.branch = strings.clone_or_empty(heap, strings.trim_space(out3))
+		}
+		if out2, ok2 := git_run_cmd(j.top, "status", "--porcelain=v1", "-uall"); ok2 {
+			for line in strings.split_lines_alloc(context.temp_allocator, out2) {
+				if len(line) < 4 { continue }
+				x, y := line[0], line[1]
+				path := line[3:]
+				if i := strings.index_string(path, " -> "); i >= 0 { path = path[i + 4:] }
+				path = strings.trim_prefix(strings.trim_suffix(path, "\""), "\"")
+				c := y != ' ' ? y : x
+				if x == '?' { c = '?' } else if x == 'A' { c = 'A' } else if x == 'R' { c = 'R' }
+				collections.map_alloc_set(&j.letters, strings.clone_or_empty(heap, path), c)
+			}
+		}
+	}
+	if !ui.post(&j.app.main.state, git_status_done, j) { git_status_job_free(j) }
+}
+
+@(private = "file")
+git_status_done :: proc(data: rawptr, _: u64) {
+	j := (^Git_Status_Job)(data)
+	defer git_status_job_free(j)
+	g := &j.app.git_status
+	if j.serial != g.serial { return }
+	git_status_clear(g)
+	g.top, j.top = j.top, ""
+	g.branch, j.branch = j.branch, ""
+	for e in j.letters.entries {
+		if e.state == .Occupied { collections.map_alloc_set(&g.letters, e.key, e.value) }
+	}
+	collections.map_alloc_clear(&j.letters)
+	host.host_settle(&j.app.main)
+}

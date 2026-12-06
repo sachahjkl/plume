@@ -651,7 +651,12 @@ doc_uses_spaces :: proc(app: ^App, d: ^Doc) -> bool {
 }
 
 // The keyboard to the current document's text.
-focus_editor :: proc(app: ^App) { app.focus_editor = true }
+focus_editor :: proc(app: ^App) {
+	app.focus_editor = true
+	for sh in collections.array_alloc_slice(&app.shells.list) { sh.focus = false }
+	app.shells.group.focused = nil
+	host.host_settle(&app.main)
+}
 
 ////////////////////////////////
 // Files dropped

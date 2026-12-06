@@ -18,7 +18,7 @@ text :: #import "text"
 Action :: enum u8 {
 	New, Open, Open_Folder, Recent, Save, Save_As, Save_All, Reload, Close_Tab,
 	Go_To_File,
-	Run_Recipe, Rerun_Recipe, Terminal, Next_Place, Previous_Place, Reopen_Tab,
+	Run_Recipe, Rerun_Recipe, Terminal, Focus_Terminal, Focus_Editor, Toggle_Terminal, Next_Place, Previous_Place, Reopen_Tab,
 	Undo, Redo, Find, Replace, Find_Next, Find_Previous, Find_In_Files, Go_To_Line,
 	Select_Next, Select_All_Matches, Split_Lines, Select_Line, Delete_Line, Duplicate_Line, Move_Line_Up, Move_Line_Down,
 	Toggle_Comment, Join_Lines, Line_Below, Line_Above, Go_To_Bracket, Upper_Case, Lower_Case, Sort_Lines,
@@ -51,7 +51,10 @@ ACTIONS := [Action]ui.Command{
 	.Find_In_Files  = {id = "find_in_files", label = i18n.later("Find in the folder's files"), group = i18n.later("Find"), keys = {{.F, {.Ctrl, .Shift}}}, icon = lucide.FILE_SEARCH, tags = {"grep", "search", "project", "all files"}, scope = .Window},
 	.Run_Recipe     = {id = "run_recipe", label = i18n.later("Run a recipe…"), group = i18n.later("Terminal"), keys = {{.R, {.Ctrl, .Shift}}}, icon = lucide.PLAY, tags = {"task", "build", "make", "just", "npm"}, scope = .Window},
 	.Rerun_Recipe   = {id = "rerun_recipe", label = i18n.later("Run the last recipe again"), group = i18n.later("Terminal"), keys = {{.B, {.Ctrl, .Shift}}}, icon = lucide.PLAY, tags = {"build", "again", "task"}, scope = .Window},
-	.Terminal       = {id = "terminal", label = i18n.later("Terminal"), group = i18n.later("Terminal"), keys = {{.Grave, {.Ctrl}}}, icon = lucide.TERMINAL, tags = {"shell", "console", "command line"}, scope = .Window},
+	.Terminal       = {id = "terminal", label = i18n.later("Terminal"), group = i18n.later("Terminal"), keys = {{.Grave, {.Ctrl}}}, icon = lucide.TERMINAL, tags = {"shell", "console", "command line", "focus", "toggle"}, scope = .Window},
+	.Focus_Terminal = {id = "focus_terminal", label = i18n.later("Focus terminal"), group = i18n.later("Terminal"), keys = {{.Grave, {.Ctrl, .Shift}}}, icon = lucide.TERMINAL, tags = {"shell", "console", "switch", "open"}, scope = .Window},
+	.Focus_Editor   = {id = "focus_editor", label = i18n.later("Focus editor"), group = i18n.later("View"), keys = {{.N1, {.Ctrl}}}, icon = lucide.TEXT_CURSOR, tags = {"code", "text", "document", "switch", "terminal"}, scope = .Window},
+	.Toggle_Terminal = {id = "toggle_terminal", label = i18n.later("Toggle terminal"), group = i18n.later("Terminal"), icon = lucide.TERMINAL, tags = {"shell", "console", "hide", "close", "show"}, scope = .Window},
 	.Next_Place     = {id = "next_place", label = i18n.later("Next error"), group = i18n.later("Terminal"), keys = {{.F8, {}}}, icon = lucide.ALERT_TRIANGLE, tags = {"problem", "warning", "compiler"}, scope = .Window},
 	.Previous_Place = {id = "previous_place", label = i18n.later("Previous error"), group = i18n.later("Terminal"), keys = {{.F8, {.Shift}}}, icon = lucide.ALERT_TRIANGLE, tags = {"problem", "warning", "compiler"}, scope = .Window},
 	.Reopen_Tab     = {id = "reopen_tab", label = i18n.later("Reopen the closed tab"), group = i18n.later("File"), keys = {{.T, {.Ctrl, .Shift}}}, icon = lucide.HISTORY, tags = {"undo close", "restore", "last"}, scope = .Window},
@@ -137,7 +140,7 @@ action_enabled :: proc(app: ^App, a: Action) -> bool {
 	case .Reload:          return named
 	case .Close_Tab:       return d != nil
 	case .Find, .Replace, .Find_Next, .Find_Previous, .Go_To_Line, .Go_To_Bracket, .Fold, .Unfold, .Fold_All, .Unfold_All,
-	     .Select_Next, .Select_All_Matches, .Split_Lines, .Select_Line, .Language:
+	     .Select_Next, .Select_All_Matches, .Split_Lines, .Select_Line, .Language, .Focus_Editor:
 		return doc
 	case .Delete_Line, .Duplicate_Line, .Move_Line_Up, .Move_Line_Down, .Toggle_Comment, .Join_Lines, .Line_Below,
 	     .Line_Above, .Upper_Case, .Lower_Case, .Sort_Lines, .Encoding, .Line_Ending, .Indentation:
@@ -183,6 +186,9 @@ action_run :: proc(app: ^App, a: Action) {
 	case .Run_Recipe:     palette_open_on(app, .Commands)
 	case .Rerun_Recipe:   recipe_rerun(app)
 	case .Terminal:       terminal_toggle(app)
+	case .Focus_Terminal: terminal_focus(app)
+	case .Focus_Editor:   focus_editor(app)
+	case .Toggle_Terminal: terminal_toggle_visibility(app)
 	case .Reopen_Tab:     reopen_tab(app)
 	case .Next_Place:     place_step(app, false)
 	case .Previous_Place: place_step(app, true)

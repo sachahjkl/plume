@@ -11,6 +11,7 @@
 #import "std:strings"
 utf8 :: #import "std:text/utf8"
 #import "trame:platform"
+syntax :: #import "trame:syntax"
 #import "trame:ui"
 text :: #import "text"
 
@@ -198,7 +199,7 @@ keys_typing :: proc(app: ^App, d: ^Doc) {
 		b := strings.allocator_builder_make(context.temp_allocator)
 		for r in collections.array_alloc_slice(&st.typed) { if r >= ' ' && r != 0x7f { strings.allocator_builder_append_rune(&b, u32(r)) } }
 		collections.array_alloc_clear(&st.typed)
-		if s := strings.allocator_builder_to_string(&b); s != "" { insert_text(app, d, s, .Insert) }
+		if s := strings.allocator_builder_to_string(&b); s != "" { insert_typed(app, d, s) }
 	}
 	if d.results {
 		if ui.key_press(.Return) { results_go(app, d, doc_primary(d).head.line) }
@@ -217,23 +218,384 @@ insert_text :: proc(app: ^App, d: ^Doc, s: string, kind: Edit_Kind) {
 	doc_apply(d, edits, kind)
 }
 
-// A line break that keeps the line's indentation, one step deeper after an opening bracket or a colon.
+// Inserts typed text, running electric dedent for closing brackets ('}', ']', ')') and switch-label colons (':').
+@(private = "file")
+insert_typed :: proc(app: ^App, d: ^Doc, s: string) {
+	start := 0
+	for i in 0 ..< len(s) {
+		c := s[i]
+		if c != '}' && c != ']' && c != ')' && c != ':' { continue }
+		if i > start { insert_text(app, d, s[start:i], .Insert) }
+		if c == ':' {
+			insert_colon(app, d)
+		} else {
+			insert_closing(app, d, c)
+		}
+		start = i + 1
+	}
+	if start < len(s) { insert_text(app, d, s[start:], .Insert) }
+}
+
+// Inserts a closing bracket ('}', ']', ')'), dedenting the line to the matching opening bracket's line indentation when
+// the closing bracket is the first non-whitespace character on the line.
+@(private = "file")
+insert_closing :: proc(app: ^App, d: ^Doc, ch: u8) {
+	sels := collections.array_alloc_slice(&d.sels)
+	edits := memory.allocator_make_slice(context.temp_allocator, text.Edit, len(sels))
+	ch_buf := [1]u8{ch}
+	ch_str := string(ch_buf[:])
+	dedented := false
+	for x, i in sels {
+		lo, hi := sel_lo(x), sel_hi(x)
+		l := text.line(d.version, lo.line)
+		same_line_prev := i > 0 && sel_lo(sels[i - 1]).line == lo.line
+		if sel_empty(x) && !same_line_prev && text.blank(l[:lo.col]) {
+			if open_pos, ok := find_matching_open(d, lo.line, ch); ok {
+				open_l := text.line(d.version, open_pos.line)
+				_, open_bytes := text.indent_of(open_l, d_tab(app, d))
+				want := open_l[:open_bytes]
+				if want != l[:lo.col] {
+					rep := strings.concatenate(context.temp_allocator, []string{want, ch_str}) or_else ch_str
+					edits[i] = {{lo.line, 0}, hi, rep}
+					dedented = true
+					continue
+				}
+			}
+		}
+		edits[i] = {lo, hi, ch_str}
+	}
+	doc_apply(d, edits, dedented ? .Other : .Insert)
+}
+
+// Inserts ':', dedenting a `case ...:` or `default:` label to match an earlier label in the same `{ ... }` block.
+@(private = "file")
+insert_colon :: proc(app: ^App, d: ^Doc) {
+	sels := collections.array_alloc_slice(&d.sels)
+	edits := memory.allocator_make_slice(context.temp_allocator, text.Edit, len(sels))
+	tab := d_tab(app, d)
+	dedented := false
+	for x, i in sels {
+		lo, hi := sel_lo(x), sel_hi(x)
+		l := text.line(d.version, lo.line)
+		same_line_prev := i > 0 && sel_lo(sels[i - 1]).line == lo.line
+		if sel_empty(x) && !same_line_prev {
+			cur_cells, ind_bytes := text.indent_of(l, tab)
+			if lo.col > ind_bytes {
+				trimmed := strings.trim_right_space(l[ind_bytes:lo.col])
+				if is_switch_label(trimmed) {
+					if open_pos, ok := find_matching_open(d, lo.line, '}'); ok {
+						if prev_ind, has_prev := find_prev_switch_label(d, open_pos.line, lo.line, tab); has_prev {
+							prev_cells, _ := text.indent_of(prev_ind, tab)
+							if cur_cells > prev_cells {
+								rep := strings.concatenate(context.temp_allocator, []string{prev_ind, l[ind_bytes:lo.col], ":"}) or_else ":"
+								edits[i] = {{lo.line, 0}, hi, rep}
+								dedented = true
+								continue
+							}
+						}
+					}
+				}
+			}
+		}
+		edits[i] = {lo, hi, ":"}
+	}
+	doc_apply(d, edits, dedented ? .Other : .Insert)
+}
+
+@(private = "file")
+Line_Lex :: struct {
+	line_comment: string,
+	block_open:   string,
+	block_close:  string,
+	block_nests:  bool,
+	char_quote:   bool,
+}
+
+@(private = "file")
+doc_line_lex :: proc(d: ^Doc) -> Line_Lex {
+	if !d.has_language { return {} }
+	return {
+		line_comment = d.language.line_comment,
+		block_open   = d.language.block_open,
+		block_close  = d.language.block_close,
+		block_nests  = d.language.block_nests,
+		char_quote   = d.language.char_quote,
+	}
+}
+
+@(private = "file")
+fresh_span_class :: proc(d: ^Doc, line, col: int) -> (class: syntax.Class, ok: bool) {
+	if d.version == nil || line < 0 || line >= text.line_count(d.version) { return }
+	b, k := text.block_of(d.version, line)
+	blk := d.version.blocks[b]
+	info, has := collections.map_alloc_get(&d.view.cache, blk)
+	if !has || info.serial != blk.serial || info.spans == nil || info.spans_stale || k >= len(info.spans) { return }
+	spans := info.spans[k]
+	lo, hi := 0, len(spans)
+	for lo < hi {
+		mid := (lo + hi) / 2
+		if spans[mid].end <= col { lo = mid + 1 } else { hi = mid }
+	}
+	if lo < len(spans) && spans[lo].start <= col { return spans[lo].class, true }
+	return .Plain, true
+}
+
+// Returns `prefix` trimmed up to the last non-whitespace byte of code (trailing comments and spaces ignored).
+line_code_prefix :: proc(d: ^Doc, line: int, prefix: string) -> string {
+	lex := doc_line_lex(d)
+	in_str: u8 = 0
+	block_depth := 0
+	last_code := -1
+	i := 0
+	for i < len(prefix) {
+		c := prefix[i]
+		if in_str != 0 {
+			if c == '\\' && i + 1 < len(prefix) { i += 2; continue }
+			if c == in_str { in_str = 0; last_code = i }
+			i += 1
+			continue
+		}
+		if block_depth > 0 {
+			if lex.block_nests && lex.block_open != "" && strings.has_prefix(prefix[i:], lex.block_open) {
+				block_depth += 1
+				i += len(lex.block_open)
+				continue
+			}
+			if lex.block_close != "" && strings.has_prefix(prefix[i:], lex.block_close) {
+				block_depth -= 1
+				i += len(lex.block_close)
+				continue
+			}
+			i += 1
+			continue
+		}
+		if lex.line_comment != "" && strings.has_prefix(prefix[i:], lex.line_comment) { break }
+		if lex.block_open != "" && strings.has_prefix(prefix[i:], lex.block_open) {
+			block_depth = 1
+			i += len(lex.block_open)
+			continue
+		}
+		if d.has_language && (c == '"' || (lex.char_quote && c == '\'')) {
+			in_str = c
+			last_code = i
+			i += 1
+			continue
+		}
+		if c != ' ' && c != '\t' && c != '\r' { last_code = i }
+		i += 1
+	}
+	if last_code < 0 { return "" }
+	if cls, ok := fresh_span_class(d, line, last_code); ok && cls == .Comment { return "" }
+	return prefix[:last_code + 1]
+}
+
+@(private = "file")
+Bracket_Hit :: struct { col: int, is_open: bool }
+
+// Collects all code occurrences of `open_ch` and `close_ch` on `s` (skipping strings and comments), and reports whether
+// `s` closed a block comment that opened on an earlier line.
+@(private = "file")
+scan_line_brackets :: proc(d: ^Doc, line: int, s: string, open_ch, close_ch: u8, lex: Line_Lex, out: ^collections.Array(Bracket_Hit)) -> (unmatched_block_close: bool) {
+	collections.array_alloc_clear(out)
+	in_str: u8 = 0
+	block_depth := 0
+	i := 0
+	for i < len(s) {
+		c := s[i]
+		if in_str != 0 {
+			if c == '\\' && i + 1 < len(s) { i += 2; continue }
+			if c == in_str { in_str = 0 }
+			i += 1
+			continue
+		}
+		if block_depth > 0 {
+			if lex.block_nests && lex.block_open != "" && strings.has_prefix(s[i:], lex.block_open) {
+				block_depth += 1
+				i += len(lex.block_open)
+				continue
+			}
+			if lex.block_close != "" && strings.has_prefix(s[i:], lex.block_close) {
+				block_depth -= 1
+				i += len(lex.block_close)
+				continue
+			}
+			i += 1
+			continue
+		}
+		if lex.line_comment != "" && strings.has_prefix(s[i:], lex.line_comment) { break }
+		if lex.block_close != "" && strings.has_prefix(s[i:], lex.block_close) {
+			// Everything earlier on this line was inside a block comment from a previous line.
+			collections.array_alloc_clear(out)
+			unmatched_block_close = true
+			i += len(lex.block_close)
+			continue
+		}
+		if lex.block_open != "" && strings.has_prefix(s[i:], lex.block_open) {
+			block_depth = 1
+			i += len(lex.block_open)
+			continue
+		}
+		if d.has_language && (c == '"' || (lex.char_quote && c == '\'')) {
+			in_str = c
+			i += 1
+			continue
+		}
+		if c == open_ch || c == close_ch {
+			if cls, ok := fresh_span_class(d, line, i); !ok || (cls != .Str && cls != .Comment) {
+				collections.array_alloc_append(out, Bracket_Hit{i, c == open_ch})
+			}
+		}
+		i += 1
+	}
+	return
+}
+
+// Scans backwards from `from_line - 1` for the unmatched opening bracket matching `close_ch` ('}', ']', ')'),
+// bounded by `text.SCAN_LINES` and `text.SCAN_BYTES` and skipping strings and comments.
+@(private = "file")
+find_matching_open :: proc(d: ^Doc, from_line: int, close_ch: u8) -> (pos: text.Pos, ok: bool) {
+	open_ch: u8
+	switch close_ch {
+	case '}': open_ch = '{'
+	case ']': open_ch = '['
+	case ')': open_ch = '('
+	case:     return {}, false
+	}
+	lex := doc_line_lex(d)
+	hits := collections.array_alloc_make(context.temp_allocator, Bracket_Hit, 16)
+	depth := 0
+	in_block_back := false
+	bytes := 0
+	for li := from_line - 1; li >= 0 && from_line - li <= text.SCAN_LINES && bytes < text.SCAN_BYTES; li -= 1 {
+		s := text.line(d.version, li)
+		bytes += len(s) + 1
+		slice_s := s
+		if in_block_back {
+			if lex.block_open == "" { break }
+			idx := strings.index_string(s, lex.block_open)
+			if idx < 0 { continue }
+			in_block_back = false
+			slice_s = s[:idx]
+		}
+		unmatched_close := scan_line_brackets(d, li, slice_s, open_ch, close_ch, lex, &hits)
+		hs := collections.array_alloc_slice(&hits)
+		for k := len(hs) - 1; k >= 0; k -= 1 {
+			if hs[k].is_open {
+				if depth == 0 { return {li, hs[k].col}, true }
+				depth -= 1
+			} else {
+				depth += 1
+			}
+		}
+		if unmatched_close { in_block_back = true }
+	}
+	return {}, false
+}
+
+@(private = "file")
+is_switch_label :: proc(trimmed: string) -> bool {
+	if len(trimmed) == 0 || strings.index_byte(trimmed, ';') >= 0 { return false }
+	if trimmed == "default" || trimmed == "case" { return true }
+	if strings.has_prefix(trimmed, "case") && len(trimmed) > 4 {
+		next := trimmed[4]
+		if next == ' ' || next == '\t' || next == '(' { return true }
+	}
+	return false
+}
+
+// Finds the indentation of the previous `case`/`default` label at the same brace depth inside the block starting at `open_line`.
+@(private = "file")
+find_prev_switch_label :: proc(d: ^Doc, open_line, cur_line, tab: int) -> (indent: string, ok: bool) {
+	lex := doc_line_lex(d)
+	hits := collections.array_alloc_make(context.temp_allocator, Bracket_Hit, 16)
+	depth := 0
+	in_block_back := false
+	bytes := 0
+	for li := cur_line - 1; li > open_line && cur_line - li <= text.SCAN_LINES && bytes < text.SCAN_BYTES; li -= 1 {
+		s := text.line(d.version, li)
+		bytes += len(s) + 1
+		slice_s := s
+		if in_block_back {
+			if lex.block_open == "" { break }
+			idx := strings.index_string(s, lex.block_open)
+			if idx < 0 { continue }
+			in_block_back = false
+			slice_s = s[:idx]
+		}
+		unmatched_close := scan_line_brackets(d, li, slice_s, '{', '}', lex, &hits)
+		hs := collections.array_alloc_slice(&hits)
+		for k := len(hs) - 1; k >= 0; k -= 1 {
+			if hs[k].is_open { depth -= 1 } else { depth += 1 }
+		}
+		if depth < 0 { break }
+		if depth == 0 && !unmatched_close {
+			code := line_code_prefix(d, li, slice_s)
+			if len(code) > 0 && code[len(code) - 1] == ':' {
+				_, ind := text.indent_of(code, tab)
+				body := strings.trim_right_space(code[ind:len(code) - 1])
+				if is_switch_label(body) { return s[:ind], true }
+			}
+		}
+		if unmatched_close { in_block_back = true }
+	}
+	return "", false
+}
+
+@(private = "file")
+matching_close_of :: proc(open: u8) -> u8 {
+	switch open {
+	case '{': return '}'
+	case '(': return ')'
+	case '[': return ']'
+	}
+	return 0
+}
+
+// A line break that keeps the line's indentation, one step deeper after an opening bracket or a colon (ignoring
+// trailing whitespace and comments), and splits a matching bracket pair (`{}`, `()`, `[]`) across lines.
 @(private = "file")
 newline :: proc(app: ^App, d: ^Doc) {
 	sels := collections.array_alloc_slice(&d.sels)
 	edits := memory.allocator_make_slice(context.temp_allocator, text.Edit, len(sels))
+	split_col := memory.allocator_make_slice(context.temp_allocator, int, len(sels))
+	is_split := memory.allocator_make_slice(context.temp_allocator, bool, len(sels))
+	any_split := false
+	tab := d_tab(app, d)
 	for x, i in sels {
-		lo := sel_lo(x)
+		lo, hi := sel_lo(x), sel_hi(x)
 		l := text.line(d.version, lo.line)
-		_, bytes := text.indent_of(l, d.view.tab)
+		_, bytes := text.indent_of(l, tab)
 		indent := l[:min(bytes, lo.col)]
-		before := strings.trim_right_space(l[:lo.col])
-		extra := ""
-		if len(before) > 0 && strings.index_byte("{([:", before[len(before) - 1]) >= 0 { extra = indent_unit(app, d) }
+		before := line_code_prefix(d, lo.line, l[:lo.col])
+		last := len(before) > 0 ? before[len(before) - 1] : u8(0)
+		opens := last != 0 && strings.index_byte("{([:", last) >= 0
+		if lo.line == hi.line && opens && last != ':' {
+			after_col := hi.col
+			for after_col < len(l) && (l[after_col] == ' ' || l[after_col] == '\t') { after_col += 1 }
+			if after_col < len(l) && l[after_col] == matching_close_of(last) {
+				unit := indent_unit(app, d)
+				t := strings.concatenate(context.temp_allocator, []string{"\n", indent, unit, "\n", indent}) or_else ""
+				edits[i] = {lo, {hi.line, after_col}, t}
+				split_col[i] = len(indent) + len(unit)
+				is_split[i] = true
+				any_split = true
+				continue
+			}
+		}
+		extra := opens ? indent_unit(app, d) : ""
 		t := strings.concatenate(context.temp_allocator, []string{"\n", indent, extra}) or_else ""
-		edits[i] = {lo, sel_hi(x), t}
+		edits[i] = {lo, hi, t}
 	}
-	doc_apply(d, edits, .Other)
+	if !doc_apply(d, edits, .Other) { return }
+	if any_split {
+		new_sels := collections.array_alloc_slice(&d.sels)
+		for i in 0 ..< min(len(new_sels), len(is_split)) {
+			if !is_split[i] { continue }
+			p := text.Pos{new_sels[i].head.line - 1, split_col[i]}
+			new_sels[i].anchor, new_sels[i].head = p, p
+		}
+		sels_normalize(d)
+	}
 }
 
 // One step of indentation: a tab, or spaces to the tab's width.

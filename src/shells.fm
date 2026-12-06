@@ -14,6 +14,7 @@ filepath :: #import "std:path"
 #import "std:strings"
 utf8 :: #import "std:text/utf8"
 fsx :: #import "trame:fsx"
+host :: #import "trame:host"
 i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"
 #import "trame:platform"
@@ -127,11 +128,22 @@ shell_free :: proc(sh: ^Shell) {
 // At each step, out of a build: a shell whose view was closed goes, its child with it.
 shells_follow :: proc(app: ^App) {
 	s := &app.shells
+	closed_focused := false
 	for i := s.list.count - 1; i >= 0; i -= 1 {
 		sh := collections.array_alloc_slice(&s.list)[i]
 		if ui.view_is_open(&app.views, VIEW_TERMINAL, sh.name) { continue }
+		if s.group.focused == sh.t || (sh.t.view.box != 0 && app.main.state.focus_key == sh.t.view.box) {
+			closed_focused = true
+		}
 		collections.array_alloc_ordered_remove(&s.list, i)
 		shell_free(sh)
+	}
+	if closed_focused {
+		if terminal_is_open(app) {
+			terminal_focus(app)
+		} else if !app.settings_open && !app.about_open && !app.find.open && !app.search.open {
+			focus_editor(app)
+		}
 	}
 	recipes_follow(app)
 }
@@ -143,22 +155,83 @@ shell_new :: proc(app: ^App) {
 	shell_open(app, fmt.printf_alloc(os.heap_allocator(), "shell %d", fmt.value(s.serial)), "Terminal", nil, app.folder, nil, false)
 }
 
-// The panel: shown with its last terminal, or a new shell; shown, it hides.
-terminal_toggle :: proc(app: ^App) {
-	s := &app.shells
-	if s.list.count == 0 { shell_new(app); return }
-	any_open := false
-	for sh in collections.array_alloc_slice(&s.list) { if ui.view_is_open(&app.views, VIEW_TERMINAL, sh.name) { any_open = true } }
-	if any_open {
-		for sh in collections.array_alloc_slice(&s.list) { ui.view_close(&app.views, VIEW_TERMINAL, sh.name) }
-		return
+// Whether any terminal view is open.
+terminal_is_open :: proc(app: ^App) -> bool {
+	for sh in collections.array_alloc_slice(&app.shells.list) {
+		if ui.view_is_open(&app.views, VIEW_TERMINAL, sh.name) { return true }
 	}
+	return false
+}
+
+// Whether a terminal currently holds (or has pending) keyboard focus.
+terminal_is_focused :: proc(app: ^App) -> bool {
+	if app.shells.group.focused != nil { return true }
+	for sh in collections.array_alloc_slice(&app.shells.list) {
+		if !ui.view_is_open(&app.views, VIEW_TERMINAL, sh.name) { continue }
+		if sh.focus || ui.view_has_focus(&app.views, VIEW_TERMINAL, sh.name) { return true }
+	}
+	return false
+}
+
+// The open terminal to focus: the currently shown tab, else the last open one.
+@(private = "file")
+terminal_target :: proc(app: ^App) -> ^Shell {
+	sl := collections.array_alloc_slice(&app.shells.list)
+	for i := len(sl) - 1; i >= 0; i -= 1 {
+		sh := sl[i]
+		if ui.view_is_open(&app.views, VIEW_TERMINAL, sh.name) && sh.t.shown { return sh }
+	}
+	for i := len(sl) - 1; i >= 0; i -= 1 {
+		sh := sl[i]
+		if ui.view_is_open(&app.views, VIEW_TERMINAL, sh.name) { return sh }
+	}
+	return nil
+}
+
+// Opens a shell if closed, or focuses the open terminal without closing it.
+terminal_focus :: proc(app: ^App) {
+	sh := terminal_target(app)
+	if sh == nil { shell_new(app); return }
+	app.focus_editor = false
+	for other in collections.array_alloc_slice(&app.shells.list) { other.focus = false }
+	sh.focus = true
+	ui.view_open(&app.views, VIEW_TERMINAL, sh, instance = sh.name)
+	host.host_settle(&app.main)
+}
+
+// Closes every open terminal view and returns keyboard focus to the active editor.
+terminal_close :: proc(app: ^App) {
+	for sh in collections.array_alloc_slice(&app.shells.list) {
+		sh.focus = false
+		if ui.view_is_open(&app.views, VIEW_TERMINAL, sh.name) {
+			ui.view_close(&app.views, VIEW_TERMINAL, sh.name)
+		}
+	}
+	app.shells.group.focused = nil
+	focus_editor(app)
+}
+
+// Smart terminal shortcut (Ctrl+`):
+// - closed -> open and focus a terminal;
+// - open and not focused -> focus the terminal without closing it;
+// - open and already focused -> close the terminal panel and return focus to the editor.
+terminal_toggle :: proc(app: ^App) {
+	if !terminal_is_open(app) { shell_new(app); return }
+	if !terminal_is_focused(app) { terminal_focus(app); return }
+	terminal_close(app)
+}
+
+// Explicit show/hide toggle for the terminal panel.
+terminal_toggle_visibility :: proc(app: ^App) {
+	if terminal_is_open(app) { terminal_close(app); return }
 	shell_new(app)
 }
 
 @(private = "file")
 shell_open :: proc(app: ^App, name, title: string, command: []string, dir: string, env: []string, recipe: bool) -> ^Shell {
 	heap := os.heap_allocator()
+	app.focus_editor = false
+	for other in collections.array_alloc_slice(&app.shells.list) { other.focus = false }
 	sh := memory.allocator_new(heap, Shell)
 	sh^ = {app = app, name = name, title = strings.clone_or_empty(heap, title), dir = strings.clone_or_empty(heap, dir), recipe = recipe, focus = true}
 	es := &app.settings.editor
@@ -169,6 +242,7 @@ shell_open :: proc(app: ^App, name, title: string, command: []string, dir: strin
 	terminal.group_add(&app.shells.group, sh.t)
 	collections.array_alloc_append(&app.shells.list, sh)
 	ui.view_open(&app.views, VIEW_TERMINAL, sh, instance = sh.name)
+	host.host_settle(&app.main)
 	return sh
 }
 
@@ -205,7 +279,13 @@ shell_colours :: proc(pal: Palette) -> (c: vt.Colours) {
 
 // Before the main window's build and after it: a grid not built there has neither the keys nor the pointer.
 shells_build_begin :: proc(app: ^App) { terminal.group_begin(&app.shells.group, &app.main.state) }
-shells_build_end :: proc(app: ^App) { terminal.group_end(&app.shells.group, &app.main.state) }
+shells_build_end :: proc(app: ^App) {
+	terminal.group_end(&app.shells.group, &app.main.state)
+	// The bottom panel builds before the center editor; if the editor took focus later in the same frame, drop terminal focus now.
+	if t := app.shells.group.focused; t != nil && app.main.state.focus_key != t.view.box {
+		app.shells.group.focused = nil
+	}
+}
 
 // A window's events: Ctrl and a press on a place opens it; plume's own keys skip the shell; the rest goes to the
 // terminals first.
@@ -218,7 +298,7 @@ shells_input :: proc(app: ^App, st: ^ui.State, events: []platform.Event) -> []pl
 		if e.kind == .Mouse_Press && e.button == .Left && e.mods == {.Ctrl} {
 			if t := terminal.group_at(&s.group, st, e.pos); t != nil && place_click(app, t, e.pos) { continue }
 		}
-		if (e.kind == .Key_Press || e.kind == .Key_Release) && plume_key(e) { collections.array_alloc_append(&for_plume, e); continue }
+		if (e.kind == .Key_Press || e.kind == .Key_Release) && plume_key(app, e) { collections.array_alloc_append(&for_plume, e); continue }
 		collections.array_alloc_append(&for_shells, e)
 	}
 	kept := terminal.group_events(&s.group, st, collections.array_alloc_slice(&for_shells))
@@ -226,17 +306,35 @@ shells_input :: proc(app: ^App, st: ^ui.State, events: []platform.Event) -> []pl
 	return collections.array_alloc_slice(&for_plume)
 }
 
-// A key that is plume's even while a shell has the keyboard: a window's command bound with Ctrl and Shift (not the
-// shell's copy and paste), or with a function key. Ctrl alone stays the shell's: its history (Ctrl+P, Ctrl+N, Ctrl+R),
-// its word and line deletes (Ctrl+W, Ctrl+U) are what a person types there.
+// Whether command `c` is currently bound (by user keymap or default keys) to `(key, mods)`.
 @(private = "file")
-plume_key :: proc(e: platform.Event) -> bool {
+command_has_chord :: proc(km: ^ui.Keymap, c: ui.Command, key: platform.Key, mods: platform.Modifiers) -> bool {
+	if km != nil && c.id != "" {
+		if b, ok := collections.map_alloc_get(&km.bindings, c.id); ok {
+			return b.chords[0].key == key && b.chords[0].mods == mods
+		}
+	}
+	for k in c.keys { if k.key == key && k.mods == mods { return true } }
+	return false
+}
+
+// A key that is plume's even while a shell has the keyboard:
+// - terminal/editor focus commands (Ctrl+`, Ctrl+Shift+`, Ctrl+1, and any custom key bound to them) always reach plume;
+// - window commands bound with Ctrl and Shift (except the shell's Ctrl+Shift+C/V copy/paste), the command palette
+//   (Ctrl+Shift+P), or a function key (F1..F12).
+// Bare Ctrl with a letter stays the shell's (Ctrl+C, Ctrl+P, Ctrl+N, Ctrl+R, Ctrl+W, Ctrl+U).
+@(private = "file")
+plume_key :: proc(app: ^App, e: platform.Event) -> bool {
 	if e.mods >= {.Ctrl, .Shift} && (e.key == .C || e.key == .V) { return false }
+	for a in ([4]Action{.Terminal, .Focus_Terminal, .Focus_Editor, .Toggle_Terminal}) {
+		if command_has_chord(&app.keymap, ACTIONS[a], e.key, e.mods) { return true }
+	}
 	function := e.key >= .F1 && e.key <= .F12
 	if !function && !(e.mods >= {.Ctrl, .Shift}) { return false }
+	if e.mods >= {.Ctrl, .Shift} && command_has_chord(nil, ui.palette_command(), e.key, e.mods) { return true }
 	for a in Action {
 		if ACTIONS[a].scope != .Window { continue }
-		for k in ACTIONS[a].keys { if k.key == e.key && k.mods == e.mods { return true } }
+		if command_has_chord(&app.keymap, ACTIONS[a], e.key, e.mods) { return true }
 	}
 	return false
 }

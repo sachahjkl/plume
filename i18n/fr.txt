@@ -64,6 +64,18 @@ fr Terminal
 en Run the last recipe again
 fr Relancer la dernière recette
 
+en Focus terminal
+fr Aller au terminal
+
+en Focus editor
+fr Aller à l'éditeur
+
+en View
+fr Affichage
+
+en Toggle terminal
+fr Afficher ou masquer le terminal
+
 en Next error
 fr Erreur suivante
 
@@ -162,9 +174,6 @@ fr Montrer ce qu'il y avait
 
 en The folder's files
 fr Les fichiers du dossier
-
-en View
-fr Affichage
 
 en Wrap long lines
 fr Retour à la ligne des lignes longues

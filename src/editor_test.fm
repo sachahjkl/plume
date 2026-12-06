@@ -678,3 +678,214 @@ syntax_spans_align_to_exact_cell_grid_at_fractional_dpi :: proc(t: ^testing.T) {
 		testing.expectf(t, abs(got - want) < 1e-3, "custom mono_features sample=%q width=%.4f want=%.4f", fmt.value(sample), fmt.value(got), fmt.value(want))
 	}
 }
+
+// Auto-indent on Enter and electric dedent on '}' in C: K&R style, nested blocks, exact caret columns.
+@(test)
+c_auto_indent_and_closing_brace_kr_and_nested :: proc(t: ^testing.T) {
+	s, _, d := open_text(t, "", "kr.c")
+	testing.expect(t, d.has_language && d.language.label == "C", "kr.c detected as C")
+
+	session.type_text(s, "int main() {")
+	session.key(s, .Return)
+	testing.expect_value(t, text.line(d.version, 1), "    ")
+	testing.expect_value(t, doc_primary(d).head, text.Pos{1, 4})
+
+	session.type_text(s, "if (x) {")
+	session.key(s, .Return)
+	testing.expect_value(t, text.line(d.version, 2), "        ")
+	testing.expect_value(t, doc_primary(d).head, text.Pos{2, 8})
+
+	session.type_text(s, "foo();")
+	session.key(s, .Return)
+	testing.expect_value(t, doc_primary(d).head, text.Pos{3, 8})
+
+	session.type_text(s, "}")
+	testing.expect_value(t, text.line(d.version, 3), "    }")
+	testing.expect_value(t, doc_primary(d).head, text.Pos{3, 5})
+
+	session.key(s, .Return)
+	testing.expect_value(t, text.line(d.version, 4), "    ")
+	session.type_text(s, "}")
+	testing.expect_value(t, text.line(d.version, 4), "}")
+	testing.expect_value(t, doc_primary(d).head, text.Pos{4, 1})
+
+	testing.expect_value(t, whole(d), "int main() {\n    if (x) {\n        foo();\n    }\n}")
+}
+
+// Allman brace style, `else {`, and tab-indented C files preserve exact opening-line indentation on '}'.
+@(test)
+c_auto_indent_allman_else_and_tabs :: proc(t: ^testing.T) {
+	// Allman style (spaces)
+	{
+		s, _, d := open_text(t, "", "allman.c")
+		session.type_text(s, "int main()")
+		session.key(s, .Return)
+		session.type_text(s, "{")
+		session.key(s, .Return)
+		testing.expect_value(t, text.line(d.version, 2), "    ")
+		session.type_text(s, "if (a)")
+		session.key(s, .Return)
+		session.type_text(s, "{")
+		session.key(s, .Return)
+		testing.expect_value(t, text.line(d.version, 4), "        ")
+		session.type_text(s, "work();")
+		session.key(s, .Return)
+		session.type_text(s, "}")
+		testing.expect_value(t, text.line(d.version, 5), "    }")
+		testing.expect_value(t, doc_primary(d).head, text.Pos{5, 5})
+		session.key(s, .Return)
+		session.type_text(s, "}")
+		testing.expect_value(t, text.line(d.version, 6), "}")
+		testing.expect_value(t, doc_primary(d).head, text.Pos{6, 1})
+		testing.expect_value(t, whole(d), "int main()\n{\n    if (a)\n    {\n        work();\n    }\n}")
+	}
+
+	// `else {` continuation
+	{
+		s, _, d := open_text(t, "", "else.c")
+		session.type_text(s, "if (a) {")
+		session.key(s, .Return)
+		session.type_text(s, "foo();")
+		session.key(s, .Return)
+		session.type_text(s, "} else {")
+		testing.expect_value(t, text.line(d.version, 2), "} else {")
+		session.key(s, .Return)
+		testing.expect_value(t, text.line(d.version, 3), "    ")
+		session.type_text(s, "bar();")
+		session.key(s, .Return)
+		session.type_text(s, "}")
+		testing.expect_value(t, whole(d), "if (a) {\n    foo();\n} else {\n    bar();\n}")
+	}
+
+	// Tab indentation
+	{
+		s, _, d := open_text(t, "int f() {\n\tif (a) {\n\t\tbar();\n\t\t", "tabs.c")
+		doc_caret(d, {3, 2})
+		session.type_text(s, "}")
+		testing.expect_value(t, text.line(d.version, 3), "\t}")
+		testing.expect_value(t, doc_primary(d).head, text.Pos{3, 2})
+		session.key(s, .Return)
+		testing.expect_value(t, text.line(d.version, 4), "\t")
+		session.type_text(s, "}")
+		testing.expect_value(t, text.line(d.version, 4), "}")
+		testing.expect_value(t, doc_primary(d).head, text.Pos{4, 1})
+	}
+}
+
+// `switch` / `case` / `default`, trailing comments, strings/char literals, `{|}` split, and `)`/`]` dedent in C.
+@(test)
+c_auto_indent_switch_comments_strings_and_pairs :: proc(t: ^testing.T) {
+	// Indented case style: case 2 and default align with case 1; closing '}' aligns with switch.
+	{
+		s, _, d := open_text(t, "", "sw.c")
+		session.type_text(s, "switch (x) {")
+		session.key(s, .Return)
+		session.type_text(s, "case 1:")
+		testing.expect_value(t, text.line(d.version, 1), "    case 1:")
+		session.key(s, .Return)
+		testing.expect_value(t, text.line(d.version, 2), "        ")
+		session.type_text(s, "a();")
+		session.key(s, .Return)
+		session.type_text(s, "break;")
+		session.key(s, .Return)
+		session.type_text(s, "case 2:")
+		testing.expect_value(t, text.line(d.version, 4), "    case 2:")
+		testing.expect_value(t, doc_primary(d).head, text.Pos{4, 11})
+		session.key(s, .Return)
+		session.type_text(s, "b();")
+		session.key(s, .Return)
+		session.type_text(s, "default:")
+		testing.expect_value(t, text.line(d.version, 6), "    default:")
+		session.key(s, .Return)
+		session.type_text(s, "break;")
+		session.key(s, .Return)
+		session.type_text(s, "}")
+		testing.expect_value(t, text.line(d.version, 8), "}")
+		testing.expect_value(t, doc_primary(d).head, text.Pos{8, 1})
+	}
+
+	// Aligned case style (case at col 0): case 2 aligns with case 1 at col 0, '}' aligns with switch.
+	{
+		s, _, d := open_text(t, "switch (x) {\ncase 1:\n    a();\n    ", "sw0.c")
+		doc_caret(d, {3, 4})
+		session.type_text(s, "case 2:")
+		testing.expect_value(t, text.line(d.version, 3), "case 2:")
+		session.key(s, .Return)
+		testing.expect_value(t, text.line(d.version, 4), "    ")
+		session.type_text(s, "}")
+		testing.expect_value(t, text.line(d.version, 4), "}")
+	}
+
+	// Comments, char literals, strings, and multi-line block comments do not fool indent or '}' matching.
+	{
+		s, _, d := open_text(t, "", "comments.c")
+		session.type_text(s, "if (c == '{') { // open branch")
+		session.key(s, .Return)
+		testing.expect_value(t, text.line(d.version, 1), "    ")
+		session.type_text(s, "// comment with {")
+		session.key(s, .Return)
+		testing.expect_value(t, text.line(d.version, 2), "    ")
+		session.type_text(s, "const char *s = \"{\";")
+		session.key(s, .Return)
+		session.type_text(s, "/*")
+		session.key(s, .Return)
+		session.type_text(s, "{")
+		session.key(s, .Return)
+		session.type_text(s, "*/")
+		session.key(s, .Return)
+		session.type_text(s, "}")
+		testing.expect_value(t, text.line(d.version, 6), "}")
+		testing.expect_value(t, doc_primary(d).head, text.Pos{6, 1})
+	}
+
+	// Enter between matching `{|}` splits across lines with caret indented in the middle; `)` and `]` dedent.
+	{
+		s, _, d := open_text(t, "int f() {}", "split.c")
+		doc_caret(d, {0, 9})
+		session.key(s, .Return)
+		testing.expect_value(t, whole(d), "int f() {\n    \n}")
+		testing.expect_value(t, doc_primary(d).head, text.Pos{1, 4})
+
+		session.type_text(s, "call(")
+		session.key(s, .Return)
+		testing.expect_value(t, text.line(d.version, 2), "        ")
+		session.type_text(s, "arg")
+		session.key(s, .Return)
+		session.type_text(s, ");")
+		testing.expect_value(t, text.line(d.version, 3), "    );")
+	}
+}
+
+// Formula auto-indent and electric dedent with tabs (`proc`, `switch`, `case:`, `}`).
+@(test)
+formula_auto_indent_and_closing_brace :: proc(t: ^testing.T) {
+	s, _, d := open_text(t, "", "demo.fm")
+	d.indent_spaces = false
+	testing.expect(t, d.has_language && d.language.label == "Formula", "demo.fm detected as Formula")
+
+	session.type_text(s, "main :: proc() {")
+	session.key(s, .Return)
+	testing.expect_value(t, text.line(d.version, 1), "\t")
+
+	session.type_text(s, "switch x {")
+	session.key(s, .Return)
+	testing.expect_value(t, text.line(d.version, 2), "\t\t")
+
+	session.type_text(s, "case 1:")
+	session.key(s, .Return)
+	testing.expect_value(t, text.line(d.version, 3), "\t\t\t")
+
+	session.type_text(s, "run()")
+	session.key(s, .Return)
+	session.type_text(s, "case:")
+	testing.expect_value(t, text.line(d.version, 4), "\t\tcase:")
+	session.key(s, .Return)
+	testing.expect_value(t, text.line(d.version, 5), "\t\t\t")
+
+	session.type_text(s, "}")
+	testing.expect_value(t, text.line(d.version, 5), "\t}")
+	session.key(s, .Return)
+	session.type_text(s, "}")
+	testing.expect_value(t, text.line(d.version, 6), "}")
+	testing.expect_value(t, doc_primary(d).head, text.Pos{6, 1})
+}

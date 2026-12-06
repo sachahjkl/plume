@@ -70,6 +70,19 @@ Alt+click adds a caret; Ctrl+D the next same text; Ctrl+Alt+Up/Down a caret abov
 Escape keeps the primary. Up and Down keep the column in cells. The caret is a line, a block or an underline, blinking
 while the window has the keyboard (the window wakes at each change of it, and only then).
 
+## Auto-indentation and closing brackets
+
+- Pressing Enter keeps the line's indentation and adds one indentation unit after an opening bracket (`{`, `(`, `[`) or
+  colon (`:`), ignoring trailing whitespace and comments. Lines inside comments do not add indentation.
+- Pressing Enter between a matching bracket pair on the same line (`{}`, `()`, `[]`) splits the closing bracket onto its
+  own line at the opening line's indentation and places the caret on the indented line between them.
+- Typing a closing bracket (`}`, `]`, `)`) as the first non-whitespace character on a line dedents that line to the exact
+  leading indentation of its matching opening bracket (found by scanning backwards within `text.SCAN_LINES` and
+  `text.SCAN_BYTES`, skipping strings and comments). Because it copies the matching line's indentation slice directly, it
+  preserves tabs, spaces, K&R style, Allman style, nested blocks, and `switch` blocks without relying on tab-width math.
+- Typing `:` to finish a `case` or `default` label inside a `{ ... }` block dedents the label to match the previous
+  `case`/`default` label in the same block when indented deeper than it.
+
 ## The margin
 
 Left to right: a little room, the line numbers right-aligned (0.9 of the text's size; the caret's line in the text's

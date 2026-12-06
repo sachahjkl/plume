@@ -210,7 +210,7 @@ menus_bar :: proc(app: ^App, em: f32) {
 		ui.menu_separator()
 		item(app, .Theme_Next); item(app, .Text_Bigger); item(app, .Text_Smaller); item(app, .Full_Screen)
 		ui.menu_separator()
-		item(app, .Terminal); item(app, .Run_Recipe); item(app, .Rerun_Recipe)
+		item(app, .Terminal); item(app, .Focus_Terminal); item(app, .Focus_Editor); item(app, .Run_Recipe); item(app, .Rerun_Recipe)
 	}
 	if ui.menu(go, w) {
 		item(app, .Go_To_File); item(app, .Go_To_Line); item(app, .Go_To_Bracket)

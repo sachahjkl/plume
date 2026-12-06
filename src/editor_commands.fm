@@ -264,16 +264,19 @@ join_lines :: proc(app: ^App, d: ^Doc) {
 // A new line below (or above) the caret's, with its indentation, the caret on it.
 open_line :: proc(app: ^App, d: ^Doc, above: bool) {
 	edits := collections.array_alloc_make(context.temp_allocator, text.Edit, 0)
+	tab := d_tab(app, d)
 	for s in collections.array_alloc_slice(&d.sels) {
 		line := s.head.line
 		l := text.line(d.version, line)
-		_, bytes := text.indent_of(l, d.view.tab)
+		_, bytes := text.indent_of(l, tab)
 		indent := l[:bytes]
 		if above {
 			t := strings.concatenate(context.temp_allocator, []string{indent, "\n"}) or_else ""
 			collections.array_alloc_append(&edits, text.Edit{{line, 0}, {line, 0}, t})
 		} else {
-			t := strings.concatenate(context.temp_allocator, []string{"\n", indent}) or_else ""
+			before := line_code_prefix(d, line, l)
+			extra := len(before) > 0 && strings.index_byte("{([:", before[len(before) - 1]) >= 0 ? indent_unit(app, d) : ""
+			t := strings.concatenate(context.temp_allocator, []string{"\n", indent, extra}) or_else ""
 			collections.array_alloc_append(&edits, text.Edit{{line, len(l)}, {line, len(l)}, t})
 		}
 	}

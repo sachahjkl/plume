@@ -2,7 +2,8 @@
 
 A recipe is a command of the project that plume runs: build, test, run. The palette lists them (Ctrl+Shift+R), each
 runs in a terminal of the toolkit (gui_toolkit's local-terminal.md) in the Terminal panel along the body's bottom edge
-(Ctrl+` opens a shell there, as in other editors), and a place a compiler names in its output
+(Ctrl+` opens or focuses the terminal, and closes it when it already has focus; Ctrl+Shift+` focuses it without closing;
+Ctrl+1 returns focus to the editor), and a place a compiler names in its output
 (`src/main.odin(12:5)`, `main.c:12:5:`) opens with Ctrl and a click. Ctrl+Shift+B runs the last one again. It is light
 project management: the commands a person types every day, one key away, and the errors one click away.
 
@@ -87,10 +88,16 @@ are places for F8, never hints: they say nothing is wrong.
 
 ## Decisions
 
-- **The keys of a shell.** While a terminal has the keyboard, plume's window commands bound with Ctrl and Shift, or
-  with a function key, are plume's (Ctrl+Shift+B, F8, Ctrl+Shift+P); Ctrl+Shift+C and V copy and paste in the
-  terminal; every other key is the shell's. Ctrl alone is the shell's history and line editing (Ctrl+P, Ctrl+N,
-  Ctrl+R, Ctrl+W, Ctrl+U): taking it would break what a person types every day.
+- **The keys of a shell.** While a terminal has the keyboard, plume's focus and terminal-switching commands (``Ctrl+` ``,
+  ``Ctrl+Shift+` ``, `Ctrl+1`, and any custom chord bound to them), window commands bound with Ctrl and Shift (except the
+  terminal's copy and paste, `Ctrl+Shift+C` and `Ctrl+Shift+V`), the command palette (`Ctrl+Shift+P`), and function keys
+  (`F1`–`F12`) reach plume; every other key is the shell's. Bare Ctrl with a letter stays the shell's history and line
+  editing (`Ctrl+P`, `Ctrl+N`, `Ctrl+R`, `Ctrl+W`, `Ctrl+U`): taking it would break what a person types every day.
+- **Smart terminal toggle.** ``Ctrl+` `` follows keyboard focus rather than blindly toggling visibility: when closed it
+  opens and focuses a shell; when open and another area has focus it focuses the terminal without closing it; when open
+  and the terminal already has focus it closes the panel and returns focus to the editor. Dedicated commands (`Focus
+  terminal`, `Focus editor`, `Toggle terminal`) are also available in the command palette and menus. Closing a terminal
+  panel restores focus to the active editor.
 - **A terminal, not a pipe** (gui_toolkit's local-terminal.md): colours, output as it comes, `isatty` true, and a
   program that asks a question can be answered.
 - **Places read from the rows as the emulator has them**, after a row changed, on the interface's thread for the rows

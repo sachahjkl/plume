@@ -8,7 +8,6 @@
 
 #import "std:collections"
 fmt :: #import "std:format"
-#import "std:os"
 #import "std:slice"
 #import "std:strings"
 time :: #import "std:temporal"
@@ -24,31 +23,31 @@ run_startup :: proc(args: []string) -> cli.Exit {
 	runs := STARTUP_RUNS_DEFAULT
 	if len(args) > 0 { file = args[0] }
 	if len(args) > 1 { runs, _ = strconv.parse_int(args[1]) }
-	window := collections.array_alloc_make(context.temp_allocator, f64, max(runs, 1))
-	text := collections.array_alloc_make(context.temp_allocator, f64, max(runs, 1))
-	wall := collections.array_alloc_make(context.temp_allocator, f64, max(runs, 1))
+	window := collections.array_make(f64, max(runs, 1), context.temp_allocator)
+	text := collections.array_make(f64, max(runs, 1), context.temp_allocator)
+	wall := collections.array_make(f64, max(runs, 1), context.temp_allocator)
 	for _ in 0 ..< max(runs, 1) {
-		t0 := os.tick_now()
+		t0 := time.monotonic_now()
 		out, code := toolbox.capture({PROGRAM, "--probe-start", file})
-		took := time.duration_milliseconds(os.tick_since(t0))
+		took := time.duration_milliseconds(time.monotonic_since(t0))
 		if code != 0 {
-			_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "startup: the probe failed: %s\n", fmt.value(out)))
+			fmt.eprintln("startup: the probe failed: {}", out)
 			return .Failed
 		}
 		// "window 41.2 ms, first text frame 63.0 ms"
-		parts := strings.fields_alloc(context.temp_allocator, strings.trim_space(out))
+		parts, _ := strings.fields(strings.trim_space(out), context.temp_allocator)
 		if len(parts) < 8 {
-			_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "startup: what is %s\n", fmt.value(out)))
+			fmt.eprintln("startup: what is {}", out)
 			return .Failed
 		}
 		w, _ := strconv.parse_f64(parts[1])
 		f, _ := strconv.parse_f64(parts[6])
-		collections.array_alloc_append(&window, w)
-		collections.array_alloc_append(&text, f)
-		collections.array_alloc_append(&wall, took)
+		collections.append(&window, w)
+		collections.append(&text, f)
+		collections.append(&wall, took)
 	}
 	median :: proc(v: []f64) -> f64 { slice.sort(v); return v[len(v) / 2] }
-	_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "startup (%d runs, %s): window %.1f ms, first text frame %.1f ms, whole process %.1f ms (medians)\n",
-		fmt.value(text.count), fmt.value(file), fmt.value(median(collections.array_alloc_slice(&window))), fmt.value(median(collections.array_alloc_slice(&text))), fmt.value(median(collections.array_alloc_slice(&wall)))))
+	fmt.println("startup ({} runs, {}): window {:.1f} ms, first text frame {:.1f} ms, whole process {:.1f} ms (medians)",
+		text.count, file, median(collections.to_slice(&window)), median(collections.to_slice(&text)), median(collections.to_slice(&wall)))
 	return .Done
 }

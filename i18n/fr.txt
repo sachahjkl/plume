@@ -352,8 +352,8 @@ fr Les préférences ne peuvent pas être écrites
 en Untitled
 fr Sans titre
 
-en %s changed on the disk and is read again
-fr %s a changé sur le disque et est relu
+en {} changed on the disk and is read again
+fr {} a changé sur le disque et est relu
 
 en The file changed on the disk while this tab holds edits.
 fr Le fichier a changé sur le disque alors que cet onglet contient des modifications.
@@ -367,8 +367,8 @@ fr Les correspondances sont recherchées à nouveau : remplacez une fois trouvé
 en The text changed meanwhile: nothing was replaced
 fr Le texte a changé entre-temps : rien n'a été remplacé
 
-en %d replaced
-fr %d remplacés
+en {} replaced
+fr {} remplacés
 
 en Hide the replacement
 fr Masquer le remplacement
@@ -394,8 +394,8 @@ fr Motif invalide
 en No results
 fr Aucun résultat
 
-en %d of %d%s
-fr %d sur %d%s
+en {} of {}{}
+fr {} sur {}{}
 
 en Close
 fr Fermer
@@ -448,32 +448,32 @@ fr Ouvrir les fichiers texte avec Plume (dans « Ouvrir avec »)
 en Plume opens text files by default
 fr Plume ouvre les fichiers texte par défaut
 
-en %s is new: saving makes it
-fr %s est nouveau : l'enregistrement le crée
+en {} is new: saving makes it
+fr {} est nouveau : l'enregistrement le crée
 
-en %s ends its lines in two ways: saved, they all end in %s
-fr %s termine ses lignes de deux façons : à l'enregistrement, toutes finissent en %s
+en {} ends its lines in two ways: saved, they all end in {}
+fr {} termine ses lignes de deux façons : à l'enregistrement, toutes finissent en {}
 
-en %s cannot be written: the file is as it was
-fr %s ne peut pas être écrit : le fichier est resté tel quel
+en {} cannot be written: the file is as it was
+fr {} ne peut pas être écrit : le fichier est resté tel quel
 
-en %s holds characters %s cannot write: choose another encoding in the status bar
-fr %s contient des caractères que %s ne peut pas écrire : choisissez un autre encodage dans la barre d'état
+en {} holds characters {} cannot write: choose another encoding in the status bar
+fr {} contient des caractères que {} ne peut pas écrire : choisissez un autre encodage dans la barre d'état
 
-en Saved %s
-fr %s enregistré
+en Saved {}
+fr {} enregistré
 
-en No browser opens %s
-fr Aucun navigateur n'ouvre %s
+en No browser opens {}
+fr Aucun navigateur n'ouvre {}
 
-en No file manager opens %s
-fr Aucun gestionnaire de fichiers n'ouvre %s
+en No file manager opens {}
+fr Aucun gestionnaire de fichiers n'ouvre {}
 
-en %s cannot start
-fr %s ne peut pas démarrer
+en {} cannot start
+fr {} ne peut pas démarrer
 
-en %s cannot be shown in its folder
-fr %s ne peut pas être affiché dans son dossier
+en {} cannot be shown in its folder
+fr {} ne peut pas être affiché dans son dossier
 
 en No window could be started
 fr Aucune fenêtre n'a pu être lancée
@@ -520,8 +520,8 @@ fr Indenter avec des tabulations
 en Tab width
 fr Largeur de tabulation
 
-en Tab width: %d
-fr Largeur de tabulation : %d
+en Tab width: {}
+fr Largeur de tabulation : {}
 
 en Convert indentation to spaces
 fr Convertir l'indentation en espaces
@@ -547,29 +547,29 @@ fr Ouvrir
 en Files of the folder
 fr Fichiers du dossier
 
-en Type a line number (1..%d) or line:column (e.g. 42:10)
-fr Saisissez un numéro de ligne (1..%d) ou ligne:colonne (ex. 42:10)
+en Type a line number (1..{}) or line:column (e.g. 42:10)
+fr Saisissez un numéro de ligne (1..{}) ou ligne:colonne (ex. 42:10)
 
-en Current: line %d, col %d
-fr Position actuelle : ligne %d, col %d
+en Current: line {}, col {}
+fr Position actuelle : ligne {}, col {}
 
 en First line (1)
 fr Première ligne (1)
 
-en Last line (%d)
-fr Dernière ligne (%d)
+en Last line ({})
+fr Dernière ligne ({})
 
-en Go to line %d, column %d
-fr Aller à la ligne %d, colonne %d
+en Go to line {}, column {}
+fr Aller à la ligne {}, colonne {}
 
-en Go to line %d
-fr Aller à la ligne %d
+en Go to line {}
+fr Aller à la ligne {}
 
 en The version is copied
 fr La version est copiée
 
-en Theme: %s
-fr Thème : %s
+en Theme: {}
+fr Thème : {}
 
 en Comfortable rows
 fr Lignes confortables
@@ -580,8 +580,8 @@ fr Animations activées
 en Animations off
 fr Animations désactivées
 
-en Text size: %v
-fr Taille du texte : %v
+en Text size: {}
+fr Taille du texte : {}
 
 en The path is copied
 fr Le chemin est copié
@@ -589,11 +589,11 @@ fr Le chemin est copié
 en Find results
 fr Résultats
 
-en Searching %d files for "%s"
-fr Recherche dans %d fichiers de « %s »
+en Searching {} files for "{}"
+fr Recherche dans {} fichiers de « {} »
 
-en %d matches in %d files
-fr %d correspondances dans %d fichiers
+en {} matches in {} files
+fr {} correspondances dans {} fichiers
 
 en Match the case
 fr Respecter la casse
@@ -604,14 +604,14 @@ fr Mots entiers
 en A pattern
 fr Un motif
 
-en %d found so far…
-fr %d trouvés pour l'instant…
+en {} found so far…
+fr {} trouvés pour l'instant…
 
 en No folder
 fr Aucun dossier
 
-en %d in %d files
-fr %d dans %d fichiers
+en {} in {} files
+fr {} dans {} fichiers
 
 en Stop
 fr Arrêter
@@ -805,17 +805,17 @@ fr Recettes
 en Run
 fr Lancer
 
-en %s: done
-fr %s : terminé
+en {}: done
+fr {} : terminé
 
-en %s: done, %d warnings (F8)
-fr %s : terminé, %d avertissements (F8)
+en {}: done, {} warnings (F8)
+fr {} : terminé, {} avertissements (F8)
 
-en %s: failed
-fr %s : échec
+en {}: failed
+fr {} : échec
 
-en %s: failed, %d errors (F8)
-fr %s : échec, %d erreurs (F8)
+en {}: failed, {} errors (F8)
+fr {} : échec, {} erreurs (F8)
 
 en The text changed meanwhile: nothing was done
 fr Le texte a changé entre-temps : rien n'a été fait
@@ -832,8 +832,8 @@ fr Relire le dossier
 en Close every folder
 fr Replier tous les dossiers
 
-en %s cannot be opened
-fr %s ne peut pas être ouvert
+en {} cannot be opened
+fr {} ne peut pas être ouvert
 
 en The file cannot be read.
 fr Le fichier ne peut pas être lu.
@@ -850,23 +850,23 @@ fr Ce n'est pas un fichier : un dossier, un tube ou un périphérique.
 en Drop files here, or open one.
 fr Déposez des fichiers ici, ou ouvrez-en un.
 
-en Reading %s…
-fr Lecture de %s…
+en Reading {}…
+fr Lecture de {}…
 
-en Reading the rest of %s…
-fr Lecture de la suite de %s…
+en Reading the rest of {}…
+fr Lecture de la suite de {}…
 
-en Ln %d, Col %d
-fr Ln %d, Col %d
+en Ln {}, Col {}
+fr Ln {}, Col {}
 
-en %s · %d selections
-fr %s · %d sélections
+en {} · {} selections
+fr {} · {} sélections
 
 en Read-only
 fr Lecture seule
 
-en Spaces: %d
-fr Espaces : %d
+en Spaces: {}
+fr Espaces : {}
 
-en Tabs: %d
-fr Tabulations : %d
+en Tabs: {}
+fr Tabulations : {}

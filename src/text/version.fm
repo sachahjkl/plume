@@ -9,7 +9,6 @@
 #import "std:os"
 #import "std:slice"
 #import "std:strings"
-#import "std:sync"
 
 // A block is cut at about this many bytes, and never inside a line: an edit copies one block or two.
 BLOCK_BYTES :: 16 * 1024
@@ -29,22 +28,22 @@ pos_max :: proc(a, b: Pos) -> Pos { return pos_less(a, b) ? b : a }
 // Lines that follow each other, each ended by '\n' in `text` (the model's separator: the file's own ending is the
 // Document's). Read by any thread; freed when the last version that holds it goes.
 Block :: struct {
-	refs:   int,      // the versions that hold it (atomic)
-	serial: u64,      // unique for the run: a cache keyed by a block's address checks it (an address is reused once freed)
+	refs:   Atomic(int), // the versions that hold it (atomic)
+	serial: u64,         // unique for the run: a cache keyed by a block's address checks it (an address is reused once freed)
 	text:   []u8,
-	starts: []u32,    // where each line starts in text
+	starts: []u32,       // where each line starts in text
 }
 
 // One state of the text. Freed when its last holder releases it.
 Version :: struct {
-	refs:       int,        // its holders (atomic): the document, the undo steps, the workers' jobs
+	refs:       Atomic(int), // its holders (atomic): the document, the undo steps, the workers' jobs
 	blocks:     []^Block,
-	first_line: []int,      // the line each block starts at; one more entry: the line count
-	bytes:      int,        // the text's bytes, one '\n' between lines
+	first_line: []int,       // the line each block starts at; one more entry: the line count
+	bytes:      int,         // the text's bytes, one '\n' between lines
 }
 
 // The blocks made so far (process: any thread makes blocks).
-@(private) block_serial: u64
+@(private) block_serial: Atomic(u64)
 
 // What the versions and the blocks are made with: the heap's, whatever thread asks (a worker makes them too).
 @(private)
@@ -92,26 +91,26 @@ clamp_pos :: proc(v: ^Version, p: Pos) -> Pos {
 }
 
 retain :: proc(v: ^Version) -> ^Version {
-	if v != nil { _ = sync.atomic_add(&v.refs, 1) }
+	if v != nil { _ = v.refs.add(1, .Relaxed) }
 	return v
 }
 
 // Lets `v` go: its blocks too when it was their last holder. Any thread.
 release :: proc(v: ^Version) {
-	if v == nil || sync.atomic_sub(&v.refs, 1) > 1 { return }
+	if v == nil || v.refs.sub(1, .Acq_Rel) > 1 { return }
 	for b in v.blocks { block_release(b) }
-	memory.allocator_free_slice(heap(), v.blocks)
-	memory.allocator_free_slice(heap(), v.first_line)
-	memory.allocator_free_ptr(heap(), v)
+	memory.free(v.blocks, heap())
+	memory.free(v.first_line, heap())
+	memory.free(v, heap())
 }
 
-block_retain :: proc(b: ^Block) { _ = sync.atomic_add(&b.refs, 1) }
+block_retain :: proc(b: ^Block) { _ = b.refs.add(1, .Relaxed) }
 
 block_release :: proc(b: ^Block) {
-	if sync.atomic_sub(&b.refs, 1) > 1 { return }
-	memory.allocator_free_slice(heap(), b.text)
-	memory.allocator_free_slice(heap(), b.starts)
-	memory.allocator_free_ptr(heap(), b)
+	if b.refs.sub(1, .Acq_Rel) > 1 { return }
+	memory.free(b.text, heap())
+	memory.free(b.starts, heap())
+	memory.free(b, heap())
 }
 
 // A block of these lines, held once.
@@ -119,11 +118,11 @@ block_release :: proc(b: ^Block) {
 block_make :: proc(lines: []string) -> ^Block {
 	size := 0
 	for l in lines { size += len(l) + 1 }
-	b := memory.allocator_new(heap(), Block)
-	b.refs = 1
-	b.serial = sync.atomic_add(&block_serial, 1) + 1
-	b.text = memory.allocator_make_slice(heap(), u8, size)
-	b.starts = memory.allocator_make_slice(heap(), u32, len(lines))
+	b, _ := memory.new(Block, heap())
+	b.refs.store(1, .Relaxed)
+	b.serial = block_serial.add(1, .Relaxed) + 1
+	b.text, _ = memory.make_slice(u8, size, heap())
+	b.starts, _ = memory.make_slice(u32, len(lines), heap())
 	at := 0
 	for l, i in lines {
 		b.starts[i] = u32(at)
@@ -142,7 +141,7 @@ blocks_of :: proc(lines: []string, out: ^collections.Array(^Block)) {
 	for l, i in lines {
 		size += len(l) + 1
 		if size >= BLOCK_BYTES || i == len(lines) - 1 {
-			collections.array_alloc_append(out, block_make(lines[start:i + 1]))
+			collections.append(out, block_make(lines[start:i + 1]))
 			start, size = i + 1, 0
 		}
 	}
@@ -150,11 +149,11 @@ blocks_of :: proc(lines: []string, out: ^collections.Array(^Block)) {
 
 @(private)
 version_make :: proc(blocks: []^Block) -> ^Version {
-	v := memory.allocator_new(heap(), Version)
-	v.refs = 1
-	v.blocks = memory.allocator_make_slice(heap(), ^Block, len(blocks))
+	v, _ := memory.new(Version, heap())
+	v.refs.store(1, .Relaxed)
+	v.blocks, _ = memory.make_slice(^Block, len(blocks), heap())
 	copy(v.blocks, blocks)
-	v.first_line = memory.allocator_make_slice(heap(), int, len(blocks) + 1)
+	v.first_line, _ = memory.make_slice(int, len(blocks) + 1, heap())
 	n, bytes := 0, 0
 	for b, i in blocks {
 		v.first_line[i] = n
@@ -169,48 +168,48 @@ version_make :: proc(blocks: []^Block) -> ^Version {
 // A version of `text`, its lines cut at '\n' (a '\r' is a byte like another: the decoder took the file's endings
 // off). Held once: the caller releases it.
 from_text :: proc(text: string) -> ^Version {
-	lines := collections.array_alloc_make(heap(), string, strings.count(text, "\n") + 1)
-	defer collections.array_alloc_destroy(&lines)
+	lines := collections.array_make(string, strings.count(text, "\n") + 1, heap())
+	defer collections.destroy(&lines)
 	rest := text
 	for {
 		i := strings.index_byte(rest, '\n')
-		if i < 0 { collections.array_alloc_append(&lines, rest); break }
-		collections.array_alloc_append(&lines, rest[:i])
+		if i < 0 { collections.append(&lines, rest); break }
+		collections.append(&lines, rest[:i])
 		rest = rest[i + 1:]
 	}
-	blocks := collections.array_alloc_make(heap(), ^Block, 0)
-	defer collections.array_alloc_destroy(&blocks)
-	blocks_of(collections.array_alloc_slice(&lines), &blocks)
-	return version_make(collections.array_alloc_slice(&blocks))
+	blocks := collections.array_make(^Block, 0, heap())
+	defer collections.destroy(&blocks)
+	blocks_of(collections.to_slice(&lines), &blocks)
+	return version_make(collections.to_slice(&blocks))
 }
 
 // The text between two places, lines joined by '\n'.
 text_between :: proc(v: ^Version, from, to: Pos, allocator: Allocator = context.allocator) -> string {
 	a, z := clamp_pos(v, pos_min(from, to)), clamp_pos(v, pos_max(from, to))
-	if a.line == z.line { return strings.clone_or_empty(allocator, line(v, a.line)[a.col:z.col]) }
-	b := strings.allocator_builder_make(allocator)
-	strings.allocator_builder_append_string(&b, line(v, a.line)[a.col:])
+	if a.line == z.line { out, _ := strings.clone(line(v, a.line)[a.col:z.col], allocator); return out }
+	b := strings.builder_make(0, allocator)
+	strings.builder_write_string(&b, line(v, a.line)[a.col:])
 	for l in a.line + 1 ..< z.line {
-		strings.allocator_builder_append_byte(&b, '\n')
-		strings.allocator_builder_append_string(&b, line(v, l))
+		strings.builder_write_byte(&b, '\n')
+		strings.builder_write_string(&b, line(v, l))
 	}
-	strings.allocator_builder_append_byte(&b, '\n')
-	strings.allocator_builder_append_string(&b, line(v, z.line)[:z.col])
-	return strings.allocator_builder_to_string(&b)
+	strings.builder_write_byte(&b, '\n')
+	strings.builder_write_string(&b, line(v, z.line)[:z.col])
+	return strings.to_string(&b)
 }
 
 // The whole text, its lines joined by `ending`.
 whole_text :: proc(v: ^Version, ending: string, allocator: Allocator = context.allocator) -> []u8 {
-	out := collections.array_alloc_make(allocator, u8, v.bytes + max(len(ending) - 1, 0) * line_count(v))
+	out := collections.array_make(u8, v.bytes + max(len(ending) - 1, 0) * line_count(v), allocator)
 	first := true
 	for b in v.blocks {
 		for k in 0 ..< len(b.starts) {
-			if !first { collections.array_alloc_append_slice(&out, transmute([]u8)ending) }
+			if !first { collections.append_slice(&out, transmute([]u8)ending) }
 			first = false
-			collections.array_alloc_append_slice(&out, transmute([]u8)block_line(b, k))
+			collections.append_slice(&out, transmute([]u8)block_line(b, k))
 		}
 	}
-	return collections.array_alloc_slice(&out)
+	return collections.to_slice(&out)
 }
 
 // A new version: the text between two places replaced by `text` ('\n' breaks its lines), and the place after the
@@ -235,9 +234,9 @@ Edit :: struct {
 replace_many :: proc(v: ^Version, edits: []Edit, afters: []Pos = nil) -> ^Version {
 	n := len(edits)
 	if n == 0 { return retain(v) }
-	from := memory.allocator_make_slice(context.temp_allocator, Pos, n)
-	to := memory.allocator_make_slice(context.temp_allocator, Pos, n)
-	order := memory.allocator_make_slice(context.temp_allocator, int, n)
+	from, _ := memory.make_slice(Pos, n, context.temp_allocator)
+	to, _ := memory.make_slice(Pos, n, context.temp_allocator)
+	order, _ := memory.make_slice(int, n, context.temp_allocator)
 	for e, i in edits {
 		from[i], to[i] = clamp_pos(v, pos_min(e.from, e.to)), clamp_pos(v, pos_max(e.from, e.to))
 		order[i] = i
@@ -247,7 +246,7 @@ replace_many :: proc(v: ^Version, edits: []Edit, afters: []Pos = nil) -> ^Versio
 	for i in 1 ..< n { if pos_less(from[i], from[i - 1]) { sorted = false; break } }
 	if !sorted {
 		// Stable merge sort on `order` by `from[idx]`.
-		tmp := memory.allocator_make_slice(context.temp_allocator, int, n)
+		tmp, _ := memory.make_slice(int, n, context.temp_allocator)
 		merge_sort_order :: proc(order, tmp: []int, from: []Pos, lo, hi: int) {
 			if hi - lo <= 16 {
 				for i in lo + 1 ..< hi {
@@ -280,7 +279,7 @@ replace_many :: proc(v: ^Version, edits: []Edit, afters: []Pos = nil) -> ^Versio
 		merge_sort_order(order, tmp, from, 0, n)
 	}
 
-	blocks := collections.array_alloc_make(context.temp_allocator, ^Block, len(v.blocks) + 4)
+	blocks := collections.array_make(^Block, len(v.blocks) + 4, context.temp_allocator)
 	nb := len(v.blocks)
 	shared_upto := 0   // the blocks before it are in "blocks" already
 	line_shift := 0    // the lines the runs made so far added (or took)
@@ -288,7 +287,7 @@ replace_many :: proc(v: ^Version, edits: []Edit, afters: []Pos = nil) -> ^Versio
 	for k < n {
 		ba, _ := block_of(v, from[order[k]].line)
 		ba = max(ba, shared_upto)
-		for b in v.blocks[shared_upto:ba] { block_retain(b); collections.array_alloc_append(&blocks, b) }
+		for b in v.blocks[shared_upto:ba] { block_retain(b); collections.append(&blocks, b) }
 		bz, _ := block_of(v, to[order[k]].line)
 		bz = max(bz, ba)
 		kz := k + 1
@@ -309,7 +308,7 @@ replace_many :: proc(v: ^Version, edits: []Edit, afters: []Pos = nil) -> ^Versio
 		}
 
 		// the run's text: the blocks' lines with the edits made, then cut into lines and blocks
-		run := Run_Writer{b = strings.allocator_builder_make(context.temp_allocator)}
+		run := Run_Writer{b = strings.builder_make(0, context.temp_allocator)}
 		cur := Pos{v.first_line[ba], 0}
 		first_new := v.first_line[ba] + line_shift
 		for j in k ..< kz {
@@ -324,27 +323,27 @@ replace_many :: proc(v: ^Version, edits: []Edit, afters: []Pos = nil) -> ^Versio
 		}
 		last := v.first_line[bz + 1] - 1
 		run_between(&run, v, cur, {last, len(line(v, last))})
-		lines := strings.split_alloc(context.temp_allocator, strings.allocator_builder_to_string(&run.b), "\n")
+		lines, _ := strings.split(strings.to_string(&run.b), "\n", context.temp_allocator)
 		blocks_of(lines, &blocks)
 		line_shift += len(lines) - (v.first_line[bz + 1] - v.first_line[ba])
 		shared_upto = bz + 1
 		k = kz
 	}
-	for b in v.blocks[shared_upto:] { block_retain(b); collections.array_alloc_append(&blocks, b) }
-	return version_make(collections.array_alloc_slice(&blocks))
+	for b in v.blocks[shared_upto:] { block_retain(b); collections.append(&blocks, b) }
+	return version_make(collections.to_slice(&blocks))
 }
 
 // A run of new text, with the lines it holds and the bytes since its last line break (the place after a text put in).
 @(private = "file")
 Run_Writer :: struct {
-	b:     strings.Allocator_Builder,
+	b:     strings.Builder,
 	lines: int,
 	col:   int,
 }
 
 @(private = "file")
 run_write :: proc(w: ^Run_Writer, s: string) {
-	strings.allocator_builder_append_string(&w.b, s)
+	strings.builder_write_string(&w.b, s)
 	if i := strings.last_index_byte(s, '\n'); i >= 0 {
 		w.lines += strings.count(s, "\n")
 		w.col = len(s) - i - 1

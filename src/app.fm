@@ -81,7 +81,7 @@ App :: struct {
 	opened:        collections.Array(string),   // headless: what a launch would have started (owned)
 	ready:         Ready_Event,   // the window is open: the first answers may be posted
 	hold_optional: bool,     // a test holds the colours, git and the tree back: the text shows without them
-	started:       time.Tick,   // the process's start (main), for the opening's numbers
+	started:       time.Monotonic_Instant,   // the process's start (main), for the opening's numbers
 	shown_first:   f64,      // when the first text came (ui clock; 0: not yet)
 	first_text_frame: time.Duration,   // from the start to the first frame that drew a file's text (0: not yet)
 	probe:         bool,     // --probe-start: the numbers printed once the text is drawn, then the end
@@ -166,7 +166,7 @@ App :: struct {
 Phase :: enum u8 { Settings, Window, Watch, Ready, First_Frame }
 
 @(private = "file")
-phase :: proc(app: ^App, p: Phase) { app.phases[p] = os.tick_since(app.started) }
+phase :: proc(app: ^App, p: Phase) { app.phases[p] = time.monotonic_since(app.started) }
 
 App_Options :: struct {
 	paths:      []Open_Request,   // files to open at once, with a place in each
@@ -174,7 +174,7 @@ App_Options :: struct {
 	size:       [2]int,
 	pref_args:  []string,
 	last_crash: string,
-	started:    time.Tick,
+	started:    time.Monotonic_Instant,
 	probe:      bool,
 }
 
@@ -189,24 +189,24 @@ app_open :: proc(o: App_Options) -> ^App {
 	c := context
 	c.allocator = heap
 	push_context c {
-	app := memory.allocator_new(heap, App)
+	app, _ := memory.new(App, heap)
 	app.headless = o.headless
-	app.started = o.started != {} ? o.started : os.tick_now()
+	app.started = o.started != 0 ? o.started : time.monotonic_now()
 	app.probe = o.probe
 	app.next_id = DOC_FIRST_ID
-	app.opened = collections.array_alloc_make(heap, string, 0)
-	app.docs = collections.array_alloc_make(heap, ^Doc, 0)
-	app.closed = collections.array_alloc_make(heap, Open_Request, 0)
-	app.docs_gone = collections.array_alloc_make(heap, ^Doc, 0)
-	app.exe = strings.clone_or_empty(heap, process.executable_path())
+	app.opened = collections.array_make(string, 0, heap)
+	app.docs = collections.array_make(^Doc, 0, heap)
+	app.closed = collections.array_make(Open_Request, 0, heap)
+	app.docs_gone = collections.array_make(^Doc, 0, heap)
+	app.exe, _ = strings.clone(process.executable_path(), heap)
 	crash_bar.init(&app.crash_bar, o.last_crash)
 	// the workers first: the files asked are read while the window opens
 	tasks.start(&app.io, {threads = 2})
 	tasks.start(&app.bg, {threads = 2})
 	tasks.start(&app.pool, {threads = 1, grow = 2})
 	problems := prefs_open(&app.prefs, o.pref_args, read_file = !o.headless)
-	for p in collections.array_alloc_slice(&problems) { log.warn(fmt.printf_alloc(context.temp_allocator, "plume: %s", fmt.value(p))) }
-	collections.array_alloc_destroy(&problems)
+	for p in collections.to_slice(&problems) { log.warnf("plume: {}", p) }
+	collections.destroy(&problems)
 	app.settings = prefs_read(&app.prefs)
 	phase(app, .Settings)
 	ui.dock_init(&app.dock)
@@ -304,7 +304,7 @@ app_step :: proc(app: ^App) {
 	shells_follow(app)
 	// (the first frame that drew a file's text, drawn and shown: the opening's number)
 	if app.text_built && app.first_text_frame == 0 {
-		app.first_text_frame = os.tick_since(app.started)
+		app.first_text_frame = time.monotonic_since(app.started)
 		app_after_first_frame(app)
 	}
 }
@@ -315,15 +315,15 @@ CLOSED_KEPT :: 20
 // The last tab closed, opened again at its place (a file opened since is shown).
 reopen_tab :: proc(app: ^App) {
 	if app.closed.count == 0 { return }
-	r := collections.array_alloc_pop_or_zero(&app.closed)
-	defer memory.allocator_free_string(os.heap_allocator(), r.path)
+	r, _ := collections.pop(&app.closed)
+	defer memory.free(r.path, os.heap_allocator())
 	open_request(app, r)
 }
 
 // The documents removed since the last step: their frame is drawn, nothing reads them now.
 docs_gone_free :: proc(app: ^App) {
-	for d in collections.array_alloc_slice(&app.docs_gone) { view_destroy(&d.view); doc_destroy(d) }
-	collections.array_alloc_clear(&app.docs_gone)
+	for d in collections.to_slice(&app.docs_gone) { view_destroy(&d.view); doc_destroy(d) }
+	collections.clear(&app.docs_gone)
 }
 
 app_close :: proc(app: ^App) {
@@ -354,8 +354,8 @@ app_close :: proc(app: ^App) {
 	app.launch_after = ""
 	app_free(app)
 	if launch != "" {
-		if !setup.launch(launch, nil) { log.error(fmt.printf_alloc(context.temp_allocator, "plume: %s does not start", fmt.value(launch))) }
-		memory.allocator_free_string(heap, launch)
+		if !setup.launch(launch, nil) { log.errorf("plume: {} does not start", launch) }
+		memory.free(launch, heap)
 	}
 	}
 }
@@ -365,22 +365,22 @@ app_free :: proc(app: ^App) {
 	heap := os.heap_allocator()
 	// (the peek first: closing it reaches its document)
 	git_preview_close(app)
-	for d in collections.array_alloc_slice(&app.docs) { view_destroy(&d.view); doc_destroy(d) }
-	collections.array_alloc_destroy(&app.docs)
+	for d in collections.to_slice(&app.docs) { view_destroy(&d.view); doc_destroy(d) }
+	collections.destroy(&app.docs)
 	docs_gone_free(app)
-	collections.array_alloc_destroy(&app.docs_gone)
-	for r in collections.array_alloc_slice(&app.closed) { memory.allocator_free_string(heap, r.path) }
-	collections.array_alloc_destroy(&app.closed)
+	collections.destroy(&app.docs_gone)
+	for r in collections.to_slice(&app.closed) { memory.free(r.path, heap) }
+	collections.destroy(&app.closed)
 	ui.dock_destroy(&app.dock)
 	side_destroy(app)
 	search_destroy(&app.search)
 	find_destroy(&app.find)
 	session_destroy(&app.session)
-	memory.allocator_free_string(heap, app.folder)
-	memory.allocator_free_string(heap, app.exe)
-	memory.allocator_free_string(heap, app.clipboard)
-	for o in collections.array_alloc_slice(&app.opened) { memory.allocator_free_string(heap, o) }
-	collections.array_alloc_destroy(&app.opened)
+	memory.free(app.folder, heap)
+	memory.free(app.exe, heap)
+	memory.free(app.clipboard, heap)
+	for o in collections.to_slice(&app.opened) { memory.free(o, heap) }
+	collections.destroy(&app.opened)
 	memory_close(app)
 	ui.status_destroy(&app.status)
 	ui.zoom_zone_destroy(&app.zone)
@@ -397,8 +397,8 @@ app_free :: proc(app: ^App) {
 	if !app.headless { config.user_writer_stop(&app.prefs_writer, &app.prefs) }
 	prefs_page.placement_keeper_destroy(&app.placement)
 	config.prefs_destroy(&app.prefs)
-	memory.allocator_free_string(heap, app.prefs_path)
-	memory.allocator_free(heap, app)
+	memory.free(app.prefs_path, heap)
+	memory.free(app, heap)
 }
 
 // What each build is given: the theme of the settings and the base style.
@@ -406,7 +406,7 @@ app_free :: proc(app: ^App) {
 app_params :: proc(h: ^host.Host, bp: ^ui.Build_Params) {
 	app := (^App)(h.user)
 	choice := prefs_page.appearance_choice(app.settings.look)
-	if ui.theme_show(&app.shared.theme, collections.array_alloc_slice(&app.themes_file.all), choice, &app.theme_shown, render.blend_space(&app.shared.r)) {
+	if ui.theme_show(&app.shared.theme, collections.to_slice(&app.themes_file.all), choice, &app.theme_shown, render.blend_space(&app.shared.r)) {
 		platform.set_dark_title(h.win, !app.theme_shown.light)
 		h.background = ui.theme_lookup(&app.shared.theme, {}, "background")
 	}
@@ -420,7 +420,7 @@ app_title_follow :: proc(app: ^App) {
 }
 
 // A message of the status bar for a few seconds.
-say :: proc(app: ^App, format: string, args: ..fmt.Value) {
+say :: proc(app: ^App, format: string, args: ..any) {
 	c := context
 	c.allocator = os.heap_allocator()   // (the message is the App's, whoever calls)
 	push_context c { ui.status_say(&app.status, format, ..args) }
@@ -431,7 +431,7 @@ say :: proc(app: ^App, format: string, args: ..fmt.Value) {
 // Documents
 
 doc_by_id :: proc(app: ^App, id: u32) -> ^Doc {
-	for d in collections.array_alloc_slice(&app.docs) { if d.id == id { return d } }
+	for d in collections.to_slice(&app.docs) { if d.id == id { return d } }
 	return nil
 }
 
@@ -440,7 +440,7 @@ doc_by_id :: proc(app: ^App, id: u32) -> ^Doc {
 doc_by_path :: proc(app: ^App, path: string) -> ^Doc {
 	if path == "" { return nil }
 	p := path_clean(path)
-	for d in collections.array_alloc_slice(&app.docs) { if paths_same(d.path, p) { return d } }
+	for d in collections.to_slice(&app.docs) { if paths_same(d.path, p) { return d } }
 	return nil
 }
 
@@ -448,7 +448,7 @@ doc_by_path :: proc(app: ^App, path: string) -> ^Doc {
 // command line, a second start, a drop, a dialog, the tree, find in files, the session) takes it: "C:\a/b.txt" and
 // "C:\a\b.txt" were two tabs of one file. A string step: no disk.
 path_clean :: proc(p: string, allocator: Allocator = context.temp_allocator) -> string {
-	if p == "" { return strings.clone_or_empty(allocator, "") }
+	if p == "" { empty, _ := strings.clone("", allocator); return empty }
 	#if target.OS == .Windows {
 		sep: u8 = '\\'
 	} else {
@@ -471,7 +471,7 @@ path_clean :: proc(p: string, allocator: Allocator = context.temp_allocator) -> 
 		rooted = true
 		for len(rest) > 0 && (rest[0] == '/' || (target.OS == .Windows && rest[0] == '\\')) { rest = rest[1:] }
 	}
-	parts := collections.array_alloc_make(context.temp_allocator, string, 0)
+	parts := collections.array_make(string, 0, context.temp_allocator)
 	i := 0
 	for i < len(rest) {
 		j := i
@@ -480,26 +480,26 @@ path_clean :: proc(p: string, allocator: Allocator = context.temp_allocator) -> 
 		if seg == "" || seg == "." {
 			// skip
 		} else if seg == ".." {
-			if parts.count > 0 && collections.array_alloc_slice(&parts)[parts.count - 1] != ".." {
-				_ = collections.array_alloc_pop_or_zero(&parts)
+			if parts.count > 0 && collections.to_slice(&parts)[parts.count - 1] != ".." {
+				_, _ = collections.pop(&parts)
 			} else if !rooted {
-				collections.array_alloc_append(&parts, seg)
+				collections.append(&parts, seg)
 			}
 		} else {
-			collections.array_alloc_append(&parts, seg)
+			collections.append(&parts, seg)
 		}
 		i = j + 1
 	}
-	b := strings.allocator_builder_make(allocator)
-	strings.allocator_builder_append_string(&b, prefix)
-	if rooted && prefix != "\\\\" { strings.allocator_builder_append_byte(&b, sep) }
-	sl := collections.array_alloc_slice(&parts)
+	b := strings.builder_make(0, allocator)
+	strings.builder_write_string(&b, prefix)
+	if rooted && prefix != "\\\\" { strings.builder_write_byte(&b, sep) }
+	sl := collections.to_slice(&parts)
 	for seg, k in sl {
-		if k > 0 { strings.allocator_builder_append_byte(&b, sep) }
-		strings.allocator_builder_append_string(&b, seg)
+		if k > 0 { strings.builder_write_byte(&b, sep) }
+		strings.builder_write_string(&b, seg)
 	}
-	if len(strings.allocator_builder_to_string(&b)) == 0 { strings.allocator_builder_append_byte(&b, '.') }
-	return strings.allocator_builder_to_string(&b)
+	if len(strings.to_string(&b)) == 0 { strings.builder_write_byte(&b, '.') }
+	return strings.to_string(&b)
 }
 
 current_doc :: proc(app: ^App) -> ^Doc { return doc_by_id(app, app.current) }
@@ -507,26 +507,26 @@ current_doc :: proc(app: ^App) -> ^Doc { return doc_by_id(app, app.current) }
 // A new document in the dock, beside the current one (shown).
 doc_new :: proc(app: ^App, path: string) -> ^Doc {
 	heap := os.heap_allocator()
-	d := memory.allocator_new(heap, Doc)
+	d, _ := memory.new(Doc, heap)
 	d.id = app.next_id
 	app.next_id += 1
 	d.path = path_clean(path, heap)
-	d.sels = collections.array_alloc_make(heap, Sel, 0)
-	d.undo = collections.array_alloc_make(heap, Step, 0)
-	d.redo = collections.array_alloc_make(heap, Step, 0)
-	d.folds = collections.array_alloc_make(heap, Fold, 0)
-	d.hints = collections.array_alloc_make(heap, Hint, 0)
-	d.marks.runs = collections.array_alloc_make(heap, Mark_Run, 0)
-	d.find.ranges = collections.array_alloc_make(heap, text.Range, 0)
-	d.view.cache = collections.map_alloc_make(heap, ^text.Block, ^Block_Info)
-	d.view.prefix = collections.array_alloc_make(heap, int, 0)
-	d.view.folds = collections.array_alloc_make(heap, Fold_Rows, 0)
-	d.view.ticks = collections.array_alloc_make(heap, Tick, 0)
+	d.sels = collections.array_make(Sel, 0, heap)
+	d.undo = collections.array_make(Step, 0, heap)
+	d.redo = collections.array_make(Step, 0, heap)
+	d.folds = collections.array_make(Fold, 0, heap)
+	d.hints = collections.array_make(Hint, 0, heap)
+	d.marks.runs = collections.array_make(Mark_Run, 0, heap)
+	d.find.ranges = collections.array_make(text.Range, 0, heap)
+	d.view.cache = collections.map_make(^text.Block, ^Block_Info, 0, heap)
+	d.view.prefix = collections.array_make(int, 0, heap)
+	d.view.folds = collections.array_make(Fold_Rows, 0, heap)
+	d.view.ticks = collections.array_make(Tick, 0, heap)
 	d.primary = 0
 	d.view.hover_mark = -1
 	d.view.peek_at = -1
 	d.marks.line = -1
-	collections.array_alloc_append(&app.docs, d)
+	collections.append(&app.docs, d)
 	target := app.current != 0 && ui.dock_has(&app.dock, app.current) ? ui.dock_with(&app.dock, app.current) : ui.dock_with(&app.dock, 0)
 	ui.dock_add(&app.dock, d.id, target)
 	ui.dock_activate(&app.dock, d.id)
@@ -569,8 +569,8 @@ open_request :: proc(app: ^App, r: Open_Request) {
 
 // The caret at a line and column: now when the text is there, else when it comes (load_done keeps the selections).
 pending_caret :: proc(d: ^Doc, line, col: int) {
-	collections.array_alloc_clear(&d.sels)
-	collections.array_alloc_append(&d.sels, Sel{anchor = {line, col}, head = {line, col}, cells = -1})
+	collections.clear(&d.sels)
+	collections.append(&d.sels, Sel{anchor = {line, col}, head = {line, col}, cells = -1})
 	d.primary = 0
 	if d.version != nil { doc_caret(d, {line, col}) }
 }
@@ -579,18 +579,26 @@ pending_caret :: proc(d: ^Doc, line, col: int) {
 doc_titles :: proc(app: ^App) {
 	heap := os.heap_allocator()
 	untitled := 0
-	docs := collections.array_alloc_slice(&app.docs)
+	docs := collections.to_slice(&app.docs)
 	for d in docs {
-		memory.allocator_free_string(heap, d.title)
+		memory.free(d.title, heap)
 		if d.path == "" {
 			untitled += 1
-			d.title = untitled == 1 ? strings.clone_or_empty(heap, tr("Untitled")) : fmt.printf_alloc(heap, "%s %d", fmt.value(tr("Untitled")), fmt.value(untitled))
+			if untitled == 1 {
+				d.title, _ = strings.clone(tr("Untitled"), heap)
+			} else {
+				d.title = fmt.to_string("{} {}", tr("Untitled"), untitled, allocator = heap)
+			}
 			continue
 		}
 		name := filepath.base_name(d.path)
 		shared := false
 		for o in docs { if o != d && o.path != "" && filepath.base_name(o.path) == name { shared = true } }
-		d.title = shared ? fmt.printf_alloc(heap, "%s · %s", fmt.value(name), fmt.value(filepath.base_name(filepath.parent(d.path)))) : strings.clone_or_empty(heap, name)
+		if shared {
+			d.title = fmt.to_string("{} · {}", name, filepath.base_name(filepath.parent(d.path)), allocator = heap)
+		} else {
+			d.title, _ = strings.clone(name, heap)
+		}
 	}
 }
 
@@ -610,10 +618,10 @@ doc_remove :: proc(app: ^App, d: ^Doc) {
 	heap := os.heap_allocator()
 	if app.git_preview.open && app.git_preview.doc == d.id { git_preview_close(app) }
 	ui.dock_close(&app.dock, d.id)
-	for x, i in collections.array_alloc_slice(&app.docs) { if x == d { collections.array_alloc_ordered_remove(&app.docs, i); break } }
+	for x, i in collections.to_slice(&app.docs) { if x == d { collections.ordered_remove(&app.docs, i); break } }
 	if app.current == d.id {
 		app.current = 0
-		docs := collections.array_alloc_slice(&app.docs)
+		docs := collections.to_slice(&app.docs)
 		for x in docs { if ui.dock_shown(&app.dock, x.id) { app.current = x.id } }
 		if app.current == 0 && len(docs) > 0 { app.current = docs[len(docs) - 1].id }
 	}
@@ -621,13 +629,14 @@ doc_remove :: proc(app: ^App, d: ^Doc) {
 	if d.path != "" && d.version != nil {
 		// (its place too: reopened, the caret is where it was)
 		if app.closed.count >= CLOSED_KEPT {
-			memory.allocator_free_string(heap, collections.array_alloc_slice(&app.closed)[0].path)
-			collections.array_alloc_ordered_remove(&app.closed, 0)
+			memory.free(collections.to_slice(&app.closed)[0].path, heap)
+			collections.ordered_remove(&app.closed, 0)
 		}
 		head := doc_primary(d).head
-		collections.array_alloc_append(&app.closed, Open_Request{path = strings.clone_or_empty(heap, d.path), line = head.line + 1, col = head.col + 1})
+		path_copy, _ := strings.clone(d.path, heap)
+		collections.append(&app.closed, Open_Request{path = path_copy, line = head.line + 1, col = head.col + 1})
 	}
-	collections.array_alloc_append(&app.docs_gone, d)
+	collections.append(&app.docs_gone, d)
 	doc_titles(app)
 	doc_watch_follow(app)
 	session_dirty(app)
@@ -653,7 +662,7 @@ doc_uses_spaces :: proc(app: ^App, d: ^Doc) -> bool {
 // The keyboard to the current document's text.
 focus_editor :: proc(app: ^App) {
 	app.focus_editor = true
-	for sh in collections.array_alloc_slice(&app.shells.list) { sh.focus = false }
+	for sh in collections.to_slice(&app.shells.list) { sh.focus = false }
 	app.shells.group.focused = nil
 	host.host_settle(&app.main)
 }
@@ -664,7 +673,7 @@ focus_editor :: proc(app: ^App) {
 @(private = "file")
 app_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
 	app := (^App)(h.user)
-	kept := collections.array_alloc_make(context.temp_allocator, platform.Event, len(events))
+	kept := collections.array_make(platform.Event, len(events), context.temp_allocator)
 	for e in events {
 		#partial switch e.kind {
 		case .Drop_Enter, .Drop_Over, .Drop_Leave, .Drop:
@@ -672,7 +681,7 @@ app_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
 			effect: Maybe(platform.Drop_Effect) = .Copy
 			if e.kind == .Drop {
 				if d != nil && d.files.count > 0 {
-					for f in collections.array_alloc_slice(&d.files) { open_request(app, {path = f}) }
+					for f in collections.to_slice(&d.files) { open_request(app, {path = f}) }
 				} else {
 					effect = nil
 				}
@@ -683,14 +692,14 @@ app_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
 		case .Activate:
 			if !h.win.active && app.settings.autosave == .Focus { autosave_all(app) }
 		}
-		collections.array_alloc_append(&kept, e)
+		collections.append(&kept, e)
 	}
-	return shells_input(app, &h.state, collections.array_alloc_slice(&kept))
+	return shells_input(app, &h.state, collections.to_slice(&kept))
 }
 
 // Every named document with edits, saved (the save by itself).
 autosave_all :: proc(app: ^App) {
-	for d in collections.array_alloc_slice(&app.docs) {
+	for d in collections.to_slice(&app.docs) {
 		if d.path != "" && doc_edited(d) && doc_writable(d) && !d.disk_changed { save_ask(app, d, d.path, quiet = true) }
 	}
 }
@@ -708,7 +717,7 @@ themes_cache: []ui.Theme_Def
 
 themes :: proc() -> []ui.Theme_Def {
 	if len(themes_cache) == 0 {
-		themes_cache = memory.allocator_make_slice(os.heap_allocator(), ui.Theme_Def, len(ui.THEMES) + 1)
+		themes_cache, _ = memory.make_slice(ui.Theme_Def, len(ui.THEMES) + 1, os.heap_allocator())
 		themes_cache[0] = THEME_PLUME
 		copy(themes_cache[1:], ui.THEMES[:])
 	}
@@ -723,14 +732,14 @@ config_set :: proc(app: ^App, name, value: string) -> bool {
 // The program again once this one has ended (an update, Restart).
 app_restart :: proc(app: ^App) {
 	heap := os.heap_allocator()
-	memory.allocator_free_string(heap, app.launch_after)
-	app.launch_after = strings.clone_or_empty(heap, app.exe)
+	memory.free(app.launch_after, heap)
+	app.launch_after, _ = strings.clone(app.exe, heap)
 	app.quit = true
 }
 
 // A path made of its parts with the system's separator (temporary memory unless told).
 path_join :: proc(parts: []string, allocator: Allocator = context.temp_allocator) -> string {
-	b := strings.allocator_builder_make(context.temp_allocator)
+	b := strings.builder_make(0, context.temp_allocator)
 	#if target.OS == .Windows {
 		sep: u8 = '\\'
 	} else {
@@ -738,8 +747,8 @@ path_join :: proc(parts: []string, allocator: Allocator = context.temp_allocator
 	}
 	for p in parts {
 		if p == "" { continue }
-		if len(strings.allocator_builder_to_string(&b)) > 0 { strings.allocator_builder_append_byte(&b, sep) }
-		strings.allocator_builder_append_string(&b, p)
+		if len(strings.to_string(&b)) > 0 { strings.builder_write_byte(&b, sep) }
+		strings.builder_write_string(&b, p)
 	}
-	return path_clean(strings.allocator_builder_to_string(&b), allocator)
+	return path_clean(strings.to_string(&b), allocator)
 }

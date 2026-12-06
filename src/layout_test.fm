@@ -3,7 +3,6 @@
 // The rows of a view against its document's version, with no window.
 
 #import "std:collections"
-fmt :: #import "std:format"
 #import "std:math"
 #import "std:memory"
 #import "std:os"
@@ -14,18 +13,18 @@ text :: #import "text"
 @(private = "file")
 test_doc_make :: proc() -> ^Doc {
 	heap := os.heap_allocator()
-	d := memory.allocator_new(heap, Doc)
-	d.sels = collections.array_alloc_make(heap, Sel, 0)
-	d.undo = collections.array_alloc_make(heap, Step, 0)
-	d.redo = collections.array_alloc_make(heap, Step, 0)
-	d.folds = collections.array_alloc_make(heap, Fold, 0)
-	d.hints = collections.array_alloc_make(heap, Hint, 0)
-	d.marks.runs = collections.array_alloc_make(heap, Mark_Run, 0)
-	d.find.ranges = collections.array_alloc_make(heap, text.Range, 0)
-	d.view.cache = collections.map_alloc_make(heap, ^text.Block, ^Block_Info)
-	d.view.prefix = collections.array_alloc_make(heap, int, 0)
-	d.view.folds = collections.array_alloc_make(heap, Fold_Rows, 0)
-	d.view.ticks = collections.array_alloc_make(heap, Tick, 0)
+	d, _ := memory.new(Doc, heap)
+	d.sels = collections.array_make(Sel, 0, heap)
+	d.undo = collections.array_make(Step, 0, heap)
+	d.redo = collections.array_make(Step, 0, heap)
+	d.folds = collections.array_make(Fold, 0, heap)
+	d.hints = collections.array_make(Hint, 0, heap)
+	d.marks.runs = collections.array_make(Mark_Run, 0, heap)
+	d.find.ranges = collections.array_make(text.Range, 0, heap)
+	d.view.cache = collections.map_make(^text.Block, ^Block_Info, 0, heap)
+	d.view.prefix = collections.array_make(int, 0, heap)
+	d.view.folds = collections.array_make(Fold_Rows, 0, heap)
+	d.view.ticks = collections.array_make(Tick, 0, heap)
 	return d
 }
 
@@ -37,9 +36,9 @@ the_fold_marker_centres_its_dots :: proc(t: ^testing.T) {
 		box, dots := fold_marker(100, 40, cell, lh, size)
 		box_mid := (box.min + box.max) * 0.5
 		dots_mid := (dots[0].min + dots[2].max) * 0.5
-		testing.expectf(t, abs(dots_mid.x - box_mid.x) <= 1 && abs(dots_mid.y - box_mid.y) <= 1, "size %.1f: the dots at (%.1f, %.1f), the box's middle at (%.1f, %.1f)", fmt.value(size), fmt.value(dots_mid.x), fmt.value(dots_mid.y), fmt.value(box_mid.x), fmt.value(box_mid.y))
+		testing.expectf(t, abs(dots_mid.x - box_mid.x) <= 1 && abs(dots_mid.y - box_mid.y) <= 1, "size {:.1f}: the dots at ({:.1f}, {:.1f}), the box's middle at ({:.1f}, {:.1f})", size, dots_mid.x, dots_mid.y, box_mid.x, box_mid.y)
 		for d in dots {
-			testing.expectf(t, d.min.x >= box.min.x && d.max.x <= box.max.x && d.min.y >= box.min.y && d.max.y <= box.max.y, "size %.1f: a dot (%.1f..%.1f, %.1f..%.1f) in the box (%.1f..%.1f, %.1f..%.1f)", fmt.value(size), fmt.value(d.min.x), fmt.value(d.max.x), fmt.value(d.min.y), fmt.value(d.max.y), fmt.value(box.min.x), fmt.value(box.max.x), fmt.value(box.min.y), fmt.value(box.max.y))
+			testing.expectf(t, d.min.x >= box.min.x && d.max.x <= box.max.x && d.min.y >= box.min.y && d.max.y <= box.max.y, "size {:.1f}: a dot ({:.1f}..{:.1f}, {:.1f}..{:.1f}) in the box ({:.1f}..{:.1f}, {:.1f}..{:.1f})", size, d.min.x, d.max.x, d.min.y, d.max.y, box.min.x, box.max.x, box.min.y, box.max.y)
 		}
 	}
 }
@@ -55,9 +54,9 @@ rows_follow_a_version_that_grows :: proc(t: ^testing.T) {
 	text.release(small)
 	view_prepare(d, 0, 4)
 
-	b := strings.allocator_builder_make(context.temp_allocator)
-	for _ in 0 ..< 20_000 { strings.allocator_builder_append_string(&b, "a line of text that fills the blocks\n") }
-	large := text.from_text(strings.allocator_builder_to_string(&b))
+	b := strings.builder_make(0, context.temp_allocator)
+	for _ in 0 ..< 20_000 { strings.builder_write_string(&b, "a line of text that fills the blocks\n") }
+	large := text.from_text(strings.to_string(&b))
 	doc_set_version(d, large, true)
 	text.release(large)
 	testing.expect(t, len(d.version.blocks) > 2, "the large text is several blocks")
@@ -82,9 +81,9 @@ a_line_s_row_follows_a_version_that_grows :: proc(t: ^testing.T) {
 	text.release(small)
 	view_prepare(d, 0, 4)
 
-	b := strings.allocator_builder_make(context.temp_allocator)
-	for _ in 0 ..< 20_000 { strings.allocator_builder_append_string(&b, "a line of text that fills the blocks\n") }
-	large := text.from_text(strings.allocator_builder_to_string(&b))
+	b := strings.builder_make(0, context.temp_allocator)
+	for _ in 0 ..< 20_000 { strings.builder_write_string(&b, "a line of text that fills the blocks\n") }
+	large := text.from_text(strings.to_string(&b))
 	doc_set_version(d, large, true)
 	text.release(large)
 

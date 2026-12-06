@@ -14,7 +14,7 @@ text :: #import "text"
 // the time of the one before).
 @(private = "file")
 write_as_another :: proc(t: ^testing.T, path, s: string) {
-	testing.expect(t, os.write_entire_file(path, transmute([]u8)s), "the other program writes")
+	testing.expect(t, os.write_entire_file(path, transmute([]u8)s) == .None, "the other program writes")
 	testing.expect(t, test_bump_mtime(path, 10), "its time is its own")
 }
 
@@ -73,7 +73,7 @@ a_name_with_no_file_opens_empty_and_the_save_makes_it :: proc(t: ^testing.T) {
 	dir := testkit.temp_folder(t, "plume-new")
 	heap := os.heap_allocator()
 	path := path_join([]string{dir, "new.md"}, heap)
-	defer memory.allocator_free_string(heap, path)
+	defer memory.free(path, heap)
 	s, app := start(t, []Open_Request{{path = path}})
 	session.wait_until(s, app, doc_ready, "an empty text")
 	d := current_doc(app)

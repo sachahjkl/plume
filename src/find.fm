@@ -10,7 +10,6 @@ fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
 #import "std:strings"
-#import "std:sync"
 host :: #import "trame:host"
 lucide :: #import "trame:lucide"
 tasks :: #import "trame:tasks"
@@ -31,7 +30,7 @@ Find_Bar :: struct {
 	asked_rev:  u64,
 	error:      bool,          // the pattern does not compile
 	serial:     u64,           // the finds asked: an older answer is let go
-	stop:       ^bool,         // the find under way stops when set (heap, owned by its job)
+	stop:       ^Atomic(bool), // the find under way stops when set (heap, owned by its job)
 }
 
 Find_Result :: struct {
@@ -43,15 +42,15 @@ Find_Result :: struct {
 }
 
 find_result_clear :: proc(r: ^Find_Result) {
-	collections.array_alloc_destroy(&r.ranges)
+	collections.destroy(&r.ranges)
 	r^ = {current = -1}
 }
 
 find_destroy :: proc(f: ^Find_Bar) {
 	ui.line_edit_destroy(&f.needle)
 	ui.line_edit_destroy(&f.with)
-	collections.array_alloc_destroy(&f.scope)
-	memory.allocator_free_string(os.heap_allocator(), f.asked)
+	collections.destroy(&f.scope)
+	memory.free(f.asked, os.heap_allocator())
 }
 
 // The longest selection Ctrl+F takes as its needle: a selection of a line of megabytes put in the field ran out of
@@ -91,10 +90,10 @@ find_refresh :: proc(app: ^App, d: ^Doc) {
 	if f.doc == d.id && f.asked == needle && f.asked_opts == opts && f.asked_rev == d.revision { return }
 	if f.doc != d.id { if old := doc_by_id(app, f.doc); old != nil { find_result_clear(&old.find) } }
 	heap := os.heap_allocator()
-	memory.allocator_free_string(heap, f.asked)
-	f.asked = strings.clone_or_empty(heap, needle)
+	memory.free(f.asked, heap)
+	f.asked, _ = strings.clone(needle, heap)
 	f.asked_opts, f.asked_rev, f.doc = opts, d.revision, d.id
-	if f.stop != nil { sync.atomic_store(f.stop, true) }
+	if f.stop != nil { f.stop.store(true, .Release) }
 	f.stop = nil
 	f.serial += 1
 	if needle == "" {
@@ -102,16 +101,17 @@ find_refresh :: proc(app: ^App, d: ^Doc) {
 		f.error = false
 		return
 	}
-	j := memory.allocator_new(heap, Find_Job)
+	j, _ := memory.new(Find_Job, heap)
+	needle_c, _ := strings.clone(needle, heap)
 	j^ = {
 		app = app, id = d.id, serial = f.serial, revision = d.revision, version = text.retain(d.version),
-		options = {needle = strings.clone_or_empty(heap, needle), regex = f.regex, match_case = f.match_case, whole_word = f.whole_word},
-		scope = collections.array_alloc_make(heap, text.Range, 0),
-		ranges = collections.array_alloc_make(heap, text.Range, 0),
+		options = {needle = needle_c, regex = f.regex, match_case = f.match_case, whole_word = f.whole_word},
+		scope = collections.array_make(text.Range, 0, heap),
+		ranges = collections.array_make(text.Range, 0, heap),
 	}
-	j.stop = memory.allocator_new(heap, bool)
+	j.stop, _ = memory.new(Atomic(bool), heap)
 	f.stop = j.stop
-	if f.in_selection { collections.array_alloc_append_slice(&j.scope, collections.array_alloc_slice(&f.scope)) }
+	if f.in_selection { collections.append_slice(&j.scope, collections.to_slice(&f.scope)) }
 	d.find.busy = true
 	if !tasks.add(&app.bg, find_run, j, {urgent = true}) { find_job_free(j) }
 }
@@ -124,7 +124,7 @@ Find_Job :: struct {
 	version:  ^text.Version,
 	options:  text.Find_Options,   // (its needle: heap)
 	scope:    collections.Array(text.Range),
-	stop:     ^bool,               // (heap; freed with the job)
+	stop:     ^Atomic(bool),       // (heap; freed with the job)
 	ranges:   collections.Array(text.Range),
 	error:    bool,
 }
@@ -133,11 +133,11 @@ Find_Job :: struct {
 find_job_free :: proc(j: ^Find_Job) {
 	heap := os.heap_allocator()
 	text.release(j.version)
-	memory.allocator_free_string(heap, j.options.needle)
-	collections.array_alloc_destroy(&j.scope)
-	collections.array_alloc_destroy(&j.ranges)
-	memory.allocator_free_ptr(heap, j.stop)
-	memory.allocator_free_ptr(heap, j)
+	memory.free(j.options.needle, heap)
+	collections.destroy(&j.scope)
+	collections.destroy(&j.ranges)
+	memory.free(j.stop, heap)
+	memory.free(j, heap)
 }
 
 @(private = "file")
@@ -150,15 +150,15 @@ find_run :: proc(data: rawptr) {
 		text.find_all(j.version, &f, &j.ranges, j.stop)
 		text.finder_destroy(&f)
 		if j.scope.count > 0 {
-			rs := collections.array_alloc_slice(&j.ranges)
-			sc := collections.array_alloc_slice(&j.scope)
+			rs := collections.to_slice(&j.ranges)
+			sc := collections.to_slice(&j.scope)
 			kept := 0
 			for r in rs {
 				inside := false
 				for s in sc { if !text.pos_less(r.from, s.from) && !text.pos_less(s.to, r.to) { inside = true; break } }
 				if inside { rs[kept] = r; kept += 1 }
 			}
-			collections.array_alloc_resize(&j.ranges, kept)
+			collections.resize(&j.ranges, kept)
 		}
 	}
 	if !ui.post(&j.app.main.state, find_done, j) { find_job_free(j) }
@@ -176,9 +176,9 @@ find_done :: proc(data: rawptr, _: u64) {
 	if d == nil { return }
 	f.error = j.error
 	r := &d.find
-	if r.ranges.allocator.procedure == nil { r.ranges = collections.array_alloc_make(os.heap_allocator(), text.Range, 0) }
-	collections.array_alloc_clear(&r.ranges)
-	collections.array_alloc_append_slice(&r.ranges, collections.array_alloc_slice(&j.ranges))
+	if r.ranges.allocator.procedure == nil { r.ranges = collections.array_make(text.Range, 0, os.heap_allocator()) }
+	collections.clear(&r.ranges)
+	collections.append_slice(&r.ranges, collections.to_slice(&j.ranges))
 	r.busy = false
 	r.revision = j.revision
 	r.full = r.ranges.count >= text.FIND_MAX
@@ -187,14 +187,14 @@ find_done :: proc(data: rawptr, _: u64) {
 	if r.ranges.count > 0 {
 		head := sel_lo(doc_primary(d))
 		r.current = 0
-		for m, i in collections.array_alloc_slice(&r.ranges) { if !text.pos_less(m.from, head) { r.current = i; break } }
+		for m, i in collections.to_slice(&r.ranges) { if !text.pos_less(m.from, head) { r.current = i; break } }
 	}
 	host.host_settle(&app.main)
 }
 
 // The first match on a line or after it (-1: none), for the rows drawn.
 find_first_on :: proc(d: ^Doc, line: int) -> int {
-	rs := collections.array_alloc_slice(&d.find.ranges)
+	rs := collections.to_slice(&d.find.ranges)
 	lo, hi := 0, len(rs)
 	for lo < hi {
 		mid := (lo + hi) / 2
@@ -209,7 +209,7 @@ find_step :: proc(app: ^App, dir: int) {
 	if d == nil { return }
 	if !app.find.open { find_open(app, false); return }
 	r := &d.find
-	rs := collections.array_alloc_slice(&r.ranges)
+	rs := collections.to_slice(&r.ranges)
 	if len(rs) == 0 { return }
 	p := doc_primary(d)
 	i := -1
@@ -229,8 +229,8 @@ find_select :: proc(app: ^App, d: ^Doc, i: int) {
 	if i < 0 || i >= r.ranges.count { return }
 	r.current = i
 	m := r.ranges.data[i]
-	collections.array_alloc_clear(&d.sels)
-	collections.array_alloc_append(&d.sels, Sel{anchor = m.from, head = m.to, cells = -1})
+	collections.clear(&d.sels)
+	collections.append(&d.sels, Sel{anchor = m.from, head = m.to, cells = -1})
 	d.primary = 0
 	d.go_to = m.from
 	d.center = true
@@ -265,14 +265,16 @@ find_replace_all :: proc(app: ^App) {
 	if d == nil || d.find.ranges.count == 0 || !doc_writable(d) { return }
 	if d.find.revision != d.revision { say(app, tr("The matches are being found again: replace once they are")); return }
 	heap := os.heap_allocator()
-	j := memory.allocator_new(heap, Replace_Job)
+	j, _ := memory.new(Replace_Job, heap)
+	with_c, _ := strings.clone(ui.line_edit_string(&f.with), heap)
+	needle_c, _ := strings.clone(ui.line_edit_string(&f.needle), heap)
 	j^ = {
 		app = app, id = d.id, revision = d.revision, version = text.retain(d.version),
-		with = strings.clone_or_empty(heap, ui.line_edit_string(&f.with)),
-		options = {needle = strings.clone_or_empty(heap, ui.line_edit_string(&f.needle)), regex = f.regex, match_case = f.match_case, whole_word = f.whole_word},
-		ranges = collections.array_alloc_make(heap, text.Range, d.find.ranges.count),
+		with = with_c,
+		options = {needle = needle_c, regex = f.regex, match_case = f.match_case, whole_word = f.whole_word},
+		ranges = collections.array_make(text.Range, d.find.ranges.count, heap),
 	}
-	collections.array_alloc_append_slice(&j.ranges, collections.array_alloc_slice(&d.find.ranges))
+	collections.append_slice(&j.ranges, collections.to_slice(&d.find.ranges))
 	if !tasks.add(&app.bg, replace_run, j, {urgent = true}) { replace_job_free(j) }
 }
 
@@ -292,10 +294,10 @@ replace_job_free :: proc(j: ^Replace_Job) {
 	heap := os.heap_allocator()
 	text.release(j.version)
 	text.release(j.result)
-	memory.allocator_free_string(heap, j.options.needle)
-	memory.allocator_free_string(heap, j.with)
-	collections.array_alloc_destroy(&j.ranges)
-	memory.allocator_free_ptr(heap, j)
+	memory.free(j.options.needle, heap)
+	memory.free(j.with, heap)
+	collections.destroy(&j.ranges)
+	memory.free(j, heap)
 }
 
 @(private = "file")
@@ -303,8 +305,8 @@ replace_run :: proc(data: rawptr) {
 	j := (^Replace_Job)(data)
 	f, err := text.finder_make(j.options)
 	if err == .None {
-		rs := collections.array_alloc_slice(&j.ranges)
-		edits := memory.allocator_make_slice(context.temp_allocator, text.Edit, len(rs))
+		rs := collections.to_slice(&j.ranges)
+		edits, _ := memory.make_slice(text.Edit, len(rs), context.temp_allocator)
 		for r, i in rs {
 			edits[i] = {r.from, r.to, text.replacement(&f, text.line(j.version, r.from.line), r.from.col, r.to.col, j.with, context.temp_allocator)}
 		}
@@ -324,7 +326,7 @@ replace_done :: proc(data: rawptr, _: u64) {
 	n := j.ranges.count
 	doc_take_version(d, j.result)
 	after_command(j.app, d)
-	say(j.app, tr("%d replaced"), fmt.value(n))
+	say(j.app, tr("{} replaced"), n)
 }
 
 ////////////////////////////////
@@ -390,10 +392,10 @@ find_bar_build :: proc(app: ^App, d: ^Doc) {
 			case ui.line_edit_string(&f.needle) == "": count = ""
 			case r.busy && r.ranges.count == 0:    count, tag = "…", "weak"
 			case r.ranges.count == 0:              count, tag = tr("No results"), "warn"
-			case:                                  count = fmt.printf_alloc(context.temp_allocator, tr("%d of %d%s"), fmt.value(r.current + 1), fmt.value(r.ranges.count), fmt.value(r.full ? "+" : ""))
+			case:                                  count = fmt.temp(tr("{} of {}{}"), r.current + 1, r.ranges.count, r.full ? "+" : "")
 			}
 			ui.next({width = ui.text_size(), height = ui.pct(1)})
-			if ui.tags(tag) { ui.label(fmt.printf_alloc(context.temp_allocator, "%s###find_count", fmt.value(count))) }
+			if ui.tags(tag) { ui.label(fmt.temp("{}###find_count", count)) }
 			ui.space(ui.SPACE_1)
 			nav :: proc(id, icon, tip: string) -> bool {
 				em := ui.font_size()
@@ -435,9 +437,9 @@ find_bar_build :: proc(app: ^App, d: ^Doc) {
 @(private = "file")
 scope_take :: proc(app: ^App, d: ^Doc) {
 	f := &app.find
-	if f.scope.allocator.procedure == nil { f.scope = collections.array_alloc_make(os.heap_allocator(), text.Range, 0) }
-	collections.array_alloc_clear(&f.scope)
+	if f.scope.allocator.procedure == nil { f.scope = collections.array_make(text.Range, 0, os.heap_allocator()) }
+	collections.clear(&f.scope)
 	if !f.in_selection { return }
-	for s in collections.array_alloc_slice(&d.sels) { if !sel_empty(s) { collections.array_alloc_append(&f.scope, text.Range{sel_lo(s), sel_hi(s)}) } }
+	for s in collections.to_slice(&d.sels) { if !sel_empty(s) { collections.append(&f.scope, text.Range{sel_lo(s), sel_hi(s)}) } }
 	if f.scope.count == 0 { f.in_selection = false }
 }

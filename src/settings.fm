@@ -111,16 +111,16 @@ Settings :: struct {
 }
 
 prefs_file :: proc(allocator: Allocator = context.temp_allocator) -> string {
-	return strings.concatenate(allocator, []string{platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "/prefs"}) or_else ""
+	return strings.concatenate([]string{platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "/prefs"}, allocator) or_else ""
 }
 
 // The user's own themes, beside the preferences (prefs_page.Themes_File).
 themes_file :: proc(allocator: Allocator = context.temp_allocator) -> string {
-	return strings.concatenate(allocator, []string{platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "/themes.txt"}) or_else ""
+	return strings.concatenate([]string{platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "/themes.txt"}, allocator) or_else ""
 }
 
 state_path :: proc(name: string, allocator: Allocator = context.temp_allocator) -> string {
-	return strings.concatenate(allocator, []string{platform.user_dir(.State, APP_FOLDER, context.temp_allocator), "/", name}) or_else ""
+	return strings.concatenate([]string{platform.user_dir(.State, APP_FOLDER, context.temp_allocator), "/", name}, allocator) or_else ""
 }
 
 // The registry, the user's file read in unless "read_file" is false (the tests), then the arguments' --pref. Returns
@@ -133,7 +133,7 @@ prefs_open :: proc(p: ^config.Prefs, args: []string, read_file: bool = true, des
 	file_problems: collections.Array(string)
 	if read_file { _, file_problems = config.load_file(p, prefs_file(), .User) }
 	_, problems = config.apply_args(p, args, context.temp_allocator)
-	collections.array_alloc_append_slice(&problems, collections.array_alloc_slice(&file_problems))
+	collections.append_slice(&problems, collections.to_slice(&file_problems))
 	return
 }
 
@@ -141,15 +141,16 @@ prefs_read :: proc(p: ^config.Prefs, allocator: Allocator = context.allocator) -
 	e := &s.editor
 	e.font_size = f32(config.float_of(p, FONT_SIZE_PREF))
 	e.line_height = f32(config.float_of(p, "editor.line_height"))
-	e.scheme = strings.clone_or_empty(allocator, config.string_of(p, SCHEME_PREF))
+	e.scheme, _ = strings.clone(config.string_of(p, SCHEME_PREF), allocator)
 	e.tab_width = int(config.int_of(p, "editor.tab_width"))
 	e.insert_spaces = config.bool_of(p, "editor.insert_spaces")
 	e.detect_indent = config.bool_of(p, "editor.detect_indent")
 	e.whitespace = Whitespace_Mode(choice_index(config.string_of(p, "editor.whitespace"), WHITESPACE_CHOICES[:]))
 	e.indent_guides = config.bool_of(p, "editor.indent_guides")
-	e.rulers = collections.array_alloc_make(allocator, int, 0)
-	for part in strings.split_alloc(context.temp_allocator, config.string_of(p, "editor.rulers"), ",") {
-		if n, ok := strconv.parse_int(strings.trim_space(part)); ok && n > 0 { collections.array_alloc_append(&e.rulers, n) }
+	e.rulers = collections.array_make(int, 0, allocator)
+	ruler_parts, _ := strings.split(config.string_of(p, "editor.rulers"), ",", context.temp_allocator)
+	for part in ruler_parts {
+		if n, ok := strconv.parse_int(strings.trim_space(part)); ok && n > 0 { collections.append(&e.rulers, n) }
 	}
 	e.wrap = Wrap_Mode(choice_index(config.string_of(p, "editor.wrap"), WRAP_CHOICES[:]))
 	e.wrap_column = int(config.int_of(p, "editor.wrap_column"))
@@ -183,7 +184,7 @@ choice_index :: proc(v: string, choices: []string) -> int {
 
 settings_free :: proc(s: ^Settings, allocator: Allocator = context.allocator) {
 	prefs_page.appearance_destroy(&s.look, allocator)
-	memory.allocator_free_string(allocator, s.editor.scheme)
-	collections.array_alloc_destroy(&s.editor.rulers)
+	memory.free(s.editor.scheme, allocator)
+	collections.destroy(&s.editor.rulers)
 	s^ = {}
 }

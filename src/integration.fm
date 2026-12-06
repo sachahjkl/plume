@@ -82,7 +82,7 @@ plume_parts :: proc(o: ^desktop.Integration_Options) {
 }
 
 @(private = "file")
-env_lookup :: proc(name: string) -> string { return os.get_env(context.temp_allocator, name) }
+env_lookup :: proc(name: string) -> string { return os.get_env(name, context.temp_allocator) }
 
 setup_options :: proc() -> setup.Setup_Options {
 	return setup.Setup_Options{
@@ -133,32 +133,33 @@ app_running :: proc() -> bool { return instance.running({name = app_instance_nam
 app_quit :: proc() -> bool { return instance.quit({name = app_instance_name()}) }
 
 app_message_make :: proc(token: string, paths: []Open_Request, setup_asked: bool) -> string {
-	b := strings.allocator_builder_make(context.temp_allocator)
-	if token != "" { strings.allocator_builder_append_string(&b, APP_MESSAGE_TOKEN); strings.allocator_builder_append_string(&b, token); strings.allocator_builder_append_byte(&b, '\n') }
-	if setup_asked { strings.allocator_builder_append_string(&b, APP_MESSAGE_SETUP); strings.allocator_builder_append_byte(&b, '\n') }
+	b := strings.builder_make(0, context.temp_allocator)
+	if token != "" { strings.builder_write_string(&b, APP_MESSAGE_TOKEN); strings.builder_write_string(&b, token); strings.builder_write_byte(&b, '\n') }
+	if setup_asked { strings.builder_write_string(&b, APP_MESSAGE_SETUP); strings.builder_write_byte(&b, '\n') }
 	for p in paths {
-		strings.allocator_builder_append_string(&b, fmt.printf_alloc(context.temp_allocator, "%s\t%d\t%d\n", fmt.value(p.path), fmt.value(p.line), fmt.value(p.col)))
+		fmt.write(&b, "{}\t{}\t{}\n", p.path, p.line, p.col)
 	}
-	return strings.allocator_builder_to_string(&b)
+	return strings.to_string(&b)
 }
 
 app_message_read :: proc(text: string, allocator: Allocator = context.temp_allocator) -> (token: string, paths: []Open_Request, setup_asked: bool) {
-	out := collections.array_alloc_make(allocator, Open_Request, 0)
-	for line in strings.split_lines_alloc(context.temp_allocator, text) {
+	out := collections.array_make(Open_Request, 0, allocator)
+	lines, _ := strings.split_lines(text, context.temp_allocator)
+	for line in lines {
 		switch {
 		case strings.has_prefix(line, APP_MESSAGE_TOKEN): token = line[len(APP_MESSAGE_TOKEN):]
 		case line == APP_MESSAGE_SETUP:                   setup_asked = true
 		case line != "":
-			parts := strings.split_alloc(context.temp_allocator, line, "\t")
+			parts, _ := strings.split(line, "\t", context.temp_allocator)
 			r := Open_Request{path = parts[0]}
 			if len(parts) == 3 {
 				r.line, _ = strconv.parse_int(parts[1])
 				r.col, _ = strconv.parse_int(parts[2])
 			}
-			collections.array_alloc_append(&out, r)
+			collections.append(&out, r)
 		}
 	}
-	return token, collections.array_alloc_slice(&out), setup_asked
+	return token, collections.to_slice(&out), setup_asked
 }
 
 // A second start's files, or the toolkit's messages (--status, --quit), on the instance's thread: what acts is handed
@@ -172,8 +173,9 @@ app_message :: proc(user: rawptr, message: []byte) {
 		return
 	}
 	heap := os.heap_allocator()
-	m := memory.allocator_new(heap, App_Message)
-	m^ = {app = app, text = strings.clone_or_empty(heap, string(message))}
+	m, _ := memory.new(App_Message, heap)
+	t, _ := strings.clone(string(message), heap)
+	m^ = {app = app, text = t}
 	if !ui.post(&app.main.state, app_message_open, m) { app_message_free(m) }
 }
 
@@ -186,8 +188,8 @@ App_Message :: struct {
 @(private = "file")
 app_message_free :: proc(m: ^App_Message) {
 	heap := os.heap_allocator()
-	memory.allocator_free_string(heap, m.text)
-	memory.allocator_free_ptr(heap, m)
+	memory.free(m.text, heap)
+	memory.free(m, heap)
 }
 
 // The files of a second start open here in tabs; the window comes to the front.

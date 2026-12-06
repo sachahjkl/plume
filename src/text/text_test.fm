@@ -14,11 +14,11 @@ whole :: proc(v: ^Version) -> string { return string(whole_text(v, "\n", context
 
 @(test)
 a_text_comes_back_whole_across_blocks :: proc(t: ^testing.T) {
-	b := strings.allocator_builder_make(context.temp_allocator)
+	b := strings.builder_make(0, context.temp_allocator)
 	for i in 0 ..< 5000 {
-		strings.allocator_builder_append_string(&b, fmt.printf_alloc(context.temp_allocator, "line %d with some words to fill a block\n", fmt.value(i)))
+		fmt.write(&b, "line {} with some words to fill a block\n", i)
 	}
-	text := strings.allocator_builder_to_string(&b)
+	text := strings.to_string(&b)
 	v := from_text(text)
 	defer release(v)
 	testing.expect(t, len(v.blocks) > 4, "several blocks")
@@ -46,11 +46,11 @@ an_edit_leaves_the_version_before_whole :: proc(t: ^testing.T) {
 
 @(test)
 edits_in_a_large_text_share_its_blocks :: proc(t: ^testing.T) {
-	b := strings.allocator_builder_make(context.temp_allocator)
+	b := strings.builder_make(0, context.temp_allocator)
 	for i in 0 ..< 20000 {
-		strings.allocator_builder_append_string(&b, fmt.printf_alloc(context.temp_allocator, "%d\n", fmt.value(i)))
+		fmt.write(&b, "{}\n", i)
 	}
-	v := from_text(strings.allocator_builder_to_string(&b))
+	v := from_text(strings.to_string(&b))
 	defer release(v)
 	w, _ := replace(v, {10000, 0}, {10000, 0}, "new ")
 	defer release(w)
@@ -66,7 +66,7 @@ many_cursors_type_at_once :: proc(t: ^testing.T) {
 	v := from_text("ab ab\nab")
 	defer release(v)
 	edits := [4]Edit{{{0, 0}, {0, 0}, "<"}, {{0, 3}, {0, 3}, "<"}, {{1, 0}, {1, 0}, "<\n"}, {{0, 5}, {0, 5}, ">>"}}
-	afters := memory.allocator_make_slice(context.temp_allocator, Pos, len(edits))
+	afters, _ := memory.make_slice(Pos, len(edits), context.temp_allocator)
 	w := replace_many(v, edits[:], afters)
 	defer release(w)
 	testing.expect_value(t, whole(w), "<ab <ab>>\n<\nab")
@@ -106,7 +106,7 @@ encodings_and_endings_are_found_and_kept :: proc(t: ^testing.T) {
 		release(v)
 		back, exact := encode(joined, enc, context.temp_allocator)
 		testing.expect(t, exact, "every character is held")
-		testing.expectf(t, string(back) == string(c.bytes), "%d comes back as it was", fmt.value(int(enc)))
+		testing.expectf(t, string(back) == string(c.bytes), "{} comes back as it was", int(enc))
 	}
 	bin := [3]u8{'a', 0, 'b'}
 	_, _, _, err := decode(bin[:], context.temp_allocator)
@@ -162,9 +162,9 @@ found :: proc(v: ^Version, o: Find_Options) -> []Range {
 	f, err := finder_make(o)
 	defer finder_destroy(&f)
 	if err != .None { return nil }
-	out := collections.array_alloc_make(context.temp_allocator, Range, 16)
+	out := collections.array_make(Range, 16, context.temp_allocator)
 	find_all(v, &f, &out)
-	return collections.array_alloc_slice(&out)
+	return collections.to_slice(&out)
 }
 
 @(test)
@@ -213,22 +213,22 @@ naive_apply :: proc(s: string, edits: []Edit) -> string {
 		for l < p.line { at = strings.index_byte(s[at:], '\n') + at + 1; l += 1 }
 		return at + p.col
 	}
-	order := memory.allocator_make_slice(context.temp_allocator, int, len(edits))
+	order, _ := memory.make_slice(int, len(edits), context.temp_allocator)
 	for i in 0 ..< len(order) { order[i] = i }
 	for i in 1 ..< len(order) {
 		for j := i; j > 0 && pos_less(edits[order[j]].from, edits[order[j - 1]].from); j -= 1 { order[j], order[j - 1] = order[j - 1], order[j] }
 	}
-	b := strings.allocator_builder_make(context.temp_allocator)
+	b := strings.builder_make(0, context.temp_allocator)
 	cur := 0
 	for i in order {
 		a, z := max(offset(s, edits[i].from), cur), offset(s, edits[i].to)
 		z = max(z, a)
-		strings.allocator_builder_append_string(&b, s[cur:a])
-		strings.allocator_builder_append_string(&b, edits[i].text)
+		strings.builder_write_string(&b, s[cur:a])
+		strings.builder_write_string(&b, edits[i].text)
 		cur = z
 	}
-	strings.allocator_builder_append_string(&b, s[cur:])
-	return strings.allocator_builder_to_string(&b)
+	strings.builder_write_string(&b, s[cur:])
+	return strings.to_string(&b)
 }
 
 @(test)
@@ -236,41 +236,41 @@ many_edits_in_one_pass_give_what_one_at_a_time_gives :: proc(t: ^testing.T) {
 	gen := random.random_from_seed(0x5EED_CAFE)
 	words := [8]string{"", "a", "bc", "\n", "x\ny", "\n\n", "é", "long line of text "}
 	for round in 0 ..< 200 {
-		b := strings.allocator_builder_make(context.temp_allocator)
+		b := strings.builder_make(0, context.temp_allocator)
 		lines := 1 + int(random.next_range_i64(&gen, 0, round % 7 == 0 ? 5999 : 39))
 		for i in 0 ..< lines {
-			if i > 0 { strings.allocator_builder_append_byte(&b, '\n') }
+			if i > 0 { strings.builder_write_byte(&b, '\n') }
 			wc := int(random.next_range_i64(&gen, 0, 11))
 			for _ in 0 ..< wc {
 				wi := int(random.next_range_i64(&gen, 0, len(words) - 1))
-				strings.allocator_builder_append_string(&b, words[wi] == "\n" ? "z" : "word ")
+				strings.builder_write_string(&b, words[wi] == "\n" ? "z" : "word ")
 			}
 		}
-		src := strings.allocator_builder_to_string(&b)
+		src := strings.to_string(&b)
 		v := from_text(src)
 		// edits that do not overlap, in a random order
-		places := collections.array_alloc_make(context.temp_allocator, Pos, 64)
+		places := collections.array_make(Pos, 64, context.temp_allocator)
 		pc := 2 * int(random.next_range_i64(&gen, 0, 29))
 		for _ in 0 ..< pc {
 			l := int(random.next_range_i64(&gen, 0, i64(line_count(v) - 1)))
 			n := len(line(v, l))
 			c := n == 0 ? 0 : int(random.next_range_i64(&gen, 0, i64(n)))
-			collections.array_alloc_append(&places, clamp_pos(v, {l, c}))
+			collections.append(&places, clamp_pos(v, {l, c}))
 		}
-		ps := collections.array_alloc_slice(&places)
+		ps := collections.to_slice(&places)
 		slice.sort_by(ps, pos_less)
-		edits := collections.array_alloc_make(context.temp_allocator, Edit, 32)
+		edits := collections.array_make(Edit, 32, context.temp_allocator)
 		for i := 0; i + 1 < len(ps); i += 2 {
 			wi := int(random.next_range_i64(&gen, 0, len(words) - 1))
-			collections.array_alloc_append(&edits, Edit{ps[i], ps[i + 1], words[wi]})
+			collections.append(&edits, Edit{ps[i], ps[i + 1], words[wi]})
 		}
-		es := collections.array_alloc_slice(&edits)
+		es := collections.to_slice(&edits)
 		random.shuffle_slice(&gen, es)
-		afters := memory.allocator_make_slice(context.temp_allocator, Pos, len(es))
+		afters, _ := memory.make_slice(Pos, len(es), context.temp_allocator)
 		w := replace_many(v, es, afters)
 		want := naive_apply(src, es)
 		got := whole(w)
-		if !testing.expectf(t, got == want, "round %d: the edits give the same text", fmt.value(round)) { release(v); release(w); return }
+		if !testing.expectf(t, got == want, "round {}: the edits give the same text", round) { release(v); release(w); return }
 		testing.expect_value(t, w.bytes, len(want))
 		// each block holds whole lines and the line index is right
 		count := 0
@@ -281,19 +281,19 @@ many_edits_in_one_pass_give_what_one_at_a_time_gives :: proc(t: ^testing.T) {
 		testing.expect_value(t, line_count(w), strings.count(want, "\n") + 1)
 		release(v)
 		release(w)
-		memory.allocator_free_all(context.temp_allocator)
+		memory.free_all(context.temp_allocator)
 	}
 }
 
 @(test)
 many_carets_cost_the_blocks_they_touch :: proc(t: ^testing.T) {
-	b := strings.allocator_builder_make(context.temp_allocator)
+	b := strings.builder_make(0, context.temp_allocator)
 	for i in 0 ..< 200_000 {
-		strings.allocator_builder_append_string(&b, fmt.printf_alloc(context.temp_allocator, "line %d of a long file\n", fmt.value(i)))
+		fmt.write(&b, "line {} of a long file\n", i)
 	}
-	v := from_text(strings.allocator_builder_to_string(&b))
+	v := from_text(strings.to_string(&b))
 	defer release(v)
-	edits := memory.allocator_make_slice(context.temp_allocator, Edit, 100_000)
+	edits, _ := memory.make_slice(Edit, 100_000, context.temp_allocator)
 	for i in 0 ..< len(edits) { edits[i] = {{2 * i, 0}, {2 * i, 0}, "> "} }
 	// (one pass over the 5 MB; a version made per edit took minutes here)
 	w := replace_many(v, edits)

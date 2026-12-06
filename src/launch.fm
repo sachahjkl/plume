@@ -53,9 +53,12 @@ Launch :: struct {
 
 launch :: proc(app: ^App, kind: Launch_Kind, path: string, id: string = "", name: string = "") {
 	heap := os.heap_allocator()   // (the task frees what it is given: the heap's, whoever calls)
-	if app.headless { collections.array_alloc_append(&app.opened, fmt.printf_alloc(heap, "%s:%s", fmt.value(launch_kind_name(kind)), fmt.value(path))) }
-	l := memory.allocator_new(heap, Launch)
-	l^ = {app = app, kind = kind, path = strings.clone_or_empty(heap, path), id = strings.clone_or_empty(heap, id), name = strings.clone_or_empty(heap, name), headless = app.headless}
+	if app.headless { collections.append(&app.opened, fmt.to_string("{}:{}", launch_kind_name(kind), path, allocator = heap)) }
+	l, _ := memory.new(Launch, heap)
+	p_clone, _ := strings.clone(path, heap)
+	id_clone, _ := strings.clone(id, heap)
+	name_clone, _ := strings.clone(name, heap)
+	l^ = {app = app, kind = kind, path = p_clone, id = id_clone, name = name_clone, headless = app.headless}
 	if !tasks.add(&app.pool, launch_run, l) { launch_free(l) }
 }
 
@@ -83,10 +86,10 @@ launch_failed :: proc(data: rawptr, _: u64) {
 	defer launch_free(l)
 	app := l.app
 	switch l.kind {
-	case .Url:        say(app, i18n.tr("No browser opens %s"), fmt.value(l.path))
-	case .Folder:     say(app, i18n.tr("No file manager opens %s"), fmt.value(l.path))
-	case .Open_With:  say(app, i18n.tr("%s cannot start"), fmt.value(l.name))
-	case .Reveal:     say(app, i18n.tr("%s cannot be shown in its folder"), fmt.value(filepath.base_name(l.path)))
+	case .Url:        say(app, i18n.tr("No browser opens {}"), l.path)
+	case .Folder:     say(app, i18n.tr("No file manager opens {}"), l.path)
+	case .Open_With:  say(app, i18n.tr("{} cannot start"), l.name)
+	case .Reveal:     say(app, i18n.tr("{} cannot be shown in its folder"), filepath.base_name(l.path))
 	case .New_Window: say(app, i18n.tr("No window could be started"))
 	case .Recent:
 	}
@@ -96,10 +99,10 @@ launch_failed :: proc(data: rawptr, _: u64) {
 @(private = "file")
 launch_free :: proc(l: ^Launch) {
 	heap := os.heap_allocator()
-	memory.allocator_free_string(heap, l.path)
-	memory.allocator_free_string(heap, l.id)
-	memory.allocator_free_string(heap, l.name)
-	memory.allocator_free_ptr(heap, l)
+	memory.free(l.path, heap)
+	memory.free(l.id, heap)
+	memory.free(l.name, heap)
+	memory.free(l, heap)
 }
 
 ////////////////////////////////

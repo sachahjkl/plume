@@ -40,7 +40,7 @@ editor_input :: proc(app: ^App, d: ^Doc, c: ^ui.Box, sb: ^ui.Box, e: ^Editor_Dra
 @(private = "file")
 sels_key :: proc(d: ^Doc) -> u64 {
 	h: u64 = u64(d.sels.count)
-	for s in collections.array_alloc_slice(&d.sels) {
+	for s in collections.to_slice(&d.sels) {
 		h = h * 1099511628211 ~ u64(s.head.line) * 31 ~ u64(s.head.col) ~ u64(s.anchor.line) << 20 ~ u64(s.anchor.col) << 40
 	}
 	return h
@@ -70,12 +70,12 @@ pointer_input :: proc(app: ^App, d: ^Doc, c: ^ui.Box, sb: ^ui.Box, sig: ui.Signa
 			app.column_from = p
 			column_select(d, p, p, sig.mouse.x)
 		case .Alt in sig.mods:
-			collections.array_alloc_append(&d.sels, Sel{anchor = p, head = p, cells = -1})
+			collections.append(&d.sels, Sel{anchor = p, head = p, cells = -1})
 			d.primary = d.sels.count - 1
 			sels_normalize(d)
 			v.drag = .Text
 		case .Shift in sig.mods:
-			s := &collections.array_alloc_slice(&d.sels)[d.primary]
+			s := &collections.to_slice(&d.sels)[d.primary]
 			s.head, s.cells = p, -1
 			v.drag = .Text
 		case clicks >= 3:
@@ -87,8 +87,8 @@ pointer_input :: proc(app: ^App, d: ^Doc, c: ^ui.Box, sb: ^ui.Box, sig: ui.Signa
 			results_go(app, d, p.line)
 		case clicks == 2:
 			lo, hi := word_at(text.line(d.version, p.line), p.col)
-			collections.array_alloc_clear(&d.sels)
-			collections.array_alloc_append(&d.sels, Sel{anchor = {p.line, lo}, head = {p.line, hi}, cells = -1})
+			collections.clear(&d.sels)
+			collections.append(&d.sels, Sel{anchor = {p.line, lo}, head = {p.line, hi}, cells = -1})
 			d.primary = 0
 			v.drag = .Word
 		case:
@@ -104,13 +104,13 @@ pointer_input :: proc(app: ^App, d: ^Doc, c: ^ui.Box, sb: ^ui.Box, sig: ui.Signa
 		switch v.drag {
 		case .None:
 		case .Text:
-			collections.array_alloc_slice(&d.sels)[d.primary].head = p
+			collections.to_slice(&d.sels)[d.primary].head = p
 		case .Word:
-			s := &collections.array_alloc_slice(&d.sels)[d.primary]
+			s := &collections.to_slice(&d.sels)[d.primary]
 			lo, hi := word_at(text.line(d.version, p.line), p.col)
 			if text.pos_less(p, s.anchor) { s.head = {p.line, lo} } else { s.head = {p.line, hi} }
 		case .Line:
-			s := collections.array_alloc_slice(&d.sels)[d.primary]
+			s := collections.to_slice(&d.sels)[d.primary]
 			first := s.anchor.line
 			if text.pos_less(s.head, s.anchor) { first = max(s.anchor.line - 1, 0) }
 			select_lines(d, first, p.line, {})
@@ -132,14 +132,14 @@ column_select :: proc(d: ^Doc, from, to: text.Pos, x: f32) {
 	l0 := text.line(d.version, from.line)
 	c0 := text.cells_at(l0, from.col, v.tab)
 	c1 := max(int((x - v.pad) / v.cell + 0.5), 0)
-	collections.array_alloc_clear(&d.sels)
+	collections.clear(&d.sels)
 	// (in the text's order whichever way the drag goes: the view finds a line's selections by a binary search)
 	first, last := min(from.line, to.line), max(from.line, to.line)
 	for line in first ..= last {
 		l := text.line(d.version, line)
 		a, _ := text.col_at_cells(l, c0, v.tab)
 		b, _ := text.col_at_cells(l, c1, v.tab)
-		collections.array_alloc_append(&d.sels, Sel{anchor = {line, a}, head = {line, b}, cells = c1})
+		collections.append(&d.sels, Sel{anchor = {line, a}, head = {line, b}, cells = c1})
 	}
 	d.primary = to.line - first
 }
@@ -151,12 +151,12 @@ select_lines :: proc(d: ^Doc, first, last: int, mods: platform.Modifiers) {
 	start := text.Pos{a, 0}
 	end := b + 1 < n ? text.Pos{b + 1, 0} : text.Pos{b, len(text.line(d.version, b))}
 	if .Shift in mods && d.sels.count > 0 {
-		s := &collections.array_alloc_slice(&d.sels)[d.primary]
+		s := &collections.to_slice(&d.sels)[d.primary]
 		s.head = end
 		return
 	}
-	collections.array_alloc_clear(&d.sels)
-	if last < first { collections.array_alloc_append(&d.sels, Sel{anchor = end, head = start, cells = -1}) } else { collections.array_alloc_append(&d.sels, Sel{anchor = start, head = end, cells = -1}) }
+	collections.clear(&d.sels)
+	if last < first { collections.append(&d.sels, Sel{anchor = end, head = start, cells = -1}) } else { collections.append(&d.sels, Sel{anchor = start, head = end, cells = -1}) }
 	d.primary = 0
 }
 
@@ -196,10 +196,10 @@ char_kind :: proc(r: rune) -> int {
 keys_typing :: proc(app: ^App, d: ^Doc) {
 	st := &app.main.state
 	if st.typed.count > 0 && .Ctrl not_in st.typed_mods && .Alt not_in st.typed_mods {
-		b := strings.allocator_builder_make(context.temp_allocator)
-		for r in collections.array_alloc_slice(&st.typed) { if r >= ' ' && r != 0x7f { strings.allocator_builder_append_rune(&b, u32(r)) } }
-		collections.array_alloc_clear(&st.typed)
-		if s := strings.allocator_builder_to_string(&b); s != "" { insert_typed(app, d, s) }
+		b := strings.builder_make(0, context.temp_allocator)
+		for r in collections.to_slice(&st.typed) { if r >= ' ' && r != 0x7f { strings.builder_write_rune(&b, rune(r)) } }
+		collections.clear(&st.typed)
+		if s := strings.to_string(&b); s != "" { insert_typed(app, d, s) }
 	}
 	if d.results {
 		if ui.key_press(.Return) { results_go(app, d, doc_primary(d).head.line) }
@@ -212,8 +212,8 @@ keys_typing :: proc(app: ^App, d: ^Doc) {
 
 // The same text over every selection.
 insert_text :: proc(app: ^App, d: ^Doc, s: string, kind: Edit_Kind) {
-	sels := collections.array_alloc_slice(&d.sels)
-	edits := memory.allocator_make_slice(context.temp_allocator, text.Edit, len(sels))
+	sels := collections.to_slice(&d.sels)
+	edits, _ := memory.make_slice(text.Edit, len(sels), context.temp_allocator)
 	for x, i in sels { edits[i] = {sel_lo(x), sel_hi(x), s} }
 	doc_apply(d, edits, kind)
 }
@@ -240,8 +240,8 @@ insert_typed :: proc(app: ^App, d: ^Doc, s: string) {
 // the closing bracket is the first non-whitespace character on the line.
 @(private = "file")
 insert_closing :: proc(app: ^App, d: ^Doc, ch: u8) {
-	sels := collections.array_alloc_slice(&d.sels)
-	edits := memory.allocator_make_slice(context.temp_allocator, text.Edit, len(sels))
+	sels := collections.to_slice(&d.sels)
+	edits, _ := memory.make_slice(text.Edit, len(sels), context.temp_allocator)
 	ch_buf := [1]u8{ch}
 	ch_str := string(ch_buf[:])
 	dedented := false
@@ -255,7 +255,7 @@ insert_closing :: proc(app: ^App, d: ^Doc, ch: u8) {
 				_, open_bytes := text.indent_of(open_l, d_tab(app, d))
 				want := open_l[:open_bytes]
 				if want != l[:lo.col] {
-					rep := strings.concatenate(context.temp_allocator, []string{want, ch_str}) or_else ch_str
+					rep := strings.concatenate([]string{want, ch_str}, context.temp_allocator) or_else ch_str
 					edits[i] = {{lo.line, 0}, hi, rep}
 					dedented = true
 					continue
@@ -270,8 +270,8 @@ insert_closing :: proc(app: ^App, d: ^Doc, ch: u8) {
 // Inserts ':', dedenting a `case ...:` or `default:` label to match an earlier label in the same `{ ... }` block.
 @(private = "file")
 insert_colon :: proc(app: ^App, d: ^Doc) {
-	sels := collections.array_alloc_slice(&d.sels)
-	edits := memory.allocator_make_slice(context.temp_allocator, text.Edit, len(sels))
+	sels := collections.to_slice(&d.sels)
+	edits, _ := memory.make_slice(text.Edit, len(sels), context.temp_allocator)
 	tab := d_tab(app, d)
 	dedented := false
 	for x, i in sels {
@@ -287,7 +287,7 @@ insert_colon :: proc(app: ^App, d: ^Doc) {
 						if prev_ind, has_prev := find_prev_switch_label(d, open_pos.line, lo.line, tab); has_prev {
 							prev_cells, _ := text.indent_of(prev_ind, tab)
 							if cur_cells > prev_cells {
-								rep := strings.concatenate(context.temp_allocator, []string{prev_ind, l[ind_bytes:lo.col], ":"}) or_else ":"
+								rep := strings.concatenate([]string{prev_ind, l[ind_bytes:lo.col], ":"}, context.temp_allocator) or_else ":"
 								edits[i] = {{lo.line, 0}, hi, rep}
 								dedented = true
 								continue
@@ -328,7 +328,7 @@ fresh_span_class :: proc(d: ^Doc, line, col: int) -> (class: syntax.Class, ok: b
 	if d.version == nil || line < 0 || line >= text.line_count(d.version) { return }
 	b, k := text.block_of(d.version, line)
 	blk := d.version.blocks[b]
-	info, has := collections.map_alloc_get(&d.view.cache, blk)
+	info, has := collections.get(&d.view.cache, blk)
 	if !has || info.serial != blk.serial || info.spans == nil || info.spans_stale || k >= len(info.spans) { return }
 	spans := info.spans[k]
 	lo, hi := 0, len(spans)
@@ -396,7 +396,7 @@ Bracket_Hit :: struct { col: int, is_open: bool }
 // `s` closed a block comment that opened on an earlier line.
 @(private = "file")
 scan_line_brackets :: proc(d: ^Doc, line: int, s: string, open_ch, close_ch: u8, lex: Line_Lex, out: ^collections.Array(Bracket_Hit)) -> (unmatched_block_close: bool) {
-	collections.array_alloc_clear(out)
+	collections.clear(out)
 	in_str: u8 = 0
 	block_depth := 0
 	i := 0
@@ -425,7 +425,7 @@ scan_line_brackets :: proc(d: ^Doc, line: int, s: string, open_ch, close_ch: u8,
 		if lex.line_comment != "" && strings.has_prefix(s[i:], lex.line_comment) { break }
 		if lex.block_close != "" && strings.has_prefix(s[i:], lex.block_close) {
 			// Everything earlier on this line was inside a block comment from a previous line.
-			collections.array_alloc_clear(out)
+			collections.clear(out)
 			unmatched_block_close = true
 			i += len(lex.block_close)
 			continue
@@ -442,7 +442,7 @@ scan_line_brackets :: proc(d: ^Doc, line: int, s: string, open_ch, close_ch: u8,
 		}
 		if c == open_ch || c == close_ch {
 			if cls, ok := fresh_span_class(d, line, i); !ok || (cls != .Str && cls != .Comment) {
-				collections.array_alloc_append(out, Bracket_Hit{i, c == open_ch})
+				collections.append(out, Bracket_Hit{i, c == open_ch})
 			}
 		}
 		i += 1
@@ -462,7 +462,7 @@ find_matching_open :: proc(d: ^Doc, from_line: int, close_ch: u8) -> (pos: text.
 	case:     return {}, false
 	}
 	lex := doc_line_lex(d)
-	hits := collections.array_alloc_make(context.temp_allocator, Bracket_Hit, 16)
+	hits := collections.array_make(Bracket_Hit, 16, context.temp_allocator)
 	depth := 0
 	in_block_back := false
 	bytes := 0
@@ -478,7 +478,7 @@ find_matching_open :: proc(d: ^Doc, from_line: int, close_ch: u8) -> (pos: text.
 			slice_s = s[:idx]
 		}
 		unmatched_close := scan_line_brackets(d, li, slice_s, open_ch, close_ch, lex, &hits)
-		hs := collections.array_alloc_slice(&hits)
+		hs := collections.to_slice(&hits)
 		for k := len(hs) - 1; k >= 0; k -= 1 {
 			if hs[k].is_open {
 				if depth == 0 { return {li, hs[k].col}, true }
@@ -507,7 +507,7 @@ is_switch_label :: proc(trimmed: string) -> bool {
 @(private = "file")
 find_prev_switch_label :: proc(d: ^Doc, open_line, cur_line, tab: int) -> (indent: string, ok: bool) {
 	lex := doc_line_lex(d)
-	hits := collections.array_alloc_make(context.temp_allocator, Bracket_Hit, 16)
+	hits := collections.array_make(Bracket_Hit, 16, context.temp_allocator)
 	depth := 0
 	in_block_back := false
 	bytes := 0
@@ -523,7 +523,7 @@ find_prev_switch_label :: proc(d: ^Doc, open_line, cur_line, tab: int) -> (inden
 			slice_s = s[:idx]
 		}
 		unmatched_close := scan_line_brackets(d, li, slice_s, '{', '}', lex, &hits)
-		hs := collections.array_alloc_slice(&hits)
+		hs := collections.to_slice(&hits)
 		for k := len(hs) - 1; k >= 0; k -= 1 {
 			if hs[k].is_open { depth -= 1 } else { depth += 1 }
 		}
@@ -555,10 +555,10 @@ matching_close_of :: proc(open: u8) -> u8 {
 // trailing whitespace and comments), and splits a matching bracket pair (`{}`, `()`, `[]`) across lines.
 @(private = "file")
 newline :: proc(app: ^App, d: ^Doc) {
-	sels := collections.array_alloc_slice(&d.sels)
-	edits := memory.allocator_make_slice(context.temp_allocator, text.Edit, len(sels))
-	split_col := memory.allocator_make_slice(context.temp_allocator, int, len(sels))
-	is_split := memory.allocator_make_slice(context.temp_allocator, bool, len(sels))
+	sels := collections.to_slice(&d.sels)
+	edits, _ := memory.make_slice(text.Edit, len(sels), context.temp_allocator)
+	split_col, _ := memory.make_slice(int, len(sels), context.temp_allocator)
+	is_split, _ := memory.make_slice(bool, len(sels), context.temp_allocator)
 	any_split := false
 	tab := d_tab(app, d)
 	for x, i in sels {
@@ -574,7 +574,7 @@ newline :: proc(app: ^App, d: ^Doc) {
 			for after_col < len(l) && (l[after_col] == ' ' || l[after_col] == '\t') { after_col += 1 }
 			if after_col < len(l) && l[after_col] == matching_close_of(last) {
 				unit := indent_unit(app, d)
-				t := strings.concatenate(context.temp_allocator, []string{"\n", indent, unit, "\n", indent}) or_else ""
+				t := strings.concatenate([]string{"\n", indent, unit, "\n", indent}, context.temp_allocator) or_else ""
 				edits[i] = {lo, {hi.line, after_col}, t}
 				split_col[i] = len(indent) + len(unit)
 				is_split[i] = true
@@ -583,12 +583,12 @@ newline :: proc(app: ^App, d: ^Doc) {
 			}
 		}
 		extra := opens ? indent_unit(app, d) : ""
-		t := strings.concatenate(context.temp_allocator, []string{"\n", indent, extra}) or_else ""
+		t := strings.concatenate([]string{"\n", indent, extra}, context.temp_allocator) or_else ""
 		edits[i] = {lo, hi, t}
 	}
 	if !doc_apply(d, edits, .Other) { return }
 	if any_split {
-		new_sels := collections.array_alloc_slice(&d.sels)
+		new_sels := collections.to_slice(&d.sels)
 		for i in 0 ..< min(len(new_sels), len(is_split)) {
 			if !is_split[i] { continue }
 			p := text.Pos{new_sels[i].head.line - 1, split_col[i]}
@@ -601,24 +601,25 @@ newline :: proc(app: ^App, d: ^Doc) {
 // One step of indentation: a tab, or spaces to the tab's width.
 indent_unit :: proc(app: ^App, d: ^Doc) -> string {
 	if !doc_uses_spaces(app, d) { return "\t" }
-	return strings.repeat_alloc(context.temp_allocator, " ", d_tab(app, d))
+	rep, _ := strings.repeat(" ", d_tab(app, d), context.temp_allocator)
+	return rep
 }
 
 // Tab: a selection over lines indents them (Shift: outdents); else an indentation step at the caret.
 @(private = "file")
 tab_key :: proc(app: ^App, d: ^Doc, back: bool) {
-	sels := collections.array_alloc_slice(&d.sels)
+	sels := collections.to_slice(&d.sels)
 	multi := false
 	for s in sels { if sel_lo(s).line != sel_hi(s).line { multi = true } }
 	if back || multi { indent_lines(app, d, back); return }
-	edits := memory.allocator_make_slice(context.temp_allocator, text.Edit, len(sels))
+	edits, _ := memory.make_slice(text.Edit, len(sels), context.temp_allocator)
 	for x, i in sels {
 		lo := sel_lo(x)
 		unit := indent_unit(app, d)
 		if unit != "\t" {
 			cells := text.cells_at(text.line(d.version, lo.line), lo.col, d.view.tab)
 			tab := d_tab(app, d)
-			unit = strings.repeat_alloc(context.temp_allocator, " ", tab - cells % tab)
+			unit, _ = strings.repeat(" ", tab - cells % tab, context.temp_allocator)
 		}
 		edits[i] = {lo, sel_hi(x), unit}
 	}
@@ -630,24 +631,24 @@ indent_lines :: proc(app: ^App, d: ^Doc, back: bool) {
 	lines := selected_lines(d)
 	if len(lines) == 0 { return }
 	unit := indent_unit(app, d)
-	edits := collections.array_alloc_make(context.temp_allocator, text.Edit, 0)
+	edits := collections.array_make(text.Edit, 0, context.temp_allocator)
 	for line in lines {
 		l := text.line(d.version, line)
 		if back {
 			n := 0
 			if len(l) > 0 && l[0] == '\t' { n = 1 } else { for n < len(l) && n < d_tab(app, d) && l[n] == ' ' { n += 1 } }
-			if n > 0 { collections.array_alloc_append(&edits, text.Edit{{line, 0}, {line, n}, ""}) }
+			if n > 0 { collections.append(&edits, text.Edit{{line, 0}, {line, n}, ""}) }
 		} else if !text.blank(l) {
-			collections.array_alloc_append(&edits, text.Edit{{line, 0}, {line, 0}, unit})
+			collections.append(&edits, text.Edit{{line, 0}, {line, 0}, unit})
 		}
 	}
-	sels := collections.array_alloc_slice(&d.sels)
-	keep := memory.allocator_make_slice(context.temp_allocator, Sel, len(sels))
+	sels := collections.to_slice(&d.sels)
+	keep, _ := memory.make_slice(Sel, len(sels), context.temp_allocator)
 	copy(keep, sels)
-	edits_sl := collections.array_alloc_slice(&edits)
+	edits_sl := collections.to_slice(&edits)
 	if !doc_apply(d, edits_sl, .Other) { return }
 	// the selections back over their lines, moved by what was put or taken at their starts
-	collections.array_alloc_clear(&d.sels)
+	collections.clear(&d.sels)
 	for s in keep {
 		shift :: proc(d: ^Doc, p: text.Pos, edits: []text.Edit) -> text.Pos {
 			q := p
@@ -657,24 +658,24 @@ indent_lines :: proc(app: ^App, d: ^Doc, back: bool) {
 			}
 			return text.clamp_pos(d.version, q)
 		}
-		collections.array_alloc_append(&d.sels, Sel{anchor = shift(d, s.anchor, edits_sl), head = shift(d, s.head, edits_sl), cells = -1})
+		collections.append(&d.sels, Sel{anchor = shift(d, s.anchor, edits_sl), head = shift(d, s.head, edits_sl), cells = -1})
 	}
 	sels_normalize(d)
 }
 
 // The lines the selections touch, once each, in order (a selection that ends at a line's start leaves that line out).
 selected_lines :: proc(d: ^Doc) -> []int {
-	out := collections.array_alloc_make(context.temp_allocator, int, 0)
-	for s in collections.array_alloc_slice(&d.sels) {
+	out := collections.array_make(int, 0, context.temp_allocator)
+	for s in collections.to_slice(&d.sels) {
 		lo, hi := sel_lo(s), sel_hi(s)
 		last := hi.line
 		if hi.col == 0 && hi.line > lo.line { last -= 1 }
 		for l in lo.line ..= last {
-			if out.count > 0 && collections.array_alloc_slice(&out)[out.count - 1] >= l { continue }
-			collections.array_alloc_append(&out, l)
+			if out.count > 0 && collections.to_slice(&out)[out.count - 1] >= l { continue }
+			collections.append(&out, l)
 		}
 	}
-	return collections.array_alloc_slice(&out)
+	return collections.to_slice(&out)
 }
 
 ////////////////////////////////
@@ -687,9 +688,9 @@ keys_deleting :: proc(app: ^App, d: ^Doc) {
 	back_word := ui.key_press(.Backspace, {.Ctrl})
 	fwd_word := ui.key_press(.Delete, {.Ctrl})
 	if !(back || fwd || back_word || fwd_word) { return }
-	edits := collections.array_alloc_make(context.temp_allocator, text.Edit, 0)
-	for s in collections.array_alloc_slice(&d.sels) {
-		if !sel_empty(s) { collections.array_alloc_append(&edits, text.Edit{sel_lo(s), sel_hi(s), ""}); continue }
+	edits := collections.array_make(text.Edit, 0, context.temp_allocator)
+	for s in collections.to_slice(&d.sels) {
+		if !sel_empty(s) { collections.append(&edits, text.Edit{sel_lo(s), sel_hi(s), ""}); continue }
 		h := s.head
 		to: text.Pos
 		switch {
@@ -698,10 +699,10 @@ keys_deleting :: proc(app: ^App, d: ^Doc) {
 		case back_word: to = word_left(d, h)
 		case fwd_word:  to = word_right(d, h)
 		}
-		if to != h { collections.array_alloc_append(&edits, text.Edit{text.pos_min(h, to), text.pos_max(h, to), ""}) }
+		if to != h { collections.append(&edits, text.Edit{text.pos_min(h, to), text.pos_max(h, to), ""}) }
 	}
 	edits_unique(&edits)
-	doc_apply(d, collections.array_alloc_slice(&edits), .Delete)
+	doc_apply(d, collections.to_slice(&edits), .Delete)
 }
 
 // Where Backspace deletes to: in the leading spaces of an indentation by spaces, the step before; else a character.
@@ -724,7 +725,7 @@ back_target :: proc(app: ^App, d: ^Doc, h: text.Pos) -> text.Pos {
 // text's order, each compared with the last one kept: a pass, whatever the carets.
 @(private = "file")
 edits_unique :: proc(edits: ^collections.Array(text.Edit)) {
-	sl := collections.array_alloc_slice(edits)
+	sl := collections.to_slice(edits)
 	slice.sort_by(sl, proc(a, b: text.Edit) -> bool { return text.pos_less(a.from, b.from) })
 	out := 0
 	for i in 0 ..< len(sl) {
@@ -736,7 +737,7 @@ edits_unique :: proc(edits: ^collections.Array(text.Edit)) {
 		sl[out] = b
 		out += 1
 	}
-	collections.array_alloc_resize(edits, out)
+	collections.resize(edits, out)
 }
 
 ////////////////////////////////
@@ -821,7 +822,7 @@ keys_moves :: proc(app: ^App, d: ^Doc, sb: ^ui.Box) {
 		}
 		if mv == .None { continue }
 		doc_break_group(d)
-		sels := collections.array_alloc_slice(&d.sels)
+		sels := collections.to_slice(&d.sels)
 		for i in 0 ..< len(sels) {
 			s := &sels[i]
 			h := s.head
@@ -860,29 +861,29 @@ keys_moves :: proc(app: ^App, d: ^Doc, sb: ^ui.Box) {
 	// carets added above and below (Ctrl+Alt+Up, Ctrl+Alt+Down)
 	for dir in ([2]int{-1, 1}) {
 		if !ui.key_press(dir < 0 ? .Up : .Down, {.Ctrl, .Alt}) { continue }
-		sels := collections.array_alloc_slice(&d.sels)
+		sels := collections.to_slice(&d.sels)
 		edge := sels[dir < 0 ? 0 : len(sels) - 1]
 		p := step_rows(d, &edge, dir)
 		if p.line != edge.head.line {
-			collections.array_alloc_append(&d.sels, Sel{anchor = p, head = p, cells = edge.cells})
+			collections.append(&d.sels, Sel{anchor = p, head = p, cells = edge.cells})
 			sels_normalize(d)
-			for s, i in collections.array_alloc_slice(&d.sels) { if s.head == p { d.primary = i } }
+			for s, i in collections.to_slice(&d.sels) { if s.head == p { d.primary = i } }
 		}
 	}
 	if ui.key_press(.Escape) {
 		if d.sels.count > 1 {
 			p := doc_primary(d)
-			collections.array_alloc_clear(&d.sels)
-			collections.array_alloc_append(&d.sels, p)
+			collections.clear(&d.sels)
+			collections.append(&d.sels, p)
 			d.primary = 0
 		} else if d.sels.count == 1 {
-			s0 := &collections.array_alloc_slice(&d.sels)[0]
+			s0 := &collections.to_slice(&d.sels)[0]
 			if !sel_empty(s0^) { s0.anchor = s0.head }
 		}
 	}
 	if ui.key_press(.A, {.Ctrl}) {
-		collections.array_alloc_clear(&d.sels)
-		collections.array_alloc_append(&d.sels, Sel{anchor = {0, 0}, head = text.end_pos(d.version), cells = -1})
+		collections.clear(&d.sels)
+		collections.append(&d.sels, Sel{anchor = {0, 0}, head = text.end_pos(d.version), cells = -1})
 		d.primary = 0
 	}
 }
@@ -933,46 +934,46 @@ keys_clipboard :: proc(app: ^App, d: ^Doc, c: ^ui.Box) {
 
 // The selections' text to the clipboard, a line each; an empty selection copies its whole line. "cut": taken away.
 copy_selection :: proc(app: ^App, d: ^Doc, cut: bool) {
-	b := strings.allocator_builder_make(context.temp_allocator)
-	sels := collections.array_alloc_slice(&d.sels)
+	b := strings.builder_make(0, context.temp_allocator)
+	sels := collections.to_slice(&d.sels)
 	whole_lines := true
 	for s in sels { if !sel_empty(s) { whole_lines = false } }
-	edits := collections.array_alloc_make(context.temp_allocator, text.Edit, 0)
+	edits := collections.array_make(text.Edit, 0, context.temp_allocator)
 	for s, i in sels {
-		if i > 0 { strings.allocator_builder_append_byte(&b, '\n') }
+		if i > 0 { strings.builder_write_byte(&b, '\n') }
 		if whole_lines {
 			l := s.head.line
-			strings.allocator_builder_append_string(&b, text.line(d.version, l))
-			if len(sels) == 1 { strings.allocator_builder_append_byte(&b, '\n') }
+			strings.builder_write_string(&b, text.line(d.version, l))
+			if len(sels) == 1 { strings.builder_write_byte(&b, '\n') }
 			if cut {
 				n := text.line_count(d.version)
 				from, to := text.Pos{l, 0}, l + 1 < n ? text.Pos{l + 1, 0} : text.Pos{l, len(text.line(d.version, l))}
 				if l + 1 >= n && l > 0 { from = {l - 1, len(text.line(d.version, l - 1))} }
-				collections.array_alloc_append(&edits, text.Edit{from, to, ""})
+				collections.append(&edits, text.Edit{from, to, ""})
 			}
 		} else {
-			strings.allocator_builder_append_string(&b, text.text_between(d.version, sel_lo(s), sel_hi(s), context.temp_allocator))
-			if cut { collections.array_alloc_append(&edits, text.Edit{sel_lo(s), sel_hi(s), ""}) }
+			strings.builder_write_string(&b, text.text_between(d.version, sel_lo(s), sel_hi(s), context.temp_allocator))
+			if cut { collections.append(&edits, text.Edit{sel_lo(s), sel_hi(s), ""}) }
 		}
 	}
-	copied := strings.allocator_builder_to_string(&b)
+	copied := strings.to_string(&b)
 	if !app.headless { platform.set_clipboard(app.main.win, copied) }
 	heap := os.heap_allocator()
-	memory.allocator_free_string(heap, app.clipboard)
-	app.clipboard = strings.clone_or_empty(heap, copied)
+	memory.free(app.clipboard, heap)
+	app.clipboard, _ = strings.clone(copied, heap)
 	if cut {
 		edits_unique(&edits)
-		if doc_apply(d, collections.array_alloc_slice(&edits), .Other) { doc_changed(app, d); app.follow_caret = true }
+		if doc_apply(d, collections.to_slice(&edits), .Other) { doc_changed(app, d); app.follow_caret = true }
 	}
 }
 
 // A text pasted: its line endings made the editor's; as many lines as carets: a line each.
 paste :: proc(app: ^App, d: ^Doc, s: string) {
-	clean, _ := strings.replace_all(context.temp_allocator, s, "\r\n", "\n")
-	parts := strings.split_alloc(context.temp_allocator, clean, "\n")
-	sels := collections.array_alloc_slice(&d.sels)
+	clean, _ := strings.replace_all(s, "\r\n", "\n", context.temp_allocator)
+	parts, _ := strings.split(clean, "\n", context.temp_allocator)
+	sels := collections.to_slice(&d.sels)
 	if len(sels) > 1 && len(parts) == len(sels) {
-		edits := memory.allocator_make_slice(context.temp_allocator, text.Edit, len(sels))
+		edits, _ := memory.make_slice(text.Edit, len(sels), context.temp_allocator)
 		for x, i in sels { edits[i] = {sel_lo(x), sel_hi(x), parts[i]} }
 		doc_apply(d, edits, .Other)
 		return

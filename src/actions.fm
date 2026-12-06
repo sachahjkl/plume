@@ -194,7 +194,7 @@ action_run :: proc(app: ^App, a: Action) {
 	case .Previous_Place: place_step(app, true)
 	case .Save:           save_doc(app, d, false)
 	case .Save_As:        save_doc(app, d, true)
-	case .Save_All:       for x in collections.array_alloc_slice(&app.docs) { if doc_edited(x) && x.state == .Ready { save_doc(app, x, false) } }
+	case .Save_All:       for x in collections.to_slice(&app.docs) { if doc_edited(x) && x.state == .Ready { save_doc(app, x, false) } }
 	case .Reload:         reload_doc(app, d)
 	case .Close_Tab:      close_tab(app, d)
 	case .Undo:           if doc_undo(d) { after_command(app, d) }
@@ -373,7 +373,7 @@ close_tab :: proc(app: ^App, d: ^Doc) {
 quit_asked :: proc(app: ^App, restart: bool = false) {
 	app.restart_asked = restart
 	edited := false
-	for d in collections.array_alloc_slice(&app.docs) { if doc_edited(d) { edited = true } }
+	for d in collections.to_slice(&app.docs) { if doc_edited(d) { edited = true } }
 	if edited && !app.settings.restore {
 		ui.confirm_open("quit", {title = i18n.tr("Quit with unsaved changes?"), note = i18n.tr("Some tabs hold edits that are not saved. Leave them and they are lost."), act = i18n.tr("Leave them")})
 		return

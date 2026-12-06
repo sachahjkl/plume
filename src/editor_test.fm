@@ -114,7 +114,7 @@ a_find_inside_the_selection_stays_there :: proc(t: ^testing.T) {
 	session.type_text(s, "cat")
 	session.key(s, .L, {.Alt})
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return !current_doc(app).find.busy && app.find.in_selection && current_doc(app).find.ranges.count == 2 }, "two matches, in the selection")
-	testing.expect_value(t, collections.array_alloc_slice(&d.find.ranges)[0].from.line, 1)
+	testing.expect_value(t, collections.to_slice(&d.find.ranges)[0].from.line, 1)
 }
 
 // A file the person cannot write opens read-only and takes no edit. The fact is given: whoever runs the tests (root in
@@ -238,9 +238,9 @@ a_floating_tab_closes_by_its_cross :: proc(t: ^testing.T) {
 // scroll in the window's coordinates would make every scroll a glide).
 @(test)
 the_caret_glides_with_the_text_not_the_scroll :: proc(t: ^testing.T) {
-	b := strings.allocator_builder_make(context.temp_allocator)
-	for i in 0 ..< 200 { fmt.printf_builder(&b, "line %d\n", fmt.value(i)) }
-	s, _, d := open_text(t, strings.allocator_builder_to_string(&b))
+	b := strings.builder_make(0, context.temp_allocator)
+	for i in 0 ..< 200 { fmt.write(&b, "line {}\n", i) }
+	s, _, d := open_text(t, strings.to_string(&b))
 	doc_caret(d, {12, 0})   // (in view before and after the scroll)
 	session.frames(s, 3)
 	v := &d.view
@@ -258,7 +258,7 @@ the_caret_glides_with_the_text_not_the_scroll :: proc(t: ^testing.T) {
 	session.wheel(s, (sb.rect.min + sb.rect.max) * 0.5, {0, 1})
 	session.frames(s, 3)
 	sb = ui.box_from_key(ui.Key(v.box_key))   // (each frame builds its boxes again)
-	testing.expectf(t, sb != nil && sb.view_off.y != before, "the text scrolled (%v)", fmt.value(sb != nil ? sb.view_off.y : -1))
+	testing.expectf(t, sb != nil && sb.view_off.y != before, "the text scrolled ({})", sb != nil ? sb.view_off.y : -1)
 	testing.expect_value(t, v.glide.to, at)
 }
 
@@ -316,7 +316,7 @@ whole_text_commands_run_on_a_worker :: proc(t: ^testing.T) {
 	action_run(app, .Select_All_Matches)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
 		doc := current_doc(app)
-		return doc.sels.count == 1 && !sel_empty(collections.array_alloc_slice(&doc.sels)[0])
+		return doc.sels.count == 1 && !sel_empty(collections.to_slice(&doc.sels)[0])
 	}, "the word")
 }
 
@@ -376,7 +376,7 @@ moving_lines_keeps_syntax_highlighting_without_blinking :: proc(t: ^testing.T) {
 	testing.expect(t, has_comment, "line 4 carries comment span immediately")
 	// Block is marked stale so the worker will still compute fresh spans when released.
 	blk0 := d.version.blocks[0]
-	info0, ok0 := collections.map_alloc_get(&d.view.cache, blk0)
+	info0, ok0 := collections.get(&d.view.cache, blk0)
 	testing.expect(t, ok0 && info0 != nil && info0.spans_stale, "new block is marked stale for background refresh")
 
 	// Alt+Up back also keeps exact spans on frame 0.
@@ -389,7 +389,7 @@ moving_lines_keeps_syntax_highlighting_without_blinking :: proc(t: ^testing.T) {
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
 		doc := current_doc(app)
 		b := doc.version.blocks[0]
-		info, ok := collections.map_alloc_get(&doc.view.cache, b)
+		info, ok := collections.get(&doc.view.cache, b)
 		return ok && info.spans != nil && !info.spans_stale
 	}, "background highlight refreshes stale carried spans")
 }
@@ -442,8 +442,8 @@ markdown_preview_and_side_by_side_update_live :: proc(t: ^testing.T) {
 		return doc.preview.doc != nil && doc.preview.parsed_rev == doc.revision && !doc.preview.busy
 	}, "live preview updates after edit")
 	found_heading := false
-	md_lines := collections.array_alloc_slice(&d.preview.doc.lines)
-	for b in collections.array_alloc_slice(&d.preview.doc.blocks) {
+	md_lines := collections.to_slice(&d.preview.doc.lines)
+	for b in collections.to_slice(&d.preview.doc.blocks) {
 		if b.kind == .Heading && b.level == 2 {
 			lines := md_lines[b.first:][:b.count]
 			if len(lines) > 0 && lines[0] == "Live Heading" { found_heading = true }
@@ -460,9 +460,9 @@ markdown_preview_and_side_by_side_update_live :: proc(t: ^testing.T) {
 // jumps on Enter, and restores scroll & caret on Escape.
 @(test)
 go_to_line_searches_peeks_jumps_and_restores :: proc(t: ^testing.T) {
-	b := strings.allocator_builder_make(context.temp_allocator)
-	for i in 1 ..= 100 { fmt.printf_builder(&b, "line %d content here\n", fmt.value(i)) }
-	s, app, d := open_text(t, strings.allocator_builder_to_string(&b), "lines.txt")
+	b := strings.builder_make(0, context.temp_allocator)
+	for i in 1 ..= 100 { fmt.write(&b, "line {} content here\n", i) }
+	s, app, d := open_text(t, strings.to_string(&b), "lines.txt")
 	doc_caret(d, {0, 0})
 	session.frames(s, 3)
 
@@ -510,18 +510,18 @@ go_to_line_searches_peeks_jumps_and_restores :: proc(t: ^testing.T) {
 open_menu_texts :: proc(app: ^App) -> string {
 	s := &app.main.state
 	if s.menus.count == 0 { return "" }
-	panel := collections.map_alloc_get_or_zero(&s.boxes, collections.array_alloc_slice(&s.menus)[0].panel)
+	panel, _ := collections.get(&s.boxes, collections.to_slice(&s.menus)[0].panel)
 	if panel == nil { return "" }
-	sb := strings.allocator_builder_make(context.temp_allocator)
-	walk :: proc(b: ^ui.Box, sb: ^strings.Allocator_Builder) {
+	sb := strings.builder_make(0, context.temp_allocator)
+	walk :: proc(b: ^ui.Box, sb: ^strings.Builder) {
 		if b.text != "" {
-			strings.allocator_builder_append_string(sb, b.text)
-			strings.allocator_builder_append_byte(sb, '\n')
+			strings.builder_write_string(sb, b.text)
+			strings.builder_write_byte(sb, '\n')
 		}
 		for c := b.first; c != nil; c = c.next { walk(c, sb) }
 	}
 	walk(panel, &sb)
-	return strings.allocator_builder_to_string(&sb)
+	return strings.to_string(&sb)
 }
 
 // Language, Encoding, Line Ending, and Indentation each open a strictly scoped picker with no unrelated items.
@@ -594,7 +594,7 @@ document_pickers_are_strictly_scoped :: proc(t: ^testing.T) {
 // rounding jitter and strict 1-cell advances (Paper Mono duospace ss02 / narrow space ss03 stay off in the editor).
 @(test)
 syntax_spans_align_to_exact_cell_grid_at_fractional_dpi :: proc(t: ^testing.T) {
-	body := strings.concatenate(context.temp_allocator, []string{
+	body := strings.concatenate([]string{
 		"package spacing_test\n",
 		"main :: proc() {\n",
 		"    a.run()\n",
@@ -603,7 +603,7 @@ syntax_spans_align_to_exact_cell_grid_at_fractional_dpi :: proc(t: ^testing.T) {
 		"    self.window.run()\n",
 		"    very_long_identifier.run()\n",
 		"}\n",
-	}) or_else ""
+	}, context.temp_allocator) or_else ""
 	s, app, d := open_text(t, body, "spacing.odin")
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
 		doc := current_doc(app)
@@ -628,41 +628,41 @@ syntax_spans_align_to_exact_cell_grid_at_fractional_dpi :: proc(t: ^testing.T) {
 		for sample in ([]string{" ", "m", "w", "    foo.", "self.window."}) {
 			got := font.text_width(&app.shared.fonts, mono, size, sample)
 			want := f32(len(sample)) * v.cell
-			testing.expectf(t, abs(got - want) < 1e-3, "scale=%.2f sample=%q width=%.4f want=%.4f (strict 1-cell grid)", fmt.value(sc), fmt.value(sample), fmt.value(got), fmt.value(want))
+			testing.expectf(t, abs(got - want) < 1e-3, "scale={:.2f} sample={:q} width={:.4f} want={:.4f} (strict 1-cell grid)", sc, sample, got, want)
 		}
 
 		// Capture all draw.Text_Marks on a fresh frame at this DPI scale.
-		marks := collections.array_alloc_make(os.heap_allocator(), draw.Text_Mark, 0)
-		defer collections.array_alloc_destroy(&marks)
+		marks := collections.array_make(draw.Text_Mark, 0, os.heap_allocator())
+		defer collections.destroy(&marks)
 		app.shared.dc.text_marks = &marks
 		host.host_settle(&app.main)
 		session.frames(s, 1)
 		app.shared.dc.text_marks = nil
 
 		// Group marks inside the editor text box by baseline y (lines 2..6 are the five .run() lines).
-		row_marks := collections.array_alloc_make(context.temp_allocator, draw.Text_Mark, 0)
+		row_marks := collections.array_make(draw.Text_Mark, 0, context.temp_allocator)
 		for line_idx in 2 ..= 6 {
-			collections.array_alloc_clear(&row_marks)
+			collections.clear(&row_marks)
 			y_lo := sb.rect.min.y - sb.view_off.y + v.pad + f32(line_idx) * v.line_h
 			y_hi := y_lo + v.line_h
-			for m in collections.array_alloc_slice(&marks) {
+			for m in collections.to_slice(&marks) {
 				if m.pos.x >= sb.rect.min.x && m.pos.x < sb.rect.max.x && m.pos.y >= y_lo && m.pos.y < y_hi {
-					collections.array_alloc_append(&row_marks, m)
+					collections.append(&row_marks, m)
 				}
 			}
-			rm_sl := collections.array_alloc_slice(&row_marks)
+			rm_sl := collections.to_slice(&row_marks)
 			slice.sort_by(rm_sl, proc(a, b: draw.Text_Mark) -> bool { return a.pos.x < b.pos.x })
-			testing.expectf(t, len(rm_sl) >= 2, "scale=%.2f line=%d expected multiple syntax spans, got %d", fmt.value(sc), fmt.value(line_idx), fmt.value(len(rm_sl)))
+			testing.expectf(t, len(rm_sl) >= 2, "scale={:.2f} line={} expected multiple syntax spans, got {}", sc, line_idx, len(rm_sl))
 			col := 0
 			for m, idx in rm_sl {
 				want_x := line_start_x + f32(col) * v.cell
 				testing.expectf(t, abs(m.pos.x - want_x) < 1e-3,
-					"scale=%.2f line=%d span=%d col=%d pos.x=%.4f want=%.4f (diff=%.4f px)",
-					fmt.value(sc), fmt.value(line_idx), fmt.value(idx), fmt.value(col), fmt.value(m.pos.x), fmt.value(want_x), fmt.value(m.pos.x - want_x))
+					"scale={:.2f} line={} span={} col={} pos.x={:.4f} want={:.4f} (diff={:.4f} px)",
+					sc, line_idx, idx, col, m.pos.x, want_x, m.pos.x - want_x)
 				col += m.glyphs
 			}
 			testing.expectf(t, col == len(text.line(d.version, line_idx)),
-				"scale=%.2f line=%d drawn glyphs=%d want=%d", fmt.value(sc), fmt.value(line_idx), fmt.value(col), fmt.value(len(text.line(d.version, line_idx))))
+				"scale={:.2f} line={} drawn glyphs={} want={}", sc, line_idx, col, len(text.line(d.version, line_idx)))
 		}
 	}
 
@@ -675,7 +675,7 @@ syntax_spans_align_to_exact_cell_grid_at_fractional_dpi :: proc(t: ^testing.T) {
 	for sample in ([]string{" ", "m", "w", "    foo.", "self.window."}) {
 		got := font.text_width(&app.shared.fonts, mono_custom, size_2x, sample)
 		want := f32(len(sample)) * cell
-		testing.expectf(t, abs(got - want) < 1e-3, "custom mono_features sample=%q width=%.4f want=%.4f", fmt.value(sample), fmt.value(got), fmt.value(want))
+		testing.expectf(t, abs(got - want) < 1e-3, "custom mono_features sample={:q} width={:.4f} want={:.4f}", sample, got, want)
 	}
 }
 

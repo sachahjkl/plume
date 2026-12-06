@@ -17,7 +17,7 @@ test_bump_mtime :: proc(path: string, secs: i64) -> bool {
 	if h == win.INVALID_HANDLE_VALUE { return false }
 	defer win.CloseHandle(h)
 	// Windows FILETIME: 100-ns intervals since 1601-01-01 (11644473600 seconds before 1970-01-01).
-	now_ns := time.now()._nsec + secs * i64(time.SECOND)
+	now_ns := i64(time.instant_to_unix_nanoseconds(time.instant_now())) + secs * i64(time.Second)
 	ft_val := u64(now_ns / 100) + 116444736000000000
 	ft := win.FILETIME{dwLowDateTime = u32(ft_val & 0xffffffff), dwHighDateTime = u32(ft_val >> 32)}
 	return bool(SetFileTime(h, nil, &ft, &ft))

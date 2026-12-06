@@ -40,18 +40,18 @@ side_views_register :: proc(app: ^App) {
 side_destroy :: proc(app: ^App) {
 	ui.file_tree_destroy(&app.files)
 	git_status_clear(&app.git_status)
-	collections.map_alloc_destroy(&app.git_status.letters)
+	collections.destroy(&app.git_status.letters)
 }
 
 @(private = "file")
 git_status_clear :: proc(g: ^Git_Status) {
 	heap := os.heap_allocator()
 	for e in g.letters.entries {
-		if e.state == .Occupied { memory.allocator_free_string(heap, e.key) }
+		if e.state == .Occupied { memory.free(e.key, heap) }
 	}
-	collections.map_alloc_clear(&g.letters)
-	memory.allocator_free_string(heap, g.top)
-	memory.allocator_free_string(heap, g.branch)
+	collections.clear(&g.letters)
+	memory.free(g.top, heap)
+	memory.free(g.branch, heap)
 	g.top, g.branch = "", ""
 }
 
@@ -59,8 +59,8 @@ git_status_clear :: proc(g: ^Git_Status) {
 folder_set :: proc(app: ^App, path: string) {
 	heap := os.heap_allocator()
 	if app.folder != path {
-		memory.allocator_free_string(heap, app.folder)
-		app.folder = strings.clone_or_empty(heap, path)
+		memory.free(app.folder, heap)
+		app.folder, _ = strings.clone(path, heap)
 	}
 	ui.file_tree_set_root(&app.files, app.folder)
 	app.palette_state.sources.files_due = true
@@ -97,7 +97,8 @@ side_header :: proc(id, title: string) -> (shown: bool) {
 	ui.push_parent(row)
 	ui.space(ui.SPACE_3)
 	ui.next({width = ui.fill(), height = ui.pct(1), font_size = em * 0.8})
-	if ui.tags("weak") { ui.label(fmt.printf_alloc(context.temp_allocator, "%s###title", fmt.value(strings.to_upper_alloc(context.temp_allocator, title)))) }
+	upper, _ := strings.to_upper(title, context.temp_allocator)
+	if ui.tags("weak") { ui.label(fmt.temp("{}###title", upper)) }
 	return ui.hot_within(row.key)
 }
 
@@ -141,20 +142,21 @@ files_view :: proc(v: ^ui.View, app: ^App) {
 			}
 		}
 		if t.chosen >= 0 {
-			if p := ui.file_tree_path(t, t.chosen); p != "" { open_request(app, {path = strings.clone_or_empty(context.temp_allocator, p)}) }
+			if p := ui.file_tree_path(t, t.chosen); p != "" { p_c, _ := strings.clone(p, context.temp_allocator); open_request(app, {path = p_c}) }
 		}
 	}
 }
 
 // Relative path from `base` to `target` with forward slashes (ok = false when target is not under base).
 path_rel :: proc(base, target: string, allocator: Allocator = context.temp_allocator) -> (rel: string, ok: bool) {
-	b, _ := strings.replace_all(context.temp_allocator, base, "\\", "/")
-	t, _ := strings.replace_all(context.temp_allocator, target, "\\", "/")
+	b, _ := strings.replace_all(base, "\\", "/", context.temp_allocator)
+	t, _ := strings.replace_all(target, "\\", "/", context.temp_allocator)
 	b = strings.trim_right(b, "/")
 	if !strings.has_prefix(t, b) { return "", false }
 	if len(t) == len(b) { return "", true }
 	if t[len(b)] != '/' { return "", false }
-	return strings.clone_or_empty(allocator, t[len(b) + 1:]), true
+	out, _ := strings.clone(t[len(b) + 1:], allocator)
+	return out, true
 }
 
 // A row's git letter and its colour: M changed (warn), A added (good), U not tracked (good), D removed (bad).
@@ -167,7 +169,7 @@ git_letter :: proc(app: ^App, i: int) -> (letter, tag: string) {
 	path := ui.file_tree_path(&app.files, i)
 	rel, ok_rel := path_rel(g.top, path, context.temp_allocator)
 	if !ok_rel { return "", "" }
-	c, ok := collections.map_alloc_get(&g.letters, rel)
+	c, ok := collections.get(&g.letters, rel)
 	if !ok { return "", "" }
 	switch c {
 	case 'M':      return "M", "warn"
@@ -196,8 +198,9 @@ git_status_ask :: proc(app: ^App) {
 	if app.folder == "" || app.hold_optional { return }
 	heap := os.heap_allocator()
 	app.git_status.serial += 1
-	j := memory.allocator_new(heap, Git_Status_Job)
-	j^ = {app = app, serial = app.git_status.serial, folder = strings.clone_or_empty(heap, app.folder), letters = collections.map_alloc_make(heap, string, u8, 0)}
+	j, _ := memory.new(Git_Status_Job, heap)
+	folder_c, _ := strings.clone(app.folder, heap)
+	j^ = {app = app, serial = app.git_status.serial, folder = folder_c, letters = collections.map_make(string, u8, 0, heap)}
 	if !tasks.add(&app.bg, git_status_run, j) { git_status_job_free(j) }
 }
 
@@ -205,13 +208,13 @@ git_status_ask :: proc(app: ^App) {
 git_status_job_free :: proc(j: ^Git_Status_Job) {
 	heap := os.heap_allocator()
 	for e in j.letters.entries {
-		if e.state == .Occupied { memory.allocator_free_string(heap, e.key) }
+		if e.state == .Occupied { memory.free(e.key, heap) }
 	}
-	collections.map_alloc_destroy(&j.letters)
-	memory.allocator_free_string(heap, j.folder)
-	memory.allocator_free_string(heap, j.top)
-	memory.allocator_free_string(heap, j.branch)
-	memory.allocator_free_ptr(heap, j)
+	collections.destroy(&j.letters)
+	memory.free(j.folder, heap)
+	memory.free(j.top, heap)
+	memory.free(j.branch, heap)
+	memory.free(j, heap)
 }
 
 @(private = "file")
@@ -219,12 +222,13 @@ git_status_run :: proc(data: rawptr) {
 	j := (^Git_Status_Job)(data)
 	heap := os.heap_allocator()
 	if out, ok := git_run_cmd(j.folder, "rev-parse", "--show-toplevel"); ok {
-		j.top = strings.clone_or_empty(heap, strings.trim_space(out))
+		j.top, _ = strings.clone(strings.trim_space(out), heap)
 		if out3, ok3 := git_run_cmd(j.top, "branch", "--show-current"); ok3 {
-			j.branch = strings.clone_or_empty(heap, strings.trim_space(out3))
+			j.branch, _ = strings.clone(strings.trim_space(out3), heap)
 		}
 		if out2, ok2 := git_run_cmd(j.top, "status", "--porcelain=v1", "-uall"); ok2 {
-			for line in strings.split_lines_alloc(context.temp_allocator, out2) {
+			lines, _ := strings.split_lines(out2, context.temp_allocator)
+			for line in lines {
 				if len(line) < 4 { continue }
 				x, y := line[0], line[1]
 				path := line[3:]
@@ -232,7 +236,8 @@ git_status_run :: proc(data: rawptr) {
 				path = strings.trim_prefix(strings.trim_suffix(path, "\""), "\"")
 				c := y != ' ' ? y : x
 				if x == '?' { c = '?' } else if x == 'A' { c = 'A' } else if x == 'R' { c = 'R' }
-				collections.map_alloc_set(&j.letters, strings.clone_or_empty(heap, path), c)
+				path_c, _ := strings.clone(path, heap)
+				collections.set(&j.letters, path_c, c)
 			}
 		}
 	}
@@ -249,8 +254,8 @@ git_status_done :: proc(data: rawptr, _: u64) {
 	g.top, j.top = j.top, ""
 	g.branch, j.branch = j.branch, ""
 	for e in j.letters.entries {
-		if e.state == .Occupied { collections.map_alloc_set(&g.letters, e.key, e.value) }
+		if e.state == .Occupied { collections.set(&g.letters, e.key, e.value) }
 	}
-	collections.map_alloc_clear(&j.letters)
+	collections.clear(&j.letters)
 	host.host_settle(&j.app.main)
 }

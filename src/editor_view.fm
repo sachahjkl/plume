@@ -72,14 +72,14 @@ editor_mono_face :: proc(fonts: ^font.State, state: ^ui.State, fallback: font.Fo
 	spec, chosen := ui.text_features(state, .Mono)
 	if !chosen { return font.with_features(fonts, plain, font.PAPER_MONO_GRID_FEATURES[:]) }
 	parsed := font.features_parse(spec, context.temp_allocator)
-	feats := collections.array_alloc_make(context.temp_allocator, font.Feature, len(parsed) + 2)
+	feats := collections.array_make(font.Feature, len(parsed) + 2, context.temp_allocator)
 	for f in parsed {
 		if f.tag == {'s', 's', '0', '2'} || f.tag == {'s', 's', '0', '3'} { continue }
-		collections.array_alloc_append(&feats, f)
+		collections.append(&feats, f)
 	}
-	collections.array_alloc_append(&feats, font.Feature{tag = {'s', 's', '0', '2'}, value = 0})
-	collections.array_alloc_append(&feats, font.Feature{tag = {'s', 's', '0', '3'}, value = 0})
-	return font.with_features(fonts, plain, collections.array_alloc_slice(&feats))
+	collections.append(&feats, font.Feature{tag = {'s', 's', '0', '2'}, value = 0})
+	collections.append(&feats, font.Feature{tag = {'s', 's', '0', '3'}, value = 0})
+	return font.with_features(fonts, plain, collections.to_slice(&feats))
 }
 
 // The editor of "d", filling its parent. Returns its text's box (the keyboard's).
@@ -121,7 +121,7 @@ editor_build :: proc(app: ^App, d: ^Doc) {
 
 	// the margin, left to right: a little room, the numbers right-aligned, a change's thin bar with room on both sides,
 	// the fold's chevron; then the text's own padding. Each part only when it is shown: no space kept for nothing.
-	digits := max(len(fmt.printf_alloc(context.temp_allocator, "%d", fmt.value(text.line_count(d.version)))), 2)
+	digits := max(len(fmt.temp("{}", text.line_count(d.version))), 2)
 	nsize := math.round(size * 0.9)
 	ncell := font.text_width(fonts, mono, nsize, "0")
 	g := &draw_data.g
@@ -136,15 +136,15 @@ editor_build :: proc(app: ^App, d: ^Doc) {
 	v.gutter_w = gutter
 
 	ui.next({width = ui.fill(), height = ui.fill(), bg = draw_data.pal.background})
-	if ui.row(id = fmt.printf_alloc(context.temp_allocator, "###editor%d", fmt.value(d.id))) {
+	if ui.row(id = fmt.temp("###editor{}", d.id)) {
 		ui.next({width = ui.px(gutter), height = ui.fill()})
-		gb := ui.custom(fmt.printf_alloc(context.temp_allocator, "###gutter%d", fmt.value(d.id)), gutter_draw, draw_data, {.Clickable})
+		gb := ui.custom(fmt.temp("###gutter{}", d.id), gutter_draw, draw_data, {.Clickable})
 		gutter_input(app, d, gb, draw_data)
 
 		ui.next({width = ui.fill(), height = ui.fill(), bg = draw_data.pal.background})
 		flags := ui.Box_Flags{.Clip, .View_Scroll_Y, .View_Clamp_Y, .Allow_Overflow_Y, .Scrollbar_Reserve, .Draw_Background}
 		if wrap == 0 { flags += {.View_Scroll_X, .View_Clamp_X, .Allow_Overflow_X} }
-		sb := ui.build_box(flags, fmt.printf_alloc(context.temp_allocator, "###text%d", fmt.value(d.id)))
+		sb := ui.build_box(flags, fmt.temp("###text{}", d.id))
 		draw_data.scroll = sb
 		v.box_key = u64(sb.key)
 		_ = ui.signal(sb)
@@ -158,7 +158,7 @@ editor_build :: proc(app: ^App, d: ^Doc) {
 			if wrap == 0 { w = max(view.x + mm_w - ui.scrollbar_room(sb, .Y), 2 * pad + f32(v.max_cells + 4) * cell + mm_w) }
 			h := f32(v.visible) * lh + 2 * pad + past
 			ui.next({width = ui.px(w), height = ui.px(h)})
-			c := ui.custom(fmt.printf_alloc(context.temp_allocator, "###content%d", fmt.value(d.id)), content_draw, draw_data, {.Clickable, .Focusable, .Text_Input})
+			c := ui.custom(fmt.temp("###content{}", d.id), content_draw, draw_data, {.Clickable, .Focusable, .Text_Input})
 			c.cursor = .Text
 			if ui.a11y_wanted() { ui.a11y_set(c, {role = .Document, name = doc_title(d)}) }
 			editor_input(app, d, c, sb, draw_data)
@@ -177,7 +177,7 @@ editor_build :: proc(app: ^App, d: ^Doc) {
 			bar_x := ui.scrollbar_room(sb, .Y)
 			bar_y := ui.scrollbar_room(sb, .X)
 			ui.next({fixed_x = sb.rect.max.x - row.rect.min.x - bar_x - MINIMAP_W, fixed_y = sb.rect.min.y - row.rect.min.y, width = ui.px(MINIMAP_W), height = ui.px(max(sb.size.y - bar_y, 0))})
-			mm := ui.custom(fmt.printf_alloc(context.temp_allocator, "###minimap%d", fmt.value(d.id)), minimap_draw, draw_data, {.Clickable})
+			mm := ui.custom(fmt.temp("###minimap{}", d.id), minimap_draw, draw_data, {.Clickable})
 			minimap_input(app, d, mm, draw_data)
 		}
 	}
@@ -360,7 +360,7 @@ content_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	vx0, vx1 := clip.min.x, clip.max.x
 
 	// rulers, under the text
-	for col in collections.array_alloc_slice(&es.rulers) {
+	for col in collections.to_slice(&es.rulers) {
 		x := math.round(origin.x + e.pad + f32(col) * e.cell)
 		if x > vx0 && x < vx1 { draw.rect(dc, {{x, clip.min.y}, {x + 1, clip.max.y}}, e.pal.ruler) }
 	}
@@ -369,9 +369,9 @@ content_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	line, sub := line_of_vrow(d, first_v)
 	n := text.line_count(d.version)
 	matches := find_first_on(d, line)
-	ranges := collections.array_alloc_slice(&d.find.ranges)
-	sels := collections.array_alloc_slice(&d.sels)
-	hints := collections.array_alloc_slice(&d.hints)
+	ranges := collections.to_slice(&d.find.ranges)
+	sels := collections.to_slice(&d.sels)
+	hints := collections.to_slice(&d.hints)
 	vrow := first_v
 	if v.peek_rows > 0 && first_v >= v.peek_v && first_v < v.peek_v + v.peek_rows { line, sub, vrow = v.peek_at, 0, v.peek_v }
 	for ; vrow <= last_v && line < n; {
@@ -550,12 +550,14 @@ peek_draw :: proc(dc: ^draw.Context, e: ^Editor_Draw, clip: ui.Rect, origin: [2]
 	for l, i in lines {
 		if i + 1 >= v.peek_rows { break }
 		yy := y + f32(i + 1) * e.lh
-		shown, _ := strings.replace_all(context.temp_allocator, l, "\t", strings.repeat_alloc(context.temp_allocator, " ", v.tab))
+		spaces, _ := strings.repeat(" ", v.tab, context.temp_allocator)
+		shown, _ := strings.replace_all(l, "\t", spaces, context.temp_allocator)
 		draw.text(dc, e.mono, e.size, {origin.x + e.pad, yy + e.baseline}, e.pal.text, shown)
 	}
-	if more := len(strings.split_lines_alloc(context.temp_allocator, p.old)) - len(lines); more > 0 && len(lines) + 1 < v.peek_rows {
+	all_peek, _ := strings.split_lines(p.old, context.temp_allocator)
+	if more := len(all_peek) - len(lines); more > 0 && len(lines) + 1 < v.peek_rows {
 		yy := y + f32(len(lines) + 1) * e.lh
-		draw.text(dc, e.mono, e.size, {origin.x + e.pad, yy + e.baseline}, e.pal.gutter_text, fmt.printf_alloc(context.temp_allocator, "… %d", fmt.value(more)))
+		draw.text(dc, e.mono, e.size, {origin.x + e.pad, yy + e.baseline}, e.pal.gutter_text, fmt.temp("… {}", more))
 	}
 }
 
@@ -587,7 +589,7 @@ peek_gutter_draw :: proc(dc: ^draw.Context, e: ^Editor_Draw, r: ui.Rect, y: f32)
 // The lines a peek shows (at most PEEK_LINES).
 peek_lines :: proc(old: string) -> []string {
 	if old == "" { return nil }
-	lines := strings.split_lines_alloc(context.temp_allocator, old)
+	lines, _ := strings.split_lines(old, context.temp_allocator)
 	return lines[:min(len(lines), PEEK_LINES)]
 }
 
@@ -747,7 +749,7 @@ draw_whitespace :: proc(dc: ^draw.Context, e: ^Editor_Draw, fonts: ^font.State, 
 
 @(private = "file")
 in_selection :: proc(d: ^Doc, p: text.Pos) -> bool {
-	sels := collections.array_alloc_slice(&d.sels)
+	sels := collections.to_slice(&d.sels)
 	for k := sels_from_line(d, p.line); k < len(sels); k += 1 {
 		s := sels[k]
 		if text.pos_less(p, sel_lo(s)) { break }
@@ -759,7 +761,7 @@ in_selection :: proc(d: ^Doc, p: text.Pos) -> bool {
 // The first selection that ends on this line or after it. The selections are in the text's order and do not overlap
 // (sels_normalize; a column is made in order), so their ends are in order too: a binary search.
 sels_from_line :: proc(d: ^Doc, line: int) -> int {
-	sels := collections.array_alloc_slice(&d.sels)
+	sels := collections.to_slice(&d.sels)
 	lo, hi := 0, len(sels)
 	for lo < hi {
 		mid := (lo + hi) / 2
@@ -772,7 +774,7 @@ sels_from_line :: proc(d: ^Doc, line: int) -> int {
 line_spans :: proc(d: ^Doc, line: int) -> []syntax.Span {
 	b, k := text.block_of(d.version, line)
 	blk := d.version.blocks[b]
-	info, ok := collections.map_alloc_get(&d.view.cache, blk)
+	info, ok := collections.get(&d.view.cache, blk)
 	if !ok || info.serial != blk.serial || info.spans == nil || k >= len(info.spans) { return nil }
 	return info.spans[k]
 }
@@ -806,7 +808,7 @@ gutter_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	marks_x := b.rect.min.x + gl.mark_x
 	num_right := b.rect.min.x + gl.num_right
 	fold_w := gl.fold_w
-	hints := collections.array_alloc_slice(&d.hints)
+	hints := collections.to_slice(&d.hints)
 	line, sub := line_of_vrow(d, first_v)
 	n := text.line_count(d.version)
 	vrow := first_v
@@ -826,7 +828,7 @@ gutter_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 				if es.numbers != .Off {
 					num := line + 1
 					if es.numbers == .Relative && line != primary { num = abs(line - primary) }
-					label := fmt.printf_alloc(context.temp_allocator, "%d", fmt.value(num))
+					label := fmt.temp("{}", num)
 					w := font.text_width(fonts, e.mono, nsize, label)
 					col := line == primary ? e.pal.text : e.pal.gutter_text
 					draw.text(dc, e.mono, nsize, {math.round(num_right - w), y + nbase}, col, label)
@@ -889,7 +891,7 @@ gutter_input :: proc(app: ^App, d: ^Doc, g: ^ui.Box, e: ^Editor_Draw) {
 			ui.set_focus(app.editor_key)
 		}
 	} else if sig.dragging && d.view.drag == .Line {
-		s := &collections.array_alloc_slice(&d.sels)[d.primary]
+		s := &collections.to_slice(&d.sels)[d.primary]
 		anchor_line := s.anchor.line
 		if text.pos_less(s.head, s.anchor) { anchor_line = max(s.anchor.line - 1, 0) }
 		select_lines(d, anchor_line, line, {})
@@ -1021,12 +1023,12 @@ TICKS_MAX :: 4000
 @(private = "file")
 ticks_make :: proc(d: ^Doc) {
 	v := &d.view
-	ranges := collections.array_alloc_slice(&d.find.ranges)
-	runs := collections.array_alloc_slice(&d.marks.runs)
+	ranges := collections.to_slice(&d.find.ranges)
+	runs := collections.to_slice(&d.marks.runs)
 	key := [4]u64{d.revision, u64(len(ranges)) << 32 | u64(d.find.current + 1), u64(len(runs)) << 32 | d.marks.made_for, u64(v.visible)}
 	if key == v.ticks_for { return }
 	v.ticks_for = key
-	collections.array_alloc_clear(&v.ticks)
+	collections.clear(&v.ticks)
 	total := f32(max(v.visible, 1))
 	for r in runs {
 		k: Tick_Kind
@@ -1036,12 +1038,12 @@ ticks_make :: proc(d: ^Doc) {
 		case .Changed: k = .Changed
 		case .Removed: k = .Removed
 		}
-		collections.array_alloc_append(&v.ticks, Tick{f32(vrow_of_line(d, min(r.line, text.line_count(d.version) - 1))) / total, k})
+		collections.append(&v.ticks, Tick{f32(vrow_of_line(d, min(r.line, text.line_count(d.version) - 1))) / total, k})
 	}
 	n := len(ranges)
 	step := max(n / TICKS_MAX, 1)
-	for i := 0; i < n; i += step { collections.array_alloc_append(&v.ticks, Tick{f32(vrow_of_line(d, ranges[i].from.line)) / total, .Match}) }
-	if c := d.find.current; c >= 0 && c < n { collections.array_alloc_append(&v.ticks, Tick{f32(vrow_of_line(d, ranges[c].from.line)) / total, .Current}) }
+	for i := 0; i < n; i += step { collections.append(&v.ticks, Tick{f32(vrow_of_line(d, ranges[i].from.line)) / total, .Match}) }
+	if c := d.find.current; c >= 0 && c < n { collections.append(&v.ticks, Tick{f32(vrow_of_line(d, ranges[c].from.line)) / total, .Current}) }
 }
 
 // The ticks over the text's scroll bar (a box over the track, built after the scroll box: drawn over the bar, and
@@ -1054,7 +1056,7 @@ overview_build :: proc(app: ^App, d: ^Doc, sb: ^ui.Box, e: ^Editor_Draw) {
 	ticks_make(d)
 	row := ui.parent_box()
 	ui.next({fixed_x = track.min.x - row.rect.min.x, fixed_y = track.min.y - row.rect.min.y, width = ui.px(track.max.x - track.min.x), height = ui.px(track.max.y - track.min.y)})
-	ui.custom(fmt.printf_alloc(context.temp_allocator, "###ticks%d", fmt.value(d.id)), ticks_draw, e, {})
+	ui.custom(fmt.temp("###ticks{}", d.id), ticks_draw, e, {})
 }
 
 @(private = "file")
@@ -1064,7 +1066,7 @@ ticks_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	h := r.max.y - r.min.y
 	w := r.max.x - r.min.x
 	t := max(2, math.round(2 * ui.scale())) / ui.scale()
-	for k in collections.array_alloc_slice(&e.d.view.ticks) {
+	for k in collections.to_slice(&e.d.view.ticks) {
 		y := math.round(r.min.y + k.at * h)
 		switch k.kind {
 		case .Added:   draw.rect(dc, {{r.min.x, y}, {r.min.x + w * 0.35, y + t * 1.5}}, e.pal.added)

@@ -123,7 +123,7 @@ re_next :: proc(p: ^Re_Parser) -> (r: rune, ok: bool) {
 @(private = "file")
 re_emit :: proc(p: ^Re_Parser, inst: Regex_Inst) -> int {
 	idx := p.insts.count
-	collections.array_alloc_append(&p.insts, inst)
+	collections.append(&p.insts, inst)
 	return idx
 }
 
@@ -136,7 +136,7 @@ re_parse_alt :: proc(p: ^Re_Parser) {
 		p.pos += 1
 		// Insert Split at `start` (shift instructions [start..count) right by 1, adjusting internal jump targets).
 		old_count := p.insts.count
-		collections.array_alloc_append(&p.insts, Regex_Inst{})
+		collections.append(&p.insts, Regex_Inst{})
 		for i := old_count; i > start; i -= 1 {
 			inst := p.insts.data[i - 1]
 			if inst.op == .Jmp || inst.op == .Split {
@@ -247,7 +247,7 @@ re_parse_quantified :: proc(p: ^Re_Parser) {
 	if min_rep == 0 && max_rep == -1 {
 		// Split at atom_start -> (atom_start+1, after_jmp) or lazy (after_jmp, atom_start+1); Jmp back to atom_start
 		old_count := p.insts.count
-		collections.array_alloc_append(&p.insts, Regex_Inst{})
+		collections.append(&p.insts, Regex_Inst{})
 		for i := old_count; i > atom_start; i -= 1 {
 			inst := p.insts.data[i - 1]
 			if inst.op == .Jmp || inst.op == .Split {
@@ -278,7 +278,7 @@ re_parse_quantified :: proc(p: ^Re_Parser) {
 	}
 	if min_rep == 0 && max_rep == 1 {
 		old_count := p.insts.count
-		collections.array_alloc_append(&p.insts, Regex_Inst{})
+		collections.append(&p.insts, Regex_Inst{})
 		for i := old_count; i > atom_start; i -= 1 {
 			inst := p.insts.data[i - 1]
 			if inst.op == .Jmp || inst.op == .Split {
@@ -301,7 +301,7 @@ re_parse_quantified :: proc(p: ^Re_Parser) {
 	// General {min_rep, max_rep}
 	// Save a copy of the original atom instructions before modifying.
 	atom_len := atom_end - atom_start
-	saved := memory.allocator_make_slice(context.temp_allocator, Regex_Inst, atom_len)
+	saved, _ := memory.make_slice(Regex_Inst, atom_len, context.temp_allocator)
 	for i in 0 ..< atom_len { saved[i] = p.insts.data[atom_start + i] }
 	p.insts.count = atom_start
 
@@ -376,16 +376,16 @@ re_parse_class :: proc(p: ^Re_Parser) {
 		negated = true
 		p.pos += 1
 	}
-	ranges := collections.array_alloc_make(p.alloc, Char_Range, 4)
+	ranges := collections.array_make(Char_Range, 4, p.alloc)
 	flags: u8 = 0
 	first := true
 	for p.pos < len(p.src) {
 		if !first && p.src[p.pos] == ']' {
 			p.pos += 1
 			idx := p.classes.count
-			collections.array_alloc_append(&p.classes, Char_Class{
+			collections.append(&p.classes, Char_Class{
 				negated = negated,
-				ranges  = collections.array_alloc_slice(&ranges),
+				ranges  = collections.to_slice(&ranges),
 				flags   = flags,
 			})
 			_ = re_emit(p, Regex_Inst{op = .Class, x = idx})
@@ -398,7 +398,7 @@ re_parse_class :: proc(p: ^Re_Parser) {
 			p.pos += 1
 			ok: bool
 			lo, fl, ok = re_parse_escape_rune(p)
-			if !ok { collections.array_alloc_destroy(&ranges); return }
+			if !ok { collections.destroy(&ranges); return }
 			if fl != 0 {
 				flags |= fl
 				continue
@@ -406,7 +406,7 @@ re_parse_class :: proc(p: ^Re_Parser) {
 		} else {
 			ok: bool
 			lo, ok = re_next(p)
-			if !ok { p.err = true; collections.array_alloc_destroy(&ranges); return }
+			if !ok { p.err = true; collections.destroy(&ranges); return }
 		}
 		// Check for range `lo-hi`
 		if p.pos + 1 < len(p.src) && p.src[p.pos] == '-' && p.src[p.pos + 1] != ']' {
@@ -417,20 +417,20 @@ re_parse_class :: proc(p: ^Re_Parser) {
 				p.pos += 1
 				ok: bool
 				hi, hfl, ok = re_parse_escape_rune(p)
-				if !ok || hfl != 0 { p.err = true; collections.array_alloc_destroy(&ranges); return }
+				if !ok || hfl != 0 { p.err = true; collections.destroy(&ranges); return }
 			} else {
 				ok: bool
 				hi, ok = re_next(p)
-				if !ok { p.err = true; collections.array_alloc_destroy(&ranges); return }
+				if !ok { p.err = true; collections.destroy(&ranges); return }
 			}
-			if hi < lo { p.err = true; collections.array_alloc_destroy(&ranges); return }
-			collections.array_alloc_append(&ranges, Char_Range{lo = lo, hi = hi})
+			if hi < lo { p.err = true; collections.destroy(&ranges); return }
+			collections.append(&ranges, Char_Range{lo = lo, hi = hi})
 		} else {
-			collections.array_alloc_append(&ranges, Char_Range{lo = lo, hi = lo})
+			collections.append(&ranges, Char_Range{lo = lo, hi = lo})
 		}
 	}
 	// Unclosed '['
-	collections.array_alloc_destroy(&ranges)
+	collections.destroy(&ranges)
 	p.err = true
 }
 
@@ -482,7 +482,7 @@ re_parse_atom :: proc(p: ^Re_Parser) {
 		if !ok { return }
 		if fl != 0 {
 			idx := p.classes.count
-			collections.array_alloc_append(&p.classes, Char_Class{flags = fl})
+			collections.append(&p.classes, Char_Class{flags = fl})
 			_ = re_emit(p, Regex_Inst{op = .Class, x = idx})
 		} else {
 			_ = re_emit(p, Regex_Inst{op = .Rune, r = re_fold(r, p.ci)})
@@ -499,26 +499,26 @@ regex_compile :: proc(pattern: string, case_insensitive: bool, allocator: Alloca
 		src        = pattern,
 		ci         = case_insensitive,
 		alloc      = allocator,
-		insts      = collections.array_alloc_make(allocator, Regex_Inst, 16),
-		classes    = collections.array_alloc_make(allocator, Char_Class, 4),
+		insts      = collections.array_make(Regex_Inst, 16, allocator),
+		classes    = collections.array_make(Char_Class, 4, allocator),
 		num_groups = 1, // group 0 is the whole match
 	}
 	_ = re_emit(&p, Regex_Inst{op = .Save, x = 0})
 	re_parse_alt(&p)
 	if !p.err && p.pos != len(pattern) { p.err = true }
 	if p.err {
-		for cls in collections.array_alloc_slice(&p.classes) {
-			memory.allocator_free_slice(allocator, cls.ranges)
+		for cls in collections.to_slice(&p.classes) {
+			memory.free(cls.ranges, allocator)
 		}
-		collections.array_alloc_destroy(&p.classes)
-		collections.array_alloc_destroy(&p.insts)
+		collections.destroy(&p.classes)
+		collections.destroy(&p.insts)
 		return {}, false
 	}
 	_ = re_emit(&p, Regex_Inst{op = .Save, x = 1})
 	_ = re_emit(&p, Regex_Inst{op = .Match})
 	return Regex{
-		insts            = collections.array_alloc_slice(&p.insts),
-		classes          = collections.array_alloc_slice(&p.classes),
+		insts            = collections.to_slice(&p.insts),
+		classes          = collections.to_slice(&p.classes),
 		num_groups       = min(p.num_groups, GROUPS),
 		case_insensitive = case_insensitive,
 	}, true
@@ -527,10 +527,10 @@ regex_compile :: proc(pattern: string, case_insensitive: bool, allocator: Alloca
 regex_destroy :: proc(re: ^Regex, allocator: Allocator) {
 	if re == nil { return }
 	for cls in re.classes {
-		memory.allocator_free_slice(allocator, cls.ranges)
+		memory.free(cls.ranges, allocator)
 	}
-	memory.allocator_free_slice(allocator, re.classes)
-	memory.allocator_free_slice(allocator, re.insts)
+	memory.free(re.classes, allocator)
+	memory.free(re.insts, allocator)
 	re^ = {}
 }
 
@@ -594,7 +594,7 @@ re_add_thread :: proc(
 	case .Non_Word_Bound:
 		if !re_is_word_boundary(s, pos) { re_add_thread(re, list, visited, gen, pc + 1, slots, s, pos) }
 	case .Match, .Rune, .Any, .Class:
-		collections.array_alloc_append(list, Re_Thread{pc = pc, slots = slots})
+		collections.append(list, Re_Thread{pc = pc, slots = slots})
 	}
 }
 
@@ -603,9 +603,9 @@ re_add_thread :: proc(
 regex_find :: proc(re: ^Regex, s: string, at: int, groups: ^[GROUPS][2]int, scratch: Allocator) -> bool {
 	if re == nil || len(re.insts) == 0 || at < 0 || at > len(s) { return false }
 	n_insts := len(re.insts)
-	cur := collections.array_alloc_make(scratch, Re_Thread, n_insts)
-	nxt := collections.array_alloc_make(scratch, Re_Thread, n_insts)
-	visited := memory.allocator_make_slice(scratch, int, n_insts)
+	cur := collections.array_make(Re_Thread, n_insts, scratch)
+	nxt := collections.array_make(Re_Thread, n_insts, scratch)
+	visited, _ := memory.make_slice(int, n_insts, scratch)
 	gen := 0
 
 	empty_slots: Re_Slots
@@ -630,7 +630,7 @@ regex_find :: proc(re: ^Regex, s: string, at: int, groups: ^[GROUPS][2]int, scra
 		if !matched {
 			gen += 1
 			// Mark already-active PCs in `cur` as visited for this generation so lower-priority start thread doesn't duplicate them.
-			for th in collections.array_alloc_slice(&cur) { visited[th.pc] = gen }
+			for th in collections.to_slice(&cur) { visited[th.pc] = gen }
 			re_add_thread(re, &cur, visited, gen, 0, empty_slots, s, pos)
 		}
 
@@ -640,11 +640,11 @@ regex_find :: proc(re: ^Regex, s: string, at: int, groups: ^[GROUPS][2]int, scra
 			continue
 		}
 
-		collections.array_alloc_clear(&nxt)
+		collections.clear(&nxt)
 		gen += 1
 		fr := r >= 0 ? re_fold(r, re.case_insensitive) : -1
 
-		thread_loop: for th in collections.array_alloc_slice(&cur) {
+		thread_loop: for th in collections.to_slice(&cur) {
 			inst := re.insts[th.pc]
 			switch inst.op {
 			case .Match:

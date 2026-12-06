@@ -99,17 +99,17 @@ doc_destroy :: proc(d: ^Doc) {
 	heap := os.heap_allocator()
 	text.release(d.version)
 	text.release(d.saved)
-	for s in collections.array_alloc_slice(&d.undo) { step_free(s) }
-	for s in collections.array_alloc_slice(&d.redo) { step_free(s) }
-	collections.array_alloc_destroy(&d.undo)
-	collections.array_alloc_destroy(&d.redo)
-	collections.array_alloc_destroy(&d.sels)
-	collections.array_alloc_destroy(&d.folds)
+	for s in collections.to_slice(&d.undo) { step_free(s) }
+	for s in collections.to_slice(&d.redo) { step_free(s) }
+	collections.destroy(&d.undo)
+	collections.destroy(&d.redo)
+	collections.destroy(&d.sels)
+	collections.destroy(&d.folds)
 	hints_clear(d)
-	collections.array_alloc_destroy(&d.hints)
-	memory.allocator_free_string(heap, d.path)
-	memory.allocator_free_string(heap, d.title)
-	memory.allocator_free_string(heap, d.restore)
+	collections.destroy(&d.hints)
+	memory.free(d.path, heap)
+	memory.free(d.title, heap)
+	memory.free(d.restore, heap)
 	git_marks_clear(&d.marks)
 	find_result_clear(&d.find)
 	markdown_preview_destroy(&d.preview)
@@ -118,13 +118,13 @@ doc_destroy :: proc(d: ^Doc) {
 		raw := ([^]u8)(d)
 		for i in 0 ..< size_of(Doc) { raw[i] = 0xa5 }
 	}
-	memory.allocator_free_ptr(heap, d)
+	memory.free(d, heap)
 }
 
 @(private = "file")
 step_free :: proc(s: Step) {
 	text.release(s.version)
-	memory.allocator_free_slice(os.heap_allocator(), s.sels)
+	memory.free(s.sels, os.heap_allocator())
 }
 
 // The text given to the document: a new version, the selections kept where they fit. "saved": it is what the file holds.
@@ -136,8 +136,8 @@ doc_set_version :: proc(d: ^Doc, v: ^text.Version, saved: bool) {
 		text.release(d.saved)
 		d.saved = text.retain(v)
 	}
-	if d.sels.count == 0 { collections.array_alloc_append(&d.sels, Sel{cells = -1}) }
-	for &s in collections.array_alloc_slice(&d.sels) {
+	if d.sels.count == 0 { collections.append(&d.sels, Sel{cells = -1}) }
+	for &s in collections.to_slice(&d.sels) {
 		s.anchor = text.clamp_pos(v, s.anchor)
 		s.head = text.clamp_pos(v, s.head)
 	}
@@ -145,10 +145,10 @@ doc_set_version :: proc(d: ^Doc, v: ^text.Version, saved: bool) {
 }
 
 doc_clear_history :: proc(d: ^Doc) {
-	for s in collections.array_alloc_slice(&d.undo) { step_free(s) }
-	for s in collections.array_alloc_slice(&d.redo) { step_free(s) }
-	collections.array_alloc_clear(&d.undo)
-	collections.array_alloc_clear(&d.redo)
+	for s in collections.to_slice(&d.undo) { step_free(s) }
+	for s in collections.to_slice(&d.redo) { step_free(s) }
+	collections.clear(&d.undo)
+	collections.clear(&d.redo)
 	d.group = .Other
 }
 
@@ -156,16 +156,17 @@ doc_clear_history :: proc(d: ^Doc) {
 @(private = "file")
 history_push :: proc(d: ^Doc, kind: Edit_Kind, now: f64) {
 	heap := os.heap_allocator()
-	for s in collections.array_alloc_slice(&d.redo) { step_free(s) }
-	collections.array_alloc_clear(&d.redo)
+	for s in collections.to_slice(&d.redo) { step_free(s) }
+	collections.clear(&d.redo)
 	if kind != .Other && kind == d.group && now - d.group_ms < EDIT_GROUP_MS && d.undo.count > 0 {
 		d.group_ms = now
 		return
 	}
-	collections.array_alloc_append(&d.undo, Step{text.retain(d.version), slice.clone_or_nil(heap, collections.array_alloc_slice(&d.sels))})
+	sels_copy, _ := slice.clone(collections.to_slice(&d.sels), heap)
+	collections.append(&d.undo, Step{text.retain(d.version), sels_copy})
 	if d.undo.count > UNDO_KEPT {
 		step_free(d.undo.data[0])
-		collections.array_alloc_ordered_remove(&d.undo, 0)
+		collections.ordered_remove(&d.undo, 0)
 	}
 	d.group, d.group_ms = kind, now
 }
@@ -178,7 +179,7 @@ doc_break_group :: proc(d: ^Doc) { d.group = .Other }
 doc_apply :: proc(d: ^Doc, edits: []text.Edit, kind: Edit_Kind) -> bool {
 	if !doc_writable(d) || len(edits) == 0 { return false }
 	history_push(d, kind, ui.now_ms())
-	afters := memory.allocator_make_slice(context.temp_allocator, text.Pos, len(edits))
+	afters, _ := memory.make_slice(text.Pos, len(edits), context.temp_allocator)
 	v := text.replace_many(d.version, edits, afters)
 	view_carry_spans(d, d.version, v, edits)
 	folds_follow(d, edits)
@@ -186,8 +187,8 @@ doc_apply :: proc(d: ^Doc, edits: []text.Edit, kind: Edit_Kind) -> bool {
 	text.release(d.version)
 	d.version = v
 	d.revision += 1
-	collections.array_alloc_clear(&d.sels)
-	for p in afters { collections.array_alloc_append(&d.sels, Sel{anchor = p, head = p, cells = -1}) }
+	collections.clear(&d.sels)
+	for p in afters { collections.append(&d.sels, Sel{anchor = p, head = p, cells = -1}) }
 	d.primary = d.sels.count - 1
 	sels_normalize(d)
 	return true
@@ -202,16 +203,17 @@ doc_redo :: proc(d: ^Doc) -> bool { return history_move(d, &d.redo, &d.undo) }
 history_move :: proc(d: ^Doc, from, to: ^collections.Array(Step)) -> bool {
 	if from.count == 0 || !doc_writable(d) { return false }
 	heap := os.heap_allocator()
-	s := collections.array_alloc_pop_or_zero(from)
-	collections.array_alloc_append(to, Step{d.version, slice.clone_or_nil(heap, collections.array_alloc_slice(&d.sels))})
+	s, _ := collections.pop(from)
+	sels_copy, _ := slice.clone(collections.to_slice(&d.sels), heap)
+	collections.append(to, Step{d.version, sels_copy})
 	d.version = s.version   // (its hold moves from the step to the document)
-	collections.array_alloc_clear(&d.sels)
-	collections.array_alloc_append_slice(&d.sels, s.sels)
-	memory.allocator_free_slice(heap, s.sels)
+	collections.clear(&d.sels)
+	collections.append_slice(&d.sels, s.sels)
+	memory.free(s.sels, heap)
 	d.primary = d.sels.count - 1
 	d.revision += 1
 	d.group = .Other
-	for &x in collections.array_alloc_slice(&d.sels) {
+	for &x in collections.to_slice(&d.sels) {
 		x.anchor = text.clamp_pos(d.version, x.anchor)
 		x.head = text.clamp_pos(d.version, x.head)
 	}
@@ -221,7 +223,7 @@ history_move :: proc(d: ^Doc, from, to: ^collections.Array(Step)) -> bool {
 // The selections in the text's order, those that meet made one. The primary stays the one it was (or the one it joined).
 sels_normalize :: proc(d: ^Doc) {
 	if d.sels.count <= 1 { d.primary = 0; return }
-	ss := collections.array_alloc_slice(&d.sels)
+	ss := collections.to_slice(&d.sels)
 	p := ss[clamp(d.primary, 0, len(ss) - 1)]
 	slice.sort_by(ss, proc(a, b: Sel) -> bool { return text.pos_less(sel_lo(a), sel_lo(b)) })
 	out := 0
@@ -237,8 +239,8 @@ sels_normalize :: proc(d: ^Doc) {
 		out += 1
 		ss[out] = b
 	}
-	collections.array_alloc_resize(&d.sels, out + 1)
-	ss = collections.array_alloc_slice(&d.sels)
+	collections.resize(&d.sels, out + 1)
+	ss = collections.to_slice(&d.sels)
 	d.primary = len(ss) - 1
 	for s, i in ss {
 		if !text.pos_less(sel_lo(p), sel_lo(s)) && !text.pos_less(sel_hi(s), sel_hi(p)) { d.primary = i }
@@ -247,9 +249,9 @@ sels_normalize :: proc(d: ^Doc) {
 
 // One selection: the caret alone at a place.
 doc_caret :: proc(d: ^Doc, p: text.Pos) {
-	collections.array_alloc_clear(&d.sels)
+	collections.clear(&d.sels)
 	q := text.clamp_pos(d.version, p)
-	collections.array_alloc_append(&d.sels, Sel{anchor = q, head = q, cells = -1})
+	collections.append(&d.sels, Sel{anchor = q, head = q, cells = -1})
 	d.primary = 0
 }
 
@@ -262,13 +264,14 @@ doc_primary :: proc(d: ^Doc) -> Sel {
 // fit.
 doc_take_version :: proc(d: ^Doc, v: ^text.Version) {
 	heap := os.heap_allocator()
-	for s in collections.array_alloc_slice(&d.redo) { step_free(s) }
-	collections.array_alloc_clear(&d.redo)
-	collections.array_alloc_append(&d.undo, Step{d.version, slice.clone_or_nil(heap, collections.array_alloc_slice(&d.sels))})
+	for s in collections.to_slice(&d.redo) { step_free(s) }
+	collections.clear(&d.redo)
+	sels_copy, _ := slice.clone(collections.to_slice(&d.sels), heap)
+	collections.append(&d.undo, Step{d.version, sels_copy})
 	d.version = text.retain(v)
 	d.revision += 1
 	d.group = .Other
-	for &x in collections.array_alloc_slice(&d.sels) {
+	for &x in collections.to_slice(&d.sels) {
 		x.anchor = text.clamp_pos(v, x.anchor)
 		x.head = text.clamp_pos(v, x.head)
 	}

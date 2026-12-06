@@ -24,9 +24,9 @@ HALO_ROOM_PX :: 2
 view_build :: proc(h: ^host.Host, size: host.Vec2) {
 	app := (^App)(h.user)
 	app.frames += 1
-	build_start := os.tick_now()
+	build_start := time.monotonic_now()
 	defer {
-		app.last_build = os.tick_since(build_start)
+		app.last_build = time.monotonic_since(build_start)
 		if app.frames == 1 { app.first_build = app.last_build }
 		ui.value_history_push(&app.build_ms, f32(time.duration_milliseconds(app.last_build)))
 	}
@@ -59,7 +59,7 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 @(private = "file")
 first_frames :: proc(app: ^App) {
 	if app.first_text_frame == 0 && !app.text_built {
-		for d in collections.array_alloc_slice(&app.docs) {
+		for d in collections.to_slice(&app.docs) {
 			if (d.state == .Ready || d.state == .Partial) && d.version != nil && d.id == app.current { app.text_built = true }
 		}
 		if app.frames == 2 && app.docs.count == 0 { app_after_first_frame(app) }
@@ -95,7 +95,7 @@ build_page :: proc(app: ^App, em: f32) {
 @(private = "file")
 glyph :: proc(g: string, width: f32, fg: Maybe(ui.Color) = nil, size: f32 = 0) {
 	ui.next({width = ui.px(width), height = ui.pct(1), font = ui.lucide_icons(), font_size = size > 0 ? size : ui.font_size(), text_align = .Center, fg = fg})
-	ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.printf_alloc(context.temp_allocator, "%s###g%d", fmt.value(g), fmt.value(ui.parent_box().child_count)))
+	ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###g{}", g, ui.parent_box().child_count))
 }
 
 @(private = "file")
@@ -126,7 +126,7 @@ build_title :: proc(app: ^App, em: f32) {
 		name, folder := "", ""
 		if d != nil {
 			name = d.title
-			if doc_edited(d) { name = fmt.printf_alloc(context.temp_allocator, "%s ●", fmt.value(d.title)) }
+			if doc_edited(d) { name = fmt.temp("{} ●", d.title) }
 			if d.path != "" { folder = filepath.base_name(filepath.parent(d.path)) }
 		}
 		ui.next({width = ui.fill(), height = ui.pct(1)})
@@ -137,10 +137,10 @@ build_title :: proc(app: ^App, em: f32) {
 			lean := (r.min.x - bar.min.x) - (bar.max.x - r.max.x)
 			if lean < 0 { ui.spacer(ui.px(-lean), exact = true) }
 			ui.spacer(ui.fill())
-			ui.label(fmt.printf_alloc(context.temp_allocator, "%s###title", fmt.value(name)))
+			ui.label(fmt.temp("{}###title", name))
 			if folder != "" {
 				ui.space(ui.SPACE_1)
-				if ui.tags("weak") { ui.label(fmt.printf_alloc(context.temp_allocator, "— %s###title_folder", fmt.value(folder))) }
+				if ui.tags("weak") { ui.label(fmt.temp("— {}###title_folder", folder)) }
 			}
 			ui.spacer(ui.fill())
 			if lean > 0 { ui.spacer(ui.px(lean), exact = true) }
@@ -170,7 +170,7 @@ dock_build :: proc(app: ^App, em: f32) {
 	}
 	ui.next({width = ui.fill(), height = ui.fill()})
 	ui.dock_begin(&app.dock, "###dock", {title = dock_title, user = app, close_buttons = true, on_save = proc(user: rawptr, d: ^ui.Dock) { session_dirty((^App)(user)) }})
-	for d in collections.array_alloc_slice(&app.docs) {
+	for d in collections.to_slice(&app.docs) {
 		if ui.dock_panel(&app.dock, d.id) { doc_build(app, d, em) }
 	}
 	res := ui.dock_end(&app.dock)
@@ -205,8 +205,8 @@ dock_title :: proc(user: rawptr, panel: u32) -> string {
 	// (a dot after the name while it holds edits; a lock when it cannot be written)
 	if d := doc_by_id(app, panel); d != nil {
 		switch {
-		case doc_edited(d): return fmt.printf_alloc(context.temp_allocator, "%s ●", fmt.value(d.title))
-		case d.read_only && !d.results: return fmt.printf_alloc(context.temp_allocator, "%s 🔒", fmt.value(d.title))
+		case doc_edited(d): return fmt.temp("{} ●", d.title)
+		case d.read_only && !d.results: return fmt.temp("{} 🔒", d.title)
 		}
 		return d.title
 	}
@@ -217,7 +217,7 @@ dock_title :: proc(user: rawptr, panel: u32) -> string {
 @(private = "file")
 doc_build :: proc(app: ^App, d: ^Doc, em: f32) {
 	ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
-	if ui.column(id = fmt.printf_alloc(context.temp_allocator, "###doc%d", fmt.value(d.id))) {
+	if ui.column(id = fmt.temp("###doc{}", d.id)) {
 		if ui.hot_within(ui.parent_box().key) && ui.mouse_pressed() { app.current = d.id }
 		if app.current == 0 || doc_by_id(app, app.current) == nil { app.current = d.id }
 		if d.state == .Lazy { load_ask(app, d) }
@@ -233,7 +233,7 @@ doc_build :: proc(app: ^App, d: ^Doc, em: f32) {
 			if ui.focus_key() == app.editor_key && app.editor_key != 0 { app.current = d.id }
 		case d.state == .Failed:
 			ui.next({width = ui.fill(), height = ui.fill()})
-			if ui.empty_state(fmt.printf_alloc(context.temp_allocator, "###failed%d", fmt.value(d.id)), {icon = lucide.FILE_X, title = fmt.printf_alloc(context.temp_allocator, tr("%s cannot be opened"), fmt.value(d.title)), note = failure_text(d.failure)}) == 0 {}
+			if ui.empty_state(fmt.temp("###failed{}", d.id), {icon = lucide.FILE_X, title = fmt.temp(tr("{} cannot be opened"), d.title), note = failure_text(d.failure)}) == 0 {}
 		case:
 			ui.spacer(ui.fill())
 		}
@@ -266,10 +266,10 @@ empty_view :: proc(app: ^App) {
 		ui.logo("###empty_logo", math.round(em * 4.5))
 		ui.spacer(ui.px(em * 0.6))
 		ui.next({width = ui.fill(), height = ui.px(em * 1.8), font_size = em * 1.1, text_align = .Center, flags = {.Selectable}})
-		ui.label(fmt.printf_alloc(context.temp_allocator, "%s###empty_title", fmt.value(ui.text_shown(tr("Plume")))))
+		ui.label(fmt.temp("{}###empty_title", ui.text_shown(tr("Plume"))))
 		if ui.tags("weak") {
 			ui.next({width = ui.px(em * ui.EMPTY_STATE_NOTE_EM, 0), text_align = .Center})
-			ui.paragraph(fmt.printf_alloc(context.temp_allocator, "%s###empty_note", fmt.value(ui.text_shown(tr("Drop files here, or open one.")))))
+			ui.paragraph(fmt.temp("{}###empty_note", ui.text_shown(tr("Drop files here, or open one."))))
 		}
 		ui.spacer(ui.px(em * 1.0))
 		ui.next({width = ui.children_sum(), height = ui.px(ui.dense(em * 2.2))})
@@ -277,7 +277,7 @@ empty_view :: proc(app: ^App) {
 			clicked := -1
 			for a, i in actions {
 				if i > 0 { ui.spacer(ui.px(em * 0.6)) }
-				if ui.button(fmt.printf_alloc(context.temp_allocator, "empty_action%d", fmt.value(i)), a.text, a.icon, {icon_font = ui.lucide_icons(), intent = a.intent}).clicked { clicked = i }
+				if ui.button(fmt.temp("empty_action{}", i), a.text, a.icon, {icon_font = ui.lucide_icons(), intent = a.intent}).clicked { clicked = i }
 			}
 			switch clicked {
 			case 0: action_run(app, .New)
@@ -312,25 +312,25 @@ build_status :: proc(app: ^App, em: f32) {
 			msg := ui.status_text(&app.status)
 			if msg == "" && d != nil {
 				switch d.state {
-				case .Loading, .Lazy: msg = fmt.printf_alloc(context.temp_allocator, tr("Reading %s…"), fmt.value(d.title))
-				case .Partial:        msg = fmt.printf_alloc(context.temp_allocator, tr("Reading the rest of %s…"), fmt.value(d.title))
+				case .Loading, .Lazy: msg = fmt.temp(tr("Reading {}…"), d.title)
+				case .Partial:        msg = fmt.temp(tr("Reading the rest of {}…"), d.title)
 				case .Failed, .Ready:
 				}
 			}
 			ui.space(ui.SPACE_2)
 			ui.next({width = ui.fill(), flags = {.Selectable}})
-			if ui.tags("weak") { ui.label(fmt.printf_alloc(context.temp_allocator, "%s###status", fmt.value(msg))) }
+			if ui.tags("weak") { ui.label(fmt.temp("{}###status", msg)) }
 			if d != nil && d.version != nil {
 				p := doc_primary(d)
-				place := fmt.printf_alloc(context.temp_allocator, tr("Ln %d, Col %d"), fmt.value(p.head.line + 1), fmt.value(text.cells_at(text.line(d.version, p.head.line), p.head.col, d_tab(app, d)) + 1))
-				if d.sels.count > 1 { place = fmt.printf_alloc(context.temp_allocator, tr("%s · %d selections"), fmt.value(place), fmt.value(d.sels.count)) }
+				place := fmt.temp(tr("Ln {}, Col {}"), p.head.line + 1, text.cells_at(text.line(d.version, p.head.line), p.head.col, d_tab(app, d)) + 1)
+				if d.sels.count > 1 { place = fmt.temp(tr("{} · {} selections"), place, d.sels.count) }
 				if d.read_only {
 					status_item(app, "st_ro", lucide.LOCK, tr("Read-only"), .Reload, h)
 					status_rule(h)
 				}
 				status_item(app, "st_place", "", place, .Go_To_Line, h)
 				status_rule(h)
-				app.status_indent_key = status_item(app, "st_indent", "", doc_uses_spaces(app, d) ? fmt.printf_alloc(context.temp_allocator, tr("Spaces: %d"), fmt.value(d_tab(app, d))) : fmt.printf_alloc(context.temp_allocator, tr("Tabs: %d"), fmt.value(d_tab(app, d))), .Indentation, h)
+				app.status_indent_key = status_item(app, "st_indent", "", doc_uses_spaces(app, d) ? fmt.temp(tr("Spaces: {}"), d_tab(app, d)) : fmt.temp(tr("Tabs: {}"), d_tab(app, d)), .Indentation, h)
 				status_rule(h)
 				app.status_enc_key = status_item(app, "st_enc", "", text.ENCODING_NAMES[d.encoding], .Encoding, h)
 				status_rule(h)

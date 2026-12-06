@@ -80,7 +80,7 @@ decode :: proc(data: []u8, allocator: Allocator = context.allocator, mixed: ^boo
 	}
 	ending = crlf > lf ? .Crlf : .Lf
 	if mixed != nil { mixed^ = crlf > 0 && lf > 0 }
-	out := memory.allocator_make_slice(allocator, u8, len(utf8_text))
+	out, _ := memory.make_slice(u8, len(utf8_text), allocator)
 	n := 0
 	for b, i in utf8_text {
 		if ending == .Crlf && b == '\r' && i + 1 < len(utf8_text) && utf8_text[i + 1] == '\n' { continue }
@@ -95,26 +95,26 @@ decode :: proc(data: []u8, allocator: Allocator = context.allocator, mixed: ^boo
 encode :: proc(text: []u8, enc: Encoding, allocator: Allocator = context.allocator) -> (out: []u8, exact: bool) {
 	switch enc {
 	case .Utf8:
-		out = memory.allocator_make_slice(allocator, u8, len(text))
+		out, _ = memory.make_slice(u8, len(text), allocator)
 		copy(out, text)
 		return out, true
 	case .Utf8_Bom:
-		out = memory.allocator_make_slice(allocator, u8, len(text) + 3)
+		out, _ = memory.make_slice(u8, len(text) + 3, allocator)
 		out[0], out[1], out[2] = 0xef, 0xbb, 0xbf
 		copy(out[3:], text)
 		return out, true
 	case .Utf16_Le, .Utf16_Be:
 		big := enc == .Utf16_Be
-		buf := collections.array_alloc_make(allocator, u8, len(text) * 2 + 2)
-		collections.array_alloc_append(&buf, u8(big ? 0xfe : 0xff))
-		collections.array_alloc_append(&buf, u8(big ? 0xff : 0xfe))
+		buf := collections.array_make(u8, len(text) * 2 + 2, allocator)
+		collections.append(&buf, u8(big ? 0xfe : 0xff))
+		collections.append(&buf, u8(big ? 0xff : 0xfe))
 		put :: proc(out: ^collections.Array(u8), u: u16, big: bool) {
 			if big {
-				collections.array_alloc_append(out, u8(u >> 8))
-				collections.array_alloc_append(out, u8(u))
+				collections.append(out, u8(u >> 8))
+				collections.append(out, u8(u))
 			} else {
-				collections.array_alloc_append(out, u8(u))
-				collections.array_alloc_append(out, u8(u >> 8))
+				collections.append(out, u8(u))
+				collections.append(out, u8(u >> 8))
 			}
 		}
 		exact = true
@@ -129,15 +129,15 @@ encode :: proc(text: []u8, enc: Encoding, allocator: Allocator = context.allocat
 			for k in 0 ..< ucount { put(&buf, units[k], big) }
 			pos += size
 		}
-		return collections.array_alloc_slice(&buf), exact
+		return collections.to_slice(&buf), exact
 	case .Latin1:
-		buf := collections.array_alloc_make(allocator, u8, len(text))
+		buf := collections.array_make(u8, len(text), allocator)
 		exact = true
 		for r in string(text) {
-			if r >= 0x100 { exact = false; collections.array_alloc_append(&buf, u8('?')); continue }
-			collections.array_alloc_append(&buf, u8(r))
+			if r >= 0x100 { exact = false; collections.append(&buf, u8('?')); continue }
+			collections.append(&buf, u8(r))
 		}
-		return collections.array_alloc_slice(&buf), exact
+		return collections.to_slice(&buf), exact
 	}
 	return nil, false
 }
@@ -147,12 +147,12 @@ encode :: proc(text: []u8, enc: Encoding, allocator: Allocator = context.allocat
 @(private)
 utf16_decode :: proc(data: []u8, big: bool, allocator: Allocator = context.allocator) -> ([]u8, bool) {
 	if len(data) % 2 != 0 { return nil, false }
-	units := memory.allocator_make_slice(context.temp_allocator, u16, len(data) / 2)
+	units, _ := memory.make_slice(u16, len(data) / 2, context.temp_allocator)
 	for i in 0 ..< len(units) {
 		a, b := u16(data[2 * i]), u16(data[2 * i + 1])
 		units[i] = big ? (a << 8) | b : (b << 8) | a
 	}
-	out := collections.array_alloc_make(allocator, u8, len(units))
+	out := collections.array_make(u8, len(units), allocator)
 	for i := 0; i < len(units); i += 1 {
 		u := u32(units[i])
 		cp := u
@@ -164,18 +164,18 @@ utf16_decode :: proc(data: []u8, big: bool, allocator: Allocator = context.alloc
 			i += 1
 		}
 		bytes, n := utf8.encode_rune(cp)
-		collections.array_alloc_append_slice(&out, bytes[:n])
+		collections.append_slice(&out, bytes[:n])
 	}
-	return collections.array_alloc_slice(&out), true
+	return collections.to_slice(&out), true
 }
 
 @(private)
 latin1_decode :: proc(data: []u8, allocator: Allocator = context.allocator) -> []u8 {
-	out := collections.array_alloc_make(allocator, u8, len(data) + len(data) / 8)
+	out := collections.array_make(u8, len(data) + len(data) / 8, allocator)
 	for b in data {
-		if b < 0x80 { collections.array_alloc_append(&out, b); continue }
+		if b < 0x80 { collections.append(&out, b); continue }
 		bytes, n := utf8.encode_rune(u32(b))
-		collections.array_alloc_append_slice(&out, bytes[:n])
+		collections.append_slice(&out, bytes[:n])
 	}
-	return collections.array_alloc_slice(&out)
+	return collections.to_slice(&out)
 }

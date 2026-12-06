@@ -60,9 +60,9 @@ markdown_preview_destroy :: proc(p: ^Markdown_Preview) {
 	heap := os.heap_allocator()
 	if p.doc != nil {
 		markdown.doc_destroy(p.doc)
-		memory.allocator_free_ptr(heap, p.doc)
+		memory.free(p.doc, heap)
 	}
-	memory.allocator_free_string(heap, p.src)
+	memory.free(p.src, heap)
 	p^ = {}
 }
 
@@ -103,7 +103,7 @@ markdown_preview_dirty :: proc(app: ^App, d: ^Doc) {
 // Called each frame from view_build: dispatches due background Markdown parses.
 markdown_preview_follow :: proc(app: ^App) {
 	now := ui.now_ms()
-	for d in collections.array_alloc_slice(&app.docs) {
+	for d in collections.to_slice(&app.docs) {
 		p := &d.preview
 		if p.mode == .Off || !p.dirty || p.busy || d.version == nil { continue }
 		if now < p.due_ms {
@@ -130,17 +130,17 @@ markdown_job_free :: proc(j: ^Markdown_Job) {
 	text.release(j.version)
 	if j.md_doc != nil {
 		markdown.doc_destroy(j.md_doc)
-		memory.allocator_free_ptr(heap, j.md_doc)
+		memory.free(j.md_doc, heap)
 	}
-	memory.allocator_free_string(heap, j.src)
-	memory.allocator_free_ptr(heap, j)
+	memory.free(j.src, heap)
+	memory.free(j, heap)
 }
 
 @(private = "file")
 markdown_preview_dispatch :: proc(app: ^App, d: ^Doc) {
 	if d.version == nil || d.preview.busy { return }
 	heap := os.heap_allocator()
-	j := memory.allocator_new(heap, Markdown_Job)
+	j, _ := memory.new(Markdown_Job, heap)
 	j^ = {app = app, id = d.id, rev = d.revision, version = text.retain(d.version)}
 	d.preview.dirty = false
 	d.preview.busy = true
@@ -159,7 +159,7 @@ markdown_preview_run :: proc(data: rawptr) {
 		bytes := text.whole_text(j.version, "\n", heap)
 		j.src = string(bytes)
 	}
-	j.md_doc = memory.allocator_new(heap, markdown.Doc)
+	j.md_doc, _ = memory.new(markdown.Doc, heap)
 	j.md_doc.alloc = heap
 	markdown.read(j.md_doc, j.src)
 	if !ui.post(&j.app.main.state, markdown_preview_done, j) { markdown_job_free(j) }
@@ -177,9 +177,9 @@ markdown_preview_done :: proc(data: rawptr, _: u64) {
 		heap := os.heap_allocator()
 		if p.doc != nil {
 			markdown.doc_destroy(p.doc)
-			memory.allocator_free_ptr(heap, p.doc)
+			memory.free(p.doc, heap)
 		}
-		memory.allocator_free_string(heap, p.src)
+		memory.free(p.src, heap)
 		p.doc, j.md_doc = j.md_doc, nil
 		p.src, j.src = j.src, ""
 		p.parsed_rev = j.rev
@@ -203,16 +203,16 @@ markdown_doc_build :: proc(app: ^App, d: ^Doc) {
 	case .Side_By_Side:
 		if d.preview.split <= 0 { d.preview.split = 0.5 }
 		ui.next({width = ui.fill(), height = ui.fill(), axis = .X})
-		row := ui.build_box({}, fmt.printf_alloc(context.temp_allocator, "###md_split_row%d", fmt.value(d.id)))
+		row := ui.build_box({}, fmt.temp("###md_split_row{}", d.id))
 		if ui.parent(row) {
 			row_w := max(row.size.x, 400)
 			share := clamp(d.preview.split, 0.2, 0.8)
 			left_w := row.size.x > 0 ? ui.px(math.round(row.size.x * share)) : ui.pct(share)
 			ui.next({width = left_w, height = ui.fill()})
-			if ui.column(id = fmt.printf_alloc(context.temp_allocator, "###md_left%d", fmt.value(d.id))) { editor_build(app, d) }
-			_ = ui.splitter(fmt.printf_alloc(context.temp_allocator, "###md_split%d", fmt.value(d.id)), .X, &d.preview.split, 0.2, 0.8, {default_size = 0.5, unit = row_w, flush = true})
+			if ui.column(id = fmt.temp("###md_left{}", d.id)) { editor_build(app, d) }
+			_ = ui.splitter(fmt.temp("###md_split{}", d.id), .X, &d.preview.split, 0.2, 0.8, {default_size = 0.5, unit = row_w, flush = true})
 			ui.next({width = ui.fill(), height = ui.fill()})
-			if ui.column(id = fmt.printf_alloc(context.temp_allocator, "###md_right%d", fmt.value(d.id))) { markdown_preview_pane(app, d) }
+			if ui.column(id = fmt.temp("###md_right{}", d.id)) { markdown_preview_pane(app, d) }
 		}
 		markdown_sync_scroll(d)
 	}
@@ -239,7 +239,7 @@ markdown_preview_pane :: proc(app: ^App, d: ^Doc) {
 
 	ui.next({width = ui.fill(), height = ui.fill(), bg = pal.background})
 	flags := ui.Box_Flags{.Clip, .View_Scroll_Y, .View_Clamp_Y, .Allow_Overflow_Y, .Scrollbar_Reserve, .Draw_Background}
-	sb := ui.build_box(flags, fmt.printf_alloc(context.temp_allocator, "###md_preview%d", fmt.value(d.id)))
+	sb := ui.build_box(flags, fmt.temp("###md_preview{}", d.id))
 	p.scroll_key = u64(sb.key)
 	_ = ui.signal(sb)
 	if ui.parent(sb) {
@@ -249,13 +249,13 @@ markdown_preview_pane :: proc(app: ^App, d: ^Doc) {
 		col_w := min(avail - 2 * pad_x, em * 52)
 		side := max(math.round((avail - col_w) * 0.5), pad_x)
 		ui.next({width = ui.fill(), height = ui.children_sum(), axis = .Y})
-		if ui.column(id = fmt.printf_alloc(context.temp_allocator, "###md_pv_outer%d", fmt.value(d.id))) {
+		if ui.column(id = fmt.temp("###md_pv_outer{}", d.id)) {
 			ui.spacer(ui.px(pad_y))
 			ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X})
-			if ui.row(id = fmt.printf_alloc(context.temp_allocator, "###md_pv_row%d", fmt.value(d.id))) {
+			if ui.row(id = fmt.temp("###md_pv_row{}", d.id)) {
 				ui.spacer(ui.px(side), exact = true)
 				ui.next({width = ui.fill(), height = ui.children_sum(), axis = .Y})
-				if ui.column(id = fmt.printf_alloc(context.temp_allocator, "###md_pv_body%d", fmt.value(d.id))) {
+				if ui.column(id = fmt.temp("###md_pv_body{}", d.id)) {
 					if d.version != nil && d.version.bytes > PREVIEW_MAX_BYTES {
 						if ui.tags("weak") { ui.label(tr("The file is too large to preview.")) }
 					} else if p.doc != nil {
@@ -265,7 +265,7 @@ markdown_preview_pane :: proc(app: ^App, d: ^Doc) {
 							user       = app,
 							link       = markdown_open_link,
 						}
-						markdown.view(p.doc, fmt.printf_alloc(context.temp_allocator, "mdp%d", fmt.value(d.id)), p.src, opts, size = prose_size)
+						markdown.view(p.doc, fmt.temp("mdp{}", d.id), p.src, opts, size = prose_size)
 					} else {
 						if ui.tags("weak") { ui.label(tr("Rendering preview…")) }
 					}

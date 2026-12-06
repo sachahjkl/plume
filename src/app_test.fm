@@ -31,11 +31,11 @@ write_file :: proc(t: ^testing.T, name: string, bytes: []u8) -> string {
 	dir := testkit.temp_folder(t, "plume")
 	heap := os.heap_allocator()
 	// (not the temporary allocator: each frame of the program empties it)
-	path := fmt.printf_alloc(heap, "%s/%s", fmt.value(dir), fmt.value(name))
-	box := memory.allocator_new(heap, string)
+	path := fmt.to_string("{}/{}", dir, name, allocator = heap)
+	box, _ := memory.new(string, heap)
 	box^ = path
-	testing.cleanup(t, proc(p: rawptr) { s := (^string)(p); memory.allocator_free_string(os.heap_allocator(), s^); memory.allocator_free(os.heap_allocator(), s) }, box)
-	testing.expect(t, os.write_entire_file(path, bytes), "the file is written")
+	testing.cleanup(t, proc(p: rawptr) { s := (^string)(p); memory.free(s^, os.heap_allocator()); memory.free(s, os.heap_allocator()) }, box)
+	testing.expect(t, os.write_entire_file(path, bytes) == .None, "the file is written")
 	return path
 }
 
@@ -49,18 +49,8 @@ whole :: proc(d: ^Doc) -> string { return string(text.whole_text(d.version, "\n"
 
 // Reads a test file directly via std:os without triggering Trame's interface-thread fsx.read_all warning.
 test_read_file :: proc(path: string, allocator: Allocator = context.temp_allocator) -> ([]u8, bool) {
-	file, opened := os.file_open_handle(path, {.Read})
-	if !opened { return nil, false }
-	defer _ = os.file_close_handle(&file)
-	out := collections.array_alloc_make(allocator, u8, 0)
-	chunk: [4096]u8
-	for {
-		n, read_ok := os.file_read_handle(&file, chunk[:])
-		if !read_ok { return nil, false }
-		if n == 0 { break }
-		collections.array_alloc_append_slice(&out, chunk[:n])
-	}
-	return collections.array_alloc_slice(&out), true
+	data, err := os.read_entire_file(path, allocator)
+	return data, err == .None
 }
 
 @(test)

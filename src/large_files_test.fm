@@ -22,13 +22,13 @@ Frames :: struct { frame, build: f64 }
 // The median frame and build of "n" frames, each after "act".
 @(private = "file")
 measure :: proc(s: ^session.Session, app: ^App, n: int, act: proc(s: ^session.Session, app: ^App) = nil) -> Frames {
-	frames := memory.allocator_make_slice(context.temp_allocator, f64, n)
-	builds := memory.allocator_make_slice(context.temp_allocator, f64, n)
+	frames, _ := memory.make_slice(f64, n, context.temp_allocator)
+	builds, _ := memory.make_slice(f64, n, context.temp_allocator)
 	for i in 0 ..< n {
 		if act != nil { act(s, app) }
-		t0 := os.tick_now()
+		t0 := time.monotonic_now()
 		session.frame(s)
-		frames[i] = time.duration_milliseconds(os.tick_since(t0))
+		frames[i] = time.duration_milliseconds(time.monotonic_since(t0))
 		builds[i] = time.duration_milliseconds(app.last_build)
 	}
 	slice.sort(frames)
@@ -38,14 +38,14 @@ measure :: proc(s: ^session.Session, app: ^App, n: int, act: proc(s: ^session.Se
 
 @(private = "file")
 report :: proc(what: string, f: Frames) {
-	_ = os.write_standard_output(fmt.printf_alloc(context.temp_allocator, "  %-58s frame %7.2f ms, build %6.2f ms\n", fmt.value(what), fmt.value(f.frame), fmt.value(f.build)))
+	fmt.println("  {:<58} frame {:7.2f} ms, build {:6.2f} ms", what, f.frame, f.build)
 }
 
 @(private = "file")
 open_large :: proc(t: ^testing.T, name, body: string, prefs: []string = nil) -> (^session.Session, ^App) {
 	path := write_file(t, name, transmute([]u8)body)
 	s, app := start(t, []Open_Request{{path = path}}, size = {1100, 800}, prefs = prefs)
-	session.wait_until(s, app, doc_ready, "the whole file", 60 * time.SECOND)
+	session.wait_until(s, app, doc_ready, "the whole file", 60 * time.Second)
 	session.frames(s, 5)
 	return s, app
 }
@@ -55,11 +55,11 @@ frames_over_large_files_read_the_view :: proc(t: ^testing.T) {
 	if gt_base.perf_skip("frames over large files") { return }
 	_ = os.write_standard_output("frames over large files (median of 20):\n")
 	heap := os.heap_allocator()
-	b := strings.allocator_builder_make(heap)
-	defer strings.allocator_builder_destroy(&b)
-	for i in 0 ..< 1_000_000 { fmt.printf_builder(&b, "%d the quill writes, the ink dries\n", fmt.value(i)) }
-	million := strings.clone_or_empty(heap, strings.allocator_builder_to_string(&b))
-	defer memory.allocator_free_string(heap, million)
+	b := strings.builder_make(0, heap)
+	defer strings.destroy(&b)
+	for i in 0 ..< 1_000_000 { fmt.write(&b, "{} the quill writes, the ink dries\n", i) }
+	million, _ := strings.clone(strings.to_string(&b), heap)
+	defer memory.free(million, heap)
 	{
 		s, app := open_large(t, "small.txt", "a small file\nof two lines\n")
 		report("a small file", measure(s, app, 20))
@@ -74,32 +74,32 @@ frames_over_large_files_read_the_view :: proc(t: ^testing.T) {
 		find_open(app, false)
 		ui.line_edit_set(&app.find.needle, "ink")
 		app.find.asked_rev = 0
-		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { d := current_doc(app); return !d.find.busy && d.find.ranges.count > 0 }, "the matches", 60 * time.SECOND)
-		report(fmt.printf_alloc(context.temp_allocator, "1M lines, %d matches shown", fmt.value(current_doc(app).find.ranges.count)), measure(s, app, 20, proc(s: ^session.Session, app: ^App) { session.key(s, .Page_Up) }))
+		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { d := current_doc(app); return !d.find.busy && d.find.ranges.count > 0 }, "the matches", 60 * time.Second)
+		report(fmt.temp("1M lines, {} matches shown", current_doc(app).find.ranges.count), measure(s, app, 20, proc(s: ^session.Session, app: ^App) { session.key(s, .Page_Up) }))
 		find_close(app)
 		// every "quill" a caret (the find's bound: 200 000), then a letter typed at each
 		d := current_doc(app)
 		doc_caret(d, {0, 6})
 		transform_ask(app, d, .Matches, needle = "quill")
-		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return current_doc(app).sels.count > 1000 }, "the carets", 60 * time.SECOND)
+		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return current_doc(app).sels.count > 1000 }, "the carets", 60 * time.Second)
 		carets := d.sels.count
-		report(fmt.printf_alloc(context.temp_allocator, "1M lines, %d carets, at rest", fmt.value(carets)), measure(s, app, 20))
-		t0 := os.tick_now()
+		report(fmt.temp("1M lines, {} carets, at rest", carets), measure(s, app, 20))
+		t0 := time.monotonic_now()
 		session.type_text(s, "Q")
-		typed := time.duration_milliseconds(os.tick_since(t0))
-		_ = os.write_standard_output(fmt.printf_alloc(context.temp_allocator, "  %-58s %7.2f ms\n", fmt.value(fmt.printf_alloc(context.temp_allocator, "a letter typed at %d carets (input to its frame)", fmt.value(carets))), fmt.value(typed)))
-		report(fmt.printf_alloc(context.temp_allocator, "1M lines, %d carets, after the edit", fmt.value(carets)), measure(s, app, 20))
+		typed := time.duration_milliseconds(time.monotonic_since(t0))
+		fmt.println("  {:<58} {:7.2f} ms", fmt.temp("a letter typed at {} carets (input to its frame)", carets), typed)
+		report(fmt.temp("1M lines, {} carets, after the edit", carets), measure(s, app, 20))
 	}
 	{
 		s, app := open_large(t, "wrapped.txt", million, []string{"--pref", "editor.wrap=window"})
 		report("1M lines, wrap", measure(s, app, 20, proc(s: ^session.Session, app: ^App) { session.key(s, .Page_Down) }))
 	}
 	{
-		strings.allocator_builder_clear(&b)
-		for i in 0 ..< 1_500_000 { fmt.printf_builder(&b, "{\"k%d\": [1, 2]}, ", fmt.value(i % 10)) }
-		one := strings.allocator_builder_to_string(&b)
+		strings.clear(&b)
+		for i in 0 ..< 1_500_000 { fmt.write(&b, "{{\"k{}\": [1, 2]}}, ", i % 10) }
+		one := strings.to_string(&b)
 		s, app := open_large(t, "one_line.json", one, []string{"--pref", "editor.minimap=true"})
-		report(fmt.printf_alloc(context.temp_allocator, "one line of %d MB, its start", fmt.value(len(one) >> 20)), measure(s, app, 20))
+		report(fmt.temp("one line of {} MB, its start", len(one) >> 20), measure(s, app, 20))
 		// every byte selected: the view goes to its end (each frame counts the cells from the line's start there,
 		// src/md/features/editor.md), its spaces marked as far as the view shows them
 		session.key(s, .A, {.Ctrl})
@@ -110,7 +110,7 @@ frames_over_large_files_read_the_view :: proc(t: ^testing.T) {
 		testing.expect(t, len(ui.line_edit_string(&app.find.needle)) <= FIND_SEED_MAX, "the needle is not the line")
 		ui.line_edit_set(&app.find.needle, ",")
 		app.find.asked_rev = 0
-		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { d := current_doc(app); return !d.find.busy && d.find.ranges.count > 0 }, "the matches", 60 * time.SECOND)
-		report(fmt.printf_alloc(context.temp_allocator, "one line, %d matches on it", fmt.value(current_doc(app).find.ranges.count)), measure(s, app, 5))
+		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { d := current_doc(app); return !d.find.busy && d.find.ranges.count > 0 }, "the matches", 60 * time.Second)
+		report(fmt.temp("one line, {} matches on it", current_doc(app).find.ranges.count), measure(s, app, 5))
 	}
 }

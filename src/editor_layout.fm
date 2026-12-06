@@ -80,37 +80,37 @@ Drag :: enum u8 { None, Text, Word, Line, Column }
 view_destroy :: proc(v: ^Doc_View) {
 	heap := os.heap_allocator()
 	for e in v.cache.entries { if e.state == .Occupied { info_free(e.value) } }
-	collections.map_alloc_destroy(&v.cache)
-	collections.array_alloc_destroy(&v.prefix)
-	collections.array_alloc_destroy(&v.folds)
-	collections.array_alloc_destroy(&v.ticks)
-	memory.allocator_free_string(heap, v.language)
+	collections.destroy(&v.cache)
+	collections.destroy(&v.prefix)
+	collections.destroy(&v.folds)
+	collections.destroy(&v.ticks)
+	memory.free(v.language, heap)
 }
 
 @(private = "file")
 info_free :: proc(info: ^Block_Info) {
 	heap := os.heap_allocator()
-	memory.allocator_free_slice(heap, info.rows)
+	memory.free(info.rows, heap)
 	spans_free(info.spans)
 	text.block_release(info.block)
-	memory.allocator_free(heap, info)
+	memory.free(info, heap)
 }
 
 spans_free :: proc(spans: [][]syntax.Span) {
 	heap := os.heap_allocator()
-	for s in spans { memory.allocator_free_slice(heap, s) }
-	memory.allocator_free_slice(heap, spans)
+	for s in spans { memory.free(s, heap) }
+	memory.free(spans, heap)
 }
 
 // The cache's entry of a block, made when it has none.
 info_of :: proc(v: ^Doc_View, b: ^text.Block) -> ^Block_Info {
-	if info, ok := collections.map_alloc_get(&v.cache, b); ok && info.serial == b.serial { return info }
+	if info, ok := collections.get(&v.cache, b); ok && info.serial == b.serial { return info }
 	heap := os.heap_allocator()
-	if old, ok := collections.map_alloc_get(&v.cache, b); ok { info_free(old) }
-	info := memory.allocator_new(heap, Block_Info)
+	if old, ok := collections.get(&v.cache, b); ok { info_free(old) }
+	info, _ := memory.new(Block_Info, heap)
 	text.block_retain(b)
 	info^ = {block = b, serial = b.serial}
-	collections.map_alloc_set(&v.cache, b, info)
+	collections.set(&v.cache, b, info)
 	return info
 }
 
@@ -125,7 +125,7 @@ view_prepare :: proc(d: ^Doc, wrap, tab: int) {
 		for e in v.cache.entries {
 			if e.state != .Occupied { continue }
 			info := e.value
-			memory.allocator_free_slice(heap, info.rows)
+			memory.free(info.rows, heap)
 			info.rows = nil
 			info.measured, info.widest = false, 0
 		}
@@ -133,7 +133,7 @@ view_prepare :: proc(d: ^Doc, wrap, tab: int) {
 	}
 	label := d.has_language ? d.language.label : ""
 	if v.language != label {
-		memory.allocator_free_string(heap, v.language)
+		memory.free(v.language, heap)
 		v.language = string_clone(label)
 		for e in v.cache.entries {
 			if e.state != .Occupied { continue }
@@ -157,7 +157,7 @@ view_sync :: proc(d: ^Doc) {
 
 @(private = "file")
 string_clone :: proc(s: string) -> string {
-	out := memory.allocator_make_slice(os.heap_allocator(), u8, len(s))
+	out, _ := memory.make_slice(u8, len(s), os.heap_allocator())
 	copy(out, s)
 	return string(out)
 }
@@ -168,30 +168,30 @@ string_clone :: proc(s: string) -> string {
 view_count :: proc(d: ^Doc) {
 	v := &d.view
 	ver := d.version
-	collections.array_alloc_clear(&v.prefix)
+	collections.clear(&v.prefix)
 	total := 0
 	for b in ver.blocks {
-		collections.array_alloc_append(&v.prefix, total)
+		collections.append(&v.prefix, total)
 		n := len(b.starts)
 		if v.wrap > 0 {
-			if info, ok := collections.map_alloc_get(&v.cache, b); ok && info.serial == b.serial && info.rows != nil { n = int(info.rows[len(info.rows) - 1]) }
+			if info, ok := collections.get(&v.cache, b); ok && info.serial == b.serial && info.rows != nil { n = int(info.rows[len(info.rows) - 1]) }
 		}
 		total += n
 	}
-	collections.array_alloc_append(&v.prefix, total)
+	collections.append(&v.prefix, total)
 	// (before the folds: they read the prefix through urow_of_line)
 	v.made_for, v.dirty = d.revision, false
 	// the cache keeps the blocks of this version, and a few more (an undo comes back to them)
 	if v.cache.count > 2 * len(ver.blocks) + 64 { cache_trim(d) }
-	collections.array_alloc_clear(&v.folds)
+	collections.clear(&v.folds)
 	hidden := 0
-	for f in collections.array_alloc_slice(&d.folds) {
+	for f in collections.to_slice(&d.folds) {
 		if f.line >= text.line_count(ver) { continue }
 		start := urow_of_line(d, f.line + 1)
 		end := urow_of_line(d, min(f.end + 1, text.line_count(ver)))
 		if f.end + 1 >= text.line_count(ver) { end = total }
 		if end > start {
-			collections.array_alloc_append(&v.folds, Fold_Rows{start, end - start})
+			collections.append(&v.folds, Fold_Rows{start, end - start})
 			hidden += end - start
 		}
 	}
@@ -206,24 +206,24 @@ view_count :: proc(d: ^Doc) {
 @(private = "file")
 cache_trim :: proc(d: ^Doc) {
 	v := &d.view
-	keep := collections.map_alloc_make(context.temp_allocator, ^text.Block, bool, len(d.version.blocks))
-	for b in d.version.blocks { collections.map_alloc_set(&keep, b, true) }
-	gone := collections.array_alloc_make(context.temp_allocator, ^text.Block, 0)
+	keep := collections.map_make(^text.Block, bool, len(d.version.blocks), context.temp_allocator)
+	for b in d.version.blocks { collections.set(&keep, b, true) }
+	gone := collections.array_make(^text.Block, 0, context.temp_allocator)
 	for e in v.cache.entries {
 		if e.state != .Occupied { continue }
-		if _, kept := collections.map_alloc_get(&keep, e.key); !kept {
-			collections.array_alloc_append(&gone, e.key)
+		if _, kept := collections.get(&keep, e.key); !kept {
+			collections.append(&gone, e.key)
 			info_free(e.value)
 		}
 	}
-	for b in collections.array_alloc_slice(&gone) { collections.map_alloc_delete_key(&v.cache, b) }
+	for b in collections.to_slice(&gone) { collections.remove(&v.cache, b) }
 }
 
 // The rows of a block's line k: counted when it is, else one.
 @(private = "file")
 rows_before :: proc(v: ^Doc_View, b: ^text.Block, k: int) -> int {
 	if v.wrap > 0 {
-		if info, ok := collections.map_alloc_get(&v.cache, b); ok && info.serial == b.serial && info.rows != nil { return k == 0 ? 0 : int(info.rows[k - 1]) }
+		if info, ok := collections.get(&v.cache, b); ok && info.serial == b.serial && info.rows != nil { return k == 0 ? 0 : int(info.rows[k - 1]) }
 	}
 	return k
 }
@@ -232,7 +232,7 @@ rows_before :: proc(v: ^Doc_View, b: ^text.Block, k: int) -> int {
 urow_of_line :: proc(d: ^Doc, line: int) -> int {
 	view_sync(d)
 	v := &d.view
-	prefix := collections.array_alloc_slice(&v.prefix)
+	prefix := collections.to_slice(&v.prefix)
 	n := text.line_count(d.version)
 	if line >= n { return prefix[len(prefix) - 1] }
 	b, k := text.block_of(d.version, max(line, 0))
@@ -244,7 +244,7 @@ line_of_urow :: proc(d: ^Doc, urow: int) -> (line, sub: int) {
 	view_sync(d)
 	v := &d.view
 	ver := d.version
-	prefix := collections.array_alloc_slice(&v.prefix)
+	prefix := collections.to_slice(&v.prefix)
 	total := prefix[len(prefix) - 1]
 	if urow >= total { n := text.line_count(ver) - 1; return n, 0 }
 	if urow <= 0 { return 0, 0 }
@@ -253,7 +253,7 @@ line_of_urow :: proc(d: ^Doc, urow: int) -> (line, sub: int) {
 	blk := ver.blocks[b]
 	r := urow - prefix[b]
 	if v.wrap > 0 {
-		if info, ok := collections.map_alloc_get(&v.cache, blk); ok && info.serial == blk.serial && info.rows != nil {
+		if info, ok := collections.get(&v.cache, blk); ok && info.serial == blk.serial && info.rows != nil {
 			// Find first index k where info.rows[k] > u32(r)
 			lo, hi := 0, len(info.rows)
 			for lo < hi {
@@ -289,7 +289,7 @@ vrow_of_urow :: proc(d: ^Doc, urow: int) -> int {
 @(private = "file")
 folded_vrow :: proc(d: ^Doc, urow: int) -> int {
 	out := urow
-	for f in collections.array_alloc_slice(&d.view.folds) {
+	for f in collections.to_slice(&d.view.folds) {
 		if urow >= f.start + f.count { out -= f.count; continue }
 		if urow >= f.start { out -= urow - f.start + 1; break }
 		break
@@ -303,7 +303,7 @@ urow_of_vrow :: proc(d: ^Doc, vrow: int) -> int {
 	if v := &d.view; v.peek_rows > 0 && u >= v.peek_v {
 		u = u < v.peek_v + v.peek_rows ? max(v.peek_v - 1, 0) : u - v.peek_rows
 	}
-	for f in collections.array_alloc_slice(&d.view.folds) {
+	for f in collections.to_slice(&d.view.folds) {
 		if f.start <= u { u += f.count } else { break }
 	}
 	return u
@@ -328,7 +328,7 @@ view_count_blocks :: proc(d: ^Doc, first, last: int) -> bool {
 		blk := ver.blocks[b]
 		info := info_of(v, blk)
 		if info.rows != nil { continue }
-		info.rows = memory.allocator_make_slice(os.heap_allocator(), u32, len(blk.starts))
+		info.rows, _ = memory.make_slice(u32, len(blk.starts), os.heap_allocator())
 		total := 0
 		for k in 0 ..< len(blk.starts) {
 			total += text.wrap_rows(text.block_line(blk, k), v.wrap, v.tab)
@@ -359,21 +359,21 @@ view_measure_blocks :: proc(d: ^Doc, first, last: int) {
 
 // The byte where each row of a line starts (the first is 0), for the line drawn or a place found.
 row_starts :: proc(d: ^Doc, s: string, allocator: Allocator = context.temp_allocator) -> []int {
-	starts := collections.array_alloc_make(allocator, int, 4)
-	collections.array_alloc_append(&starts, 0)
+	starts := collections.array_make(int, 4, allocator)
+	collections.append(&starts, 0)
 	if d.view.wrap > 0 { text.wrap_starts(s, d.view.wrap, d.view.tab, &starts) }
-	return collections.array_alloc_slice(&starts)
+	return collections.to_slice(&starts)
 }
 
 // Whether a line is hidden by a fold.
 line_hidden :: proc(d: ^Doc, line: int) -> bool {
-	for f in collections.array_alloc_slice(&d.folds) { if line > f.line && line <= f.end { return true } }
+	for f in collections.to_slice(&d.folds) { if line > f.line && line <= f.end { return true } }
 	return false
 }
 
 // The fold that starts at a line (-1: none).
 fold_at :: proc(d: ^Doc, line: int) -> int {
-	for f, i in collections.array_alloc_slice(&d.folds) { if f.line == line { return i } }
+	for f, i in collections.to_slice(&d.folds) { if f.line == line { return i } }
 	return -1
 }
 
@@ -381,7 +381,7 @@ fold_at :: proc(d: ^Doc, line: int) -> int {
 // takes; an edit inside one opens it.
 folds_follow :: proc(d: ^Doc, edits: []text.Edit) {
 	if d.folds.count == 0 { return }
-	folds := collections.array_alloc_slice(&d.folds)
+	folds := collections.to_slice(&d.folds)
 	kept := 0
 	for f in folds {
 		shift := 0
@@ -402,7 +402,7 @@ folds_follow :: proc(d: ^Doc, edits: []text.Edit) {
 		folds[kept] = {f.line + shift, f.end + shift}
 		kept += 1
 	}
-	collections.array_alloc_resize(&d.folds, kept)
+	collections.resize(&d.folds, kept)
 }
 
 count_newlines :: proc(s: string) -> int {
@@ -414,26 +414,26 @@ count_newlines :: proc(s: string) -> int {
 // Folds or unfolds the block at a line (by its indentation). True when something changed.
 fold_toggle :: proc(d: ^Doc, line: int) -> bool {
 	if i := fold_at(d, line); i >= 0 {
-		collections.array_alloc_ordered_remove(&d.folds, i)
+		collections.ordered_remove(&d.folds, i)
 		d.revision += 1
 		return true
 	}
 	end, ok := text.fold_end(d.version, line, max(d.view.tab, 1))
 	if !ok { return false }
 	// (a fold inside it goes: the outer one hides it)
-	folds := collections.array_alloc_slice(&d.folds)
+	folds := collections.to_slice(&d.folds)
 	kept := 0
 	for f in folds {
 		if f.line > line && f.line <= end { continue }
 		folds[kept] = f
 		kept += 1
 	}
-	collections.array_alloc_resize(&d.folds, kept)
-	collections.array_alloc_append(&d.folds, Fold{line, end})
-	slice.sort_by(collections.array_alloc_slice(&d.folds), proc(a, b: Fold) -> bool { return a.line < b.line })
+	collections.resize(&d.folds, kept)
+	collections.append(&d.folds, Fold{line, end})
+	slice.sort_by(collections.to_slice(&d.folds), proc(a, b: Fold) -> bool { return a.line < b.line })
 	d.revision += 1
 	// (a caret in what is hidden comes to the fold's line)
-	sels := collections.array_alloc_slice(&d.sels)
+	sels := collections.to_slice(&d.sels)
 	for i in 0 ..< len(sels) {
 		s := &sels[i]
 		if s.head.line > line && s.head.line <= end { s.head = {line, len(text.line(d.version, line))} }
@@ -444,7 +444,7 @@ fold_toggle :: proc(d: ^Doc, line: int) -> bool {
 
 folds_clear :: proc(d: ^Doc) {
 	if d.folds.count == 0 { return }
-	collections.array_alloc_clear(&d.folds)
+	collections.clear(&d.folds)
 	d.revision += 1
 }
 
@@ -456,7 +456,7 @@ version_line_spans :: proc(v: ^Doc_View, ver: ^text.Version, line: int) -> []syn
 	if ver == nil || line < 0 || line >= text.line_count(ver) { return nil }
 	b, k := text.block_of(ver, line)
 	blk := ver.blocks[b]
-	info, ok := collections.map_alloc_get(&v.cache, blk)
+	info, ok := collections.get(&v.cache, blk)
 	if !ok || info.serial != blk.serial || info.spans == nil || k >= len(info.spans) { return nil }
 	return info.spans[k]
 }
@@ -466,14 +466,14 @@ clone_spans :: proc(src: []syntax.Span, max_len := -1) -> []syntax.Span {
 	if len(src) == 0 || max_len == 0 { return nil }
 	heap := os.heap_allocator()
 	if max_len < 0 {
-		out := memory.allocator_make_slice(heap, syntax.Span, len(src))
+		out, _ := memory.make_slice(syntax.Span, len(src), heap)
 		copy(out, src)
 		return out
 	}
 	kept := 0
 	for sp in src { if sp.start < max_len { kept += 1 } }
 	if kept == 0 { return nil }
-	out := memory.allocator_make_slice(heap, syntax.Span, kept)
+	out, _ := memory.make_slice(syntax.Span, kept, heap)
 	i := 0
 	for sp in src {
 		if sp.start >= max_len { continue }
@@ -495,14 +495,14 @@ view_carry_spans :: proc(d: ^Doc, old_ver, new_ver: ^text.Version, edits: []text
 	// Sort edits by start position and merge overlapping line intervals.
 	Span_Edit :: struct { old_lo, old_hi, new_lo, new_hi, delta_before, delta_after: int }
 	Edit_Idx :: struct { idx: int, pos: text.Pos }
-	order := memory.allocator_make_slice(context.temp_allocator, Edit_Idx, len(edits))
+	order, _ := memory.make_slice(Edit_Idx, len(edits), context.temp_allocator)
 	for e, i in edits { order[i] = {i, text.pos_min(e.from, e.to)} }
 	slice.sort_by(order, proc(a, b: Edit_Idx) -> bool {
 		if a.pos != b.pos { return text.pos_less(a.pos, b.pos) }
 		return a.idx < b.idx
 	})
 
-	intervals := collections.array_alloc_make(context.temp_allocator, Span_Edit, len(edits))
+	intervals := collections.array_make(Span_Edit, len(edits), context.temp_allocator)
 	cum_delta := 0
 	for item in order {
 		e := edits[item.idx]
@@ -511,7 +511,7 @@ view_carry_spans :: proc(d: ^Doc, old_ver, new_ver: ^text.Version, edits: []text
 		nl := count_newlines(e.text)
 		d_lines := nl - (hi.line - lo.line)
 		if intervals.count > 0 {
-			ivs := collections.array_alloc_slice(&intervals)
+			ivs := collections.to_slice(&intervals)
 			if lo.line <= ivs[len(ivs) - 1].old_hi {
 				iv := &ivs[len(ivs) - 1]
 				cum_delta += d_lines
@@ -523,19 +523,19 @@ view_carry_spans :: proc(d: ^Doc, old_ver, new_ver: ^text.Version, edits: []text
 		}
 		before := cum_delta
 		cum_delta += d_lines
-		collections.array_alloc_append(&intervals, Span_Edit{
+		collections.append(&intervals, Span_Edit{
 			old_lo = lo.line, old_hi = hi.line,
 			new_lo = lo.line + before, new_hi = hi.line + cum_delta,
 			delta_before = before, delta_after = cum_delta,
 		})
 	}
 
-	ivs := collections.array_alloc_slice(&intervals)
+	ivs := collections.to_slice(&intervals)
 	carried := 0
 	ei := 0
 	for blk, bi in new_ver.blocks {
 		// Untouched blocks already live in v.cache with exact spans.
-		if info, ok := collections.map_alloc_get(&v.cache, blk); ok && info.serial == blk.serial && info.spans != nil { continue }
+		if info, ok := collections.get(&v.cache, blk); ok && info.serial == blk.serial && info.spans != nil { continue }
 		count := len(blk.starts)
 		if carried + count > CARRY_MAX_LINES { break }
 		new_first := new_ver.first_line[bi]
@@ -554,14 +554,14 @@ view_carry_spans :: proc(d: ^Doc, old_ver, new_ver: ^text.Version, edits: []text
 		any_cached := false
 		for ob in obf ..= obl {
 			oblk := old_ver.blocks[ob]
-			if oinfo, ok := collections.map_alloc_get(&v.cache, oblk); ok && oinfo.serial == oblk.serial && oinfo.spans != nil {
+			if oinfo, ok := collections.get(&v.cache, oblk); ok && oinfo.serial == oblk.serial && oinfo.spans != nil {
 				any_cached = true
 				break
 			}
 		}
 		if !any_cached { continue }
 
-		seeded := memory.allocator_make_slice(os.heap_allocator(), []syntax.Span, count)
+		seeded, _ := memory.make_slice([]syntax.Span, count, os.heap_allocator())
 		cur_e := ei
 		for k in 0 ..< count {
 			new_line := new_first + k

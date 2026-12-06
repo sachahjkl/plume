@@ -8,7 +8,6 @@
 #import "std:collections"
 #import "std:memory"
 #import "std:strings"
-#import "std:sync"
 #import "std:text/unicode"
 #import "std:text/utf8"
 
@@ -59,7 +58,7 @@ finder_make :: proc(o: Find_Options) -> (f: Finder, err: Find_Error) {
 
 finder_destroy :: proc(f: ^Finder) {
 	if f.has_re { regex_destroy(&f.re, heap()) }
-	if f.folded != "" { memory.allocator_free_slice(heap(), transmute([]u8)f.folded) }
+	if f.folded != "" { memory.free(f.folded, heap()) }
 	memory.growing_arena_destroy(&f.scratch)
 	f^ = {}
 }
@@ -86,7 +85,7 @@ find_in_line :: proc(f: ^Finder, l: int, s: string, out: ^collections.Array(Rang
 		}
 		if !f.o.whole_word || word_bounded(s, a, z) {
 			if out.count >= FIND_MAX { return false }
-			collections.array_alloc_append(out, Range{{l, a}, {l, z}})
+			collections.append(out, Range{{l, a}, {l, z}})
 		}
 		if z > a { at = z; continue }
 		// (an empty match moves on by a character)
@@ -98,10 +97,10 @@ find_in_line :: proc(f: ^Finder, l: int, s: string, out: ^collections.Array(Rang
 }
 
 // Every match of the version, in order. `stop` (any thread) ends it: what was found so far comes back.
-find_all :: proc(v: ^Version, f: ^Finder, out: ^collections.Array(Range), stop: ^bool = nil) {
+find_all :: proc(v: ^Version, f: ^Finder, out: ^collections.Array(Range), stop: ^Atomic(bool) = nil) {
 	n := line_count(v)
 	for l in 0 ..< n {
-		if stop != nil && l % 1024 == 0 && sync.atomic_load(stop) { return }
+		if stop != nil && l % 1024 == 0 && stop.load(.Acquire) { return }
 		if !find_in_line(f, l, line(v, l), out) { return }
 	}
 }
@@ -109,34 +108,34 @@ find_all :: proc(v: ^Version, f: ^Finder, out: ^collections.Array(Range), stop: 
 // What replaces the match [from, to) of line "s": the replacement as written, where a pattern's $0 to $9 are its groups
 // ($$: a $). The pattern runs again on the line from the match's start, so the groups are those the find saw.
 replacement :: proc(f: ^Finder, s: string, from, to: int, with: string, allocator: Allocator = context.allocator) -> string {
-	if !f.has_re || strings.index_byte(with, '$') < 0 { return strings.clone_or_empty(allocator, with) }
-	scratch := memory.growing_arena_allocator(&f.scratch)
-	mark := memory.growing_arena_mark(&f.scratch)
-	defer memory.growing_arena_reset(&f.scratch, mark)
+	if !f.has_re || strings.index_byte(with, '$') < 0 { out, _ := strings.clone(with, allocator); return out }
+	scratch := memory.allocator(&f.scratch)
+	mark := memory.mark(&f.scratch)
+	defer memory.reset(&f.scratch, mark)
 	ok := regex_find(&f.re, s, from, &f.groups, scratch) && f.groups[0][0] == from && f.groups[0][1] == to
-	b := strings.allocator_builder_make(allocator)
+	b := strings.builder_make(0, allocator)
 	for i := 0; i < len(with); i += 1 {
 		c := with[i]
 		if c == '$' && i + 1 < len(with) {
 			d := with[i + 1]
-			if d == '$' { strings.allocator_builder_append_byte(&b, '$'); i += 1; continue }
+			if d == '$' { strings.builder_write_byte(&b, '$'); i += 1; continue }
 			if d >= '0' && d <= '9' {
 				g := int(d - '0')
 				switch {
 				case ok:
 					p := f.groups[g]
-					if p[0] >= 0 && p[1] >= p[0] && p[1] <= len(s) { strings.allocator_builder_append_string(&b, s[p[0]:p[1]]) }
+					if p[0] >= 0 && p[1] >= p[0] && p[1] <= len(s) { strings.builder_write_string(&b, s[p[0]:p[1]]) }
 				case g == 0:
 					// (no pattern ran: the match is the text found)
-					strings.allocator_builder_append_string(&b, s[from:to])
+					strings.builder_write_string(&b, s[from:to])
 				}
 				i += 1
 				continue
 			}
 		}
-		strings.allocator_builder_append_byte(&b, c)
+		strings.builder_write_byte(&b, c)
 	}
-	return strings.allocator_builder_to_string(&b)
+	return strings.to_string(&b)
 }
 
 // Whether s[a:z] stands alone: no letter, digit or '_' touches it.
@@ -159,7 +158,7 @@ is_word :: proc(r: rune) -> bool { return r == '_' || unicode.is_letter(r) || un
 
 // The bytes with A..Z made small; the others as they are (the byte offsets stay those of the text).
 ascii_lower :: proc(s: string, allocator: Allocator = context.allocator) -> string {
-	out := memory.allocator_make_slice(allocator, u8, len(s))
+	out, _ := memory.make_slice(u8, len(s), allocator)
 	for i in 0 ..< len(s) {
 		c := s[i]
 		out[i] = c >= 'A' && c <= 'Z' ? c + 32 : c

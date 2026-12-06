@@ -50,8 +50,8 @@ GIT_REST_MS :: 250
 GIT_MAX_LINES :: 400_000
 
 git_marks_clear :: proc(m: ^Git_Marks) {
-	collections.array_alloc_destroy(&m.runs)
-	memory.allocator_free_string(os.heap_allocator(), m.base)
+	collections.destroy(&m.runs)
+	memory.free(m.base, os.heap_allocator())
 	m^ = {}
 }
 
@@ -86,7 +86,7 @@ git_diff_ask :: proc(app: ^App, d: ^Doc) {
 // At each build: the comparisons that are due.
 git_follow :: proc(app: ^App) {
 	now := ui.now_ms()
-	for d in collections.array_alloc_slice(&app.docs) {
+	for d in collections.to_slice(&app.docs) {
 		m := &d.marks
 		if !m.dirty || m.busy { continue }
 		if now < m.due_ms { ui.wake_within(&app.main.state, int(m.due_ms - now + 1)); continue }
@@ -98,13 +98,17 @@ git_follow :: proc(app: ^App) {
 git_job :: proc(app: ^App, d: ^Doc, read_base: bool) {
 	if app.hold_optional || text.line_count(d.version) > GIT_MAX_LINES { return }
 	heap := os.heap_allocator()
-	j := memory.allocator_new(heap, Git_Job)
+	j, _ := memory.new(Git_Job, heap)
+	path_c, _ := strings.clone(d.path, heap)
 	j^ = {
-		app = app, id = d.id, path = strings.clone_or_empty(heap, d.path),
+		app = app, id = d.id, path = path_c,
 		version = text.retain(d.version), revision = d.revision, read_base = read_base,
-		runs = collections.array_alloc_make(heap, Mark_Run, 0),
+		runs = collections.array_make(Mark_Run, 0, heap),
 	}
-	if !read_base { j.base, j.has_base, j.tracked = strings.clone_or_empty(heap, d.marks.base), d.marks.has_base, d.marks.tracked }
+	if !read_base {
+		base_c, _ := strings.clone(d.marks.base, heap)
+		j.base, j.has_base, j.tracked = base_c, d.marks.has_base, d.marks.tracked
+	}
 	d.marks.dirty, d.marks.busy = false, true
 	if !tasks.add(&app.bg, git_run, j) { git_job_free(j); d.marks.busy = false }
 }
@@ -113,10 +117,10 @@ git_job :: proc(app: ^App, d: ^Doc, read_base: bool) {
 git_job_free :: proc(j: ^Git_Job) {
 	heap := os.heap_allocator()
 	text.release(j.version)
-	memory.allocator_free_string(heap, j.path)
-	memory.allocator_free_string(heap, j.base)
-	collections.array_alloc_destroy(&j.runs)
-	memory.allocator_free_ptr(heap, j)
+	memory.free(j.path, heap)
+	memory.free(j.base, heap)
+	collections.destroy(&j.runs)
+	memory.free(j, heap)
 }
 
 @(private = "file")
@@ -134,12 +138,12 @@ GIT_SAFE :: [2]string{"-c", "core.fsmonitor=false"}
 // Runs git in `dir` with `GIT_SAFE` through trame:process (PATH-only resolution, isolated handles, and CREATE_NO_WINDOW
 // on Windows so no console window flashes). Never call on the interface thread.
 git_run_cmd :: proc(dir: string, args: ..string, allocator: Allocator = context.temp_allocator) -> (stdout: string, ok: bool) {
-	cmd := collections.array_alloc_make(context.temp_allocator, string, 3 + len(args))
-	collections.array_alloc_append(&cmd, "git")
-	collections.array_alloc_append(&cmd, GIT_SAFE[0])
-	collections.array_alloc_append(&cmd, GIT_SAFE[1])
-	collections.array_alloc_append_slice(&cmd, args)
-	ran := process.run(collections.array_alloc_slice(&cmd), {dir = dir}, allocator)
+	cmd := collections.array_make(string, 3 + len(args), context.temp_allocator)
+	collections.append(&cmd, "git")
+	collections.append(&cmd, GIT_SAFE[0])
+	collections.append(&cmd, GIT_SAFE[1])
+	collections.append_slice(&cmd, args)
+	ran := process.run(collections.to_slice(&cmd), {dir = dir}, allocator)
 	return ran.stdout, ran.ok
 }
 
@@ -147,10 +151,12 @@ git_run_cmd :: proc(dir: string, args: ..string, allocator: Allocator = context.
 repo_of :: proc(path: string, allocator: Allocator = context.temp_allocator) -> (root, rel: string, ok: bool) {
 	dir := filepath.parent(path)
 	for i := 0; i < 64; i += 1 {
-		if os.path_exists(path_join({dir, ".git"}, context.temp_allocator)) {
+		if os.exists(path_join({dir, ".git"}, context.temp_allocator)) {
 			r, rok := path_rel(dir, path, context.temp_allocator)
 			if !rok { r = path }
-			return strings.clone_or_empty(allocator, dir), strings.clone_or_empty(allocator, r), true
+			d_c, _ := strings.clone(dir, allocator)
+			r_c, _ := strings.clone(r, allocator)
+			return d_c, r_c, true
 		}
 		up := filepath.parent(dir)
 		if up == dir || up == "" { break }
@@ -164,10 +170,10 @@ git_read_base :: proc(j: ^Git_Job) {
 	root, rel, ok := repo_of(j.path)
 	if !ok { return }
 	j.tracked = true
-	out, git_ok := git_run_cmd(root, "show", fmt.printf_alloc(context.temp_allocator, "HEAD:%s", fmt.value(rel)))
+	out, git_ok := git_run_cmd(root, "show", fmt.temp("HEAD:{}", rel))
 	if !git_ok { return }
 	decoded, _, _, derr := text.decode(transmute([]u8)out, os.heap_allocator())
-	if derr != .None { memory.allocator_free_string(os.heap_allocator(), decoded); return }
+	if derr != .None { memory.free(decoded, os.heap_allocator()); return }
 	j.base, j.has_base = decoded, true
 }
 
@@ -185,7 +191,7 @@ git_push_delete :: proc(runs: ^collections.Array(Mark_Run), b_pos, a_lo, a_hi: i
 			return
 		}
 	}
-	collections.array_alloc_append(runs, Mark_Run{line = b_pos, count = 0, kind = .Removed, old_lo = a_lo, old_hi = a_hi})
+	collections.append(runs, Mark_Run{line = b_pos, count = 0, kind = .Removed, old_lo = a_lo, old_hi = a_hi})
 }
 
 @(private = "file")
@@ -202,19 +208,19 @@ git_push_insert :: proc(runs: ^collections.Array(Mark_Run), b_lo, b_hi, a_pos: i
 			return
 		}
 	}
-	collections.array_alloc_append(runs, Mark_Run{line = b_lo, count = b_hi - b_lo, kind = .Added, old_lo = a_pos, old_hi = a_pos})
+	collections.append(runs, Mark_Run{line = b_lo, count = b_hi - b_lo, kind = .Added, old_lo = a_pos, old_hi = a_pos})
 }
 
 @(private = "file")
 git_compare :: proc(j: ^Git_Job) {
 	n := text.line_count(j.version)
-	b := memory.allocator_make_slice(context.temp_allocator, string, n)
+	b, _ := memory.make_slice(string, n, context.temp_allocator)
 	for i in 0 ..< n { b[i] = text.line(j.version, i) }
 	a: []string
 	if j.has_base {
 		base := j.base
 		if strings.has_suffix(base, "\n") && n > 0 && b[n - 1] != "" { base = base[:len(base) - 1] }
-		a = strings.split_alloc(context.temp_allocator, base, "\n")
+		a, _ = strings.split(base, "\n", context.temp_allocator)
 	}
 	na, nb := len(a), len(b)
 	// Trim common prefix and suffix.
@@ -239,14 +245,14 @@ git_compare :: proc(j: ^Git_Job) {
 	max_d := min(la + lb, DIFF_MAX_D)
 	offset := max_d
 	v_len := 2 * max_d + 1
-	v := memory.allocator_make_slice(context.temp_allocator, int, v_len)
-	trace := collections.array_alloc_make(context.temp_allocator, []int, 64)
+	v, _ := memory.make_slice(int, v_len, context.temp_allocator)
+	trace := collections.array_make([]int, 64, context.temp_allocator)
 	found_d := -1
 
 	search: for d := 0; d <= max_d; d += 1 {
-		snap := memory.allocator_make_slice(context.temp_allocator, int, v_len)
+		snap, _ := memory.make_slice(int, v_len, context.temp_allocator)
 		copy(snap, v)
-		collections.array_alloc_append(&trace, snap)
+		collections.append(&trace, snap)
 		for k := -d; k <= d; k += 2 {
 			x: int
 			if k == -d || (k != d && v[offset + k - 1] < v[offset + k + 1]) {
@@ -276,7 +282,7 @@ git_compare :: proc(j: ^Git_Job) {
 
 	// Backtrack from (la, lb) to (0, 0) collecting edits in reverse order.
 	Step :: struct { del: bool, x, y: int }
-	steps := collections.array_alloc_make(context.temp_allocator, Step, found_d)
+	steps := collections.array_make(Step, found_d, context.temp_allocator)
 	x, y := la, lb
 	for d := found_d; d > 0; d -= 1 {
 		prev := trace.data[d]
@@ -294,10 +300,10 @@ git_compare :: proc(j: ^Git_Job) {
 			y -= 1
 		}
 		if x > prev_x {
-			collections.array_alloc_append(&steps, Step{del = true, x = prev_x, y = prev_y})
+			collections.append(&steps, Step{del = true, x = prev_x, y = prev_y})
 			x = prev_x
 		} else {
-			collections.array_alloc_append(&steps, Step{del = false, x = prev_x, y = prev_y})
+			collections.append(&steps, Step{del = false, x = prev_x, y = prev_y})
 			y = prev_y
 		}
 	}
@@ -323,12 +329,12 @@ git_done :: proc(data: rawptr, _: u64) {
 	m := &d.marks
 	m.busy = false
 	if j.read_base {
-		memory.allocator_free_string(os.heap_allocator(), m.base)
+		memory.free(m.base, os.heap_allocator())
 		m.base, j.base = j.base, ""
 		m.has_base, m.tracked = j.has_base, j.tracked
 	}
-	collections.array_alloc_clear(&m.runs)
-	collections.array_alloc_append_slice(&m.runs, collections.array_alloc_slice(&j.runs))
+	collections.clear(&m.runs)
+	collections.append_slice(&m.runs, collections.to_slice(&j.runs))
 	m.made_for = j.revision
 	if j.revision != d.revision { m.dirty = true }   // (edited meanwhile: once more)
 	host.host_settle(&app.main)
@@ -342,7 +348,7 @@ git_mark_at :: proc(d: ^Doc, line: int) -> Mark_Kind {
 
 @(private = "file")
 run_at :: proc(d: ^Doc, line: int) -> (Mark_Run, bool) {
-	runs := collections.array_alloc_slice(&d.marks.runs)
+	runs := collections.to_slice(&d.marks.runs)
 	lo, hi := 0, len(runs)
 	for lo < hi {
 		mid := (lo + hi) / 2
@@ -380,7 +386,7 @@ git_mark_draw :: proc(dc: ^draw.Context, e: ^Editor_Draw, d: ^Doc, line, sub: in
 
 // The next change after the caret (dir 1) or before it (-1), around the ends.
 change_step :: proc(app: ^App, d: ^Doc, dir: int) {
-	runs := collections.array_alloc_slice(&d.marks.runs)
+	runs := collections.to_slice(&d.marks.runs)
 	if len(runs) == 0 { return }
 	line := doc_primary(d).head.line
 	target := -1
@@ -415,8 +421,8 @@ git_preview_open :: proc(app: ^App, d: ^Doc, line: int) {
 	r, ok := run_at(d, line)
 	if !ok { return }
 	git_preview_close(app)
-	lines := strings.split_alloc(context.temp_allocator, d.marks.base, "\n")
-	old := strings.join(os.heap_allocator(), lines[min(r.old_lo, len(lines)):min(r.old_hi, len(lines))], "\n") or_else ""
+	lines, _ := strings.split(d.marks.base, "\n", context.temp_allocator)
+	old := strings.join(lines[min(r.old_lo, len(lines)):min(r.old_hi, len(lines))], "\n", os.heap_allocator()) or_else ""
 	app.git_preview = {open = true, doc = d.id, run = r, old = old}
 	v := &d.view
 	v.peek_at = r.kind == .Removed ? r.line : r.line + r.count
@@ -434,7 +440,7 @@ git_preview_close :: proc(app: ^App) {
 		d.view.dirty = true
 		d.revision += 1
 	}
-	memory.allocator_free_string(os.heap_allocator(), app.git_preview.old)
+	memory.free(app.git_preview.old, os.heap_allocator())
 	app.git_preview = {}
 }
 
@@ -454,7 +460,7 @@ peek_header :: proc(app: ^App, d: ^Doc, sb: ^ui.Box, view: [2]f32, e: ^Editor_Dr
 		case .None:
 		}
 		ui.next({width = ui.fill(), font_size = em * 0.9})
-		if ui.tags("weak") { ui.label(fmt.printf_alloc(context.temp_allocator, "%s###peek_title", fmt.value(title))) }
+		if ui.tags("weak") { ui.label(fmt.temp("{}###peek_title", title)) }
 		bh := ui.px(max(e.lh - 2, em * 1.4))
 		ui.next({height = bh, radius = em * 0.3, font_size = em * 0.9})
 		if ui.button("peek_revert", tr("Put it back"), icon = lucide.UNDO_2, o = {face = .Ghost, icon_font = ui.lucide_icons(), tip = tr("The lines of the last commit in place of these")}).clicked { git_revert(app, d); return }
@@ -496,8 +502,8 @@ git_revert :: proc(app: ^App, d: ^Doc) {
 		last := r.line + r.count - 1
 		edit = {{r.line, 0}, {last, len(text.line(d.version, last))}, p.old}
 	case .Removed:
-		if r.line < n { edit = {{r.line, 0}, {r.line, 0}, strings.concatenate(context.temp_allocator, []string{p.old, "\n"}) or_else ""} } else {
-			edit = {text.end_pos(d.version), text.end_pos(d.version), strings.concatenate(context.temp_allocator, []string{"\n", p.old}) or_else ""}
+		if r.line < n { edit = {{r.line, 0}, {r.line, 0}, strings.concatenate([]string{p.old, "\n"}, context.temp_allocator) or_else ""} } else {
+			edit = {text.end_pos(d.version), text.end_pos(d.version), strings.concatenate([]string{"\n", p.old}, context.temp_allocator) or_else ""}
 		}
 	}
 	// (apply before closing the preview: git_preview_close frees p.old, which edit.text aliases for .Changed)

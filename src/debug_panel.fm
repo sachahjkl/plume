@@ -6,7 +6,6 @@
 // ("Document/Read again"). The tests press and set them on a headless window (debug_panel_test.fm).
 
 #import "std:collections"
-reflect :: #import "std:reflect"
 #import "std:strings"
 time :: #import "std:temporal"
 debug :: #import "trame:debug"
@@ -41,7 +40,7 @@ ms :: proc(d: time.Duration) -> f64 { return time.duration_milliseconds(d) }
 @(private = "file")
 watch_val :: proc(label: string, val: $T) {
 	v := val
-	debug.watch(label, reflect.Any{data = &v, id = typeid_of(T)})
+	debug.watch(label, v)
 }
 
 // The opening's steps, the frames' builds, and the switch that holds the optional work back.
@@ -50,7 +49,10 @@ panel_opening :: proc(app: ^App) {
 	watch_val("first text frame (ms)", ms(app.first_text_frame))
 	watch_val("first build (ms)", ms(app.first_build))
 	if debug.section("Steps (ms from the start)") {
-		for d, p in app.phases { watch_val(strings.to_lower_alloc(context.temp_allocator, open_phase_name(p)), ms(d)) }
+		for d, p in app.phases {
+			name, _ := strings.to_lower(open_phase_name(p), context.temp_allocator)
+			watch_val(name, ms(d))
+		}
 	}
 	watch_val("frames", app.frames)
 	debug.plot("build (ms)", &app.build_ms)
@@ -123,7 +125,7 @@ panel_editor :: proc(app: ^App) {
 	changed |= debug.toggle("changes in the margin", &es.git_gutter)
 	changed |= debug.toggle("scroll past the end", &es.scroll_past_end)
 	if changed {
-		for d in collections.array_alloc_slice(&app.docs) { d.view.dirty = true }
+		for d in collections.to_slice(&app.docs) { d.view.dirty = true }
 		host.host_settle(&app.main)
 	}
 	d := current_doc(app)
@@ -150,7 +152,7 @@ view_drop :: proc(d: ^Doc) {
 @(private = "file")
 value_val :: proc(label: string, val: $T) {
 	v := val
-	debug.value(label, reflect.Any{data = &v, id = typeid_of(T)})
+	debug.value(label, v)
 }
 
 // The pools of workers: what waits and what runs.
@@ -210,7 +212,7 @@ panel_git :: proc(app: ^App) {
 	watch_val("due", m.dirty)
 	if debug.act("Read the commit again") { git_ask(app, d, base = true) }
 	if debug.act("Compare now") { m.dirty, m.due_ms = true, 0; host.host_settle(&app.main) }
-	if debug.act("Forget the marks") { collections.array_alloc_clear(&m.runs); host.host_settle(&app.main) }
+	if debug.act("Forget the marks") { collections.clear(&m.runs); host.host_settle(&app.main) }
 }
 
 // The session: where it is written, whether a write is due, and the acts that write it.
@@ -222,7 +224,7 @@ panel_session :: proc(app: ^App) {
 	watch_val("writing", s.writing)
 	watch_val("tabs still to read", s.lazy)
 	if debug.act("Write it now") { s.dirty, s.due_ms = true, 0; session_follow(app) }
-	if debug.act("Read the other tabs") { s.lazy = false; for d in collections.array_alloc_slice(&app.docs) { if d.state == .Lazy { load_ask(app, d) } } }
+	if debug.act("Read the other tabs") { s.lazy = false; for d in collections.to_slice(&app.docs) { if d.state == .Lazy { load_ask(app, d) } } }
 }
 
 // The folder: its tree and find in its files.

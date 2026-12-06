@@ -41,7 +41,7 @@ Palette_Sources :: struct {
 }
 
 palette_sources_destroy :: proc(ps: ^Palette_Sources) {
-	collections.array_alloc_destroy(&ps.peek.orig_sels)
+	collections.destroy(&ps.peek.orig_sels)
 	ps.peek = {peek_line = -1}
 }
 
@@ -72,7 +72,7 @@ go_to_file_chosen :: proc(app: ^App, path: string) {
 palette_sources_add :: proc(app: ^App) {
 	ps := &app.palette_state.sources
 	ps.peek.peek_line = -1
-	ps.peek.orig_sels = collections.array_alloc_make(os.heap_allocator(), Sel, 0)
+	ps.peek.orig_sels = collections.array_make(Sel, 0, os.heap_allocator())
 	ps.go_to = {name = "line", title = i18n.later("Go to"), prefix = .Go_To, searches = true, enter = i18n.later("Go"), read = go_to_read, poll = go_to_poll, act = go_to_act, user = app}
 	ps.recent = {name = "recent", title = i18n.later("Recent files"), prefix = .Paths, plain = true, enter = i18n.later("Open"), read = recent_read, poll = recent_poll, act = recent_act, user = app}
 	ui.palette_add(&app.palette, &ps.go_to)
@@ -82,14 +82,14 @@ palette_sources_add :: proc(app: ^App) {
 
 // The palette opened on a source, with words already typed after its prefix.
 palette_open_on :: proc(app: ^App, prefix: ui.Palette_Prefix, typed: string = "") {
-	ui.palette_open(&app.palette, fmt.printf_alloc(context.temp_allocator, "%c%s", fmt.value(ui.palette_prefix_char(prefix)), fmt.value(typed)))
+	ui.palette_open(&app.palette, fmt.temp("{}{}", rune(ui.palette_prefix_char(prefix)), typed))
 }
 
 // "120", "120:5", ":120:5": a line and a column, from 1 (0: none).
 parse_line_col :: proc(q: string) -> (line, col: int, ok: bool) {
 	s := strings.trim_space(q)
 	s = strings.trim_prefix(s, ":")
-	parts := strings.split_alloc(context.temp_allocator, s, ":")
+	parts, _ := strings.split(s, ":", context.temp_allocator)
 	if len(parts) == 0 || len(parts) > 2 { return }
 	line, ok = strconv.parse_int(strings.trim_space(parts[0]))
 	if !ok || line <= 0 { return 0, 0, false }
@@ -104,10 +104,10 @@ parse_line_col :: proc(q: string) -> (line, col: int, ok: bool) {
 @(private = "file")
 go_to_preview :: proc(l: string, al: Allocator) -> string {
 	s := strings.trim_space(l)
-	if len(s) <= 100 { return strings.clone_or_empty(al, s) }
+	if len(s) <= 100 { out, _ := strings.clone(s, al); return out }
 	cut := 100
 	for cut > 0 && (s[cut] & 0xc0) == 0x80 { cut -= 1 }
-	return fmt.printf_alloc(al, "%s…", fmt.value(s[:cut]))
+	return fmt.to_string("{}…", s[:cut], allocator = al)
 }
 
 @(private = "file")
@@ -129,7 +129,7 @@ go_to_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palett
 	app := (^App)(src.user)
 	a: ui.Palette_Answer
 	al := ui.palette_answer_allocator(&a)
-	items := collections.array_alloc_make(al, ui.Palette_Item, 4)
+	items := collections.array_make(ui.Palette_Item, 4, al)
 	d := current_doc(app)
 	if d != nil && d.version != nil {
 		n := text.line_count(d.version)
@@ -138,45 +138,46 @@ go_to_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palett
 		cur_col := text.cells_at(text.line(d.version, cur.line), cur.col, d_tab(app, d)) + 1
 		trimmed := strings.trim_space(q.query)
 		if trimmed == "" {
-			collections.array_alloc_append(&items, ui.Palette_Item{
-				id     = fmt.printf_alloc(al, "%d:%d", fmt.value(cur_line), fmt.value(cur.col + 1)),
-				title  = fmt.printf_alloc(al, i18n.tr("Type a line number (1..%d) or line:column (e.g. 42:10)"), fmt.value(n)),
-				detail = fmt.printf_alloc(al, i18n.tr("Current: line %d, col %d"), fmt.value(cur_line), fmt.value(cur_col)),
+			collections.append(&items, ui.Palette_Item{
+				id     = fmt.to_string("{}:{}", cur_line, cur.col + 1, allocator = al),
+				title  = fmt.to_string(i18n.tr("Type a line number (1..{}) or line:column (e.g. 42:10)"), n, allocator = al),
+				detail = fmt.to_string(i18n.tr("Current: line {}, col {}"), cur_line, cur_col, allocator = al),
 				icon   = lucide.HASH,
 			})
 			if n > 1 {
-				collections.array_alloc_append(&items, ui.Palette_Item{
+				first_title, _ := strings.clone(i18n.tr("First line (1)"), al)
+				collections.append(&items, ui.Palette_Item{
 					id     = "1:1",
-					title  = strings.clone_or_empty(al, i18n.tr("First line (1)")),
+					title  = first_title,
 					detail = go_to_preview(text.line(d.version, 0), al),
 					icon   = lucide.ARROW_UP,
 				})
-				collections.array_alloc_append(&items, ui.Palette_Item{
-					id     = fmt.printf_alloc(al, "%d:1", fmt.value(n)),
-					title  = fmt.printf_alloc(al, i18n.tr("Last line (%d)"), fmt.value(n)),
+				collections.append(&items, ui.Palette_Item{
+					id     = fmt.to_string("{}:1", n, allocator = al),
+					title  = fmt.to_string(i18n.tr("Last line ({})"), n, allocator = al),
 					detail = go_to_preview(text.line(d.version, n - 1), al),
 					icon   = lucide.ARROW_DOWN,
 				})
 			}
 		} else if line, col, ok := parse_line_col(trimmed); ok {
 			line = clamp(line, 1, n)
-			title := col > 0 ? fmt.printf_alloc(al, i18n.tr("Go to line %d, column %d"), fmt.value(line), fmt.value(col)) : fmt.printf_alloc(al, i18n.tr("Go to line %d"), fmt.value(line))
-			collections.array_alloc_append(&items, ui.Palette_Item{
-				id     = fmt.printf_alloc(al, "%d:%d", fmt.value(line), fmt.value(max(col, 1))),
+			title := col > 0 ? fmt.to_string(i18n.tr("Go to line {}, column {}"), line, col, allocator = al) : fmt.to_string(i18n.tr("Go to line {}"), line, allocator = al)
+			collections.append(&items, ui.Palette_Item{
+				id     = fmt.to_string("{}:{}", line, max(col, 1), allocator = al),
 				title  = title,
 				detail = go_to_preview(text.line(d.version, line - 1), al),
 				icon   = lucide.HASH,
 			})
 		} else {
-			collections.array_alloc_append(&items, ui.Palette_Item{
+			collections.append(&items, ui.Palette_Item{
 				id       = "",
-				title    = fmt.printf_alloc(al, i18n.tr("Type a line number (1..%d) or line:column (e.g. 42:10)"), fmt.value(n)),
+				title    = fmt.to_string(i18n.tr("Type a line number (1..{}) or line:column (e.g. 42:10)"), n, allocator = al),
 				icon     = lucide.HASH,
 				disabled = true,
 			})
 		}
 	}
-	a.items = collections.array_alloc_slice(&items)
+	a.items = collections.to_slice(&items)
 	ui.palette_answer(q, &a)
 }
 
@@ -203,11 +204,11 @@ go_to_peek_restore :: proc(app: ^App) {
 	if !peek.active { return }
 	if !peek.committed {
 		if d := doc_by_id(app, peek.doc_id); d != nil && d.version != nil {
-			collections.array_alloc_clear(&d.sels)
-			for s in collections.array_alloc_slice(&peek.orig_sels) {
-				collections.array_alloc_append(&d.sels, Sel{anchor = text.clamp_pos(d.version, s.anchor), head = text.clamp_pos(d.version, s.head), cells = s.cells})
+			collections.clear(&d.sels)
+			for s in collections.to_slice(&peek.orig_sels) {
+				collections.append(&d.sels, Sel{anchor = text.clamp_pos(d.version, s.anchor), head = text.clamp_pos(d.version, s.head), cells = s.cells})
 			}
-			if d.sels.count == 0 { collections.array_alloc_append(&d.sels, Sel{cells = -1}) }
+			if d.sels.count == 0 { collections.append(&d.sels, Sel{cells = -1}) }
 			d.primary = clamp(peek.orig_primary, 0, d.sels.count - 1)
 			d.go_to = nil
 			d.center = false
@@ -241,8 +242,8 @@ go_to_peek_follow :: proc(app: ^App) {
 	d := current_doc(app)
 	if !parsed || d == nil || d.version == nil { return }
 	if !peek.active || peek.doc_id != d.id {
-		collections.array_alloc_clear(&peek.orig_sels)
-		collections.array_alloc_append_slice(&peek.orig_sels, collections.array_alloc_slice(&d.sels))
+		collections.clear(&peek.orig_sels)
+		collections.append_slice(&peek.orig_sels, collections.to_slice(&d.sels))
 		peek.orig_primary = d.primary
 		peek.doc_id = d.id
 		peek.active = true
@@ -275,12 +276,12 @@ recent_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palet
 	app := (^App)(src.user)
 	a: ui.Palette_Answer
 	al := ui.palette_answer_allocator(&a)
-	items := collections.array_alloc_make(al, ui.Palette_Item, app.memory.recent.count)
-	for path in collections.array_alloc_slice(&app.memory.recent) {
+	items := collections.array_make(ui.Palette_Item, app.memory.recent.count, al)
+	for path in collections.to_slice(&app.memory.recent) {
 		name, folder := recent_label(path)
-		collections.array_alloc_append(&items, ui.palette_item_clone({id = path, title = name, detail = folder, icon = lucide.FILE_TEXT}, al))
+		collections.append(&items, ui.palette_item_clone({id = path, title = name, detail = folder, icon = lucide.FILE_TEXT}, al))
 	}
-	a.items = collections.array_alloc_slice(&items)
+	a.items = collections.to_slice(&items)
 	ui.palette_answer(q, &a)
 }
 

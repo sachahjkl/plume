@@ -81,12 +81,12 @@ shells_register :: proc(app: ^App) {
 		home_place = {space = BODY_SPACE, edge = .Bottom}, extent_em = TERMINAL_EM,
 		new_tab = proc(data: rawptr) { shell_new((^Shell)(data).app) }, new_tab_label = "New terminal"})
 	s := &app.shells
-	s.list = collections.array_alloc_make(heap, ^Shell, 0)
-	s.recipes = collections.array_alloc_make(heap, Recipe, 0)
-	s.problems = collections.array_alloc_make(heap, Recipe_Problem, 0)
-	s.places = collections.array_alloc_make(heap, Found_Place, 0)
-	s.diagnostics = collections.array_alloc_make(heap, Found_Place, 0)
-	s.finders = collections.array_alloc_make(heap, Finder, 0)
+	s.list = collections.array_make(^Shell, 0, heap)
+	s.recipes = collections.array_make(Recipe, 0, heap)
+	s.problems = collections.array_make(Recipe_Problem, 0, heap)
+	s.places = collections.array_make(Found_Place, 0, heap)
+	s.diagnostics = collections.array_make(Found_Place, 0, heap)
+	s.finders = collections.array_make(Finder, 0, heap)
 	s.arena = memory.growing_arena_make(heap)
 	s.places_arena = memory.growing_arena_make(heap)
 	s.diag_arena = memory.growing_arena_make(heap)
@@ -100,29 +100,29 @@ shells_register :: proc(app: ^App) {
 shells_destroy :: proc(app: ^App) {
 	heap := os.heap_allocator()
 	s := &app.shells
-	for sh in collections.array_alloc_slice(&s.list) { shell_free(sh) }
-	collections.array_alloc_destroy(&s.list)
+	for sh in collections.to_slice(&s.list) { shell_free(sh) }
+	collections.destroy(&s.list)
 	terminal.group_destroy(&s.group)
 	memory.growing_arena_destroy(&s.arena)
 	memory.growing_arena_destroy(&s.places_arena)
-	collections.array_alloc_destroy(&s.recipes)
-	collections.array_alloc_destroy(&s.problems)
-	collections.array_alloc_destroy(&s.places)
+	collections.destroy(&s.recipes)
+	collections.destroy(&s.problems)
+	collections.destroy(&s.places)
 	memory.growing_arena_destroy(&s.diag_arena)
-	collections.array_alloc_destroy(&s.diagnostics)
-	collections.array_alloc_destroy(&s.finders)
-	memory.allocator_free_string(heap, s.read_for)
-	memory.allocator_free_string(heap, s.last)
+	collections.destroy(&s.diagnostics)
+	collections.destroy(&s.finders)
+	memory.free(s.read_for, heap)
+	memory.free(s.last, heap)
 }
 
 @(private = "file")
 shell_free :: proc(sh: ^Shell) {
 	heap := os.heap_allocator()
 	terminal.destroy(sh.t)
-	memory.allocator_free_string(heap, sh.name)
-	memory.allocator_free_string(heap, sh.title)
-	memory.allocator_free_string(heap, sh.dir)
-	memory.allocator_free(heap, sh)
+	memory.free(sh.name, heap)
+	memory.free(sh.title, heap)
+	memory.free(sh.dir, heap)
+	memory.free(sh, heap)
 }
 
 // At each step, out of a build: a shell whose view was closed goes, its child with it.
@@ -130,12 +130,12 @@ shells_follow :: proc(app: ^App) {
 	s := &app.shells
 	closed_focused := false
 	for i := s.list.count - 1; i >= 0; i -= 1 {
-		sh := collections.array_alloc_slice(&s.list)[i]
+		sh := collections.to_slice(&s.list)[i]
 		if ui.view_is_open(&app.views, VIEW_TERMINAL, sh.name) { continue }
 		if s.group.focused == sh.t || (sh.t.view.box != 0 && app.main.state.focus_key == sh.t.view.box) {
 			closed_focused = true
 		}
-		collections.array_alloc_ordered_remove(&s.list, i)
+		collections.ordered_remove(&s.list, i)
 		shell_free(sh)
 	}
 	if closed_focused {
@@ -152,12 +152,13 @@ shells_follow :: proc(app: ^App) {
 shell_new :: proc(app: ^App) {
 	s := &app.shells
 	s.serial += 1
-	shell_open(app, fmt.printf_alloc(os.heap_allocator(), "shell %d", fmt.value(s.serial)), "Terminal", nil, app.folder, nil, false)
+	shell_name := fmt.to_string("shell {}", s.serial, allocator = os.heap_allocator())
+	shell_open(app, shell_name, "Terminal", nil, app.folder, nil, false)
 }
 
 // Whether any terminal view is open.
 terminal_is_open :: proc(app: ^App) -> bool {
-	for sh in collections.array_alloc_slice(&app.shells.list) {
+	for sh in collections.to_slice(&app.shells.list) {
 		if ui.view_is_open(&app.views, VIEW_TERMINAL, sh.name) { return true }
 	}
 	return false
@@ -166,7 +167,7 @@ terminal_is_open :: proc(app: ^App) -> bool {
 // Whether a terminal currently holds (or has pending) keyboard focus.
 terminal_is_focused :: proc(app: ^App) -> bool {
 	if app.shells.group.focused != nil { return true }
-	for sh in collections.array_alloc_slice(&app.shells.list) {
+	for sh in collections.to_slice(&app.shells.list) {
 		if !ui.view_is_open(&app.views, VIEW_TERMINAL, sh.name) { continue }
 		if sh.focus || ui.view_has_focus(&app.views, VIEW_TERMINAL, sh.name) { return true }
 	}
@@ -176,7 +177,7 @@ terminal_is_focused :: proc(app: ^App) -> bool {
 // The open terminal to focus: the currently shown tab, else the last open one.
 @(private = "file")
 terminal_target :: proc(app: ^App) -> ^Shell {
-	sl := collections.array_alloc_slice(&app.shells.list)
+	sl := collections.to_slice(&app.shells.list)
 	for i := len(sl) - 1; i >= 0; i -= 1 {
 		sh := sl[i]
 		if ui.view_is_open(&app.views, VIEW_TERMINAL, sh.name) && sh.t.shown { return sh }
@@ -193,7 +194,7 @@ terminal_focus :: proc(app: ^App) {
 	sh := terminal_target(app)
 	if sh == nil { shell_new(app); return }
 	app.focus_editor = false
-	for other in collections.array_alloc_slice(&app.shells.list) { other.focus = false }
+	for other in collections.to_slice(&app.shells.list) { other.focus = false }
 	sh.focus = true
 	ui.view_open(&app.views, VIEW_TERMINAL, sh, instance = sh.name)
 	host.host_settle(&app.main)
@@ -201,7 +202,7 @@ terminal_focus :: proc(app: ^App) {
 
 // Closes every open terminal view and returns keyboard focus to the active editor.
 terminal_close :: proc(app: ^App) {
-	for sh in collections.array_alloc_slice(&app.shells.list) {
+	for sh in collections.to_slice(&app.shells.list) {
 		sh.focus = false
 		if ui.view_is_open(&app.views, VIEW_TERMINAL, sh.name) {
 			ui.view_close(&app.views, VIEW_TERMINAL, sh.name)
@@ -231,16 +232,18 @@ terminal_toggle_visibility :: proc(app: ^App) {
 shell_open :: proc(app: ^App, name, title: string, command: []string, dir: string, env: []string, recipe: bool) -> ^Shell {
 	heap := os.heap_allocator()
 	app.focus_editor = false
-	for other in collections.array_alloc_slice(&app.shells.list) { other.focus = false }
-	sh := memory.allocator_new(heap, Shell)
-	sh^ = {app = app, name = name, title = strings.clone_or_empty(heap, title), dir = strings.clone_or_empty(heap, dir), recipe = recipe, focus = true}
+	for other in collections.to_slice(&app.shells.list) { other.focus = false }
+	sh, _ := memory.new(Shell, heap)
+	title_copy, _ := strings.clone(title, heap)
+	dir_copy, _ := strings.clone(dir, heap)
+	sh^ = {app = app, name = name, title = title_copy, dir = dir_copy, recipe = recipe, focus = true}
 	es := &app.settings.editor
 	sh.colours = shell_colours(palette_of(es.scheme, app.theme_shown.light))
 	sh.t = terminal.start(&app.main.state, {command = command, dir = dir, env = env, user = sh, colours = sh.colours,
 		on_exit = proc(user: rawptr, code: int) { shell_exited((^Shell)(user), code) },
-		on_fail = proc(user: rawptr, why: string) { say((^Shell)(user).app, "%s", fmt.value(why)) }})
+		on_fail = proc(user: rawptr, why: string) { say((^Shell)(user).app, "{}", why) }})
 	terminal.group_add(&app.shells.group, sh.t)
-	collections.array_alloc_append(&app.shells.list, sh)
+	collections.append(&app.shells.list, sh)
 	ui.view_open(&app.views, VIEW_TERMINAL, sh, instance = sh.name)
 	host.host_settle(&app.main)
 	return sh
@@ -292,25 +295,25 @@ shells_build_end :: proc(app: ^App) {
 shells_input :: proc(app: ^App, st: ^ui.State, events: []platform.Event) -> []platform.Event {
 	s := &app.shells
 	if s.list.count == 0 { return events }
-	for_shells := collections.array_alloc_make(context.temp_allocator, platform.Event, len(events))
-	for_plume := collections.array_alloc_make(context.temp_allocator, platform.Event, len(events))
+	for_shells := collections.array_make(platform.Event, len(events), context.temp_allocator)
+	for_plume := collections.array_make(platform.Event, len(events), context.temp_allocator)
 	for e in events {
 		if e.kind == .Mouse_Press && e.button == .Left && e.mods == {.Ctrl} {
 			if t := terminal.group_at(&s.group, st, e.pos); t != nil && place_click(app, t, e.pos) { continue }
 		}
-		if (e.kind == .Key_Press || e.kind == .Key_Release) && plume_key(app, e) { collections.array_alloc_append(&for_plume, e); continue }
-		collections.array_alloc_append(&for_shells, e)
+		if (e.kind == .Key_Press || e.kind == .Key_Release) && plume_key(app, e) { collections.append(&for_plume, e); continue }
+		collections.append(&for_shells, e)
 	}
-	kept := terminal.group_events(&s.group, st, collections.array_alloc_slice(&for_shells))
-	collections.array_alloc_append_slice(&for_plume, kept)
-	return collections.array_alloc_slice(&for_plume)
+	kept := terminal.group_events(&s.group, st, collections.to_slice(&for_shells))
+	collections.append_slice(&for_plume, kept)
+	return collections.to_slice(&for_plume)
 }
 
 // Whether command `c` is currently bound (by user keymap or default keys) to `(key, mods)`.
 @(private = "file")
 command_has_chord :: proc(km: ^ui.Keymap, c: ui.Command, key: platform.Key, mods: platform.Modifiers) -> bool {
 	if km != nil && c.id != "" {
-		if b, ok := collections.map_alloc_get(&km.bindings, c.id); ok {
+		if b, ok := collections.get(&km.bindings, c.id); ok {
 			return b.chords[0].key == key && b.chords[0].mods == mods
 		}
 	}
@@ -364,7 +367,7 @@ place_click :: proc(app: ^App, t: ^terminal.Terminal, at: [2]f32) -> bool {
 
 @(private = "file")
 shell_of :: proc(app: ^App, t: ^terminal.Terminal) -> ^Shell {
-	for sh in collections.array_alloc_slice(&app.shells.list) { if sh.t == t { return sh } }
+	for sh in collections.to_slice(&app.shells.list) { if sh.t == t { return sh } }
 	return nil
 }
 
@@ -381,17 +384,17 @@ place_path :: proc(dir, p: string) -> string {
 // Runs the recipe `name`: in its own terminal ("recipe <name>"), the one of its last run taken over.
 recipe_run :: proc(app: ^App, name: string) {
 	s := &app.shells
-	i := recipe_index(collections.array_alloc_slice(&s.recipes), name)
+	i := recipe_index(collections.to_slice(&s.recipes), name)
 	if i < 0 { return }
-	r := collections.array_alloc_slice(&s.recipes)[i]
+	r := collections.to_slice(&s.recipes)[i]
 	heap := os.heap_allocator()
-	memory.allocator_free_string(heap, s.last)
-	s.last = strings.clone_or_empty(heap, name)
-	view_name := fmt.printf_alloc(heap, "recipe %s", fmt.value(name))
-	for sh, k in collections.array_alloc_slice(&s.list) {
+	memory.free(s.last, heap)
+	s.last, _ = strings.clone(name, heap)
+	view_name := fmt.to_string("recipe {}", name, allocator = heap)
+	for sh, k in collections.to_slice(&s.list) {
 		if sh.name != view_name { continue }
 		ui.view_close(&app.views, VIEW_TERMINAL, sh.name)
-		collections.array_alloc_ordered_remove(&s.list, k)
+		collections.ordered_remove(&s.list, k)
 		shell_free(sh)
 		break
 	}
@@ -399,14 +402,14 @@ recipe_run :: proc(app: ^App, name: string) {
 	if r.dir != "" { dir = path_join([]string{app.folder, r.dir}) }
 	command: []string
 	#if target.OS == .Windows {
-		joined_cmd := strings.join(context.temp_allocator, r.commands, " && ") or_else ""
+		joined_cmd := strings.join(r.commands, " && ", context.temp_allocator) or_else ""
 		command = []string{"cmd.exe", "/d", "/c", joined_cmd}
 	} else {
-		joined_cmd := strings.join(context.temp_allocator, r.commands, "\n") or_else ""
+		joined_cmd := strings.join(r.commands, "\n", context.temp_allocator) or_else ""
 		command = []string{"/bin/sh", "-ec", joined_cmd}
 	}
 	memory.growing_arena_clear(&s.places_arena)
-	collections.array_alloc_clear(&s.places)
+	collections.clear(&s.places)
 	s.place_at = -1
 	shell_open(app, view_name, name, command, dir, r.env, true)
 }
@@ -420,16 +423,16 @@ recipes_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Pale
 	app := (^App)(src.user)
 	a: ui.Palette_Answer
 	al := ui.palette_answer_allocator(&a)
-	items := collections.array_alloc_make(al, ui.Palette_Item, 0)
+	items := collections.array_make(ui.Palette_Item, 0, al)
 	ORIGIN := [Recipe_Origin]string{.Plume = ".plume/recipes", .Just = "just", .Make = "make", .Package = "package.json", .Odin_Tool = "Odin tool"}
-	for r in collections.array_alloc_slice(&app.shells.recipes) {
-		detail := r.words != "" ? fmt.printf_alloc(context.temp_allocator, "%s · %s", fmt.value(r.words), fmt.value(ORIGIN[r.origin])) : ORIGIN[r.origin]
-		collections.array_alloc_append(&items, ui.palette_item_clone({id = r.name, title = r.name, detail = detail, icon = lucide.PLAY}, al))
+	for r in collections.to_slice(&app.shells.recipes) {
+		detail := r.words != "" ? fmt.temp("{} · {}", r.words, ORIGIN[r.origin]) : ORIGIN[r.origin]
+		collections.append(&items, ui.palette_item_clone({id = r.name, title = r.name, detail = detail, icon = lucide.PLAY}, al))
 	}
-	for pr in collections.array_alloc_slice(&app.shells.problems) {
-		collections.array_alloc_append(&items, ui.palette_item_clone({id = "", title = fmt.printf_alloc(context.temp_allocator, "%s:%d", fmt.value(pr.file != "" ? pr.file : ".plume/recipes"), fmt.value(pr.line)), detail = pr.what, icon = lucide.ALERT_TRIANGLE}, al))
+	for pr in collections.to_slice(&app.shells.problems) {
+		collections.append(&items, ui.palette_item_clone({id = "", title = fmt.temp("{}:{}", pr.file != "" ? pr.file : ".plume/recipes", pr.line), detail = pr.what, icon = lucide.ALERT_TRIANGLE}, al))
 	}
-	a.items = collections.array_alloc_slice(&items)
+	a.items = collections.to_slice(&items)
 	ui.palette_answer(q, &a)
 }
 
@@ -443,11 +446,12 @@ recipes_follow :: proc(app: ^App) {
 	s := &app.shells
 	if app.phases[.First_Frame] == 0 || app.folder == s.read_for { return }
 	heap := os.heap_allocator()
-	memory.allocator_free_string(heap, s.read_for)
-	s.read_for = strings.clone_or_empty(heap, app.folder)
+	memory.free(s.read_for, heap)
+	s.read_for, _ = strings.clone(app.folder, heap)
 	s.reading += 1
-	j := memory.allocator_new(heap, Recipes_Job)
-	j^ = {app = app, folder = strings.clone_or_empty(heap, app.folder), serial = s.reading, run_tools = !app.headless}
+	j, _ := memory.new(Recipes_Job, heap)
+	folder_copy, _ := strings.clone(app.folder, heap)
+	j^ = {app = app, folder = folder_copy, serial = s.reading, run_tools = !app.headless}
 	j.arena = memory.growing_arena_make(heap)
 	if !tasks.add(&app.pool, recipes_job_run, j) { recipes_job_free(j) }
 }
@@ -467,17 +471,17 @@ Recipes_Job :: struct {
 recipes_job_free :: proc(j: ^Recipes_Job) {
 	heap := os.heap_allocator()
 	memory.growing_arena_destroy(&j.arena)
-	memory.allocator_free_string(heap, j.folder)
-	memory.allocator_free(heap, j)
+	memory.free(j.folder, heap)
+	memory.free(j, heap)
 }
 
 @(private = "file")
 recipes_job_run :: proc(data: rawptr) {
 	j := (^Recipes_Job)(data)
 	al := memory.growing_arena_allocator(&j.arena)
-	j.recipes = collections.array_alloc_make(al, Recipe, 0)
-	j.problems = collections.array_alloc_make(al, Recipe_Problem, 0)
-	j.finders = collections.array_alloc_make(al, Finder, 0)
+	j.recipes = collections.array_make(Recipe, 0, al)
+	j.problems = collections.array_make(Recipe_Problem, 0, al)
+	j.finders = collections.array_make(Finder, 0, al)
 	read :: proc(al: Allocator, folder: string, names: ..string) -> (content: string, ok: bool) {
 		for n in names {
 			path := path_join([]string{folder, n})
@@ -488,13 +492,13 @@ recipes_job_run :: proc(data: rawptr) {
 	}
 	if content, ok := read(al, j.folder, ".plume/recipes"); ok {
 		list, problems := recipes_parse(content, al)
-		collections.array_alloc_append_slice(&j.recipes, collections.array_alloc_slice(&list))
-		collections.array_alloc_append_slice(&j.problems, collections.array_alloc_slice(&problems))
+		collections.append_slice(&j.recipes, collections.to_slice(&list))
+		collections.append_slice(&j.problems, collections.to_slice(&problems))
 	}
 	if content, ok := read(al, j.folder, ".plume/finders"); ok {
 		list, problems := finders_parse(content, al)
-		collections.array_alloc_append_slice(&j.finders, collections.array_alloc_slice(&list))
-		collections.array_alloc_append_slice(&j.problems, collections.array_alloc_slice(&problems))
+		collections.append_slice(&j.finders, collections.to_slice(&list))
+		collections.append_slice(&j.problems, collections.to_slice(&problems))
 	}
 	if content, ok := read(al, j.folder, "justfile", "Justfile", ".justfile"); ok { recipes_of_just(content, &j.recipes, al) }
 	if content, ok := read(al, j.folder, "Makefile", "makefile", "GNUmakefile"); ok { recipes_of_make(content, &j.recipes, al) }
@@ -513,20 +517,20 @@ recipes_job_run :: proc(data: rawptr) {
 
 @(private = "file")
 file_there :: proc(folder, name: string) -> bool {
-	return os.path_exists(path_join([]string{folder, name}))
+	return os.exists(path_join([]string{folder, name}))
 }
 
 // Each tools/<name> with an Odin main: its commands, from its help (the toolbox's tools print them so).
 @(private = "file")
 recipes_of_tools :: proc(folder: string, out: ^collections.Array(Recipe), allocator: Allocator) {
 	tools_dir := path_join([]string{folder, "tools"})
-	entries, err := os.read_directory_entries_err(context.temp_allocator, tools_dir)
+	entries, err := os.read_directory(tools_dir, context.temp_allocator)
 	if err != .None { return }
 	for e in entries {
-		if e.type != .Directory { continue }
+		if !e.is_dir { continue }
 		main_path := path_join([]string{tools_dir, e.name, "main.odin"})
-		if !os.path_exists(main_path) { continue }
-		ran := process.run([]string{"odin", "run", fmt.printf_alloc(context.temp_allocator, "tools/%s", fmt.value(e.name)), "--", "help"}, {dir = folder}, context.temp_allocator)
+		if !os.exists(main_path) { continue }
+		ran := process.run([]string{"odin", "run", fmt.temp("tools/{}", e.name), "--", "help"}, {dir = folder}, context.temp_allocator)
 		// (a tool prints its help on its standard output or its error, by its exit code: both are read)
 		help := len(ran.stdout) > 0 ? string(ran.stdout) : string(ran.stderr)
 		if ran.started && help != "" { recipes_of_odin_tool(e.name, help, out, allocator) }
@@ -542,12 +546,12 @@ recipes_job_done :: proc(data: rawptr, _: u64) {
 	memory.growing_arena_destroy(&s.arena)
 	s.arena = j.arena
 	j.arena = {}
-	collections.array_alloc_clear(&s.recipes)
-	collections.array_alloc_clear(&s.problems)
-	collections.array_alloc_clear(&s.finders)
-	collections.array_alloc_append_slice(&s.recipes, collections.array_alloc_slice(&j.recipes))
-	collections.array_alloc_append_slice(&s.problems, collections.array_alloc_slice(&j.problems))
-	collections.array_alloc_append_slice(&s.finders, collections.array_alloc_slice(&j.finders))
+	collections.clear(&s.recipes)
+	collections.clear(&s.problems)
+	collections.clear(&s.finders)
+	collections.append_slice(&s.recipes, collections.to_slice(&j.recipes))
+	collections.append_slice(&s.problems, collections.to_slice(&j.problems))
+	collections.append_slice(&s.finders, collections.to_slice(&j.finders))
 	s.source.version += 1
 	recipes_job_free(j)
 }
@@ -561,16 +565,22 @@ shell_exited :: proc(sh: ^Shell, code: int) {
 	app := sh.app
 	if !sh.recipe { return }
 	heap := os.heap_allocator()
-	j := memory.allocator_new(heap, Places_Job)
-	j^ = {app = app, text = strings.clone_or_empty(heap, terminal.text(sh.t)), dir = strings.clone_or_empty(heap, sh.dir), code = code, name = strings.clone_or_empty(heap, sh.title)}
+	j, _ := memory.new(Places_Job, heap)
+	text_copy, _ := strings.clone(terminal.text(sh.t), heap)
+	dir_copy, _ := strings.clone(sh.dir, heap)
+	name_copy, _ := strings.clone(sh.title, heap)
+	j^ = {app = app, text = text_copy, dir = dir_copy, code = code, name = name_copy}
 	j.arena = memory.growing_arena_make(heap)
 	// (the finders' patterns, for the worker to compile: a regular expression is not shared between threads)
-	finders := collections.array_alloc_slice(&app.shells.finders)
-	j.finders = memory.allocator_make_slice(heap, Finder, len(finders))
+	finders := collections.to_slice(&app.shells.finders)
+	j.finders, _ = memory.make_slice(Finder, len(finders), heap)
 	for f, i in finders {
-		roles_copy := memory.allocator_make_slice(heap, Finder_Role, len(f.roles))
+		roles_copy, _ := memory.make_slice(Finder_Role, len(f.roles), heap)
 		copy(roles_copy, f.roles)
-		j.finders[i] = {name = strings.clone_or_empty(heap, f.name), pattern = strings.clone_or_empty(heap, f.pattern), source = strings.clone_or_empty(heap, f.source), roles = roles_copy}
+		fn, _ := strings.clone(f.name, heap)
+		fp, _ := strings.clone(f.pattern, heap)
+		fs, _ := strings.clone(f.source, heap)
+		j.finders[i] = {name = fn, pattern = fp, source = fs, roles = roles_copy}
 	}
 	if !tasks.add(&app.pool, places_job_run, j) { places_job_free(j) }
 }
@@ -589,18 +599,18 @@ Places_Job :: struct {
 @(private = "file")
 places_job_free :: proc(j: ^Places_Job) {
 	heap := os.heap_allocator()
-	memory.allocator_free_string(heap, j.text)
-	memory.allocator_free_string(heap, j.dir)
-	memory.allocator_free_string(heap, j.name)
+	memory.free(j.text, heap)
+	memory.free(j.dir, heap)
+	memory.free(j.name, heap)
 	for f in j.finders {
-		memory.allocator_free_string(heap, f.name)
-		memory.allocator_free_string(heap, f.pattern)
-		memory.allocator_free_string(heap, f.source)
-		memory.allocator_free_slice(heap, f.roles)
+		memory.free(f.name, heap)
+		memory.free(f.pattern, heap)
+		memory.free(f.source, heap)
+		memory.free(f.roles, heap)
 	}
-	memory.allocator_free_slice(heap, j.finders)
+	memory.free(j.finders, heap)
 	memory.growing_arena_destroy(&j.arena)
-	memory.allocator_free(heap, j)
+	memory.free(j, heap)
 }
 
 @(private = "file")
@@ -608,29 +618,33 @@ places_job_run :: proc(data: rawptr) {
 	j := (^Places_Job)(data)
 	al := memory.growing_arena_allocator(&j.arena)
 	heap := os.heap_allocator()
-	j.places = collections.array_alloc_make(al, Found_Place, 0)
+	j.places = collections.array_make(Found_Place, 0, al)
 	ready := finders_ready(j.finders, heap)
 	defer finders_ready_destroy(ready, heap)
-	rows := strings.split_lines_alloc(heap, j.text)
-	defer memory.allocator_free_slice(heap, rows)
+	rows, _ := strings.split_lines(j.text, heap)
+	defer memory.free(rows, heap)
 	for row, k in rows {
 		for p in places_in_row_with(row, ready) {
 			path := place_path(j.dir, p.path)
-			if !os.path_exists(path) { continue }   // (a name that is no file of this machine is no place)
+			if !os.exists(path) { continue }   // (a name that is no file of this machine is no place)
 			// (the indented rows under it: the compiler's code and caret, a few at most)
-			detail := strings.allocator_builder_make(context.temp_allocator)
+			detail := strings.builder_make(0, context.temp_allocator)
 			for n in k + 1 ..< min(k + 1 + PLACE_DETAIL_ROWS, len(rows)) {
 				r := rows[n]
 				if r == "" || (r[0] != ' ' && r[0] != '\t') { break }
-				if len(strings.allocator_builder_to_string(&detail)) > 0 { strings.allocator_builder_append_byte(&detail, '\n') }
-				strings.allocator_builder_append_string(&detail, strings.trim_right_space(r))
+				if len(strings.to_string(&detail)) > 0 { strings.builder_write_byte(&detail, '\n') }
+				strings.builder_write_string(&detail, strings.trim_right_space(r))
 			}
-			collections.array_alloc_append(&j.places, Found_Place{
-				path = strings.clone_or_empty(al, path), line = p.line, col = p.col, kind = p.kind, message = strings.clone_or_empty(al, p.message),
-				detail = strings.clone_or_empty(al, strings.allocator_builder_to_string(&detail)), recipe = strings.clone_or_empty(al, j.name),
+			path_c, _ := strings.clone(path, al)
+			msg_c, _ := strings.clone(p.message, al)
+			det_c, _ := strings.clone(strings.to_string(&detail), al)
+			rec_c, _ := strings.clone(j.name, al)
+			collections.append(&j.places, Found_Place{
+				path = path_c, line = p.line, col = p.col, kind = p.kind, message = msg_c,
+				detail = det_c, recipe = rec_c,
 			})
 		}
-		memory.allocator_free_all(context.temp_allocator)
+		memory.free_all(context.temp_allocator)
 	}
 	if !ui.post(&j.app.main.state, places_job_done, j) { places_job_free(j) }
 }
@@ -643,27 +657,30 @@ places_job_done :: proc(data: rawptr, _: u64) {
 	memory.growing_arena_destroy(&s.places_arena)
 	s.places_arena = j.arena
 	j.arena = {}
-	collections.array_alloc_clear(&s.places)
-	collections.array_alloc_append_slice(&s.places, collections.array_alloc_slice(&j.places))
+	collections.clear(&s.places)
+	collections.append_slice(&s.places, collections.to_slice(&j.places))
 	s.place_at = -1
 	// (the same places are the editor's hints: kept apart, a find replaces F8's list, never the hints)
 	memory.growing_arena_clear(&s.diag_arena)
-	collections.array_alloc_clear(&s.diagnostics)
+	collections.clear(&s.diagnostics)
 	dal := memory.growing_arena_allocator(&s.diag_arena)
-	for p in collections.array_alloc_slice(&s.places) {
+	for p in collections.to_slice(&s.places) {
 		q := p
-		q.path, q.message, q.detail, q.recipe = strings.clone_or_empty(dal, p.path), strings.clone_or_empty(dal, p.message), strings.clone_or_empty(dal, p.detail), strings.clone_or_empty(dal, p.recipe)
-		collections.array_alloc_append(&s.diagnostics, q)
+		q.path, _ = strings.clone(p.path, dal)
+		q.message, _ = strings.clone(p.message, dal)
+		q.detail, _ = strings.clone(p.detail, dal)
+		q.recipe, _ = strings.clone(p.recipe, dal)
+		collections.append(&s.diagnostics, q)
 	}
 	hints_apply_all(app)
 	warnings := 0
-	for p in collections.array_alloc_slice(&s.places) { if p.kind == .Warning { warnings += 1 } }
+	for p in collections.to_slice(&s.places) { if p.kind == .Warning { warnings += 1 } }
 	switch {
-	case j.code == 0 && s.places.count == 0: say(app, i18n.tr("%s: done"), fmt.value(j.name))
-	case j.code == 0:                        say(app, i18n.tr("%s: done, %d warnings (F8)"), fmt.value(j.name), fmt.value(warnings))
-	case s.places.count == 0:                say(app, i18n.tr("%s: failed"), fmt.value(j.name))
+	case j.code == 0 && s.places.count == 0: say(app, i18n.tr("{}: done"), j.name)
+	case j.code == 0:                        say(app, i18n.tr("{}: done, {} warnings (F8)"), j.name, warnings)
+	case s.places.count == 0:                say(app, i18n.tr("{}: failed"), j.name)
 	// (a place whose kind the compiler did not say counts with the errors of a run that failed)
-	case:                                    say(app, i18n.tr("%s: failed, %d errors (F8)"), fmt.value(j.name), fmt.value(s.places.count - warnings))
+	case:                                    say(app, i18n.tr("{}: failed, {} errors (F8)"), j.name, s.places.count - warnings)
 	}
 	places_job_free(j)
 }
@@ -674,6 +691,6 @@ place_step :: proc(app: ^App, back: bool) {
 	n := s.places.count
 	if n == 0 { return }
 	s.place_at = back ? (s.place_at <= 0 ? n - 1 : s.place_at - 1) : (s.place_at + 1) % n
-	p := collections.array_alloc_slice(&s.places)[s.place_at]
+	p := collections.to_slice(&s.places)[s.place_at]
 	open_request(app, {path = p.path, line = p.line, col = max(p.col, 1)})
 }

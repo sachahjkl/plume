@@ -32,12 +32,13 @@ Transform :: struct {
 transform_ask :: proc(app: ^App, d: ^Doc, kind: Transform_Kind, first: int = 0, last: int = 0, needle: string = "") {
 	if d.version == nil { return }
 	heap := os.heap_allocator()
-	j := memory.allocator_new(heap, Transform)
+	j, _ := memory.new(Transform, heap)
+	needle_clone, _ := strings.clone(needle, heap)
 	j^ = {
 		app = app, id = d.id, kind = kind, revision = d.revision,
 		version = text.retain(d.version), first = first, last = last,
-		tab = d_tab(app, d), needle = strings.clone_or_empty(heap, needle),
-		ranges = collections.array_alloc_make(heap, text.Range, 0),
+		tab = d_tab(app, d), needle = needle_clone,
+		ranges = collections.array_make(text.Range, 0, heap),
 	}
 	if !tasks.add(&app.bg, transform_run, j, {urgent = true}) { transform_free(j) }
 }
@@ -47,9 +48,9 @@ transform_free :: proc(j: ^Transform) {
 	heap := os.heap_allocator()
 	text.release(j.version)
 	text.release(j.result)
-	memory.allocator_free_string(heap, j.needle)
-	collections.array_alloc_destroy(&j.ranges)
-	memory.allocator_free_ptr(heap, j)
+	memory.free(j.needle, heap)
+	collections.destroy(&j.ranges)
+	memory.free(j, heap)
 }
 
 @(private = "file")
@@ -58,13 +59,13 @@ transform_run :: proc(data: rawptr) {
 	v := j.version
 	switch j.kind {
 	case .Sort:
-		lines := memory.allocator_make_slice(context.temp_allocator, string, j.last - j.first + 1)
+		lines, _ := memory.make_slice(string, j.last - j.first + 1, context.temp_allocator)
 		for i in j.first ..= j.last { lines[i - j.first] = text.line(v, i) }
 		slice.sort(lines)
-		joined := strings.join(context.temp_allocator, lines, "\n") or_else ""
+		joined := strings.join(lines, "\n", context.temp_allocator) or_else ""
 		j.result, _ = text.replace(v, {j.first, 0}, {j.last, len(text.line(v, j.last))}, joined)
 	case .Indent_Spaces, .Indent_Tabs:
-		edits := collections.array_alloc_make(context.temp_allocator, text.Edit, 0)
+		edits := collections.array_make(text.Edit, 0, context.temp_allocator)
 		n := text.line_count(v)
 		for i in 0 ..< n {
 			l := text.line(v, i)
@@ -72,16 +73,15 @@ transform_run :: proc(data: rawptr) {
 			if bytes == 0 { continue }
 			want: string
 			if j.kind == .Indent_Spaces {
-				want = strings.repeat_alloc(context.temp_allocator, " ", cells)
+				want, _ = strings.repeat(" ", cells, context.temp_allocator)
 			} else {
-				want = strings.concatenate(context.temp_allocator, []string{
-					strings.repeat_alloc(context.temp_allocator, "\t", cells / j.tab),
-					strings.repeat_alloc(context.temp_allocator, " ", cells % j.tab),
-				}) or_else ""
+				tabs, _ := strings.repeat("\t", cells / j.tab, context.temp_allocator)
+				spaces, _ := strings.repeat(" ", cells % j.tab, context.temp_allocator)
+				want = strings.concatenate([]string{tabs, spaces}, context.temp_allocator) or_else ""
 			}
-			if want != l[:bytes] { collections.array_alloc_append(&edits, text.Edit{{i, 0}, {i, bytes}, want}) }
+			if want != l[:bytes] { collections.append(&edits, text.Edit{{i, 0}, {i, bytes}, want}) }
 		}
-		if edits.count > 0 { j.result = text.replace_many(v, collections.array_alloc_slice(&edits)) }
+		if edits.count > 0 { j.result = text.replace_many(v, collections.to_slice(&edits)) }
 	case .Matches:
 		f, err := text.finder_make({needle = j.needle, match_case = true})
 		if err == .None {
@@ -103,8 +103,8 @@ transform_done :: proc(data: rawptr, _: u64) {
 	switch j.kind {
 	case .Sort:
 		doc_take_version(d, j.result)
-		collections.array_alloc_clear(&d.sels)
-		collections.array_alloc_append(&d.sels, Sel{anchor = {j.first, 0}, head = {j.last, len(text.line(d.version, j.last))}, cells = -1})
+		collections.clear(&d.sels)
+		collections.append(&d.sels, Sel{anchor = {j.first, 0}, head = {j.last, len(text.line(d.version, j.last))}, cells = -1})
 		d.primary = 0
 		after_command(app, d)
 	case .Indent_Spaces, .Indent_Tabs:
@@ -113,8 +113,8 @@ transform_done :: proc(data: rawptr, _: u64) {
 		after_command(app, d)
 	case .Matches:
 		if j.ranges.count == 0 { return }
-		collections.array_alloc_clear(&d.sels)
-		for r in collections.array_alloc_slice(&j.ranges) { collections.array_alloc_append(&d.sels, Sel{anchor = r.from, head = r.to, cells = -1}) }
+		collections.clear(&d.sels)
+		for r in collections.to_slice(&j.ranges) { collections.append(&d.sels, Sel{anchor = r.from, head = r.to, cells = -1}) }
 		d.primary = 0
 		sels_normalize(d)
 		app.follow_caret = true

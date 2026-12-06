@@ -23,7 +23,7 @@ Place :: struct {
 
 // The places of `row`, in order (a slice of the caller's temporary memory).
 places_in_row :: proc(row: string, allocator: Allocator = context.temp_allocator) -> []Place {
-	out := collections.array_alloc_make(allocator, Place, 0)
+	out := collections.array_make(Place, 0, allocator)
 	// Python: File "path", line 12
 	if i := strings.index_string(row, "File \""); i >= 0 {
 		start := i + len("File \"")
@@ -34,8 +34,8 @@ places_in_row :: proc(row: string, allocator: Allocator = context.temp_allocator
 				digits := rest[len(", line "):]
 				n, used := leading_int(digits)
 				if used > 0 {
-					collections.array_alloc_append(&out, Place{path = path, line = n, kind = .Error, from = i, to = start + q + 1 + len(", line ") + used})
-					return collections.array_alloc_slice(&out)
+					collections.append(&out, Place{path = path, line = n, kind = .Error, from = i, to = start + q + 1 + len(", line ") + used})
+					return collections.to_slice(&out)
 				}
 			}
 		}
@@ -51,10 +51,10 @@ places_in_row :: proc(row: string, allocator: Allocator = context.temp_allocator
 		line, col, stop, ok := numbers_after(row, end)
 		if !ok { i = end; continue }
 		kind, message := kind_after(row[stop:])
-		collections.array_alloc_append(&out, Place{path = path, line = line, col = col, kind = kind, message = message, from = i, to = stop})
+		collections.append(&out, Place{path = path, line = line, col = col, kind = kind, message = message, from = i, to = stop})
 		i = stop
 	}
-	return collections.array_alloc_slice(&out)
+	return collections.to_slice(&out)
 }
 
 // Where a path that starts at `i` ends: before '(' or before ':' followed by a digit, or at a space. A drive's "C:" is
@@ -121,7 +121,7 @@ numbers_after :: proc(row: string, i: int) -> (line, col, stop: int, ok: bool) {
 @(private = "file")
 kind_after :: proc(rest: string) -> (kind: Place_Kind, message: string) {
 	r := strings.trim_left(rest, " :\t")
-	lower := strings.to_lower_alloc(context.temp_allocator, r[:min(len(r), 24)])
+	lower, _ := strings.to_lower(r[:min(len(r), 24)], context.temp_allocator)
 	Word_Kind :: struct { w: string, k: Place_Kind }
 	words := [6]Word_Kind{{"syntax error", .Error}, {"fatal error", .Error}, {"error", .Error}, {"warning", .Warning}, {"note", .Note}, {"help", .Note}}
 	for x in words {
@@ -154,18 +154,18 @@ Finder_Ready :: struct {
 
 // The finders compiled (a pattern the regex engine refuses is left out: finders_parse checked its holes).
 finders_ready :: proc(list: []Finder, allocator: Allocator = context.allocator) -> []Finder_Ready {
-	out := collections.array_alloc_make(allocator, Finder_Ready, len(list))
+	out := collections.array_make(Finder_Ready, len(list), allocator)
 	for f in list {
 		re, ok := text.regex_compile(f.source, false, allocator)
 		if !ok { continue }
-		collections.array_alloc_append(&out, Finder_Ready{re = re, roles = f.roles})
+		collections.append(&out, Finder_Ready{re = re, roles = f.roles})
 	}
-	return collections.array_alloc_slice(&out)
+	return collections.to_slice(&out)
 }
 
 finders_ready_destroy :: proc(list: []Finder_Ready, allocator: Allocator = context.allocator) {
 	for &f in list { text.regex_destroy(&f.re, allocator) }
-	memory.allocator_free_slice(allocator, list)
+	memory.free(list, allocator)
 }
 
 // The places of `row`: the project's finders first (the first that matches), then the built-in ones.
@@ -192,7 +192,7 @@ places_in_row_with :: proc(row: string, finders: []Finder_Ready, allocator: Allo
 		// (no {kind}: what a project's finder finds is a problem; say "note" in the row to make it one)
 		_ = has_kind
 		if p.path == "" || p.line <= 0 { continue }
-		out := memory.allocator_make_slice(allocator, Place, 1)
+		out, _ := memory.make_slice(Place, 1, allocator)
 		out[0] = p
 		return out
 	}

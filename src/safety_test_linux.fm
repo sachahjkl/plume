@@ -3,7 +3,6 @@
 
 // Data safety where the system has modes, owners, links and pipes.
 
-fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
 filepath :: #import "std:path"
@@ -27,11 +26,11 @@ libc_safety_test :: #foreign "system:c"
 AT_FDCWD :: i32(-100)
 
 test_bump_mtime :: proc(path: string, secs: i64) -> bool {
-	now := time.now()
-	target_ns := now._nsec + secs * i64(time.SECOND)
+	target_ns := i64(time.instant_to_unix_nanoseconds(time.instant_now())) + secs * i64(time.Second)
 	ts := posix.timespec{tv_sec = target_ns / 1_000_000_000, tv_nsec = target_ns % 1_000_000_000}
 	times := [2]posix.timespec{ts, ts}
-	return utimensat(AT_FDCWD, strings.clone_to_cstring(context.temp_allocator, path), &times, 0) == 0
+	cpath, _ := strings.clone_to_cstring(path, context.temp_allocator)
+	return utimensat(AT_FDCWD, cpath, &times, 0) == 0
 }
 
 @(test)
@@ -42,11 +41,13 @@ a_save_keeps_the_mode_and_writes_through_the_links :: proc(t: ^testing.T) {
 	testing.expect(t, os.chmod(path, mode) == .None, "a script")
 	// a link to a link to the file
 	heap := os.heap_allocator()
-	mid := strings.concatenate(context.temp_allocator, []string{dir, "/mid.sh"}) or_else ""
-	link := strings.concatenate(heap, []string{dir, "/link.sh"}) or_else ""
-	defer memory.allocator_free_string(heap, link)
-	ok1 := linux.file_symlink(([^]u8)(cstring("run.sh")), ([^]u8)(strings.clone_to_cstring(context.temp_allocator, mid))) == 0
-	ok2 := linux.file_symlink(([^]u8)(cstring("mid.sh")), ([^]u8)(strings.clone_to_cstring(context.temp_allocator, link))) == 0
+	mid := strings.concatenate([]string{dir, "/mid.sh"}, context.temp_allocator) or_else ""
+	link := strings.concatenate([]string{dir, "/link.sh"}, heap) or_else ""
+	defer memory.free(link, heap)
+	cmid, _ := strings.clone_to_cstring(mid, context.temp_allocator)
+	clink, _ := strings.clone_to_cstring(link, context.temp_allocator)
+	ok1 := linux.file_symlink(([^]u8)(cstring("run.sh")), ([^]u8)(cmid)) == 0
+	ok2 := linux.file_symlink(([^]u8)(cstring("mid.sh")), ([^]u8)(clink)) == 0
 	testing.expect(t, ok1 && ok2, "the links")
 	s, app := start(t, []Open_Request{{path = link}})
 	session.wait_until(s, app, doc_ready, "the file is read")
@@ -57,14 +58,16 @@ a_save_keeps_the_mode_and_writes_through_the_links :: proc(t: ^testing.T) {
 	data, _ := test_read_file(path, context.temp_allocator)
 	testing.expect_value(t, string(data), "#!/bin/sh\necho one\n")
 	st: posix.stat_t
-	testing.expect(t, posix.stat(strings.clone_to_cstring(context.temp_allocator, path), &st) == .OK, "stat succeeds")
+	cpath, _ := strings.clone_to_cstring(path, context.temp_allocator)
+	testing.expect(t, posix.stat(cpath, &st) == .OK, "stat succeeds")
 	testing.expect_value(t, st.st_mode & {.IRUSR, .IWUSR, .IXUSR, .IRGRP, .IWGRP, .IXGRP, .IROTH, .IWOTH, .IXOTH}, posix.mode_t{.IRUSR, .IWUSR, .IXUSR, .IRGRP, .IXGRP})
 	for name in ([]string{mid, link}) {
 		li: posix.stat_t
-		testing.expectf(t, posix.lstat(strings.clone_to_cstring(context.temp_allocator, name), &li) == .OK && posix.S_ISLNK(li.st_mode), "%s is still a link", fmt.value(name))
+		cname, _ := strings.clone_to_cstring(name, context.temp_allocator)
+		testing.expectf(t, posix.lstat(cname, &li) == .OK && posix.S_ISLNK(li.st_mode), "{} is still a link", name)
 	}
 	// (nothing of the write is left beside the file)
-	entries, _ := os.read_directory_entries_err(context.temp_allocator, dir)
+	entries, _ := os.read_directory(dir, context.temp_allocator)
 	testing.expect_value(t, len(entries), 3)
 }
 
@@ -72,9 +75,10 @@ a_save_keeps_the_mode_and_writes_through_the_links :: proc(t: ^testing.T) {
 a_pipe_is_never_opened :: proc(t: ^testing.T) {
 	file := write_file(t, "x.txt", nil)
 	heap := os.heap_allocator()
-	pipe := strings.concatenate(heap, []string{filepath.parent(file), "/fifo"}) or_else ""
-	defer memory.allocator_free_string(heap, pipe)
-	testing.expect(t, mkfifo(strings.clone_to_cstring(context.temp_allocator, pipe), 0o600) == 0, "a pipe")
+	pipe := strings.concatenate([]string{filepath.parent(file), "/fifo"}, heap) or_else ""
+	defer memory.free(pipe, heap)
+	cpipe, _ := strings.clone_to_cstring(pipe, context.temp_allocator)
+	testing.expect(t, mkfifo(cpipe, 0o600) == 0, "a pipe")
 	s, app := start(t, []Open_Request{{path = pipe}})
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { d := current_doc(app); return d != nil && d.state == .Failed }, "refused, with no wait on the pipe")
 	testing.expect_value(t, current_doc(app).failure, Failure.Not_File)

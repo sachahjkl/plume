@@ -12,7 +12,7 @@ session :: #import "trame:testkit/session"
 every_preference_is_documented :: proc(t: ^testing.T) {
 	doc :: #load("../docs/configuration.md", string)
 	for d in PREF_DEFS {
-		testing.expectf(t, strings.contains(doc, fmt.printf_alloc(context.temp_allocator, "| `%s` |", fmt.value(d.name))), "docs/configuration.md has no line for %s", fmt.value(d.name))
+		testing.expectf(t, strings.contains(doc, fmt.temp("| `{}` |", d.name)), "docs/configuration.md has no line for {}", d.name)
 	}
 }
 
@@ -29,7 +29,7 @@ every_scheme_has_its_colours :: proc(t: ^testing.T) {
 // No two actions share a shortcut, and none takes the toolkit's debug chords (D, W, E with Ctrl+Alt+Shift).
 @(test)
 actions_shortcuts_do_not_collide :: proc(t: ^testing.T) {
-	seen := collections.map_alloc_make(context.temp_allocator, ui.Chord, Action)
+	seen := collections.map_make(ui.Chord, Action, 0, context.temp_allocator)
 	reserved := [3]ui.Chord{
 		{.D, {.Ctrl, .Shift, .Alt}},
 		{.W, {.Ctrl, .Shift, .Alt}},
@@ -38,12 +38,12 @@ actions_shortcuts_do_not_collide :: proc(t: ^testing.T) {
 	for a in Action {
 		for k in ACTIONS[a].keys {
 			if k.key == .None { continue }
-			if prev, dup := collections.map_alloc_get(&seen, k); dup {
-				testing.expectf(t, false, "actions %d and %d share shortcut key %d", fmt.value(int(prev)), fmt.value(int(a)), fmt.value(int(k.key)))
+			if prev, dup := collections.get(&seen, k); dup {
+				testing.expectf(t, false, "actions {} and {} share shortcut key {}", int(prev), int(a), int(k.key))
 			}
-			collections.map_alloc_set(&seen, k, a)
+			collections.set(&seen, k, a)
 			for r in reserved {
-				testing.expectf(t, k != r, "action %d collides with reserved toolkit chord key %d", fmt.value(int(a)), fmt.value(int(r.key)))
+				testing.expectf(t, k != r, "action {} collides with reserved toolkit chord key {}", int(a), int(r.key))
 			}
 		}
 	}
@@ -67,7 +67,7 @@ settings_opens_in_a_modal_over_the_editor :: proc(t: ^testing.T) {
 	session.frames(s, 4)
 
 	// Editor scroll box is STILL built this very frame behind the open Settings modal.
-	sb := collections.map_alloc_get_or_zero(&app.main.state.boxes, ui.Key(d.view.box_key))
+	sb, _ := collections.get(&app.main.state.boxes, ui.Key(d.view.box_key))
 	testing.expect(t, sb != nil && sb.last_build == app.main.state.build_index, "editor stays rendered behind open settings modal")
 
 	// Live setting change updates editor settings immediately while modal stays open.

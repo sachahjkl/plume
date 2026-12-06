@@ -70,7 +70,7 @@ wrap_starts :: proc(s: string, width, tab: int, starts: ^collections.Array(int))
 		next := advance(cells, r, tab)
 		if next > width && i > row_start {
 			at := space > row_start ? space : i
-			collections.array_alloc_append(starts, at)
+			collections.append(starts, at)
 			row_start = at
 			// (the row starts again from the break: its cells are those after it)
 			cells = 0
@@ -86,7 +86,7 @@ wrap_starts :: proc(s: string, width, tab: int, starts: ^collections.Array(int))
 // How many rows the line wraps into (1 at least).
 wrap_rows :: proc(s: string, width, tab: int) -> int {
 	if width <= 0 || len(s) <= width / 2 { return 1 }   // (a line of few bytes fits: no character is wider than two cells)
-	starts := collections.array_alloc_make(context.temp_allocator, int, 8)
+	starts := collections.array_make(int, 8, context.temp_allocator)
 	wrap_starts(s, width, tab, &starts)
 	return starts.count + 1
 }

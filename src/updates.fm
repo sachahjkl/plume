@@ -7,7 +7,6 @@
 // Windows): a build, or a copy run where it was unpacked, is updated when the settings' Check now asks. A copy from the
 // Nix store is left to Nix (the Updater says so).
 
-fmt :: #import "std:format"
 #import "trame:host"
 prefs_page :: #import "trame:prefs_page"
 update :: #import "trame:update"
@@ -25,6 +24,6 @@ app_updates_follow :: proc(app: ^App) {
 	changed, st := prefs_page.updates_follow(&app.updates)
 	if changed {
 		host.host_settle(&app.main)
-		if words, _ := update.notice(st); words != "" { say(app, "%s", fmt.value(words)) }
+		if words, _ := update.notice(st); words != "" { say(app, "{}", words) }
 	}
 }

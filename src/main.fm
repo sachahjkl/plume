@@ -21,7 +21,7 @@ APP_TITLE   :: "Plume"
 APP_FOLDER  :: "FromentSoftware" + platform.USER_DIR_SEPARATOR + APP_TITLE
 
 main :: proc() {
-	started := os.tick_now()
+	started := time.monotonic_now()
 	cli.exit(run(os.args[1:], started))
 }
 
@@ -41,31 +41,31 @@ USAGE :: `plume: text editor
   --pref name=value      a preference for this run only
 `
 
-run :: proc(given: []string, started: time.Tick) -> cli.Exit {
+run :: proc(given: []string, started: time.Monotonic_Instant) -> cli.Exit {
 	cmd, args_arr := setup.command_of(given)
 	if setup.command_alone(cmd) { return setup.command_run(cmd, setup_options(), process.console_write) }
-	args := collections.array_alloc_slice(&args_arr)
+	args := collections.to_slice(&args_arr)
 	setup_asked := cmd == .Setup
-	paths := collections.array_alloc_make(context.temp_allocator, Open_Request, 0)
-	prefs := collections.array_alloc_make(context.temp_allocator, string, 0)
+	paths := collections.array_make(Open_Request, 0, context.temp_allocator)
+	prefs := collections.array_make(string, 0, context.temp_allocator)
 	probe := false
 	next_line := 0
 	for i := 0; i < len(args); i += 1 {
 		a := args[i]
 		switch {
 		case a == "version" || a == "--version":
-			_ = os.write_standard_output(fmt.printf_alloc(context.temp_allocator, "%s %s\n", fmt.value(APP_NAME), fmt.value(APP_VERSION)))
+			fmt.println("{} {}", APP_NAME, APP_VERSION)
 			return .Done
 		case a == "help" || a == "-h" || a == "--help":
 			_ = os.write_standard_output(USAGE)
 			return .Done
 		case a == "--pref" && i + 1 < len(args):
 			i += 1
-			collections.array_alloc_append(&prefs, "--pref")
-			collections.array_alloc_append(&prefs, args[i])
+			collections.append(&prefs, "--pref")
+			collections.append(&prefs, args[i])
 			continue
 		case strings.has_prefix(a, "--pref="):
-			collections.array_alloc_append(&prefs, a)
+			collections.append(&prefs, a)
 			continue
 		case a == "--probe-start":
 			probe = true
@@ -80,10 +80,10 @@ run :: proc(given: []string, started: time.Tick) -> cli.Exit {
 		r := parse_place(a)
 		if next_line > 0 && r.line == 0 { r.line = next_line }
 		next_line = 0
-		collections.array_alloc_append(&paths, r)
+		collections.append(&paths, r)
 	}
-	path_slice := collections.array_alloc_slice(&paths)
-	pref_slice := collections.array_alloc_slice(&prefs)
+	path_slice := collections.to_slice(&paths)
+	pref_slice := collections.to_slice(&prefs)
 	if probe { return probe_start(path_slice, pref_slice, started) }
 
 	// One window per person: a second start hands its files to the first, which opens them, and ends.
@@ -122,7 +122,7 @@ run :: proc(given: []string, started: time.Tick) -> cli.Exit {
 // file named "a:1" is that file). The path is made absolute: a second start hands it to the first, which runs elsewhere.
 parse_place :: proc(a: string) -> Open_Request {
 	r := Open_Request{path = a}
-	if !os.path_exists(a) {
+	if !os.exists(a) {
 		rest := a
 		nums: [2]int
 		count := 0
@@ -140,29 +140,29 @@ parse_place :: proc(a: string) -> Open_Request {
 		case 2: r.path, r.line, r.col = rest, nums[1], nums[0]
 		}
 	}
-	if abs, err := os.get_absolute_path(r.path, context.temp_allocator); err == .None { r.path = abs }
+	if abs, err := os.absolute_path(r.path, context.temp_allocator); err == .None { r.path = abs }
 	r.path = path_clean(r.path, context.allocator)
 	return r
 }
 
 // --probe-start: the program with no window of the system on the files given; the times from the process's start to the
 // window, to the text read, and to the first frame that drew it, printed (src/md/features/opening.md).
-probe_start :: proc(paths: []Open_Request, prefs: []string, started: time.Tick) -> cli.Exit {
+probe_start :: proc(paths: []Open_Request, prefs: []string, started: time.Monotonic_Instant) -> cli.Exit {
 	app := app_open({paths = paths, pref_args = prefs, headless = true, started = started, probe = true, size = {1100, 800}})
 	if app == nil { _ = os.write_standard_error("plume: no window could be opened\n"); return .Failed }
-	opened := os.tick_since(started)
-	deadline := os.tick_now()
-	for app.first_text_frame == 0 && os.tick_since(deadline) < 10 * time.SECOND {
+	opened := time.monotonic_since(started)
+	deadline := time.monotonic_now()
+	for app.first_text_frame == 0 && time.monotonic_since(deadline) < 10 * time.Second {
 		app_step(app)
-		if app.first_text_frame == 0 { platform.precise_sleep(time.MILLISECOND / 2) }
+		if app.first_text_frame == 0 { platform.precise_sleep(time.Millisecond / 2) }
 	}
-	_ = os.write_standard_output(fmt.printf_alloc(context.temp_allocator, "window %.1f ms, first text frame %.1f ms\n",
-		fmt.value(time.duration_milliseconds(opened)), fmt.value(time.duration_milliseconds(app.first_text_frame))))
+	fmt.println("window {:.1f} ms, first text frame {:.1f} ms",
+		time.duration_milliseconds(opened), time.duration_milliseconds(app.first_text_frame))
 	for d, p in app.phases {
-		_ = os.write_standard_error(fmt.printf_alloc(context.temp_allocator, "  %s: %.1f ms\n", fmt.value(open_phase_name(p)), fmt.value(time.duration_milliseconds(d))))
+		fmt.eprintln("  {}: {:.1f} ms", open_phase_name(p), time.duration_milliseconds(d))
 	}
-	_ = os.write_standard_error(fmt.printf_alloc(context.temp_allocator, "  the first frame's build: %.1f ms, frames %d\n",
-		fmt.value(time.duration_milliseconds(app.first_build)), fmt.value(app.frames)))
+	fmt.eprintln("  the first frame's build: {:.1f} ms, frames {}",
+		time.duration_milliseconds(app.first_build), app.frames)
 	app_close(app)
 	return .Done
 }

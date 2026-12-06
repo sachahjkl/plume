@@ -6,7 +6,6 @@
 // reads the rest (src/md/features/opening.md).
 
 #import "std:collections"
-fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
 filepath :: #import "std:path"
@@ -51,8 +50,10 @@ load_ask :: proc(app: ^App, d: ^Doc) {
 	heap := os.heap_allocator()
 	d.state = .Loading
 	d.opened_ms = ui.now_ms()
-	l := memory.allocator_new(heap, Load)
-	l^ = {app = app, id = d.id, path = strings.clone_or_empty(heap, d.path), restore = strings.clone_or_empty(heap, d.restore), encoding = d.encoding, ending = d.ending, kept_stamp = d.stamp}
+	l, _ := memory.new(Load, heap)
+	path_c, _ := strings.clone(d.path, heap)
+	restore_c, _ := strings.clone(d.restore, heap)
+	l^ = {app = app, id = d.id, path = path_c, restore = restore_c, encoding = d.encoding, ending = d.ending, kept_stamp = d.stamp}
 	if !tasks.add(&app.io, load_run, l, {urgent = true}) { load_free(l) }
 }
 
@@ -60,9 +61,9 @@ load_ask :: proc(app: ^App, d: ^Doc) {
 load_free :: proc(l: ^Load) {
 	heap := os.heap_allocator()
 	text.release(l.version)
-	memory.allocator_free_string(heap, l.path)
-	memory.allocator_free_string(heap, l.restore)
-	memory.allocator_free_ptr(heap, l)
+	memory.free(l.path, heap)
+	memory.free(l.restore, heap)
+	memory.free(l, heap)
 }
 
 @(private = "file")
@@ -74,7 +75,7 @@ load_run :: proc(data: rawptr) {
 	size, stamp, ok := fsx.stat(l.path)
 	l.stamp, l.size = stamp, size
 	// (a name that is there but is no regular file, a pipe or a device: never read, never written over)
-	there := ok || (l.path != "" && os.path_exists(l.path))
+	there := ok || (l.path != "" && os.exists(l.path))
 	if there && !ok {
 		l.failure = .Not_File
 		post_load(l)
@@ -91,7 +92,7 @@ load_run :: proc(data: rawptr) {
 			post_load(l)
 			return
 		}
-		memory.allocator_free_string(heap, l.restore)
+		memory.free(l.restore, heap)
 		l.restore = ""
 	}
 	if !ok {
@@ -105,7 +106,7 @@ load_run :: proc(data: rawptr) {
 	l.read_only = !can_write(l)
 	if size > PARTIAL_FROM {
 		// the first screen at once: the start of the file, cut at its last whole line
-		head := memory.allocator_make_slice(context.temp_allocator, u8, PARTIAL_BYTES)
+		head, _ := memory.make_slice(u8, PARTIAL_BYTES, context.temp_allocator)
 		n, read_ok := fsx.read_at(l.path, 0, head)
 		if read_ok && n > 0 {
 			cut := n
@@ -118,9 +119,10 @@ load_run :: proc(data: rawptr) {
 			if err == .Binary { l.failure = .Binary; post_load(l); return }
 			// (UTF-16 cut inside a pair: no start shown, the whole file says whether it is whole)
 			if err == .None {
-				first := memory.allocator_new(heap, Load)
+				first, _ := memory.new(Load, heap)
 				first^ = l^
-				first.path, first.restore = strings.clone_or_empty(heap, l.path), ""
+				first.path, _ = strings.clone(l.path, heap)
+				first.restore = ""
 				first.version = text.from_text(decoded)
 				first.encoding, first.ending, first.partial = enc, ending, true
 				guess(first, decoded)
@@ -134,9 +136,9 @@ load_run :: proc(data: rawptr) {
 		post_load(l)
 		return
 	}
-	defer memory.allocator_free_slice(heap, bytes)
+	defer memory.free(bytes, heap)
 	decoded, enc, ending, err := text.decode(bytes, heap, &l.mixed)
-	defer memory.allocator_free_string(heap, decoded)
+	defer memory.free(decoded, heap)
 	switch err {
 	case .None:
 	case .Binary:  l.failure = .Binary; post_load(l); return
@@ -159,9 +161,9 @@ guess :: proc(l: ^Load, decoded: string) {
 // Whether the person can write the file: opened for writing (nothing written), what the system says for this user. Root
 // can write a file of mode 444: it is not read-only for root. A test sets App.writable to give the fact.
 writable :: proc(path: string) -> bool {
-	f, opened := os.file_open_handle(path, {.Write})
-	if !opened { return false }
-	_ = os.file_close_handle(&f)
+	f, err := os.open(path, {.Write})
+	if err != .None { return false }
+	_ = os.close(f)
 	return true
 }
 
@@ -208,11 +210,11 @@ load_done :: proc(data: rawptr, _: u64) {
 			d.stamp, d.disk_stamp, d.disk_changed = l.kept_stamp, l.stamp, true
 		}
 	}
-	if l.new_file && !l.partial { say(app, tr("%s is new: saving makes it"), fmt.value(d.title)) }
-	if l.mixed { say(app, tr("%s ends its lines in two ways: saved, they all end in %s"), fmt.value(d.title), fmt.value(text.ENDING_NAMES[d.ending])) }
+	if l.new_file && !l.partial { say(app, tr("{} is new: saving makes it"), d.title) }
+	if l.mixed { say(app, tr("{} ends its lines in two ways: saved, they all end in {}"), d.title, text.ENDING_NAMES[d.ending]) }
 	if !l.partial {
 		d.loaded_ms = ui.now_ms()
-		memory.allocator_free_string(os.heap_allocator(), d.restore)
+		memory.free(d.restore, os.heap_allocator())
 		d.restore = ""
 		doc_watch_follow(app)
 		git_ask(app, d)
@@ -256,7 +258,7 @@ Save :: struct {
 // read is not written over unless "over" (the person said so).
 save_ask :: proc(app: ^App, d: ^Doc, path: string, quiet: bool = false, over: bool = false) {
 	heap := os.heap_allocator()
-	s := memory.allocator_new(heap, Save)
+	s, _ := memory.new(Save, heap)
 	mine := !over && paths_same(path_clean(path), d.path)
 	s^ = {
 		app = app, id = d.id, path = path_clean(path, heap), version = text.retain(d.version), encoding = d.encoding, ending = d.ending,
@@ -272,8 +274,8 @@ save_free :: proc(s: ^Save) {
 	heap := os.heap_allocator()
 	text.release(s.version)
 	text.release(s.written)
-	memory.allocator_free_string(heap, s.path)
-	memory.allocator_free_ptr(heap, s)
+	memory.free(s.path, heap)
+	memory.free(s, heap)
 }
 
 @(private = "file")
@@ -282,16 +284,16 @@ save_run :: proc(data: rawptr) {
 	heap := os.heap_allocator()
 	v := text.retain(s.version)
 	if s.trim {
-		edits := collections.array_alloc_make(context.temp_allocator, text.Edit, 0)
+		edits := collections.array_make(text.Edit, 0, context.temp_allocator)
 		n := text.line_count(v)
 		for i in 0 ..< n {
 			l := text.line(v, i)
 			end := len(l)
 			for end > 0 && (l[end - 1] == ' ' || l[end - 1] == '\t') { end -= 1 }
-			if end < len(l) { collections.array_alloc_append(&edits, text.Edit{{i, end}, {i, len(l)}, ""}) }
+			if end < len(l) { collections.append(&edits, text.Edit{{i, end}, {i, len(l)}, ""}) }
 		}
 		if edits.count > 0 {
-			w := text.replace_many(v, collections.array_alloc_slice(&edits))
+			w := text.replace_many(v, collections.to_slice(&edits))
 			text.release(v)
 			v = w
 		}
@@ -307,9 +309,9 @@ save_run :: proc(data: rawptr) {
 	}
 	s.written = v
 	joined := text.whole_text(v, text.ending_text(s.ending), heap)
-	defer memory.allocator_free_slice(heap, joined)
+	defer memory.free(joined, heap)
 	bytes, exact := text.encode(joined, s.encoding, heap)
-	defer memory.allocator_free_slice(heap, bytes)
+	defer memory.free(bytes, heap)
 	_, now, there := fsx.stat(s.path)
 	switch {
 	case !exact:                                    s.result = .Not_Held
@@ -339,12 +341,12 @@ save_done :: proc(data: rawptr, _: u64) {
 	switch s.result {
 	case .Written:
 	case .Failed:
-		say(app, tr("%s cannot be written: the file is as it was"), fmt.value(filepath.base_name(s.path)))
+		say(app, tr("{} cannot be written: the file is as it was"), filepath.base_name(s.path))
 		app.after_save = .None
 		host.host_settle(&app.main)
 		return
 	case .Not_Held:
-		say(app, tr("%s holds characters %s cannot write: choose another encoding in the status bar"), fmt.value(filepath.base_name(s.path)), fmt.value(text.ENCODING_NAMES[s.encoding]))
+		say(app, tr("{} holds characters {} cannot write: choose another encoding in the status bar"), filepath.base_name(s.path), text.ENCODING_NAMES[s.encoding])
 		app.after_save = .None
 		host.host_settle(&app.main)
 		return
@@ -359,8 +361,8 @@ save_done :: proc(data: rawptr, _: u64) {
 	first_name := !paths_same(d.path, s.path)
 	if first_name {
 		heap := os.heap_allocator()
-		memory.allocator_free_string(heap, d.path)
-		d.path = strings.clone_or_empty(heap, s.path)
+		memory.free(d.path, heap)
+		d.path, _ = strings.clone(s.path, heap)
 		doc_titles(app)
 		if lang, ok := syntax.language_of_file(filepath.base_name(d.path)); ok {
 			d.language, d.has_language = lang, true
@@ -374,7 +376,7 @@ save_done :: proc(data: rawptr, _: u64) {
 		text.release(d.version)
 		d.version = text.retain(s.written)
 		d.revision += 1
-		for &x in collections.array_alloc_slice(&d.sels) { x.anchor = text.clamp_pos(d.version, x.anchor); x.head = text.clamp_pos(d.version, x.head) }
+		for &x in collections.to_slice(&d.sels) { x.anchor = text.clamp_pos(d.version, x.anchor); x.head = text.clamp_pos(d.version, x.head) }
 	}
 	text.release(d.saved)
 	d.saved = text.retain(s.written)
@@ -385,7 +387,7 @@ save_done :: proc(data: rawptr, _: u64) {
 	doc_watch_follow(app)
 	git_ask(app, d, base = true)
 	session_dirty(app)
-	if !s.quiet { say(app, tr("Saved %s"), fmt.value(filepath.base_name(s.path))) }
+	if !s.quiet { say(app, tr("Saved {}"), filepath.base_name(s.path)) }
 	if app.after_save != .None { after_save_continue(app) }
 	host.host_settle(&app.main)
 }
@@ -420,37 +422,37 @@ highlight_ask :: proc(app: ^App, d: ^Doc, first, last: int) {
 	}
 	if lo < 0 { return }
 	heap := os.heap_allocator()
-	h := memory.allocator_new(heap, Highlight)
-	h^ = {app = app, id = d.id, version = text.retain(ver), first = lo, last = hi, language = d.language, spans = collections.array_alloc_make(heap, [][]syntax.Span, hi - lo + 1)}
+	h, _ := memory.new(Highlight, heap)
+	h^ = {app = app, id = d.id, version = text.retain(ver), first = lo, last = hi, language = d.language, spans = collections.array_make([][]syntax.Span, hi - lo + 1, heap)}
 	if !tasks.add(&app.bg, highlight_run, h, {urgent = true}) { highlight_free(h) }
 }
 
 @(private = "file")
 highlight_free :: proc(h: ^Highlight) {
-	for s in collections.array_alloc_slice(&h.spans) { spans_free(s) }
-	collections.array_alloc_destroy(&h.spans)
+	for s in collections.to_slice(&h.spans) { spans_free(s) }
+	collections.destroy(&h.spans)
 	text.release(h.version)
-	memory.allocator_free_ptr(os.heap_allocator(), h)
+	memory.free(h, os.heap_allocator())
 }
 
 @(private = "file")
 highlight_run :: proc(data: rawptr) {
 	h := (^Highlight)(data)
 	heap := os.heap_allocator()
-	out := collections.array_alloc_make(context.temp_allocator, syntax.Span, 0)
+	out := collections.array_make(syntax.Span, 0, context.temp_allocator)
 	for b in h.first ..= h.last {
 		blk := h.version.blocks[b]
-		lines := memory.allocator_make_slice(heap, []syntax.Span, len(blk.starts))
+		lines, _ := memory.make_slice([]syntax.Span, len(blk.starts), heap)
 		for k in 0 ..< len(blk.starts) {
-			collections.array_alloc_clear(&out)
+			collections.clear(&out)
 			syntax.spans(text.block_line(blk, k), h.language, &out)
-			sl := collections.array_alloc_slice(&out)
-			lines[k] = memory.allocator_make_slice(heap, syntax.Span, len(sl))
+			sl := collections.to_slice(&out)
+			lines[k], _ = memory.make_slice(syntax.Span, len(sl), heap)
 			copy(lines[k], sl)
 		}
-		collections.array_alloc_append(&h.spans, lines)
-		memory.allocator_free_all(context.temp_allocator)
-		out = collections.array_alloc_make(context.temp_allocator, syntax.Span, 0)
+		collections.append(&h.spans, lines)
+		memory.free_all(context.temp_allocator)
+		out = collections.array_make(syntax.Span, 0, context.temp_allocator)
 	}
 	if !ui.post(&h.app.main.state, highlight_done, h) { highlight_free(h) }
 }
@@ -465,7 +467,7 @@ highlight_done :: proc(data: rawptr, _: u64) {
 	if label != h.language.label { return }
 	for b in h.first ..= h.last {
 		blk := h.version.blocks[b]
-		info, ok := collections.map_alloc_get(&d.view.cache, blk)
+		info, ok := collections.get(&d.view.cache, blk)
 		if !ok || info.serial != blk.serial { continue }
 		spans_free(info.spans)
 		info.spans = h.spans.data[b - h.first]

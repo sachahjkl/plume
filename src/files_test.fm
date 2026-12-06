@@ -18,11 +18,12 @@ text :: #import "text"
 @(test)
 ctrl_p_opens_a_file_of_the_folder :: proc(t: ^testing.T) {
 	dir := testkit.temp_folder(t, "plume-goto")
-	_ = os.make_directory_all_err(fmt.printf_alloc(context.temp_allocator, "%s/models", fmt.value(dir)))
-	_ = os.write_entire_file(fmt.printf_alloc(context.temp_allocator, "%s/models/schema.odin", fmt.value(dir)), transmute([]u8)string("package models\n"))
-	_ = os.write_entire_file(fmt.printf_alloc(context.temp_allocator, "%s/readme.md", fmt.value(dir)), transmute([]u8)string("# readme\n"))
+	_ = os.make_directory_all(fmt.temp("{}/models", dir))
+	_ = os.write_entire_file(fmt.temp("{}/models/schema.odin", dir), transmute([]u8)string("package models\n"))
+	_ = os.write_entire_file(fmt.temp("{}/readme.md", dir), transmute([]u8)string("# readme\n"))
 	s, app := start(t)
-	folder_set(app, strings.clone_or_empty(context.temp_allocator, dir))
+	dir_c, _ := strings.clone(dir, context.temp_allocator)
+	folder_set(app, dir_c)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
 		f := &app.palette_state.sources.files
 		return !f.opening && f.index != 0
@@ -43,27 +44,29 @@ ctrl_p_opens_a_file_of_the_folder :: proc(t: ^testing.T) {
 @(test)
 the_side_panel_opens_at_the_right_of_the_body :: proc(t: ^testing.T) {
 	dir := testkit.temp_folder(t, "plume-side")
-	path := fmt.printf_alloc(context.temp_allocator, "%s/a.txt", fmt.value(dir))
+	path := fmt.temp("{}/a.txt", dir)
 	_ = os.write_entire_file(path, transmute([]u8)string("a\n"))
 	s, app := start(t, []Open_Request{{path = path}})
 	session.wait_until(s, app, doc_ready, "the file")
-	folder_set(app, strings.clone_or_empty(context.temp_allocator, dir))
+	dir_c, _ := strings.clone(dir, context.temp_allocator)
+	folder_set(app, dir_c)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return session.find(s, "files") != nil && session.find(s, "dock") != nil }, "the tree beside the document")
 	side, docs, bar := session.find(s, "files"), session.find(s, "dock"), session.find(s, "titlebar")
-	testing.expectf(t, side.rect.min.x >= docs.rect.max.x - 1, "the tree (%.1f) at the right of the documents (%.1f)", fmt.value(side.rect.min.x), fmt.value(docs.rect.max.x))
-	testing.expectf(t, side.rect.min.y >= bar.rect.max.y - 1, "the tree (%.1f) under the title bar (%.1f)", fmt.value(side.rect.min.y), fmt.value(bar.rect.max.y))
+	testing.expectf(t, side.rect.min.x >= docs.rect.max.x - 1, "the tree ({:.1f}) at the right of the documents ({:.1f})", side.rect.min.x, docs.rect.max.x)
+	testing.expectf(t, side.rect.min.y >= bar.rect.max.y - 1, "the tree ({:.1f}) under the title bar ({:.1f})", side.rect.min.y, bar.rect.max.y)
 }
 
 @(test)
 find_in_files_lists_each_match :: proc(t: ^testing.T) {
 	dir := testkit.temp_folder(t, "plume-folder")
-	_ = os.make_directory_all_err(fmt.printf_alloc(context.temp_allocator, "%s/sub", fmt.value(dir)))
-	_ = os.make_directory_all_err(fmt.printf_alloc(context.temp_allocator, "%s/.hidden", fmt.value(dir)))
-	_ = os.write_entire_file(fmt.printf_alloc(context.temp_allocator, "%s/a.txt", fmt.value(dir)), transmute([]u8)string("a needle\nnothing\nneedle again\n"))
-	_ = os.write_entire_file(fmt.printf_alloc(context.temp_allocator, "%s/sub/b.md", fmt.value(dir)), transmute([]u8)string("# Needle\n"))
-	_ = os.write_entire_file(fmt.printf_alloc(context.temp_allocator, "%s/.hidden/c.txt", fmt.value(dir)), transmute([]u8)string("needle\n"))
+	_ = os.make_directory_all(fmt.temp("{}/sub", dir))
+	_ = os.make_directory_all(fmt.temp("{}/.hidden", dir))
+	_ = os.write_entire_file(fmt.temp("{}/a.txt", dir), transmute([]u8)string("a needle\nnothing\nneedle again\n"))
+	_ = os.write_entire_file(fmt.temp("{}/sub/b.md", dir), transmute([]u8)string("# Needle\n"))
+	_ = os.write_entire_file(fmt.temp("{}/.hidden/c.txt", dir), transmute([]u8)string("needle\n"))
 	s, app := start(t)
-	folder_set(app, strings.clone_or_empty(context.temp_allocator, dir))
+	dir_c, _ := strings.clone(dir, context.temp_allocator)
+	folder_set(app, dir_c)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return app.files.file_rows.count >= 2 }, "the tree")
 	search_open(app)
 	session.frames(s, 2)
@@ -85,7 +88,8 @@ find_in_files_lists_each_match :: proc(t: ^testing.T) {
 	testing.expect_value(t, app.shells.places.count, 3)
 	// a line of the results opens its file at its line
 	at := -1
-	for l, i in strings.split_lines_alloc(context.temp_allocator, body) { if strings.has_suffix(l, "needle again") { at = i } }
+	body_lines, _ := strings.split_lines(body, context.temp_allocator)
+	for l, i in body_lines { if strings.has_suffix(l, "needle again") { at = i } }
 	testing.expect(t, results_go(app, r, at), "the line names a place")
 	session.wait_until(s, app, doc_ready, "the file opens")
 	testing.expect_value(t, doc_primary(current_doc(app)).head.line, 2)
@@ -102,14 +106,14 @@ find_in_files_lists_each_match :: proc(t: ^testing.T) {
 the_margin_marks_what_changed_since_the_commit :: proc(t: ^testing.T) {
 	dir := testkit.temp_folder(t, "plume-git")
 	heap := os.heap_allocator()
-	path := fmt.printf_alloc(heap, "%s/f.txt", fmt.value(dir))
-	defer memory.allocator_free_string(heap, path)
+	path := fmt.to_string("{}/f.txt", dir, allocator = heap)
+	defer memory.free(path, heap)
 	_ = os.write_entire_file(path, transmute([]u8)string("one\ntwo\nthree\nfour\n"))
 	git :: proc(dir: string, args: ..string) -> bool {
-		cmd := collections.array_alloc_make(context.temp_allocator, string, 8)
-		collections.array_alloc_append_slice(&cmd, []string{"git", "-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid"})
-		collections.array_alloc_append_slice(&cmd, args)
-		ran := process.run(collections.array_alloc_slice(&cmd), {}, context.temp_allocator)
+		cmd := collections.array_make(string, 8, context.temp_allocator)
+		collections.append_slice(&cmd, []string{"git", "-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid"})
+		collections.append_slice(&cmd, args)
+		ran := process.run(collections.to_slice(&cmd), {}, context.temp_allocator)
 		return ran.started && ran.code == 0
 	}
 	if !git(dir, "init", "-q") { testing.fail_now(t, "git is needed for this test") }
@@ -137,7 +141,8 @@ the_margin_marks_what_changed_since_the_commit :: proc(t: ^testing.T) {
 	testing.expect_value(t, text.line(d.version, 0), "one")
 	testing.expect_value(t, text.line(d.version, 1), "two")
 	// find in files inside a git repository exercises git_run_cmd (trame:process) for ls-files and git status
-	folder_set(app, strings.clone_or_empty(context.temp_allocator, dir))
+	dir_c, _ := strings.clone(dir, context.temp_allocator)
+	folder_set(app, dir_c)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return app.git_status.top != "" }, "git status runs")
 	search_open(app)
 	session.frames(s, 2)

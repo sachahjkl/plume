@@ -24,7 +24,7 @@ save :: proc(s: ^session.Session, name: string) {
 	session.frames(s, 6)
 	session.save_png(s, name)
 	data, ok := test_read_file(session.out_path(s, name), context.temp_allocator)
-	if ok { _ = os.write_entire_file(fmt.printf_alloc(context.temp_allocator, "%s/%s", fmt.value(SHOTS), fmt.value(name)), data) }
+	if ok { _ = os.write_entire_file(fmt.temp("{}/{}", SHOTS, name), data) }
 }
 
 @(private = "file")
@@ -38,20 +38,20 @@ coloured :: proc(s: ^session.Session, app: ^App) -> bool {
 shot_project :: proc(t: ^testing.T) -> (dir, main_path: string) {
 	dir = testkit.temp_folder(t, "plume-shots")
 	write :: proc(dir, name, body: string) -> string {
-		path := fmt.printf_alloc(context.temp_allocator, "%s/%s", fmt.value(dir), fmt.value(name))
+		path := fmt.temp("{}/{}", dir, name)
 		_ = os.write_entire_file(path, transmute([]u8)body)
 		return path
 	}
-	_ = os.make_directory_all_err(fmt.printf_alloc(context.temp_allocator, "%s/src", fmt.value(dir)))
+	_ = os.make_directory_all(fmt.temp("{}/src", dir))
 	main_path = write(dir, "src/editor.odin", SAMPLE_ODIN)
 	write(dir, "README.md", SAMPLE_MD)
 	write(dir, "src/words.py", SAMPLE_PY)
 	write(dir, "notes.txt", "Things to try:\n\t- wrap the long lines\n\t- fold the blocks\n")
 	git :: proc(dir: string, args: ..string) {
-		cmd := collections.array_alloc_make(context.temp_allocator, string, 8)
-		collections.array_alloc_append_slice(&cmd, []string{"git", "-C", dir})
-		collections.array_alloc_append_slice(&cmd, args)
-		_ = process.run(collections.array_alloc_slice(&cmd), {}, context.temp_allocator)
+		cmd := collections.array_make(string, 8, context.temp_allocator)
+		collections.append_slice(&cmd, []string{"git", "-C", dir})
+		collections.append_slice(&cmd, args)
+		_ = process.run(collections.to_slice(&cmd), {}, context.temp_allocator)
 	}
 	git(dir, "init", "-q")
 	git(dir, "-c", "user.name=plume", "-c", "user.email=plume@example.invalid", "add", ".")
@@ -93,11 +93,11 @@ shots :: proc(t: ^testing.T) {
 		session.key(s, .Escape)
 		// the change's preview
 		d := current_doc(app)
-		git_preview_open(app, d, collections.array_alloc_slice(&d.marks.runs)[0].line)
+		git_preview_open(app, d, collections.to_slice(&d.marks.runs)[0].line)
 		save(s, "change.png")
 		git_preview_close(app)
 		// two files side by side, the minimap, every space shown
-		open_request(app, {path = fmt.printf_alloc(context.temp_allocator, "%s/src/words.py", fmt.value(dir))})
+		open_request(app, {path = fmt.temp("{}/src/words.py", dir)})
 		session.wait_until(s, app, coloured, "the second file is coloured")
 		action_run(app, .Split_Right)
 		pref_set_string(app, "editor.minimap", "true")
@@ -129,10 +129,10 @@ shots :: proc(t: ^testing.T) {
 
 		// Markdown side-by-side live preview (clean full-width view)
 		find_close(app)
-		if py := doc_by_path(app, fmt.printf_alloc(context.temp_allocator, "%s/src/words.py", fmt.value(dir))); py != nil { doc_remove(app, py) }
+		if py := doc_by_path(app, fmt.temp("{}/src/words.py", dir)); py != nil { doc_remove(app, py) }
 		pref_set_string(app, "editor.minimap", "false")
 		pref_set_string(app, "editor.whitespace", "selection")
-		open_request(app, {path = fmt.printf_alloc(context.temp_allocator, "%s/README.md", fmt.value(dir))})
+		open_request(app, {path = fmt.temp("{}/README.md", dir)})
 		session.wait_until(s, app, doc_ready, "README.md ready")
 		action_run(app, .Markdown_Side_By_Side)
 		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {

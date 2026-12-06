@@ -20,16 +20,17 @@ text :: #import "text"
 @(test)
 a_recipe_runs_and_its_error_opens :: proc(t: ^testing.T) {
 	dir := testkit.temp_folder(t, "plume-recipes")
-	_ = os.make_directory_all_err(fmt.printf_alloc(context.temp_allocator, "%s/.plume", fmt.value(dir)))
-	_ = os.make_directory_all_err(fmt.printf_alloc(context.temp_allocator, "%s/src", fmt.value(dir)))
-	_ = os.write_entire_file(fmt.printf_alloc(context.temp_allocator, "%s/src/main.odin", fmt.value(dir)), transmute([]u8)string("package main\n\nmain :: proc() {\n\tx := y\n}\n"))
-	_ = os.write_entire_file(fmt.printf_alloc(context.temp_allocator, "%s/.plume/recipes", fmt.value(dir)), transmute([]u8)string("check   An error, as Odin says it\n\techo 'src/main.odin(4:7) Error: Undeclared name: y'\n\texit 1\n"))
+	_ = os.make_directory_all(fmt.temp("{}/.plume", dir))
+	_ = os.make_directory_all(fmt.temp("{}/src", dir))
+	_ = os.write_entire_file(fmt.temp("{}/src/main.odin", dir), transmute([]u8)string("package main\n\nmain :: proc() {\n\tx := y\n}\n"))
+	_ = os.write_entire_file(fmt.temp("{}/.plume/recipes", dir), transmute([]u8)string("check   An error, as Odin says it\n\techo 'src/main.odin(4:7) Error: Undeclared name: y'\n\texit 1\n"))
 	s, app := start(t)
-	folder_set(app, strings.clone_or_empty(context.temp_allocator, dir))
-	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return recipe_index(collections.array_alloc_slice(&app.shells.recipes), "check") >= 0 }, "the recipe read")
+	dir_clone, _ := strings.clone(dir, context.temp_allocator)
+	folder_set(app, dir_clone)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return recipe_index(collections.to_slice(&app.shells.recipes), "check") >= 0 }, "the recipe read")
 	recipe_run(app, "check")
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return app.shells.places.count == 1 }, "the run's place")
-	p := collections.array_alloc_slice(&app.shells.places)[0]
+	p := collections.to_slice(&app.shells.places)[0]
 	testing.expect(t, strings.has_suffix(p.path, "main.odin") && p.line == 4 && p.col == 7 && p.kind == .Error, "the place read")
 
 	// F8: the file at the place
@@ -42,7 +43,7 @@ a_recipe_runs_and_its_error_opens :: proc(t: ^testing.T) {
 	// Ctrl and a click on the row: the same place
 	close_tab(app, d)
 	session.frames(s, 2)
-	sh_list := collections.array_alloc_slice(&app.shells.list)
+	sh_list := collections.to_slice(&app.shells.list)
 	sh := sh_list[len(sh_list) - 1]
 	v := terminal.view(sh.t)
 	row := -1
@@ -64,26 +65,27 @@ a_recipe_runs_and_its_error_opens :: proc(t: ^testing.T) {
 @(test)
 a_run_s_error_is_a_hint_in_its_file :: proc(t: ^testing.T) {
 	dir := testkit.temp_folder(t, "plume-hints")
-	_ = os.make_directory_all_err(fmt.printf_alloc(context.temp_allocator, "%s/.plume", fmt.value(dir)))
-	_ = os.make_directory_all_err(fmt.printf_alloc(context.temp_allocator, "%s/src", fmt.value(dir)))
-	main_path := fmt.printf_alloc(context.temp_allocator, "%s/src/main.odin", fmt.value(dir))
+	_ = os.make_directory_all(fmt.temp("{}/.plume", dir))
+	_ = os.make_directory_all(fmt.temp("{}/src", dir))
+	main_path := fmt.temp("{}/src/main.odin", dir)
 	_ = os.write_entire_file(main_path, transmute([]u8)string("package main\n\nmain :: proc() {\n\tx := nmae\n}\n"))
 	// (the compiler's output from a file: cmd.exe's echo keeps quotes and reads ^ as an escape, so the recipe prints it
 	// with the system's own command)
-	_ = os.write_entire_file(fmt.printf_alloc(context.temp_allocator, "%s/out.txt", fmt.value(dir)), transmute([]u8)string("src/main.odin(4:7) Error: Undeclared name: nmae\n\tx := nmae\n\t     ^~~~\n"))
+	_ = os.write_entire_file(fmt.temp("{}/out.txt", dir), transmute([]u8)string("src/main.odin(4:7) Error: Undeclared name: nmae\n\tx := nmae\n\t     ^~~~\n"))
 	show := target.OS == .Windows ? "type out.txt" : "cat out.txt"
-	_ = os.write_entire_file(fmt.printf_alloc(context.temp_allocator, "%s/.plume/recipes", fmt.value(dir)), transmute([]u8)fmt.printf_alloc(context.temp_allocator, "check\n\t%s\n\texit 1\n", fmt.value(show)))
+	_ = os.write_entire_file(fmt.temp("{}/.plume/recipes", dir), transmute([]u8)fmt.temp("check\n\t{}\n\texit 1\n", show))
 	s, app := start(t, []Open_Request{{path = main_path}})
 	session.wait_until(s, app, doc_ready, "the file")
-	folder_set(app, strings.clone_or_empty(context.temp_allocator, dir))
-	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return recipe_index(collections.array_alloc_slice(&app.shells.recipes), "check") >= 0 }, "the recipe")
+	dir_clone, _ := strings.clone(dir, context.temp_allocator)
+	folder_set(app, dir_clone)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return recipe_index(collections.to_slice(&app.shells.recipes), "check") >= 0 }, "the recipe")
 	d := doc_by_path(app, main_path)
 	recipe_run(app, "check")
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return app.shells.diagnostics.count == 1 }, "the run's place")
 	testing.expect_value(t, d.hints.count, 1)
 	if d.hints.count != 1 { return }
-	h := collections.array_alloc_slice(&d.hints)[0]
-	testing.expectf(t, h.line == 3 && h.col == 6 && h.kind == .Error && h.message == "Undeclared name: nmae" && strings.contains(h.detail, "^~~~") && h.recipe == "check", "line=%d col=%d msg=%s recipe=%s", fmt.value(h.line), fmt.value(h.col), fmt.value(h.message), fmt.value(h.recipe))
+	h := collections.to_slice(&d.hints)[0]
+	testing.expectf(t, h.line == 3 && h.col == 6 && h.kind == .Error && h.message == "Undeclared name: nmae" && strings.contains(h.detail, "^~~~") && h.recipe == "check", "line={} col={} msg={} recipe={}", h.line, h.col, h.message, h.recipe)
 	// the file shown again (the run's terminal took the keyboard), the pointer on the wavy word: the tooltip, once it rests
 	open_request(app, {path = main_path})
 	session.frames(s, 3)
@@ -100,7 +102,7 @@ a_run_s_error_is_a_hint_in_its_file :: proc(t: ^testing.T) {
 	// (through doc_apply, every edit's way: the run's terminal may hold the keyboard)
 	above := [1]text.Edit{{from = {1, 0}, to = {1, 0}, text = "\n"}}
 	testing.expect(t, doc_apply(d, above[:], .Insert), "an edit above")
-	testing.expect_value(t, collections.array_alloc_slice(&d.hints)[0].line, 4)
+	testing.expect_value(t, collections.to_slice(&d.hints)[0].line, 4)
 	on_line := [1]text.Edit{{from = {4, 1}, to = {4, 1}, text = "y"}}
 	testing.expect(t, doc_apply(d, on_line[:], .Insert), "an edit on its line")
 	testing.expect_value(t, d.hints.count, 0)
@@ -220,7 +222,7 @@ focus_terminal_focus_editor_toggle_and_clicks :: proc(t: ^testing.T) {
 	testing.expect(t, ui.focus_key() == app.editor_key, "Focus Editor focuses editor")
 
 	// Clicking inside the terminal focuses the terminal again.
-	sh := collections.array_alloc_slice(&app.shells.list)[0]
+	sh := collections.to_slice(&app.shells.list)[0]
 	tv := terminal.view(sh.t)
 	term_pt := (tv.rect.min + tv.rect.max) * 0.5
 	session.event(s, {kind = .Mouse_Press, button = .Left, pos = term_pt, buttons = {.Left}})

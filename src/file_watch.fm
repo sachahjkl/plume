@@ -6,7 +6,6 @@
 // chooses (read it again, or keep the edits and write over it at the next save).
 
 #import "std:collections"
-fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
 filepath :: #import "std:path"
@@ -29,7 +28,7 @@ doc_watch_start :: proc(app: ^App) {
 	if app.headless && !app.watch_in_tests { return }
 	d := &app.doc_watch
 	d.app = app
-	d.files = collections.map_alloc_make(os.heap_allocator(), string, i64, 0)
+	d.files = collections.map_make(string, i64, 0, os.heap_allocator())
 	d.thread = thread.create_and_start_with_poly_data(d, doc_watch_run, context)
 }
 
@@ -41,7 +40,7 @@ doc_watch_stop :: proc(app: ^App) {
 	thread.destroy(d.thread)
 	fsx.watch_close(&d.watch)
 	files_clear(d)
-	collections.map_alloc_destroy(&d.files)
+	collections.destroy(&d.files)
 	d^ = {}
 }
 
@@ -49,9 +48,9 @@ doc_watch_stop :: proc(app: ^App) {
 files_clear :: proc(d: ^Doc_Watch) {
 	heap := os.heap_allocator()
 	for e in d.files.entries {
-		if e.state == .Occupied { memory.allocator_free_string(heap, e.key) }
+		if e.state == .Occupied { memory.free(e.key, heap) }
 	}
-	collections.map_alloc_clear(&d.files)
+	collections.clear(&d.files)
 }
 
 // The open files and their times handed to the thread; their folders watched. No system call here.
@@ -59,19 +58,20 @@ doc_watch_follow :: proc(app: ^App) {
 	d := &app.doc_watch
 	if d.thread == nil { return }
 	heap := os.heap_allocator()
-	folders := collections.array_alloc_make(context.temp_allocator, string, 0)
+	folders := collections.array_make(string, 0, context.temp_allocator)
 	sync.mutex_lock(&d.mutex)
 	files_clear(d)
-	for doc in collections.array_alloc_slice(&app.docs) {
+	for doc in collections.to_slice(&app.docs) {
 		if doc.path == "" || doc.stamp == 0 { continue }
-		collections.map_alloc_set(&d.files, strings.clone_or_empty(heap, doc.path), doc.stamp)
+		p_clone, _ := strings.clone(doc.path, heap)
+		collections.set(&d.files, p_clone, doc.stamp)
 		dir := filepath.parent(doc.path)
 		seen := false
-		for f in collections.array_alloc_slice(&folders) { if f == dir { seen = true } }
-		if !seen { collections.array_alloc_append(&folders, dir) }
+		for f in collections.to_slice(&folders) { if f == dir { seen = true } }
+		if !seen { collections.append(&folders, dir) }
 	}
 	sync.mutex_unlock(&d.mutex)
-	fsx.watch_set(&d.watch, collections.array_alloc_slice(&folders))
+	fsx.watch_set(&d.watch, collections.to_slice(&folders))
 }
 
 @(private = "file")
@@ -81,30 +81,32 @@ doc_watch_run :: proc(d: ^Doc_Watch) {
 		changed, closed := fsx.watch_wait(&d.watch)
 		if closed { break }
 		if len(changed) > 0 { doc_watch_check(d) }
-		memory.allocator_free_all(context.temp_allocator)
+		memory.free_all(context.temp_allocator)
 	}
 }
 
 @(private = "file")
 doc_watch_check :: proc(d: ^Doc_Watch) {
 	sync.mutex_lock(&d.mutex)
-	paths := collections.array_alloc_make(context.temp_allocator, string, d.files.count)
-	stamps := collections.array_alloc_make(context.temp_allocator, i64, d.files.count)
+	paths := collections.array_make(string, d.files.count, context.temp_allocator)
+	stamps := collections.array_make(i64, d.files.count, context.temp_allocator)
 	for e in d.files.entries {
 		if e.state != .Occupied { continue }
-		collections.array_alloc_append(&paths, strings.clone_or_empty(context.temp_allocator, e.key))
-		collections.array_alloc_append(&stamps, e.value)
+		k_clone, _ := strings.clone(e.key, context.temp_allocator)
+		collections.append(&paths, k_clone)
+		collections.append(&stamps, e.value)
 	}
 	sync.mutex_unlock(&d.mutex)
-	for p, i in collections.array_alloc_slice(&paths) {
+	for p, i in collections.to_slice(&paths) {
 		_, now, ok := fsx.stat(p)
 		if !ok || now == stamps.data[i] { continue }
 		sync.mutex_lock(&d.mutex)
-		if vp, still := collections.map_alloc_get_ptr(&d.files, p); still { vp^ = now }   // (told once)
+		if vp := collections.get_ptr(&d.files, p); vp != nil { vp^ = now }   // (told once)
 		sync.mutex_unlock(&d.mutex)
 		heap := os.heap_allocator()
-		c := memory.allocator_new(heap, Doc_Changed)
-		c^ = {app = d.app, path = strings.clone_or_empty(heap, p), stamp = now}
+		c, _ := memory.new(Doc_Changed, heap)
+		p_clone, _ := strings.clone(p, heap)
+		c^ = {app = d.app, path = p_clone, stamp = now}
 		if !ui.post(&d.app.main.state, doc_changed_on_disk, c) { doc_changed_free(c) }
 	}
 }
@@ -119,8 +121,8 @@ Doc_Changed :: struct {
 @(private = "file")
 doc_changed_free :: proc(c: ^Doc_Changed) {
 	heap := os.heap_allocator()
-	memory.allocator_free_string(heap, c.path)
-	memory.allocator_free_ptr(heap, c)
+	memory.free(c.path, heap)
+	memory.free(c, heap)
 }
 
 @(private = "file")
@@ -140,7 +142,7 @@ disk_changed :: proc(app: ^App, path: string, stamp: i64) {
 		d.disk_stamp = stamp
 	} else {
 		load_ask(app, d)
-		say(app, tr("%s changed on the disk and is read again"), fmt.value(name))
+		say(app, tr("{} changed on the disk and is read again"), name)
 	}
 	host.host_settle(&app.main)
 }

@@ -2,7 +2,6 @@
 
 // Each panel, read and driven as a tool does (debug.list, debug.set, debug.press) on a headless window.
 
-fmt :: #import "std:format"
 #import "std:strings"
 #import "std:testing"
 debug :: #import "trame:debug"
@@ -11,9 +10,9 @@ text :: #import "text"
 
 @(private = "file")
 listed :: proc(app: ^App) -> string {
-	sb := strings.allocator_builder_make(context.temp_allocator)
+	sb := strings.builder_make(0, context.temp_allocator)
 	debug.list(&app.main.state, &sb)
-	return strings.allocator_builder_to_string(&sb)
+	return strings.to_string(&sb)
 }
 
 @(test)
@@ -23,8 +22,8 @@ the_debug_panels_read_and_act :: proc(t: ^testing.T) {
 	session.wait_until(s, app, doc_ready, "the file")
 	all := listed(app)
 	for name in ([]string{PANEL_OPENING, PANEL_DOCUMENT, PANEL_EDITOR, PANEL_WORKERS, PANEL_FIND, PANEL_GIT, PANEL_SESSION, PANEL_FOLDER}) {
-		testing.expectf(t, !strings.has_prefix(name, "Plume "), "panel %s has no redundant Plume prefix", fmt.value(name))
-		testing.expectf(t, strings.contains(all, name), "the panel %s is listed", fmt.value(name))
+		testing.expectf(t, !strings.has_prefix(name, "Plume "), "panel {} has no redundant Plume prefix", name)
+		testing.expectf(t, strings.contains(all, name), "the panel {} is listed", name)
 	}
 	testing.expect(t, strings.contains(all, "dbg.odin"), "the document panel names the file")
 	d := current_doc(app)

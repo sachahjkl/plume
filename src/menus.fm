@@ -114,10 +114,10 @@ picker_menus_build :: proc(app: ^App, em: f32) {
 		ui.menu_heading(i18n.tr("Tab width"))
 		cur_w := d_tab(app, d)
 		for w in ([3]int{2, 4, 8}) {
-			if ui.menu_item(fmt.printf_alloc(context.temp_allocator, i18n.tr("Tab width: %d"), fmt.value(w)), checked = cur_w == w).clicked {
+			if ui.menu_item(fmt.temp(i18n.tr("Tab width: {}"), w), checked = cur_w == w).clicked {
 				d.tab_width = w
 				d.view.dirty = true
-				pref_set_string(app, "editor.tab_width", fmt.printf_alloc(context.temp_allocator, "%d", fmt.value(w)))
+				pref_set_string(app, "editor.tab_width", fmt.temp("{}", w))
 				focus_editor(app)
 			}
 		}
@@ -163,13 +163,13 @@ open_with_items :: proc(app: ^App) {
 // The menu bar of the title bar: File, Edit, Selection, View, Go, Find, Help. Each line is an action of the table
 // (its words, its keys, its icon), greyed when it cannot act.
 menus_bar :: proc(app: ^App, em: f32) {
-	file := ui.menu_bar_button(fmt.printf_alloc(context.temp_allocator, "%s###menu_file", fmt.value(i18n.tr("File"))))
-	edit := ui.menu_bar_button(fmt.printf_alloc(context.temp_allocator, "%s###menu_edit", fmt.value(i18n.tr("Edit"))))
-	sel  := ui.menu_bar_button(fmt.printf_alloc(context.temp_allocator, "%s###menu_selection", fmt.value(i18n.tr("Selection"))))
-	view := ui.menu_bar_button(fmt.printf_alloc(context.temp_allocator, "%s###menu_view", fmt.value(i18n.tr("View"))))
-	go   := ui.menu_bar_button(fmt.printf_alloc(context.temp_allocator, "%s###menu_go", fmt.value(i18n.tr("Go"))))
-	find := ui.menu_bar_button(fmt.printf_alloc(context.temp_allocator, "%s###menu_find", fmt.value(i18n.tr("Find"))))
-	help := ui.menu_bar_button(fmt.printf_alloc(context.temp_allocator, "%s###menu_help", fmt.value(i18n.tr("Help"))))
+	file := ui.menu_bar_button(fmt.temp("{}###menu_file", i18n.tr("File")))
+	edit := ui.menu_bar_button(fmt.temp("{}###menu_edit", i18n.tr("Edit")))
+	sel  := ui.menu_bar_button(fmt.temp("{}###menu_selection", i18n.tr("Selection")))
+	view := ui.menu_bar_button(fmt.temp("{}###menu_view", i18n.tr("View")))
+	go   := ui.menu_bar_button(fmt.temp("{}###menu_go", i18n.tr("Go")))
+	find := ui.menu_bar_button(fmt.temp("{}###menu_find", i18n.tr("Find")))
+	help := ui.menu_bar_button(fmt.temp("{}###menu_help", i18n.tr("Help")))
 	w := em * MENU_WIDTH_EM
 	if ui.menu(file, w) {
 		item(app, .New); item(app, .Open); item(app, .Open_Folder); item(app, .Recent)

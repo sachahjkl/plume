@@ -19,7 +19,7 @@ Memory :: struct {
 }
 
 memory_open :: proc(app: ^App) {
-	app.memory.recent = collections.array_alloc_make(os.heap_allocator(), string, 0)
+	app.memory.recent = collections.array_make(string, 0, os.heap_allocator())
 	store.open(&app.memory.files, app.headless ? "" : state_path("recent.txt"))
 	recent_mirror(app)
 }
@@ -28,21 +28,21 @@ memory_close :: proc(app: ^App) {
 	heap := os.heap_allocator()
 	m := &app.memory
 	store.close(&m.files)
-	for p in collections.array_alloc_slice(&m.recent) { memory.allocator_free_string(heap, p) }
-	collections.array_alloc_destroy(&m.recent)
+	for p in collections.to_slice(&m.recent) { memory.free(p, heap) }
+	collections.destroy(&m.recent)
 }
 
 // A file first of the list (and of the desktop's recent files).
 recent_add :: proc(app: ^App, path: string) {
 	if path == "" { return }
 	m := &app.memory
-	entries := collections.array_alloc_make(context.temp_allocator, store.Entry, RECENT_KEPT)
-	collections.array_alloc_append(&entries, store.Entry{path, "1"})
+	entries := collections.array_make(store.Entry, RECENT_KEPT, context.temp_allocator)
+	collections.append(&entries, store.Entry{path, "1"})
 	for e in store.list(&m.files) {
 		if e.key == path { continue }
-		if entries.count < RECENT_KEPT { collections.array_alloc_append(&entries, e) }
+		if entries.count < RECENT_KEPT { collections.append(&entries, e) }
 	}
-	store.replace(&m.files, collections.array_alloc_slice(&entries))
+	store.replace(&m.files, collections.to_slice(&entries))
 	recent_mirror(app)
 	launch(app, .Recent, path)
 }
@@ -56,9 +56,9 @@ recent_forget :: proc(app: ^App, path: string) {
 recent_mirror :: proc(app: ^App) {
 	heap := os.heap_allocator()
 	m := &app.memory
-	for p in collections.array_alloc_slice(&m.recent) { memory.allocator_free_string(heap, p) }
-	collections.array_alloc_clear(&m.recent)
-	for k in store.keys(&m.files) { collections.array_alloc_append(&m.recent, strings.clone_or_empty(heap, k)) }
+	for p in collections.to_slice(&m.recent) { memory.free(p, heap) }
+	collections.clear(&m.recent)
+	for k in store.keys(&m.files) { s, _ := strings.clone(k, heap); collections.append(&m.recent, s) }
 	m.version += 1
 }
 

@@ -130,12 +130,15 @@ lpf_live_diagnostics_hover_completion_and_crash_recovery :: proc(t: ^testing.T) 
 	}, "recovered provider reports E002")
 }
 
-// Opt-in headless video capture of REAL Plume running LPF live.
+// Opt-in headless video capture of REAL Plume running Formula's native LPF compiler provider live.
 // Run with -D PLUME_LPF_VIDEO=/path/to/frames.rgba (1280x760 RGBA, 30 fps).
 @(test)
 lpf_plume_video_capture :: proc(t: ^testing.T) {
 	#if LPF_VIDEO_OUT == "" { return }
-	provider_bin := "../lpf/build/lpf_provider"
+	provider_bin := "../formula/build/selfhost/stage3_release"
+	if !os.exists(provider_bin) {
+		provider_bin = "../lpf/build/lpf_provider"
+	}
 	if !os.exists(provider_bin) { return }
 
 	// Set up a crisp 1280x760 Plume window with all lines visible from the top.
@@ -143,7 +146,7 @@ lpf_plume_video_capture :: proc(t: ^testing.T) {
 	s, app := start(t, []Open_Request{{path = path, line = 1, col = 1}}, {1280, 760})
 	session.wait_until(s, app, doc_ready, "file loaded")
 	session.frames(s, 2)
-	// Set syntax language explicitly so Plume highlights Formula/Odin cleanly
+	// Set syntax language explicitly so Plume highlights Formula cleanly
 	if lang, ok := syntax.language("odin"); ok {
 		d := current_doc(app)
 		d.language, d.has_language = lang, true
@@ -178,7 +181,7 @@ lpf_plume_video_capture :: proc(t: ^testing.T) {
 		}
 	}
 
-	// Open Plume's real Debug Panel on the right showing the live LPF panel!
+	// Open Plume's real Debug Panel on the right showing the live Formula LPF panel!
 	lpf_start(app, provider_bin)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
 		return app.lpf.stats.state == .Ready && app.lpf.stats.provider_pid != 0
@@ -188,23 +191,32 @@ lpf_plume_video_capture :: proc(t: ^testing.T) {
 	focus_editor(app)
 	session.frames(s, 2)
 	doc_caret(d, {23, 1})
-	step_and_rec(f, s, 24) // 0.8s establishing shot (real Plume + LPF Debug Panel)
+	step_and_rec(f, s, 24) // 0.8s establishing shot (real Plume + Formula LPF Debug Panel)
 
-	// Scene 1: Live typing -> unclosed string diagnostic -> fix quote (3.5s)
-	err_text := "msg := \"unterminated"
+	// Scene 1: Real Formula type-checker diagnostic (type mismatch u32 vs string) -> fix -> clears!
+	err_text := "bad: u32 = \"wrong\""
 	for i in 0 ..< len(err_text) {
 		session.type_text(s, err_text[i : i + 1])
 		step_and_rec(f, s, 2)
 	}
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
 		return current_doc(app).hints.count > 0
-	}, "E001 shown")
-	step_and_rec(f, s, 35) // hold so viewer reads E001 wavy underline + inline text + LPF debug panel
+	}, "real type error shown")
+	step_and_rec(f, s, 40) // hold so viewer reads Formula's real type mismatch diagnostic
 
-	session.type_text(s, "\"")
+	// Backspace `"wrong"` and replace with valid u32 `64`
+	for _ in 0 ..< 7 {
+		session.key(s, .Backspace)
+		step_and_rec(f, s, 1)
+	}
+	fix_text := "64"
+	for i in 0 ..< len(fix_text) {
+		session.type_text(s, fix_text[i : i + 1])
+		step_and_rec(f, s, 2)
+	}
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
 		return current_doc(app).hints.count == 0
-	}, "E001 cleared")
+	}, "type error cleared")
 	step_and_rec(f, s, 18)
 
 	// Scene 2: Live completion popup + arrow selection + Tab accept (3.5s)

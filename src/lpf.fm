@@ -745,8 +745,10 @@ worker_resolve_provider :: proc(client: ^Lpf_Client, alloc: Allocator) -> string
 		if os.exists(cand) { return cand }
 		memory.free(cand, alloc)
 	}
-	// Sibling monorepo checkout during local development
-	candidates := [3]string{
+	// Sibling monorepo checkouts during local development (prefer real Formula compiler LPF provider)
+	candidates := [5]string{
+		"../formula/build/selfhost/stage3_release",
+		"/home/sacha/Projects/formula/build/selfhost/stage3_release",
 		"../lpf/build/lpf_provider",
 		"/home/sacha/Projects/lpf/build/lpf_provider",
 		"build/lpf_provider",

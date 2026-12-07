@@ -130,6 +130,103 @@ lpf_live_diagnostics_hover_completion_and_crash_recovery :: proc(t: ^testing.T) 
 	}, "recovered provider reports E002")
 }
 
+@(test)
+lpf_signature_symbols_and_references :: proc(t: ^testing.T) {
+	provider_bin := "../formula/build/selfhost/stage3_release"
+	if !os.exists(provider_bin) {
+		provider_bin = "../lpf/build/lpf_provider"
+	}
+	if !os.exists(provider_bin) { return }
+
+	path := write_file(t, "ring_demo.fm", transmute([]u8)string(LPF_SAMPLE))
+	s, app := start(t, []Open_Request{{path = path, line = 24, col = 2}}, {1280, 760})
+	session.wait_until(s, app, doc_ready, "file loaded")
+	session.frames(s, 2)
+	focus_editor(app)
+	session.frames(s, 2)
+
+	lpf_start(app, provider_bin)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return app.lpf.stats.state == .Ready && app.lpf.stats.provider_pid != 0
+	}, "lpf provider ready")
+
+	d := current_doc(app)
+
+	// 1. Signature help: single-argument call `compute_stride(len)` with caret inside parens
+	call_line := doc_primary(d).head.line
+	session.type_text(s, "s := compute_stride(len)")
+	session.key(s, .Left) // caret after `len`, before `)`
+	session.frames(s, 2)
+	lpf_query_signature(app, d, doc_primary(d).head)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return app.lpf.sig.open && strings.contains(app.lpf.sig.label, "compute_stride")
+	}, "signature help opens for compute_stride")
+	testing.expect_value(t, app.lpf.sig.active_param, u16(0))
+	testing.expect_value(t, app.lpf.sig.param_count, u8(1))
+	testing.expect(t, strings.contains(app.lpf.sig.label, "payload_len"), "signature label contains payload_len")
+
+	// Escape clears signature help
+	session.key(s, .Escape)
+	session.frames(s, 2)
+	testing.expect(t, !app.lpf.sig.open, "Escape clears signature help")
+
+	// Multi-argument call `complete_frame(cur, s)` with caret after `, ` -> active_param == 1, param_count == 2
+	session.key(s, .Right)
+	session.key(s, .Return)
+	session.type_text(s, "complete_frame(cur, s)")
+	session.key(s, .Left)
+	session.key(s, .Left) // caret right after `, `
+	session.frames(s, 2)
+	lpf_query_signature(app, d, doc_primary(d).head)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return app.lpf.sig.open && strings.contains(app.lpf.sig.label, "complete_frame") && app.lpf.sig.active_param == 1
+	}, "signature help opens for complete_frame second param")
+	testing.expect_value(t, app.lpf.sig.param_count, u8(2))
+	testing.expect_value(t, app.lpf.sig.active_param, u16(1))
+	session.key(s, .Escape)
+	session.frames(s, 2)
+	testing.expect(t, !app.lpf.sig.open, "Escape clears multi-arg signature help")
+
+	// 2. Document symbols: lists all four top-level procedures
+	lpf_query_symbols(app, d)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return app.lpf.symbols.open && app.lpf.symbols.items.count >= 4
+	}, "document symbols arrive")
+	has_stride, has_checksum, has_complete, has_run := false, false, false, false
+	for it in collections.to_slice(&app.lpf.symbols.items) {
+		if it.name == "compute_stride" { has_stride = true }
+		if it.name == "compute_checksum" { has_checksum = true }
+		if it.name == "complete_frame" { has_complete = true }
+		if it.name == "run_frame" { has_run = true }
+	}
+	testing.expect(t, has_stride, "symbols includes compute_stride")
+	testing.expect(t, has_checksum, "symbols includes compute_checksum")
+	testing.expect(t, has_complete, "symbols includes complete_frame")
+	testing.expect(t, has_run, "symbols includes run_frame")
+	session.key(s, .Escape)
+	session.frames(s, 2)
+	testing.expect(t, !app.lpf.symbols.open, "Escape closes symbols popover")
+
+	// 3. Find references on `compute_stride`: returns declaration + call site (>= 2 locations)
+	col := strings.index(text.line(d.version, call_line), "compute_stride") + 3
+	doc_caret(d, {call_line, col})
+	session.frames(s, 2)
+	lpf_query_references(app, d, doc_primary(d).head)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return app.lpf.refs.open && app.lpf.refs.items.count >= 2
+	}, "references arrive for compute_stride")
+	has_decl, has_call := false, false
+	for it in collections.to_slice(&app.lpf.refs.items) {
+		if it.pos.line == 6 { has_decl = true }
+		if it.pos.line == call_line { has_call = true }
+	}
+	testing.expect(t, has_decl, "references includes declaration line")
+	testing.expect(t, has_call, "references includes call site line")
+	session.key(s, .Escape)
+	session.frames(s, 2)
+	testing.expect(t, !app.lpf.refs.open, "Escape closes references popover")
+}
+
 // Opt-in headless video capture of REAL Plume running Formula's native LPF compiler provider live.
 // Run with -D PLUME_LPF_VIDEO=/path/to/frames.rgba (1280x760 RGBA, 30 fps).
 @(test)

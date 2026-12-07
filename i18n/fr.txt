@@ -103,6 +103,15 @@ fr Afficher les complétions
 en Show symbol info
 fr Afficher les infos du symbole
 
+en Show signature help
+fr Afficher l'aide de signature
+
+en Document symbols
+fr Symboles du document
+
+en Find references
+fr Rechercher les références
+
 en LPF inspector
 fr Inspecteur LPF
 
@@ -498,6 +507,9 @@ fr Copier la signature
 
 en Signature copied
 fr Signature copiée
+
+en References
+fr Références
 
 en The file is too large to preview.
 fr Le fichier est trop volumineux pour l'aperçu.

@@ -24,9 +24,15 @@ editor_input :: proc(app: ^App, d: ^Doc, c: ^ui.Box, sb: ^ui.Box, e: ^Editor_Dra
 	if ui.focus_key() != c.key { return }
 	if d.version == nil { return }
 	if lpf_comp_keys(app, d) { return }
+	if ui.key_press(.Escape) && (app.lpf.sig.open || app.lpf.symbols.open || app.lpf.refs.open) {
+		lpf_sig_clear(&app.lpf)
+		lpf_symbols_clear(&app.lpf)
+		lpf_refs_clear(&app.lpf)
+		return
+	}
 	before_rev := d.revision
 	before_sels := sels_key(d)
-	keys_typing(app, d)
+	typed := keys_typing(app, d)
 	keys_deleting(app, d)
 	keys_moves(app, d, sb)
 	keys_clipboard(app, d, c)
@@ -37,6 +43,11 @@ editor_input :: proc(app: ^App, d: ^Doc, c: ^ui.Box, sb: ^ui.Box, e: ^Editor_Dra
 			lpf_hover_clear(&app.lpf)
 			doc_changed(app, d)
 			lpf_maybe_trigger_comp(app, d)
+			if strings.index_byte(typed, ')') >= 0 {
+				lpf_sig_clear(&app.lpf)
+			} else if strings.index_byte(typed, '(') >= 0 || strings.index_byte(typed, ',') >= 0 {
+				lpf_query_signature(app, d, doc_primary(d).head)
+			}
 		} else if app.lpf.comp.open {
 			lpf_comp_clear(&app.lpf)
 		}
@@ -99,6 +110,9 @@ pointer_input :: proc(app: ^App, d: ^Doc, c: ^ui.Box, sb: ^ui.Box, sig: ui.Signa
 		case clicks == 2:
 			lpf_comp_clear(&app.lpf)
 			lpf_hover_clear(&app.lpf)
+			lpf_sig_clear(&app.lpf)
+			lpf_symbols_clear(&app.lpf)
+			lpf_refs_clear(&app.lpf)
 			lo, hi := word_at(text.line(d.version, p.line), p.col)
 			collections.clear(&d.sels)
 			collections.append(&d.sels, Sel{anchor = {p.line, lo}, head = {p.line, hi}, cells = -1})
@@ -107,6 +121,9 @@ pointer_input :: proc(app: ^App, d: ^Doc, c: ^ui.Box, sb: ^ui.Box, sig: ui.Signa
 		case:
 			lpf_comp_clear(&app.lpf)
 			lpf_hover_clear(&app.lpf)
+			lpf_sig_clear(&app.lpf)
+			lpf_symbols_clear(&app.lpf)
+			lpf_refs_clear(&app.lpf)
 			doc_caret(d, p)
 			v.drag = .Text
 		}
@@ -208,13 +225,16 @@ char_kind :: proc(r: rune) -> int {
 // Typing
 
 @(private = "file")
-keys_typing :: proc(app: ^App, d: ^Doc) {
+keys_typing :: proc(app: ^App, d: ^Doc) -> (typed: string) {
 	st := &app.main.state
 	if st.typed.count > 0 && .Ctrl not_in st.typed_mods && .Alt not_in st.typed_mods {
 		b := strings.builder_make(0, context.temp_allocator)
 		for r in collections.to_slice(&st.typed) { if r >= ' ' && r != 0x7f { strings.builder_write_rune(&b, rune(r)) } }
 		collections.clear(&st.typed)
-		if s := strings.to_string(&b); s != "" { insert_typed(app, d, s) }
+		if s := strings.to_string(&b); s != "" {
+			typed = s
+			insert_typed(app, d, s)
+		}
 	}
 	if d.results {
 		if ui.key_press(.Return) { results_go(app, d, doc_primary(d).head.line) }
@@ -223,6 +243,7 @@ keys_typing :: proc(app: ^App, d: ^Doc) {
 	if ui.key_press(.Return) || ui.key_press(.Return, {.Shift}) { newline(app, d) }
 	if ui.key_press(.Tab) { tab_key(app, d, false) }
 	if ui.key_press(.Tab, {.Shift}) { tab_key(app, d, true) }
+	return
 }
 
 // The same text over every selection.

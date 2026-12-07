@@ -20,7 +20,7 @@ Action :: enum u8 {
 	Go_To_File,
 	Run_Recipe, Rerun_Recipe, Terminal, Focus_Terminal, Focus_Editor, Toggle_Terminal, Next_Place, Previous_Place, Reopen_Tab,
 	Undo, Redo, Find, Replace, Find_Next, Find_Previous, Find_In_Files, Go_To_Line,
-	Go_To_Definition, Trigger_Suggest, Show_Hover, Open_Lpf_Debug,
+	Go_To_Definition, Trigger_Suggest, Show_Hover, Show_Signature, Document_Symbols, Find_References, Open_Lpf_Debug,
 	Select_Next, Select_All_Matches, Split_Lines, Select_Line, Delete_Line, Duplicate_Line, Move_Line_Up, Move_Line_Down,
 	Toggle_Comment, Join_Lines, Line_Below, Line_Above, Go_To_Bracket, Upper_Case, Lower_Case, Sort_Lines,
 	Fold, Unfold, Fold_All, Unfold_All, Next_Change, Previous_Change, Show_Change,
@@ -64,6 +64,9 @@ ACTIONS := [Action]ui.Command{
 	.Go_To_Definition = {id = "go_to_definition", label = i18n.later("Go to definition"), group = i18n.later("Code"), keys = {{.F12, {}}}, icon = lucide.ARROW_UP_RIGHT, tags = {"symbol", "declaration", "jump", "lpf"}},
 	.Trigger_Suggest  = {id = "trigger_suggest", label = i18n.later("Show completions"), group = i18n.later("Code"), keys = {{.Space, {.Ctrl}}}, icon = lucide.CODE, tags = {"autocomplete", "suggest", "lpf"}},
 	.Show_Hover       = {id = "show_hover", label = i18n.later("Show symbol info"), group = i18n.later("Code"), keys = {{.I, {.Ctrl, .Shift}}}, icon = lucide.INFO, tags = {"hover", "documentation", "signature", "lpf"}},
+	.Show_Signature   = {id = "show_signature", label = i18n.later("Show signature help"), group = i18n.later("Code"), keys = {{.Space, {.Ctrl, .Shift}}}, icon = lucide.CODE, tags = {"signature", "parameters", "arguments", "lpf"}},
+	.Document_Symbols = {id = "document_symbols", label = i18n.later("Document symbols"), group = i18n.later("Code"), icon = lucide.LIST, tags = {"outline", "symbols", "functions", "lpf"}},
+	.Find_References  = {id = "find_references", label = i18n.later("Find references"), group = i18n.later("Code"), keys = {{.F12, {.Shift}}}, icon = lucide.SEARCH, tags = {"references", "usages", "callers", "lpf"}},
 	.Open_Lpf_Debug   = {id = "open_lpf_debug", label = i18n.later("LPF inspector"), group = i18n.later("View"), icon = lucide.CPU, tags = {"lpf", "debug", "ring", "shm", "provider"}, scope = .Window},
 	.Select_Next    = {id = "select_next", label = i18n.later("Select the next one too"), group = i18n.later("Selection"), keys = {{.D, {.Ctrl}}}, icon = lucide.TEXT_CURSOR_INPUT, tags = {"multiple cursors", "occurrence", "word"}},
 	.Select_All_Matches = {id = "select_all_matches", label = i18n.later("Select every one"), group = i18n.later("Selection"), keys = {{.L, {.Ctrl, .Shift}}}, icon = lucide.SQUARE_DASHED_TEXT, tags = {"multiple cursors", "occurrences", "all"}},
@@ -145,6 +148,7 @@ action_enabled :: proc(app: ^App, a: Action) -> bool {
 	case .Reload:          return named
 	case .Close_Tab:       return d != nil
 	case .Find, .Replace, .Find_Next, .Find_Previous, .Go_To_Line, .Go_To_Definition, .Trigger_Suggest, .Show_Hover,
+	     .Show_Signature, .Document_Symbols, .Find_References,
 	     .Go_To_Bracket, .Fold, .Unfold, .Fold_All, .Unfold_All,
 	     .Select_Next, .Select_All_Matches, .Split_Lines, .Select_Line, .Language, .Focus_Editor:
 		return doc
@@ -214,6 +218,9 @@ action_run :: proc(app: ^App, a: Action) {
 	case .Go_To_Definition: lpf_query_definition(app, d, doc_primary(d).head)
 	case .Trigger_Suggest:  lpf_query_completion(app, d, doc_primary(d).head)
 	case .Show_Hover:       lpf_show_hover_at_caret(app, d)
+	case .Show_Signature:   lpf_query_signature(app, d, doc_primary(d).head)
+	case .Document_Symbols: lpf_query_symbols(app, d)
+	case .Find_References:  lpf_query_references(app, d, doc_primary(d).head)
 	case .Open_Lpf_Debug:   debug_open_lpf(app)
 	case .Select_Next:    select_next(app, d)
 	case .Select_All_Matches: select_all_matches(app, d)

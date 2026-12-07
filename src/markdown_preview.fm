@@ -11,7 +11,7 @@ fmt :: #import "std:format"
 #import "std:os"
 filepath :: #import "std:path"
 #import "std:strings"
-ascii :: #import "trame:ascii"
+ascii :: #import "std:text/ascii"
 host :: #import "trame:host"
 markdown :: #import "trame:markdown"
 tasks :: #import "trame:tasks"
@@ -46,7 +46,7 @@ Markdown_Preview :: struct {
 
 is_markdown_path :: proc(path: string) -> bool {
 	if path == "" { return false }
-	ext := ascii.lower(filepath.extension(path), context.temp_allocator)
+	ext := (ascii.lower(filepath.extension(path), context.temp_allocator) or_else "")
 	return ext == ".md" || ext == ".markdown" || ext == ".mdown" || ext == ".mkd"
 }
 

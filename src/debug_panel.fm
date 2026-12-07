@@ -6,8 +6,8 @@
 // ("Document/Read again"). The tests press and set them on a headless window (debug_panel_test.fm).
 
 #import "std:collections"
-#import "std:strings"
 time :: #import "std:temporal"
+gt_base :: #import "trame:base"
 debug :: #import "trame:debug"
 host :: #import "trame:host"
 tasks :: #import "trame:tasks"
@@ -46,28 +46,19 @@ watch_val :: proc(label: string, val: $T) {
 // The opening's steps, the frames' builds, and the switch that holds the optional work back.
 @(private = "file")
 panel_opening :: proc(app: ^App) {
-	watch_val("first text frame (ms)", ms(app.first_text_frame))
+	steps_buf: [gt_base.START_STEPS_MAX]gt_base.Start_Step
+	steps := gt_base.start_steps(steps_buf[:])
+	first_text_ms, has_first := start_step_ms(steps, "plume: first text frame")
+	watch_val("first text frame (ms)", has_first ? first_text_ms : ms(app.first_text_frame))
 	watch_val("first build (ms)", ms(app.first_build))
 	if debug.section("Steps (ms from the start)") {
-		for d, p in app.phases {
-			name, _ := strings.to_lower(open_phase_name(p), context.temp_allocator)
-			watch_val(name, ms(d))
+		for s in steps {
+			watch_val(s.what, s.ms)
 		}
 	}
 	watch_val("frames", app.frames)
 	debug.plot("build (ms)", &app.build_ms)
 	debug.toggle("hold colours, git and the tree", &app.hold_optional)
-}
-
-open_phase_name :: proc(p: Phase) -> string {
-	switch p {
-	case .Settings:    return "Settings"
-	case .Window:      return "Window"
-	case .Watch:       return "Watch"
-	case .Ready:       return "Ready"
-	case .First_Frame: return "First_Frame"
-	}
-	return ""
 }
 
 // The current document: its file, its text, its format (switched live), its history; acts on it.

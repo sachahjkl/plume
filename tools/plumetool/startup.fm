@@ -1,43 +1,86 @@
 #module plumetool
 
 // startup: the opening's times, measured (src/md/features/opening.md). The release build is run with --probe-start on a
-// file (a source of the toolkit's, of a usual length, by default) several times: each run prints the time from the
-// process's start to the window, and to the first frame that drew the file's text; the median of each is printed.
+// file (a source of the toolkit's, of a usual length, by default) several times: each run opens through host_open and
+// prints the time from the process's start (trame:base start_steps: both the toolkit's steps, including the early
+// device, and plume's) to the window and to the first frame that drew the file's text; the medians are printed.
 // The window is the headless one (the software renderer): the numbers compare builds on one machine; a window of the
 // system on a graphics card opens faster.
 
 #import "std:collections"
 fmt :: #import "std:format"
+#import "std:os"
 #import "std:slice"
 #import "std:strings"
 time :: #import "std:temporal"
 #import "std:text/strconv"
 cli :: #import "trame:cli"
-toolbox :: #import "trame:toolbox"
+tk_process :: #import "trame:process"
 
 STARTUP_FILE_DEFAULT :: "ext/gui_toolkit/src/ui/text_edit.fm"
 STARTUP_RUNS_DEFAULT :: 9
+
+@(private = "file")
+Step_Samples :: struct {
+	what:   string,
+	values: collections.Array(f64),
+}
+
+// Parses one line emitted by trame:base start_print: "start: <ms> ms  <what>".
+@(private = "file")
+parse_start_step_line :: proc(line: string) -> (what: string, ms: f64, ok: bool) {
+	rest := strings.trim_space(line)
+	if !strings.has_prefix(rest, "start:") { return }
+	rest = strings.trim_left_space(rest[len("start:"):])
+	sp := strings.index_byte(rest, ' ')
+	if sp <= 0 { return }
+	v, parsed := strconv.parse_f64(rest[:sp])
+	if !parsed { return }
+	rest = strings.trim_left_space(rest[sp:])
+	if !strings.has_prefix(rest, "ms") { return }
+	rest = strings.trim_space(rest[len("ms"):])
+	if len(rest) == 0 { return }
+	return rest, v, true
+}
+
+@(private = "file")
+record_step_sample :: proc(all: ^collections.Array(Step_Samples), what: string, ms: f64, cap_runs: int) {
+	items := collections.to_slice(all)
+	for &s in items {
+		if s.what == what {
+			collections.append(&s.values, ms)
+			return
+		}
+	}
+	name, _ := strings.clone(what, context.temp_allocator)
+	vals := collections.array_make(f64, cap_runs, context.temp_allocator)
+	collections.append(&vals, ms)
+	collections.append(all, Step_Samples{what = name, values = vals})
+}
 
 run_startup :: proc(args: []string) -> cli.Exit {
 	file := STARTUP_FILE_DEFAULT
 	runs := STARTUP_RUNS_DEFAULT
 	if len(args) > 0 { file = args[0] }
 	if len(args) > 1 { runs, _ = strconv.parse_int(args[1]) }
-	window := collections.array_make(f64, max(runs, 1), context.temp_allocator)
-	text := collections.array_make(f64, max(runs, 1), context.temp_allocator)
-	wall := collections.array_make(f64, max(runs, 1), context.temp_allocator)
-	for _ in 0 ..< max(runs, 1) {
+	n := max(runs, 1)
+	window := collections.array_make(f64, n, context.temp_allocator)
+	text := collections.array_make(f64, n, context.temp_allocator)
+	wall := collections.array_make(f64, n, context.temp_allocator)
+	steps := collections.array_make(Step_Samples, 0, context.temp_allocator)
+	for _ in 0 ..< n {
 		t0 := time.monotonic_now()
-		out, code := toolbox.capture({PROGRAM, "--probe-start", file})
+		r := tk_process.run({PROGRAM, "--probe-start", file}, {}, context.temp_allocator)
 		took := time.duration_milliseconds(time.monotonic_since(t0))
-		if code != 0 {
-			fmt.eprintln("startup: the probe failed: {}", out)
+		if !r.ok {
+			if len(r.stderr) > 0 { _ = os.write_standard_error(r.stderr) }
+			fmt.eprintln("startup: the probe failed: {}", r.stdout)
 			return .Failed
 		}
 		// "window 41.2 ms, first text frame 63.0 ms"
-		parts, _ := strings.fields(strings.trim_space(out), context.temp_allocator)
+		parts, _ := strings.fields(strings.trim_space(r.stdout), context.temp_allocator)
 		if len(parts) < 8 {
-			fmt.eprintln("startup: what is {}", out)
+			fmt.eprintln("startup: what is {}", r.stdout)
 			return .Failed
 		}
 		w, _ := strconv.parse_f64(parts[1])
@@ -45,9 +88,18 @@ run_startup :: proc(args: []string) -> cli.Exit {
 		collections.append(&window, w)
 		collections.append(&text, f)
 		collections.append(&wall, took)
+		lines, _ := strings.split(r.stderr, "\n", context.temp_allocator)
+		for line in lines {
+			if what, ms, ok := parse_start_step_line(line); ok {
+				record_step_sample(&steps, what, ms, n)
+			}
+		}
 	}
 	median :: proc(v: []f64) -> f64 { slice.sort(v); return v[len(v) / 2] }
 	fmt.println("startup ({} runs, {}): window {:.1f} ms, first text frame {:.1f} ms, whole process {:.1f} ms (medians)",
 		text.count, file, median(collections.to_slice(&window)), median(collections.to_slice(&text)), median(collections.to_slice(&wall)))
+	for &s in collections.to_slice(&steps) {
+		fmt.println("  start: {:>7.1f} ms  {}", median(collections.to_slice(&s.values)), s.what)
+	}
 	return .Done
 }

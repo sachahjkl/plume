@@ -7,6 +7,7 @@ fmt :: #import "std:format"
 #import "std:strings"
 time :: #import "std:temporal"
 #import "std:text/strconv"
+gt_base :: #import "trame:base"
 #import "trame:cli"
 host :: #import "trame:host"
 instance :: #import "trame:instance"
@@ -21,8 +22,8 @@ APP_TITLE   :: "Plume"
 APP_FOLDER  :: "FromentSoftware" + platform.USER_DIR_SEPARATOR + APP_TITLE
 
 main :: proc() {
-	started := time.monotonic_now()
-	cli.exit(run(os.args[1:], started))
+	_ = gt_base.start_mark("plume: main")
+	cli.exit(run(os.args[1:]))
 }
 
 USAGE :: `plume: text editor
@@ -41,7 +42,7 @@ USAGE :: `plume: text editor
   --pref name=value      a preference for this run only
 `
 
-run :: proc(given: []string, started: time.Monotonic_Instant) -> cli.Exit {
+run :: proc(given: []string) -> cli.Exit {
 	cmd, args_arr := setup.command_of(given)
 	if setup.command_alone(cmd) { return setup.command_run(cmd, setup_options(), process.console_write) }
 	args := collections.to_slice(&args_arr)
@@ -84,7 +85,7 @@ run :: proc(given: []string, started: time.Monotonic_Instant) -> cli.Exit {
 	}
 	path_slice := collections.to_slice(&paths)
 	pref_slice := collections.to_slice(&prefs)
-	if probe { return probe_start(path_slice, pref_slice, started) }
+	if probe { return probe_start(path_slice, pref_slice) }
 
 	// One window per person: a second start hands its files to the first, which opens them, and ends.
 	message := app_message_make(platform.activation_token_from_env(context.temp_allocator), path_slice, setup_asked)
@@ -98,7 +99,7 @@ run :: proc(given: []string, started: time.Monotonic_Instant) -> cli.Exit {
 	context = ctx
 	defer host.program_end(&p)
 
-	app := app_open({paths = path_slice, pref_args = pref_slice, last_crash = p.last_crash, started = started})
+	app := app_open({paths = path_slice, pref_args = pref_slice, last_crash = p.last_crash})
 	if app == nil {
 		if outcome == .First { instance.owner_stop(&owner) }
 		_ = os.write_standard_error("plume: no window could be opened\n")
@@ -145,22 +146,25 @@ parse_place :: proc(a: string) -> Open_Request {
 	return r
 }
 
-// --probe-start: the program with no window of the system on the files given; the times from the process's start to the
-// window, to the text read, and to the first frame that drew it, printed (src/md/features/opening.md).
-probe_start :: proc(paths: []Open_Request, prefs: []string, started: time.Monotonic_Instant) -> cli.Exit {
-	app := app_open({paths = paths, pref_args = prefs, headless = true, started = started, probe = true, size = {1100, 800}})
+// --probe-start: opens the files given through host_open (no window of the system), waits for the first frame that drew
+// the text (or the first frame when no file is given), and prints the times from the process's start via base.start_steps
+// (both the toolkit's steps, including the early device, and plume's; src/md/features/opening.md).
+probe_start :: proc(paths: []Open_Request, prefs: []string) -> cli.Exit {
+	app := app_open({paths = paths, pref_args = prefs, headless = true, size = {1100, 800}})
 	if app == nil { _ = os.write_standard_error("plume: no window could be opened\n"); return .Failed }
-	opened := time.monotonic_since(started)
+	want_text := len(paths) > 0
 	deadline := time.monotonic_now()
-	for app.first_text_frame == 0 && time.monotonic_since(deadline) < 10 * time.Second {
+	for (want_text ? app.first_text_frame == 0 : app.phases[.First_Frame] == 0) && time.monotonic_since(deadline) < 10 * time.Second {
 		app_step(app)
-		if app.first_text_frame == 0 { platform.precise_sleep(time.Millisecond / 2) }
+		if want_text ? app.first_text_frame == 0 : app.phases[.First_Frame] == 0 { platform.precise_sleep(time.Millisecond / 2) }
 	}
-	fmt.println("window {:.1f} ms, first text frame {:.1f} ms",
-		time.duration_milliseconds(opened), time.duration_milliseconds(app.first_text_frame))
-	for d, p in app.phases {
-		fmt.eprintln("  {}: {:.1f} ms", open_phase_name(p), time.duration_milliseconds(d))
-	}
+	steps_buf: [gt_base.START_STEPS_MAX]gt_base.Start_Step
+	steps := gt_base.start_steps(steps_buf[:])
+	window_ms, has_window := start_step_ms(steps, "host: renderer")
+	if !has_window { window_ms, _ = start_step_ms(steps, "plume: window") }
+	first_ms, _ := start_step_ms(steps, want_text ? "plume: first text frame" : "plume: first frame")
+	fmt.println("window {:.1f} ms, first text frame {:.1f} ms", window_ms, first_ms)
+	gt_base.start_print()
 	fmt.eprintln("  the first frame's build: {:.1f} ms, frames {}",
 		time.duration_milliseconds(app.first_build), app.frames)
 	app_close(app)

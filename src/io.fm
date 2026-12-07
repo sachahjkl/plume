@@ -10,6 +10,7 @@
 #import "std:os"
 filepath :: #import "std:path"
 #import "std:strings"
+gt_base :: #import "trame:base"
 fsx :: #import "trame:fsx"
 host :: #import "trame:host"
 syntax :: #import "trame:syntax"
@@ -173,6 +174,7 @@ can_write :: proc(l: ^Load) -> bool { return l.app.writable != nil ? l.app.writa
 // The answer posted once the window is there (a file asked on the command line is read while the window opens).
 @(private = "file")
 post_load :: proc(l: ^Load) {
+	_ = gt_base.start_mark("plume: file read")
 	ready_wait(&l.app.ready)
 	if !ui.post(&l.app.main.state, load_done, l) { load_free(l) }
 }

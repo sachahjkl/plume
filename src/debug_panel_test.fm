@@ -64,7 +64,9 @@ the_debug_panels_read_and_act :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(listed(app), "in a repository"), "the git panel")
 	testing.expect_value(t, debug.press(&app.main.state, PANEL_GIT + "/Compare now"), "")
 
-	// Opening: the switch that holds the optional work
+	// Opening: the steps from base.start_steps and the switch that holds the optional work
+	testing.expect(t, strings.contains(all, "host: renderer"), "the opening panel lists toolkit start steps")
+	testing.expect(t, strings.contains(all, "plume: ready"), "the opening panel lists plume start steps")
 	testing.expect_value(t, debug.set(&app.main.state, PANEL_OPENING + "/hold colours, git and the tree", "true"), "")
 	testing.expect(t, app.hold_optional, "held")
 	app.hold_optional = false

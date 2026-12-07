@@ -72,8 +72,7 @@ the_opening_is_within_its_budget :: proc(t: ^testing.T) {
 	if gt_base.perf_skip("the opening's time") { return }
 	body := SAMPLE_ODIN
 	path := write_file(t, "budget.odin", transmute([]u8)body)
-	started := time.monotonic_now()
-	app := app_open({paths = []Open_Request{{path = path}}, headless = true, size = {1100, 800}, started = started})
+	app := app_open({paths = []Open_Request{{path = path}}, headless = true, size = {1100, 800}})
 	defer app_close(app)
 	deadline := time.monotonic_now()
 	for app.first_text_frame == 0 && time.monotonic_since(deadline) < 5 * time.Second {
@@ -151,6 +150,40 @@ a_second_open_is_quick :: proc(t: ^testing.T) {
 	shown := time.monotonic_since(t0)
 	fmt.println("second open: handed over in {:.2f} ms, its text drawn {:.2f} ms after the second start ({} frames)", time.duration_milliseconds(handed), time.duration_milliseconds(shown), frames)
 	testing.expect(t, time.duration_milliseconds(shown) < OPENING_BUDGET_MS, "the second open is within the budget")
+}
+
+// Opening through app_open (host_open) records both the toolkit's steps (early device, window, font, renderer) and
+// plume's steps (settings, file read, window, watch, ready, first frame, first text frame) in base.start_steps.
+@(test)
+start_steps_record_the_toolkit_and_plume :: proc(t: ^testing.T) {
+	path := write_file(t, "steps.odin", transmute([]u8)string("package steps\n\nmain :: proc() {}\n"))
+	s, app := start(t, []Open_Request{{path = path}})
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return app.first_text_frame > 0 }, "a frame drew the text")
+	steps_buf: [gt_base.START_STEPS_MAX]gt_base.Start_Step
+	steps := gt_base.start_steps(steps_buf[:])
+	expected := []string{
+		"render: device asked",
+		"host: window open",
+		"host: interface font",
+		"host: renderer",
+		"plume: settings",
+		"plume: file read",
+		"plume: window",
+		"plume: watch",
+		"plume: ready",
+		"plume: first frame",
+		"plume: first text frame",
+	}
+	for name in expected {
+		ms, ok := start_step_ms(steps, name)
+		testing.expectf(t, ok, "start_steps includes {}", name)
+		testing.expectf(t, ms >= 0, "start_steps {} has non-negative time ({:.1f} ms)", name, ms)
+	}
+	renderer_ms, _ := start_step_ms(steps, "host: renderer")
+	ready_ms, _ := start_step_ms(steps, "plume: ready")
+	first_text_ms, _ := start_step_ms(steps, "plume: first text frame")
+	testing.expectf(t, ready_ms >= renderer_ms, "ready ({:.1f} ms) after renderer ({:.1f} ms)", ready_ms, renderer_ms)
+	testing.expectf(t, first_text_ms >= ready_ms, "first text frame ({:.1f} ms) after ready ({:.1f} ms)", first_text_ms, ready_ms)
 }
 
 // A path in two forms is one file: one tab (on Windows "C:\\a/b.txt" and "C:\\a\\b.txt", a test's folder and a listing).

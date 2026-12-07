@@ -27,8 +27,13 @@ to the first frame that drew the file's text, for a file of a usual length and a
 - `a_large_file_shows_its_start_at_once` (always): 30 MB, the first screen before the whole, the view's cache small.
 - `the_opening_is_within_its_budget` (opt-in, `GUI_PERF=1`): plume's own part under a tenth of the budget; the whole printed.
 - `a_second_open_is_quick` (opt-in): the hand-over through the instance and the frames to the new tab's text, under the budget.
-- `plumetool startup [file] [runs]` runs the release build's `--probe-start` and prints the medians;
-  `--probe-start` prints each step (Settings, Window, Ready, First_Frame) and the first frame's build alone.
+- `start_steps_record_the_toolkit_and_plume` (always): opening a file through `app_open` (`host.host_open`) marks both
+  the toolkit's steps (the early device asked, window, interface font, renderer) and plume's own steps (settings, file
+  read, window, watch, ready, first frame, first text frame) in `base.start_steps`.
+- `plumetool startup [file] [runs]` runs the release build's `--probe-start` and prints the medians of the headline
+  times and of every step in `base.start_steps`. `--probe-start` opens through `host.host_open` (which preloads the
+  graphics device early), reads `base.start_steps` from the process's start as the system knows it, prints the window
+  and first text frame times on stdout, and prints every toolkit and plume step plus the first frame's build on stderr.
 
 ## The numbers (2026-11-27, this machine, headless, software Vulkan, a load average of 6 from another build)
 

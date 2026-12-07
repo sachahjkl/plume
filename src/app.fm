@@ -17,6 +17,7 @@ filepath :: #import "std:path"
 #import "std:strings"
 #import "std:sync"
 time :: #import "std:temporal"
+gt_base :: #import "trame:base"
 config :: #import "trame:config"
 crash_bar :: #import "trame:crash_bar"
 #import "trame:devtools"
@@ -81,14 +82,13 @@ App :: struct {
 	opened:        collections.Array(string),   // headless: what a launch would have started (owned)
 	ready:         Ready_Event,   // the window is open: the first answers may be posted
 	hold_optional: bool,     // a test holds the colours, git and the tree back: the text shows without them
-	started:       time.Monotonic_Instant,   // the process's start (main), for the opening's numbers
+	started:       time.Monotonic_Instant,   // when this App began opening (per-App relative times in tests)
 	shown_first:   f64,      // when the first text came (ui clock; 0: not yet)
-	first_text_frame: time.Duration,   // from the start to the first frame that drew a file's text (0: not yet)
-	probe:         bool,     // --probe-start: the numbers printed once the text is drawn, then the end
+	first_text_frame: time.Duration,   // from app_open to the first frame that drew a file's text (0: not yet)
 	first_build:   time.Duration,   // the first frame's build alone (its draw is the renderer's)
 	build_ms:      ui.Value_History(120),   // each frame's build (the debug panel's plot)
 	last_build:    time.Duration,   // the last frame's build alone (the debug panel, the opt-in tests of large files)
-	phases:        [Phase]time.Duration,   // when each step of the opening ended, from the start (the probe prints them)
+	phases:        [Phase]time.Duration,   // when each step of this App's opening ended, from app_open
 
 	// the settings and what follows them
 	prefs:         config.Prefs,
@@ -165,8 +165,32 @@ App :: struct {
 // The steps of the opening, measured (src/md/features/opening.md).
 Phase :: enum u8 { Settings, Window, Watch, Ready, First_Frame }
 
+// Step names recorded into trame:base start_steps (constant strings; kept without copying).
 @(private = "file")
-phase :: proc(app: ^App, p: Phase) { app.phases[p] = time.monotonic_since(app.started) }
+open_phase_mark :: proc(p: Phase) -> string {
+	switch p {
+	case .Settings:    return "plume: settings"
+	case .Window:      return "plume: window"
+	case .Watch:       return "plume: watch"
+	case .Ready:       return "plume: ready"
+	case .First_Frame: return "plume: first frame"
+	}
+	return ""
+}
+
+@(private = "file")
+phase :: proc(app: ^App, p: Phase) {
+	app.phases[p] = time.monotonic_since(app.started)
+	_ = gt_base.start_mark(open_phase_mark(p))
+}
+
+// Finds a step's time in milliseconds in a snapshot from gt_base.start_steps.
+start_step_ms :: proc(steps: []gt_base.Start_Step, what: string) -> (ms: f64, ok: bool) {
+	for s in steps {
+		if s.what == what { return s.ms, true }
+	}
+	return 0, false
+}
 
 App_Options :: struct {
 	paths:      []Open_Request,   // files to open at once, with a place in each
@@ -174,8 +198,6 @@ App_Options :: struct {
 	size:       [2]int,
 	pref_args:  []string,
 	last_crash: string,
-	started:    time.Monotonic_Instant,
-	probe:      bool,
 }
 
 // A file asked on the command line or by a second start, and where to put the caret (line and column from 1; 0: none).
@@ -191,8 +213,7 @@ app_open :: proc(o: App_Options) -> ^App {
 	push_context c {
 	app, _ := memory.new(App, heap)
 	app.headless = o.headless
-	app.started = o.started != 0 ? o.started : time.monotonic_now()
-	app.probe = o.probe
+	app.started = time.monotonic_now()
 	app.next_id = DOC_FIRST_ID
 	app.opened = collections.array_make(string, 0, heap)
 	app.docs = collections.array_make(^Doc, 0, heap)
@@ -305,6 +326,7 @@ app_step :: proc(app: ^App) {
 	// (the first frame that drew a file's text, drawn and shown: the opening's number)
 	if app.text_built && app.first_text_frame == 0 {
 		app.first_text_frame = time.monotonic_since(app.started)
+		_ = gt_base.start_mark("plume: first text frame")
 		app_after_first_frame(app)
 	}
 }

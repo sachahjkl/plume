@@ -27,15 +27,12 @@ REPOSITORY :: "https://github.com/sachahjkl/plume"
 
 @(private = "file")
 LINUX_DEFINES := [1]string{"THREADS_PTHREAD=true"}
-@(private = "file")
-EXTRA_COLLECTIONS := [1][2]string{{"lpf", "ext/lpf/src"}}
 
 project :: proc() -> toolbox.Project {
 	return {
 		name = "plume", repository = REPOSITORY, changelog = "CHANGELOG.md",
 		version_file = "src/main.fm", version_line = "APP_VERSION :: ", program = PROGRAM,
 		linux_defines = LINUX_DEFINES[:],
-		collections = EXTRA_COLLECTIONS[:],
 		systems = {.Windows, .Linux},
 		title = "Plume", description = "Text editor",
 		publisher = "Froment Software", copyright = "Copyright (c) 2026 sachahjkl",

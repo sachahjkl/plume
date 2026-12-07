@@ -13,12 +13,8 @@
     # as a flake lets us reuse its prebuilt `formula` and `native` (libtrame_native.a, libghostty-vt.a)
     # derivations directly from https://cache.froment.software.
     trame = {
-      url = "github:sachahjkl/trame/b06e13726c763ce8eaae77860f9c5da70b22350e";
+      url = "github:sachahjkl/trame/152a430536c7d5c3ad0a42b47b1fba390d593198";
       inputs.nixpkgs.follows = "nixpkgs";
-    };
-    lpf = {
-      url = "github:sachahjkl/lpf/f278df014ee33ae8ad4295a1353bd1ee3a812bff";
-      flake = false;
     };
     nixpkgs.url = "https://flakehub.com/f/NixOS/nixpkgs/0.2605";
     git-hooks = {
@@ -31,7 +27,6 @@
     nixpkgs,
     git-hooks,
     trame,
-    lpf,
     ...
   }: let
     system = "x86_64-linux";
@@ -67,15 +62,13 @@
       inherit version;
       src = lib.fileset.toSource {
         root = ./.;
-        fileset = lib.fileset.difference ./. (lib.fileset.unions [(lib.fileset.maybeMissing ./build) (lib.fileset.maybeMissing ./ext/trame) (lib.fileset.maybeMissing ./ext/lpf)]);
+        fileset = lib.fileset.difference ./. (lib.fileset.unions [(lib.fileset.maybeMissing ./build) (lib.fileset.maybeMissing ./ext/trame)]);
       };
       # (the toolkit from its input, where the submodule goes; trame build_native reuses TRAME_NATIVE_PREBUILT directly)
       postUnpack = ''
         mkdir -p $sourceRoot/ext
         cp -r ${trame} $sourceRoot/ext/trame
         chmod -R u+w $sourceRoot/ext/trame
-        cp -r ${lpf} $sourceRoot/ext/lpf
-        chmod -R u+w $sourceRoot/ext/lpf
       '';
 
       TRAME_NATIVE_PREBUILT = trameNative;

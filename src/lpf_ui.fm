@@ -17,7 +17,7 @@ lucide :: #import "trame:lucide"
 #import "trame:platform"
 syntax :: #import "trame:syntax"
 #import "trame:ui"
-wire :: #import "lpf:wire"
+wire :: #import "std:devenv/lpf/wire"
 text :: #import "text"
 
 LPF_HOVER_MS :: 300.0

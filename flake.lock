@@ -57,16 +57,16 @@
         ]
       },
       "locked": {
-        "lastModified": 1796652932,
-        "narHash": "sha256-LVijwMUAQ5J5vkEl1ShlTT3hOjlFT0BhuiNSGf1Ex54=",
+        "lastModified": 1796673580,
+        "narHash": "sha256-eL4jIbYNkB6+VDljK8zUUM52ujNdmYdebf4gYRLkFU0=",
         "owner": "sachahjkl",
         "repo": "formula",
-        "rev": "c80bfb6d4eb821fd098d1bcb08455ddf6e924484",
+        "rev": "c7eabdbca5c9f9c038fd5a6ed37436b78a59c24e",
         "type": "github"
       },
       "original": {
         "owner": "sachahjkl",
-        "ref": "v0.11.0",
+        "ref": "v0.12.1",
         "repo": "formula",
         "type": "github"
       }
@@ -134,23 +134,6 @@
         "url": "https://flakehub.com/f/cachix/git-hooks.nix/0.1"
       }
     },
-    "lpf": {
-      "flake": false,
-      "locked": {
-        "lastModified": 1796656091,
-        "narHash": "sha256-/KRSD2U5C+JlX5hPhYRzJ35KRkmzSqmjKrEubNV8ob4=",
-        "owner": "sachahjkl",
-        "repo": "lpf",
-        "rev": "f278df014ee33ae8ad4295a1353bd1ee3a812bff",
-        "type": "github"
-      },
-      "original": {
-        "owner": "sachahjkl",
-        "repo": "lpf",
-        "rev": "f278df014ee33ae8ad4295a1353bd1ee3a812bff",
-        "type": "github"
-      }
-    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1793865203,
@@ -168,7 +151,6 @@
     "root": {
       "inputs": {
         "git-hooks": "git-hooks",
-        "lpf": "lpf",
         "nixpkgs": "nixpkgs",
         "trame": "trame"
       }
@@ -182,17 +164,17 @@
         ]
       },
       "locked": {
-        "lastModified": 1796654688,
-        "narHash": "sha256-i9nSah7z+6DSeXXmSiORFtkreqjOOuIEhCMNWynx6AM=",
+        "lastModified": 1796673882,
+        "narHash": "sha256-3pT4Ul8nuRegn+G2ep2BuFFVS+n7aXKW6quYrURMIXk=",
         "owner": "sachahjkl",
         "repo": "trame",
-        "rev": "b06e13726c763ce8eaae77860f9c5da70b22350e",
+        "rev": "152a430536c7d5c3ad0a42b47b1fba390d593198",
         "type": "github"
       },
       "original": {
         "owner": "sachahjkl",
         "repo": "trame",
-        "rev": "b06e13726c763ce8eaae77860f9c5da70b22350e",
+        "rev": "152a430536c7d5c3ad0a42b47b1fba390d593198",
         "type": "github"
       }
     }

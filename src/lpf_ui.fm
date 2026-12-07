@@ -144,6 +144,30 @@ point_in_rect :: proc(p: [2]f32, r: ui.Rect, pad: f32 = 0) -> bool {
 	return p.x >= r.min.x - pad && p.x <= r.max.x + pad && p.y >= r.min.y - pad && p.y <= r.max.y + pad
 }
 
+// Joins consecutive non-empty comment lines into flowing paragraphs separated by blank lines.
+@(private = "file")
+flow_doc_paragraphs :: proc(doc: string, allocator: Allocator) -> []string {
+	paras := collections.array_make(string, 4, allocator)
+	b := strings.builder_make(len(doc), allocator)
+	rest := doc
+	for raw_line in strings.lines_iterator(&rest) {
+		trimmed := strings.trim_space(raw_line)
+		if trimmed == "" {
+			if strings.builder_len(&b) > 0 {
+				collections.append(&paras, strings.to_string(&b))
+				b = strings.builder_make(0, allocator)
+			}
+			continue
+		}
+		if strings.builder_len(&b) > 0 { strings.builder_write_byte(&b, ' ') }
+		strings.builder_write_string(&b, trimmed)
+	}
+	if strings.builder_len(&b) > 0 {
+		collections.append(&paras, strings.to_string(&b))
+	}
+	return collections.to_slice(&paras)
+}
+
 // Handles pointer dwell hover and builds the interactive VS Code-style hover popover.
 lpf_hover_build :: proc(app: ^App, d: ^Doc, c: ^ui.Box, e: ^Editor_Draw) {
 	if !app.lpf.started || d == nil || d.version == nil { return }
@@ -189,9 +213,10 @@ lpf_hover_build :: proc(app: ^App, d: ^Doc, c: ^ui.Box, e: ^Editor_Draw) {
 	if ui.key_press(.Escape) { lpf_hover_clear(&app.lpf); return }
 
 	em := ui.font_size()
+	pad := math.round(em * 0.7)
 	sig_size := max(e.size * 0.92, em * 0.85)
 	sig_w := font.text_width(&app.shared.fonts, e.mono, sig_size, hv.signature) + sig_size * 1.4
-	w := clamp(max(sig_w + em * 2.0, em * 24), em * 22, em * 44)
+	w := clamp(max(sig_w + pad * 2 + em * 1.0, em * 24), em * 22, em * 42)
 	side := hv.anchor.min.y > em * 14 ? ui.Popover_Side.Above : ui.Popover_Side.Below
 
 	do_goto := false
@@ -200,88 +225,96 @@ lpf_hover_build :: proc(app: ^App, d: ^Doc, c: ^ui.Box, e: ^Editor_Draw) {
 
 	if ui.popover(LPF_HOVER_POPOVER_ID, hv.anchor, w, side, align_right = false) {
 		icon, kind_word := symbol_kind_meta(hv.symbol_kind)
-		ui.next({width = ui.fill(), height = ui.children_sum(), axis = .Y, gap = {em * 0.45, em * 0.45}})
-		if ui.column(id = "###lpf_hov_body") {
-			// 1. Header: kind icon + kind badge + symbol name + file:line
-			ui.next({width = ui.fill(), height = ui.px(em * 1.4)})
-			if ui.row(.Center, id = "###lpf_hov_head") {
-				ui.next({width = ui.px(em * 1.2), height = ui.pct(1), font = ui.lucide_icons(), text_align = .Center, fg = e.pal.classes[int(syntax.Class.Func)]})
-				ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###hov_ico", icon))
-				ui.space(ui.SPACE_1)
-				ui.next({fg = e.pal.classes[int(syntax.Class.Keyword)]})
-				ui.label(fmt.temp("{}###hov_kind", kind_word))
-				ui.space(ui.SPACE_1)
-				if ui.tags("bright") { ui.label(fmt.temp("{}###hov_name", hv.name)) }
-				ui.spacer(ui.fill())
-				if hv.has_def {
-					where_s := fmt.temp("{}:{}", d.title, hv.def_pos.line + 1)
-					if ui.tags("weak") { ui.label(fmt.temp("{}###hov_where", where_s)) }
-				}
-			}
-
-			// 2. Syntax-highlighted monospace signature card
-			if hv.signature != "" {
-				sd := ui.frame_new(Sig_Draw_Data)
-				sd^ = {
-					text     = hv.signature,
-					mono     = e.mono,
-					size     = sig_size,
-					pal      = e.pal,
-					lang     = d.language,
-					has_lang = d.has_language,
-					fonts    = &app.shared.fonts,
-				}
-				ui.next({width = ui.fill(), height = ui.px(math.round(sig_size * 2.0)), bg = e.pal.background, radius = em * 0.3})
-				_ = ui.custom("###hov_sig", sig_draw_cb, sd, {.Draw_Background, .Draw_Border})
-			}
-
-			// 3. Full multi-line documentation body
-			if hv.doc != "" {
-				ui.hline(ui.fill())
-				rest := hv.doc
-				line_i := 0
-				for para in strings.lines_iterator(&rest) {
-					if strings.trim_space(para) == "" { continue }
-					ui.next({width = ui.fill()})
-					ui.paragraph(fmt.temp("{}###hov_doc{}", para, line_i))
-					line_i += 1
-				}
-			}
-
-			// 4. Interactive VS Code-style action bar (clickable Go to definition + Copy signature)
-			ui.hline(ui.fill())
-			ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 1.85))})
-			if ui.row(.Center, id = "###hov_actions") {
-				if hv.has_def {
-					def_sig := ui.button(
-						"lpf_hov_goto",
-						tr("Go to definition"),
-						icon = lucide.ARROW_UP_RIGHT,
-						o = {face = .Raised, intent = .Primary, icon_font = ui.lucide_icons(), tip = "F12"},
-					)
-					if def_sig.clicked {
-						do_goto = true
-						goto_doc = hv.def_doc_id
-						goto_pos = hv.def_pos
-					}
+		ui.spacer(ui.px(pad))
+		ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X})
+		if ui.row(id = "###lpf_hov_pad") {
+			ui.spacer(ui.px(pad))
+			ui.next({width = ui.fill(), height = ui.children_sum(), axis = .Y, gap = {0, math.round(em * 0.5)}})
+			if ui.column(id = "###lpf_hov_body") {
+				// 1. Header: kind icon + kind badge + symbol name + file:line
+				ui.next({width = ui.fill(), height = ui.px(math.round(em * 1.35))})
+				if ui.row(.Center, id = "###lpf_hov_head") {
+					ui.next({width = ui.px(em * 1.15), height = ui.pct(1), font = ui.lucide_icons(), font_size = math.round(em * 0.95), text_align = .Center, text_pad = 0, fg = e.pal.classes[int(syntax.Class.Func)]})
+					ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###hov_ico", icon))
 					ui.space(ui.SPACE_1)
-				}
-				if hv.signature != "" {
-					cp_sig := ui.button(
-						"lpf_hov_copy",
-						tr("Copy signature"),
-						icon = lucide.COPY,
-						o = {face = .Ghost, icon_font = ui.lucide_icons()},
-					)
-					if cp_sig.clicked {
-						platform.set_clipboard(app.main.win, hv.signature)
-						say(app, tr("Signature copied"))
+					ui.next({text_pad = 0, font_size = math.round(em * 0.92), fg = e.pal.classes[int(syntax.Class.Keyword)]})
+					ui.label(fmt.temp("{}###hov_kind", kind_word))
+					ui.space(ui.SPACE_1)
+					ui.next({text_pad = 0, font_size = math.round(em * 0.96)})
+					if ui.tags("bright") { ui.label(fmt.temp("{}###hov_name", hv.name)) }
+					ui.spacer(ui.fill())
+					if hv.has_def {
+						where_s := fmt.temp("{}:{}", d.title, hv.def_pos.line + 1)
+						ui.next({text_pad = 0, font_size = math.round(em * 0.85)})
+						if ui.tags("weak") { ui.label(fmt.temp("{}###hov_where", where_s)) }
 					}
 				}
-				ui.spacer(ui.fill())
-				if ui.tags("weak") { ui.label("F12###hov_f12") }
+
+				// 2. Syntax-highlighted monospace signature card
+				if hv.signature != "" {
+					sd := ui.frame_new(Sig_Draw_Data)
+					sd^ = {
+						text     = hv.signature,
+						mono     = e.mono,
+						size     = sig_size,
+						pal      = e.pal,
+						lang     = d.language,
+						has_lang = d.has_language,
+						fonts    = &app.shared.fonts,
+					}
+					ui.next({width = ui.fill(), height = ui.px(math.round(sig_size * 1.95)), bg = e.pal.background, radius = em * 0.3})
+					_ = ui.custom("###hov_sig", sig_draw_cb, sd, {.Draw_Background, .Draw_Border})
+				}
+
+				// 3. Full multi-line flowing documentation body
+				if hv.doc != "" {
+					paras := flow_doc_paragraphs(hv.doc, context.temp_allocator)
+					for para, line_i in paras {
+						ui.next({width = ui.fill(), font_size = math.round(em * 0.92), text_pad = 0})
+						ui.paragraph(fmt.temp("{}###hov_doc{}", para, line_i), selectable = false)
+					}
+				}
+
+				// 4. Compact interactive action bar (Button_Size.Small inside dense_scope)
+				ui.hline(ui.fill())
+				if ui.dense_scope() {
+					ui.next({width = ui.fill(), height = ui.children_sum()})
+					if ui.row(.Center, id = "###hov_actions") {
+						if hv.has_def {
+							def_sig := ui.button(
+								"lpf_hov_goto",
+								tr("Go to definition"),
+								icon = lucide.ARROW_UP_RIGHT,
+								o = {face = .Raised, intent = .Primary, size = .Small, icon_font = ui.lucide_icons(), tip = "F12"},
+							)
+							if def_sig.clicked {
+								do_goto = true
+								goto_doc = hv.def_doc_id
+								goto_pos = hv.def_pos
+							}
+							ui.space(ui.SPACE_1)
+						}
+						if hv.signature != "" {
+							cp_sig := ui.button(
+								"lpf_hov_copy",
+								tr("Copy signature"),
+								icon = lucide.COPY,
+								o = {face = .Ghost, size = .Small, icon_font = ui.lucide_icons()},
+							)
+							if cp_sig.clicked {
+								platform.set_clipboard(app.main.win, hv.signature)
+								say(app, tr("Signature copied"))
+							}
+						}
+						ui.spacer(ui.fill())
+						ui.next({text_pad = 0, font_size = math.round(em * 0.8)})
+						if ui.tags("weak") { ui.label("F12###hov_f12") }
+					}
+				}
 			}
+			ui.spacer(ui.px(pad))
 		}
+		ui.spacer(ui.px(pad))
 	}
 
 	if do_goto {
@@ -366,40 +399,48 @@ lpf_comp_build :: proc(app: ^App, d: ^Doc, c_box: ^ui.Box, e: ^Editor_Draw) {
 	clicked := -1
 	if ui.popover(LPF_COMP_POPOVER_ID, anchor, w, side, align_right = false) {
 		if ui.dense_scope() {
+			pad_c := math.round(em * 0.35)
 			row_h := ui.dense_row_height()
 			shown := min(c.items.count, 8)
-			ui.next({width = ui.fill(), height = ui.children_sum(), axis = .Y, gap = {2, 2}})
-			if ui.column(id = "###lpf_comp_list") {
-				for i in 0 ..< shown {
-					it := c.items.data[i]
-					sel := i == c.selected
-					row_bg := sel ? ui.color("accent") : ui.Color{}
-					if sel { row_bg.a = 0.22 }
-					ui.next({width = ui.fill(), height = ui.px(row_h), bg = row_bg, radius = em * 0.25, axis = .X, cross = .Center, gap = {em * 0.4, 0}})
-					row_flags := ui.Box_Flags{.Clickable, .Clip}
-					if sel { row_flags += {.Draw_Background} }
-					row_box := ui.build_box(row_flags, fmt.temp("###lpf_cmp_{}", i))
-					row_box.cursor = .Arrow
-					if ui.signal(row_box).clicked { clicked = i }
-					if ui.parent(row_box) {
-						ui.space(ui.SPACE_1)
-						ui.next({width = ui.px(em * 1.1), height = ui.pct(1), font = ui.lucide_icons(), text_align = .Center, fg = e.pal.classes[int(syntax.Class.Func)]})
-						ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###cmp_ic{}", comp_kind_icon(it.kind), i))
-						ui.next({font = e.mono, font_size = em * 0.9})
-						if sel {
-							if ui.tags("bright") { ui.label(fmt.temp("{}###cmp_lb{}", it.label, i)) }
-						} else {
-							ui.label(fmt.temp("{}###cmp_lb{}", it.label, i))
+			ui.spacer(ui.px(pad_c))
+			ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X})
+			if ui.row(id = "###lpf_comp_pad") {
+				ui.spacer(ui.px(pad_c))
+				ui.next({width = ui.fill(), height = ui.children_sum(), axis = .Y, gap = {2, 2}})
+				if ui.column(id = "###lpf_comp_list") {
+					for i in 0 ..< shown {
+						it := c.items.data[i]
+						sel := i == c.selected
+						row_bg := sel ? ui.color("accent") : ui.Color{}
+						if sel { row_bg.a = 0.22 }
+						ui.next({width = ui.fill(), height = ui.px(row_h), bg = row_bg, radius = em * 0.25, axis = .X, cross = .Center, gap = {em * 0.4, 0}})
+						row_flags := ui.Box_Flags{.Clickable, .Clip}
+						if sel { row_flags += {.Draw_Background} }
+						row_box := ui.build_box(row_flags, fmt.temp("###lpf_cmp_{}", i))
+						row_box.cursor = .Arrow
+						if ui.signal(row_box).clicked { clicked = i }
+						if ui.parent(row_box) {
+							ui.space(ui.SPACE_1)
+							ui.next({width = ui.px(em * 1.1), height = ui.pct(1), font = ui.lucide_icons(), text_align = .Center, text_pad = 0, fg = e.pal.classes[int(syntax.Class.Func)]})
+							ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###cmp_ic{}", comp_kind_icon(it.kind), i))
+							ui.next({font = e.mono, font_size = em * 0.9, text_pad = 0})
+							if sel {
+								if ui.tags("bright") { ui.label(fmt.temp("{}###cmp_lb{}", it.label, i)) }
+							} else {
+								ui.label(fmt.temp("{}###cmp_lb{}", it.label, i))
+							}
+							ui.spacer(ui.fill())
+							if it.detail != "" {
+								ui.next({font = e.mono, font_size = em * 0.82, text_pad = 0})
+								if ui.tags("weak") { ui.label(fmt.temp("{}###cmp_dt{}", it.detail, i)) }
+							}
+							ui.space(ui.SPACE_1)
 						}
-						ui.spacer(ui.fill())
-						if it.detail != "" {
-							ui.next({font = e.mono, font_size = em * 0.82})
-							if ui.tags("weak") { ui.label(fmt.temp("{}###cmp_dt{}", it.detail, i)) }
-						}
-						ui.space(ui.SPACE_1)
 					}
 				}
+				ui.spacer(ui.px(pad_c))
 			}
+			ui.spacer(ui.px(pad_c))
 		}
 	}
 	if clicked >= 0 { lpf_comp_accept(app, d, clicked) }

@@ -151,7 +151,7 @@ action_enabled :: proc(app: ^App, a: Action) -> bool {
 		return doc && doc_is_markdown(d)
 	case .Find_In_Files:   return app.folder != "" || named
 	case .Reveal, .Copy_Path, .Open_With: return named
-	case .Recent:          return app.memory.recent.count > 0
+	case .Recent:          return len(recent_items(app)) > 0
 	case .Next_Place, .Previous_Place: return app.shells.places.count > 0
 	case .Reopen_Tab:      return app.closed.count > 0
 	case .Check_Updates:   return has_updater(app)

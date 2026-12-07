@@ -180,7 +180,7 @@ terminal_target :: proc(app: ^App) -> ^Shell {
 	sl := collections.to_slice(&app.shells.list)
 	for i := len(sl) - 1; i >= 0; i -= 1 {
 		sh := sl[i]
-		if ui.view_is_open(&app.views, VIEW_TERMINAL, sh.name) && sh.t.shown { return sh }
+		if ui.view_is_open(&app.views, VIEW_TERMINAL, sh.name) && sh.t.view.group_shown { return sh }
 	}
 	for i := len(sl) - 1; i >= 0; i -= 1 {
 		sh := sl[i]

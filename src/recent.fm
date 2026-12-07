@@ -3,63 +3,54 @@
 // The files plume remembers: the recent ones, the most recent first, in a small file of the state folder (trame:store),
 // read once at the start and written by its store's worker: a frame reads and changes it in memory only.
 
-#import "std:collections"
-#import "std:memory"
 #import "std:os"
 filepath :: #import "std:path"
-#import "std:strings"
 store :: #import "trame:store"
 
 RECENT_KEPT :: 50
 
 Memory :: struct {
-	files:   store.Store,              // path -> "" (the order is the list's)
-	recent:  collections.Array(string), // (owned)
+	files:   store.Store,
+	recent:  store.Recent,
 	version: u64,
 }
 
 memory_open :: proc(app: ^App) {
-	app.memory.recent = collections.array_make(string, 0, os.heap_allocator())
-	store.open(&app.memory.files, app.headless ? "" : state_path("recent.txt"))
-	recent_mirror(app)
+	c := context
+	c.allocator = os.heap_allocator()
+	push_context c {
+		store.open(&app.memory.files, app.headless ? "" : state_path("recent.txt"))
+		store.recent_load(&app.memory.recent, &app.memory.files, RECENT_KEPT)
+	}
+	app.memory.version += 1
 }
 
 memory_close :: proc(app: ^App) {
-	heap := os.heap_allocator()
-	m := &app.memory
-	store.close(&m.files)
-	for p in collections.to_slice(&m.recent) { memory.free(p, heap) }
-	collections.destroy(&m.recent)
+	c := context
+	c.allocator = os.heap_allocator()
+	push_context c {
+		store.recent_destroy(&app.memory.recent)
+		store.close(&app.memory.files)
+	}
 }
 
 // A file first of the list (and of the desktop's recent files).
 recent_add :: proc(app: ^App, path: string) {
 	if path == "" { return }
-	m := &app.memory
-	entries := collections.array_make(store.Entry, RECENT_KEPT, context.temp_allocator)
-	collections.append(&entries, store.Entry{path, "1"})
-	for e in store.list(&m.files) {
-		if e.key == path { continue }
-		if entries.count < RECENT_KEPT { collections.append(&entries, e) }
-	}
-	store.replace(&m.files, collections.to_slice(&entries))
-	recent_mirror(app)
+	c := context
+	c.allocator = os.heap_allocator()
+	push_context c { store.recent_add(&app.memory.recent, path) }
+	app.memory.version += 1
 	launch(app, .Recent, path)
 }
 
 recent_forget :: proc(app: ^App, path: string) {
-	store.remove(&app.memory.files, path)
-	recent_mirror(app)
+	c := context
+	c.allocator = os.heap_allocator()
+	push_context c { store.recent_remove(&app.memory.recent, path) }
+	app.memory.version += 1
 }
 
-@(private = "file")
-recent_mirror :: proc(app: ^App) {
-	heap := os.heap_allocator()
-	m := &app.memory
-	for p in collections.to_slice(&m.recent) { memory.free(p, heap) }
-	collections.clear(&m.recent)
-	for k in store.keys(&m.files) { s, _ := strings.clone(k, heap); collections.append(&m.recent, s) }
-	m.version += 1
-}
+recent_items :: proc(app: ^App) -> []string { return store.recent_items(&app.memory.recent) }
 
 recent_label :: proc(path: string) -> (name, folder: string) { return filepath.base_name(path), filepath.parent(path) }

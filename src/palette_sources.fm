@@ -1,8 +1,8 @@
 #module plume
 
 // plume's own sources of the command palette: '@' a line and a column of the current document ("120", "120:5", ":120"),
-// '/' the recent files and the open folder's files (the toolkit's file index: src/md/features/go-to-file.md). The commands and the settings are the toolkit's sources (actions.fm). Language, encoding,
-// line ending and indentation use dedicated scoped picker menus (menus.fm). Each answers at once, from what the
+// '/' the recent files and the open folder's files (the toolkit's file index: src/md/features/go-to-file.md). The commands and the settings are the toolkit's sources. Language, encoding,
+// line ending and indentation use dedicated scoped picker menus. Each answers at once, from what the
 // interface holds: no file is read.
 
 #import "std:collections"

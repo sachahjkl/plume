@@ -444,7 +444,7 @@ git_preview_close :: proc(app: ^App) {
 	app.git_preview = {}
 }
 
-// The peek's first row, over its band (editor_view.fm draws the rest): what the change is, then its acts, each with
+// The peek's first row, over its band (the editor view module draws the rest): what the change is, then its acts, each with
 // its words or its tooltip. Kept in the view's width whatever the horizontal scroll.
 peek_header :: proc(app: ^App, d: ^Doc, sb: ^ui.Box, view: [2]f32, e: ^Editor_Draw) {
 	p := &app.git_preview

@@ -27,7 +27,7 @@ Action :: enum u8 {
 	Files, Wrap, Minimap, Whitespace, Markdown_Preview, Markdown_Side_By_Side, Split_Right, Split_Left,
 	Language, Encoding, Line_Ending, Indentation, Reveal, Copy_Path, Open_With,
 	Settings, Shortcuts,
-	// the program's own (program_actions.fm): the suite's commands, by its ids and keys
+	// the program's own: the suite's commands, by its ids and keys
 	New_Window, Minimize, Maximize, Full_Screen, Check_Updates, Update_Install, Update_Restart, About, Website, Report,
 	Changelog, Settings_Folder, Version_Copy, Theme_Next, Theme_Previous, Density, Animations, Text_Bigger, Text_Smaller,
 	Text_Reset, Restart, Quit,

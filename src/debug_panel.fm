@@ -3,12 +3,12 @@
 // plume's panels in the toolkit's debug window (Ctrl+Alt+Shift+D, trame:debug): one per area of its own state, with acts
 // that do things and values that change live. They read only what the interface's thread holds; an act that waits on
 // the disk asks a worker, as the program's own commands do. Tools reach the same paths through the devtools
-// ("Document/Read again"). The tests press and set them on a headless window (debug_panel_test.fm).
+// ("Document/Read again"). The tests press and set them on a headless window.
 
 #import "std:collections"
 fmt :: #import "std:format"
 time :: #import "std:temporal"
-gt_base :: #import "trame:base"
+trame_base :: #import "trame:base"
 debug :: #import "trame:debug"
 #import "trame:draw"
 host :: #import "trame:host"
@@ -56,8 +56,8 @@ watch_val :: proc(label: string, val: $T) {
 // The opening's steps, the frames' builds, and the switch that holds the optional work back.
 @(private = "file")
 panel_opening :: proc(app: ^App) {
-	steps_buf: [gt_base.START_STEPS_MAX]gt_base.Start_Step
-	steps := gt_base.start_steps(steps_buf[:])
+	steps_buf: [trame_base.START_STEPS_MAX]trame_base.Start_Step
+	steps := trame_base.start_steps(steps_buf[:])
 	first_text_ms, has_first := start_step_ms(steps, "plume: first text frame")
 	watch_val("first text frame (ms)", has_first ? first_text_ms : ms(app.first_text_frame))
 	watch_val("first build (ms)", ms(app.first_build))

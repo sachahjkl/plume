@@ -86,7 +86,7 @@ Palette :: struct {
 	classes:      [6]ui.Color,   // by syntax.Class: plain, keyword, string, comment, call, type
 	guide, whitespace, ruler, match, match_current, bracket: ui.Color,
 	added, changed, removed: ui.Color,
-	warning:      ui.Color,   // the theme's warn (palette_of sets it; a hint of a warning: hints.fm)
+	warning:      ui.Color,   // the theme's warn (palette of sets it; a hint of a warning: the hints module)
 }
 
 // The palette of the scheme "id" in the theme shown (light or dark). An unknown id is the first scheme.

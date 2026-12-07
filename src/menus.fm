@@ -1,7 +1,7 @@
 #module plume
 
 // The context menus: a right click in the text opens its menu (the clipboard, the selections, the lines, the file), a
-// right click on a tab the dock's own. Their items are the actions of the table (actions.fm): their labels, keys and
+// right click on a tab the dock's own. Their items are the actions of the table: their labels, keys and
 // icons.
 
 fmt :: #import "std:format"

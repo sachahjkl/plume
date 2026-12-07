@@ -7,7 +7,7 @@ fmt :: #import "std:format"
 #import "std:strings"
 time :: #import "std:temporal"
 #import "std:text/strconv"
-gt_base :: #import "trame:base"
+trame_base :: #import "trame:base"
 #import "trame:cli"
 host :: #import "trame:host"
 instance :: #import "trame:instance"
@@ -22,7 +22,7 @@ APP_TITLE   :: "Plume"
 APP_FOLDER  :: "FromentSoftware" + platform.USER_DIR_SEPARATOR + APP_TITLE
 
 main :: proc() {
-	_ = gt_base.start_mark("plume: main")
+	_ = trame_base.start_mark("plume: main")
 	cli.exit(run(os.args[1:]))
 }
 
@@ -158,13 +158,13 @@ probe_start :: proc(paths: []Open_Request, prefs: []string) -> cli.Exit {
 		app_step(app)
 		if want_text ? app.first_text_frame == 0 : app.phases[.First_Frame] == 0 { platform.precise_sleep(time.Millisecond / 2) }
 	}
-	steps_buf: [gt_base.START_STEPS_MAX]gt_base.Start_Step
-	steps := gt_base.start_steps(steps_buf[:])
+	steps_buf: [trame_base.START_STEPS_MAX]trame_base.Start_Step
+	steps := trame_base.start_steps(steps_buf[:])
 	window_ms, has_window := start_step_ms(steps, "host: renderer")
 	if !has_window { window_ms, _ = start_step_ms(steps, "plume: window") }
 	first_ms, _ := start_step_ms(steps, want_text ? "plume: first text frame" : "plume: first frame")
 	fmt.println("window {:.1f} ms, first text frame {:.1f} ms", window_ms, first_ms)
-	gt_base.start_print()
+	trame_base.start_print()
 	fmt.eprintln("  the first frame's build: {:.1f} ms, frames {}",
 		time.duration_milliseconds(app.first_build), app.frames)
 	app_close(app)

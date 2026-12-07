@@ -12,7 +12,7 @@ fmt :: #import "std:format"
 #import "std:strings"
 time :: #import "std:temporal"
 #import "std:testing"
-gt_base :: #import "trame:base"
+trame_base :: #import "trame:base"
 session :: #import "trame:testkit/session"
 #import "trame:ui"
 
@@ -52,7 +52,7 @@ open_large :: proc(t: ^testing.T, name, body: string, prefs: []string = nil) -> 
 
 @(test)
 frames_over_large_files_read_the_view :: proc(t: ^testing.T) {
-	if gt_base.perf_skip("frames over large files") { return }
+	if trame_base.perf_skip("frames over large files") { return }
 	_ = os.write_standard_output("frames over large files (median of 20):\n")
 	heap := os.heap_allocator()
 	b := strings.builder_make(0, heap)

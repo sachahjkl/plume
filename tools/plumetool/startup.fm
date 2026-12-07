@@ -17,7 +17,7 @@ time :: #import "std:temporal"
 cli :: #import "trame:cli"
 tk_process :: #import "trame:process"
 
-STARTUP_FILE_DEFAULT :: "ext/gui_toolkit/src/ui/text_edit.fm"
+STARTUP_FILE_DEFAULT :: "ext/trame/src/ui/text_edit.fm"
 STARTUP_RUNS_DEFAULT :: 9
 
 @(private = "file")

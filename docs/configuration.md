@@ -4,7 +4,7 @@ The settings are in the window (Ctrl+,), a page per subject, searched. They are 
 `$XDG_CONFIG_HOME/FromentSoftware/Plume/prefs` on Linux, `%APPDATA%\FromentSoftware\Plume\prefs` on Windows.
 `--pref name=value` sets one for a single run. The settings of every program of the suite (the look, the text, the
 scrolling and its glide, the input, the delays, the rendering, the keys, the updates, the messages) are the toolkit's
-([gui_toolkit docs/settings.md](https://github.com/sachahjkl/gui_toolkit/blob/master/docs/settings.md)); the
+([trame docs/settings.md](https://github.com/sachahjkl/trame/blob/master/docs/settings.md)); the
 monospace font of the editor is the toolkit's `appearance.text.mono_font`. plume's own:
 
 | Name | Default | What it does |

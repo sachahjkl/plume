@@ -47,7 +47,7 @@ Doc_View :: struct {
 	visible:    int,          // the rows shown: the total less what the folds hide
 	max_cells:  int,          // the widest line drawn so far (the width of the content without wrap)
 	box_key:    u64,          // the scroll box of the text, as last built (its offset is the gutter's)
-	// a change's peek (git.fm): rows put between the lines before line peek_at (-1: none), at the row shown peek_v
+	// a change's peek: rows put between the lines before line peek_at (-1: none), at the row shown peek_v
 	peek_at:    int,
 	peek_rows:  int,
 	peek_v:     int,

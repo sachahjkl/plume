@@ -11,7 +11,7 @@ filepath :: #import "std:path"
 #import "std:strings"
 time :: #import "std:temporal"
 #import "std:testing"
-gt_base :: #import "trame:base"
+trame_base :: #import "trame:base"
 instance :: #import "trame:instance"
 #import "trame:platform"
 #import "trame:testkit"
@@ -69,7 +69,7 @@ a_large_file_shows_its_start_at_once :: proc(t: ^testing.T) {
 // build of the tests is slower than the release that ships: the budget here is twice the release's.
 @(test)
 the_opening_is_within_its_budget :: proc(t: ^testing.T) {
-	if gt_base.perf_skip("the opening's time") { return }
+	if trame_base.perf_skip("the opening's time") { return }
 	body := SAMPLE_ODIN
 	path := write_file(t, "budget.odin", transmute([]u8)body)
 	app := app_open({paths = []Open_Request{{path = path}}, headless = true, size = {1100, 800}})
@@ -131,7 +131,7 @@ places_are_read_from_the_command_line :: proc(t: ^testing.T) {
 // the frames until the running window drew the new tab's text.
 @(test)
 a_second_open_is_quick :: proc(t: ^testing.T) {
-	if gt_base.perf_skip("the second open's time") { return }
+	if trame_base.perf_skip("the second open's time") { return }
 	a := write_file(t, "first.odin", transmute([]u8)string("package first\n"))
 	b := write_file(t, "second.odin", transmute([]u8)string("package second\n"))
 	s, app := start(t, []Open_Request{{path = a}})
@@ -159,8 +159,8 @@ start_steps_record_the_toolkit_and_plume :: proc(t: ^testing.T) {
 	path := write_file(t, "steps.odin", transmute([]u8)string("package steps\n\nmain :: proc() {}\n"))
 	s, app := start(t, []Open_Request{{path = path}})
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return app.first_text_frame > 0 }, "a frame drew the text")
-	steps_buf: [gt_base.START_STEPS_MAX]gt_base.Start_Step
-	steps := gt_base.start_steps(steps_buf[:])
+	steps_buf: [trame_base.START_STEPS_MAX]trame_base.Start_Step
+	steps := trame_base.start_steps(steps_buf[:])
 	expected := []string{
 		"render: device asked",
 		"host: window open",

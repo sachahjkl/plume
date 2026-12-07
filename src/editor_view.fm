@@ -476,7 +476,7 @@ content_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 				draw.rect(dc, box, e.pal.guide, radius = 3)
 				for r in dots { draw.rect(dc, r, e.pal.gutter_text, radius = (r.max.x - r.min.x) * 0.5) }
 			}
-			// a run's hint: a wavy line under its word, its message after the line's end (hints.fm)
+			// a run's hint: a wavy line under its word, its message after the line's end
 			if len(hints) > 0 {
 				if k := hint_at(d, line); k >= 0 {
 					h := hints[k]
@@ -524,7 +524,7 @@ content_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	if v.peek_rows > 0 && v.peek_at >= n && vrow == v.peek_v && vrow <= last_v { peek_draw(dc, e, clip, origin, origin.y + e.pad + f32(vrow) * e.lh) }
 }
 
-// A change's peek between the lines (git.fm): a band across the view, its first row the change's title and acts (the
+// A change's peek between the lines: a band across the view, its first row the change's title and acts (the
 // interface's buttons, over it), then the lines that were there, in the text's column, on the removed lines' tint.
 @(private = "file")
 peek_draw :: proc(dc: ^draw.Context, e: ^Editor_Draw, clip: ui.Rect, origin: [2]f32, y: f32) {

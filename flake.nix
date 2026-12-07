@@ -9,11 +9,11 @@
 
   inputs = {
     # The toolkit, at the submodule's commit: a flake fetched from GitHub is a tarball without submodules
-    # (gui_toolkit docs/toolbox.md, "The flake's toolkit"; plumetool check holds the two equal). Keeping it
+    # (trame docs/toolbox.md, "The flake's toolkit"; plumetool check holds the two equal). Keeping it
     # as a flake lets us reuse its prebuilt `formula` and `native` (libtrame_native.a, libghostty-vt.a)
     # derivations directly from https://cache.froment.software.
-    gui_toolkit = {
-      url = "github:sachahjkl/trame/ecd19bf0d1c409ca0868aee923adf05f88191c73";
+    trame = {
+      url = "github:sachahjkl/trame/c0e84ed9e6a1824e83c554c3151bcd28867df8e2";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     nixpkgs.url = "https://flakehub.com/f/NixOS/nixpkgs/0.2605";
@@ -26,15 +26,15 @@
   outputs = {
     nixpkgs,
     git-hooks,
-    gui_toolkit,
+    trame,
     ...
   }: let
     system = "x86_64-linux";
     pkgs = nixpkgs.legacyPackages.${system};
     inherit (pkgs) lib;
 
-    inherit (gui_toolkit.packages.${system}) formula;
-    trameNative = gui_toolkit.packages.${system}.native;
+    inherit (trame.packages.${system}) formula;
+    trameNative = trame.packages.${system}.native;
 
     runtime = with pkgs; [
       vulkan-loader
@@ -62,13 +62,13 @@
       inherit version;
       src = lib.fileset.toSource {
         root = ./.;
-        fileset = lib.fileset.difference ./. (lib.fileset.unions [(lib.fileset.maybeMissing ./build) (lib.fileset.maybeMissing ./ext/gui_toolkit)]);
+        fileset = lib.fileset.difference ./. (lib.fileset.unions [(lib.fileset.maybeMissing ./build) (lib.fileset.maybeMissing ./ext/trame)]);
       };
       # (the toolkit from its input, where the submodule goes; trame build_native reuses TRAME_NATIVE_PREBUILT directly)
       postUnpack = ''
         mkdir -p $sourceRoot/ext
-        cp -r ${gui_toolkit} $sourceRoot/ext/gui_toolkit
-        chmod -R u+w $sourceRoot/ext/gui_toolkit
+        cp -r ${trame} $sourceRoot/ext/trame
+        chmod -R u+w $sourceRoot/ext/trame
       '';
 
       TRAME_NATIVE_PREBUILT = trameNative;
@@ -83,8 +83,8 @@
         runHook preBuild
         mkdir -p build
         formula build --emit-obj \
-          --collection trame=ext/gui_toolkit/src \
-          --collection vendor=ext/gui_toolkit/vendor \
+          --collection trame=ext/trame/src \
+          --collection vendor=ext/trame/vendor \
           tools/plumetool -o build/plumetool.o
         cc -no-pie build/plumetool.o -lm -ldl -lpthread -o build/plumetool
         rm -f build/plumetool.o
@@ -114,7 +114,7 @@
           install -Dm644 assets/logo_$size.png "$out/share/icons/hicolor/''${size}x''${size}/apps/plume.png"
         done
         install -Dm644 -t $out/share/doc/plume LICENSE README.md CHANGELOG.md THIRD-PARTY-NOTICES
-        install -Dm644 ext/gui_toolkit/src/lucide/LICENSE.txt $out/share/doc/plume/LUCIDE-LICENSE.txt
+        install -Dm644 ext/trame/src/lucide/LICENSE.txt $out/share/doc/plume/LUCIDE-LICENSE.txt
         runHook postInstall
       '';
 

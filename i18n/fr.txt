@@ -91,6 +91,21 @@ fr Aller à un fichier…
 en Go to a line…
 fr Aller à une ligne…
 
+en Go to definition
+fr Aller à la définition
+
+en Code
+fr Code
+
+en Show completions
+fr Afficher les complétions
+
+en Show symbol info
+fr Afficher les infos du symbole
+
+en LPF inspector
+fr Inspecteur LPF
+
 en Select the next one too
 fr Sélectionner aussi le suivant
 
@@ -477,6 +492,12 @@ fr {} ne peut pas être affiché dans son dossier
 
 en No window could be started
 fr Aucune fenêtre n'a pu être lancée
+
+en Copy signature
+fr Copier la signature
+
+en Signature copied
+fr Signature copiée
 
 en The file is too large to preview.
 fr Le fichier est trop volumineux pour l'aperçu.

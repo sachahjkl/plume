@@ -4,7 +4,7 @@
 // "--pref name=value" overrides it for one run. The look, the text, the scrolling (smooth or not), the input, the delays,
 // the rendering, the keys, the updates and the messages are the toolkit's standard settings
 // (prefs_page.standard_register); the editor's and the files' are plume's, after them. Each one here has its line in
-// docs/configuration.md (settings_test.fm checks it). They are read once, at the start, then at each change.
+// docs/configuration.md (the settings test checks it). They are read once, at the start, then at each change.
 
 #import "std:collections"
 #import "std:memory"

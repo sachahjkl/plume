@@ -69,7 +69,7 @@ Shells :: struct {
 	last:     string,                      // the last recipe run (owned; "": none)
 	places:   collections.Array(Found_Place), // what F8 walks: the last run's places, or the last find's matches
 	places_arena: memory.Growing_Arena,
-	diagnostics: collections.Array(Found_Place), // the last recipe's places: the editor's hints (hints.fm)
+	diagnostics: collections.Array(Found_Place), // the last recipe's places: the editor's hints
 	diag_arena:  memory.Growing_Arena,
 	finders:  collections.Array(Finder),   // .plume/finders (in `arena`)
 	place_at: int,                         // where F8 went last (-1: none)

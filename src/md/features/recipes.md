@@ -1,7 +1,7 @@
 # Recipes
 
 A recipe is a command of the project that plume runs: build, test, run. The palette lists them (Ctrl+Shift+R), each
-runs in a terminal of the toolkit (gui_toolkit's local-terminal.md) in the Terminal panel along the body's bottom edge
+runs in a terminal of the toolkit (trame's local-terminal.md) in the Terminal panel along the body's bottom edge
 (Ctrl+` opens or focuses the terminal, and closes it when it already has focus; Ctrl+Shift+` focuses it without closing;
 Ctrl+1 returns focus to the editor), and a place a compiler names in its output
 (`src/main.odin(12:5)`, `main.c:12:5:`) opens with Ctrl and a click. Ctrl+Shift+B runs the last one again. It is light
@@ -98,7 +98,7 @@ are places for F8, never hints: they say nothing is wrong.
   and the terminal already has focus it closes the panel and returns focus to the editor. Dedicated commands (`Focus
   terminal`, `Focus editor`, `Toggle terminal`) are also available in the command palette and menus. Closing a terminal
   panel restores focus to the active editor.
-- **A terminal, not a pipe** (gui_toolkit's local-terminal.md): colours, output as it comes, `isatty` true, and a
+- **A terminal, not a pipe** (trame's local-terminal.md): colours, output as it comes, `isatty` true, and a
   program that asks a question can be answered.
 - **Places read from the rows as the emulator has them**, after a row changed, on the interface's thread for the rows
   in view only, and on a worker for the whole scrollback when the list is asked.

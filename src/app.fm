@@ -17,7 +17,7 @@ filepath :: #import "std:path"
 #import "std:strings"
 #import "std:sync"
 time :: #import "std:temporal"
-gt_base :: #import "trame:base"
+trame_base :: #import "trame:base"
 config :: #import "trame:config"
 crash_bar :: #import "trame:crash_bar"
 #import "trame:devtools"
@@ -77,7 +77,7 @@ App :: struct {
 	exe:           string,
 	io:            tasks.Pool,   // files read and written, the session, the folder's tree
 	bg:            tasks.Pool,   // colours, git, finds
-	pool:          tasks.Pool,   // what waits on the system: launches (launch.fm)
+	pool:          tasks.Pool,   // what waits on the system: launches
 	install:       prefs_page.Install,
 	opened:        collections.Array(string),   // headless: what a launch would have started (owned)
 	ready:         Ready_Event,   // the window is open: the first answers may be posted
@@ -126,7 +126,7 @@ App :: struct {
 	current:       u32,          // the document the keys and the find act on (0: none)
 	dock:          ui.Dock,
 	folder:        string,       // the folder of the tree and of find in files (owned; "": none)
-	files:         ui.File_Tree,   // the folder's files (tree.fm)
+	files:         ui.File_Tree,   // the folder's files
 	git_status:    Git_Status,     // the folder's git letters
 	search:        Search_Panel,
 	find:          Find_Bar,
@@ -150,9 +150,9 @@ App :: struct {
 	closing:       u32,          // the document whose close waits for an answer (0: none)
 	menu_was_open: bool,
 	git_preview:   Git_Preview,
-	hint_hover:    Hint_Hover,   // the pointer on a hint (hints.fm)
-	lpf:           Lpf_Client,   // LPF language provider client, worker, hover/completion, telemetry (lpf.fm)
-	shells:        Shells,       // the Terminal panel and the project's recipes (shells.fm)
+	hint_hover:    Hint_Hover,   // the pointer on a hint
+	lpf:           Lpf_Client,   // LPF language provider client, worker, hover/completion, telemetry
+	shells:        Shells,       // the Terminal panel and the project's recipes
 	focus_editor:  bool,         // the next build gives the current document's text the keyboard
 	autosave_at:   f64,          // when the save by itself is due (ui clock; 0: none)
 	frames:        int,          // the frames built
@@ -182,11 +182,11 @@ open_phase_mark :: proc(p: Phase) -> string {
 @(private = "file")
 phase :: proc(app: ^App, p: Phase) {
 	app.phases[p] = time.monotonic_since(app.started)
-	_ = gt_base.start_mark(open_phase_mark(p))
+	_ = trame_base.start_mark(open_phase_mark(p))
 }
 
-// Finds a step's time in milliseconds in a snapshot from gt_base.start_steps.
-start_step_ms :: proc(steps: []gt_base.Start_Step, what: string) -> (ms: f64, ok: bool) {
+// Finds a step's time in milliseconds in a snapshot from trame_base.start_steps.
+start_step_ms :: proc(steps: []trame_base.Start_Step, what: string) -> (ms: f64, ok: bool) {
 	for s in steps {
 		if s.what == what { return s.ms, true }
 	}
@@ -329,7 +329,7 @@ app_step :: proc(app: ^App) {
 	// (the first frame that drew a file's text, drawn and shown: the opening's number)
 	if app.text_built && app.first_text_frame == 0 {
 		app.first_text_frame = time.monotonic_since(app.started)
-		_ = gt_base.start_mark("plume: first text frame")
+		_ = trame_base.start_mark("plume: first text frame")
 		app_after_first_frame(app)
 	}
 }

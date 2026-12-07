@@ -25,7 +25,7 @@ lines changed since the last commit, and a session that keeps your unsaved text 
 | ![The command palette](docs/screenshots/palette.png) | ![Plume light, in the Harbour scheme](docs/screenshots/light.png) |
 
 One small native program, written in [Formula](https://github.com/sachahjkl/formula) on
-[Trame](https://github.com/sachahjkl/gui_toolkit). Windows and Linux. Its site:
+[Trame](https://github.com/sachahjkl/trame). Windows and Linux. Its site:
 [plume.froment.software](https://plume.froment.software/).
 
 ## Features

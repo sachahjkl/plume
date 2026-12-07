@@ -26,7 +26,7 @@ its autohide. The margin and the minimap read the scroll box's offset when they 
 ## The caret's motion
 
 - A single caret glides to its new place with the toolkit's `ui.caret_glide`, in the motion and the time of
-  Appearance › Caret (gui_toolkit `src/md/features/caret-motion.md`). The view keeps one `Caret_Glide`, in the
+  Appearance › Caret (trame `src/md/features/caret-motion.md`). The view keeps one `Caret_Glide`, in the
   coordinates of the text's content: a scroll does not make it glide.
 - With several carets, every caret jumps. Refused: a glide per caret (state for 200 000 carets, and carets that leave
   in step and arrive apart), and a glide of the primary caret alone (one caret moves, the others jump).

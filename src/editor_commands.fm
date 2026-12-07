@@ -1,6 +1,6 @@
 #module plume
 
-// The editor's commands of the table (actions.fm): the selections grown to the same words, lines moved, duplicated,
+// The editor's commands of the table: the selections grown to the same words, lines moved, duplicated,
 // commented, joined, sorted, the case changed, folds. Each acts on every selection and is one undo step.
 
 #import "std:collections"
@@ -53,7 +53,7 @@ find_after :: proc(d: ^Doc, needle: string, from: text.Pos) -> (text.Range, bool
 	return {}, false
 }
 
-// Every place with the selection's text selected (or the word at the caret's): found by a worker (transform.fm).
+// Every place with the selection's text selected (or the word at the caret's): found by a worker.
 select_all_matches :: proc(app: ^App, d: ^Doc) {
 	p := doc_primary(d)
 	if sel_empty(p) { select_next(app, d); p = doc_primary(d) }
@@ -326,7 +326,7 @@ change_case :: proc(app: ^App, d: ^Doc, upper: bool) {
 	after_command(app, d)
 }
 
-// The selected lines sorted (by their text; the whole text with no selection), by a worker (transform.fm).
+// The selected lines sorted (by their text; the whole text with no selection), by a worker.
 sort_lines :: proc(app: ^App, d: ^Doc) {
 	if !doc_writable(d) { return }
 	p := doc_primary(d)

@@ -63,8 +63,8 @@ Doc :: struct {
 	encoding:       text.Encoding,
 	ending:         text.Ending,
 	read_only:      bool,         // the file cannot be written: no edit
-	hints:          collections.Array(Hint),   // the last recipe's run's places in this file, by line (hints.fm)
-	results:        bool,         // the find's results (search_panel.fm): read only, no session, Enter opens a line's place
+	hints:          collections.Array(Hint),   // the last recipe's run's places in this file, by line
+	results:        bool,         // the find's results: read only, no session, Enter opens a line's place
 	stamp:          i64,          // the file's time as last read or written (0: none)
 	size:           i64,          // its bytes as read
 	disk_changed:   bool,         // the file changed on the disk while the document holds edits: the person chooses
@@ -83,14 +83,14 @@ Doc :: struct {
 	go_to:          Maybe(text.Pos),   // a place to bring into view at the next build (an open at line:col, a find)
 	center:         bool,         // go_to comes to the view's middle
 	folds:          collections.Array(Fold),
-	marks:          Git_Marks,    // the lines changed since the last commit (git.fm)
-	find:           Find_Result,  // the matches of the find bar (find.fm)
+	marks:          Git_Marks,    // the lines changed since the last commit
+	find:           Find_Result,  // the matches of the find bar
 	restore:        string,       // the session's copy of unsaved text, read instead of the file (owned; "": none)
 	opened_ms:      f64,          // when the open was asked, and when its text came: the debug panel's opening time
 	loaded_ms:      f64,
 	format_changed: bool,         // its encoding or its line ending was changed since the last save
-	view:           Doc_View,     // where its lines stand in its editor (editor_layout.fm)
-	preview:        Markdown_Preview, // Markdown rendered preview and side-by-side live preview (markdown_preview.fm)
+	view:           Doc_View,     // where its lines stand in its editor
+	preview:        Markdown_Preview, // Markdown rendered preview and side-by-side live preview
 }
 
 doc_edited :: proc(d: ^Doc) -> bool { return d.version != nil && (d.version != d.saved || d.format_changed) }
@@ -292,7 +292,7 @@ doc_set_ending :: proc(app: ^App, d: ^Doc, e: text.Ending) {
 	session_dirty(app)
 }
 
-// The indentation of every line made spaces (or tabs), at the tab's width, by a worker (transform.fm).
+// The indentation of every line made spaces (or tabs), at the tab's width, by a worker.
 convert_indentation :: proc(app: ^App, d: ^Doc, to_spaces: bool) {
 	if !doc_writable(d) { return }
 	d.indent_spaces = to_spaces

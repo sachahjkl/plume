@@ -11,7 +11,7 @@
 | Ctrl+Tab, Ctrl+Page Down / Page Up, Alt+1 … Alt+9 | the next, the previous tab of the stack; its first to eighth, Alt+9 its last |
 | Ctrl+Shift+Page Down / Page Up | move the tab along its strip |
 | Ctrl+Shift+T | reopen the tab closed last, its caret where it was |
-| Ctrl+Shift+R, Ctrl+Shift+B | run a recipe of the project (`.plume/recipes`, justfile, Makefile, package.json, the Odin tool); run the last one again |
+| Ctrl+Shift+R, Ctrl+Shift+B | run a recipe of the project (`.plume/recipes`, justfile, Makefile, package.json, the Formula tool); run the last one again |
 | F8, Shift+F8 | the next and the previous error of the last recipe's run; Ctrl and a click on `file:line:col` in a terminal opens it |
 
 After a recipe's run, its errors, warnings and notes show in their files: a mark in the margin, a wavy line under the

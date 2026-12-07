@@ -2,7 +2,7 @@
 
 // The keyboard and the pointer in the text: typing, the moves, the selections (several at once, a column), the
 // clipboard. Each acts on every selection; the selections that meet become one (sels_normalize). What the command table
-// names (actions.fm) is run there; this file reads the keys a text field reads.
+// names is run there; this file reads the keys a text field reads.
 
 #import "std:collections"
 #import "std:memory"

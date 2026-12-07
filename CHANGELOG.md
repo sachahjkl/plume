@@ -3,6 +3,20 @@
 All notable changes to plume are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.10.0] - 2026-12-07 06:11
+
+### Changed
+- **Startup probe and Opening debug panel on `base.start_steps`**: `--probe-start`, `plumetool startup`, and the Opening debug panel now read `base.start_steps` from process start. They report both the toolkit's steps (early device preload, window, interface font, renderer) and Plume's own steps, including worker file reads.
+- **Formula v0.8.0 and Trame v0.383.0**: Plume now builds with Formula v0.8.0 and Trame v0.383.0.
+- **Formula and Trame runtime**: migrated plume and its build tooling (`src/`, `src/text/`, `tools/plumetool/`) from Odin to Formula on Trame, including a linear-time PikeVM regular-expression engine and an inline Myers line diff.
+
+### Fixed
+- **Auto-indentation and closing bracket placement**: typing `}`, `]`, or `)` at the start of an indented line now aligns with the matching opening bracket's line in C, Formula, and other brace languages (supporting K&R, Allman, nested blocks, tabs, spaces, and `switch`/`case`). Pressing Enter ignores trailing comments, splits matching `{}`/`()`/`[]` pairs across lines, and typing `:` aligns `case`/`default` labels within a `switch` block.
+- **Terminal shortcut and editor focus**: ``Ctrl+` `` now focuses an open terminal when another area has focus, and closes the terminal and returns focus to the editor only when the terminal already has focus. Added dedicated Focus terminal (``Ctrl+Shift+` ``), Focus editor (`Ctrl+1`), and Toggle terminal commands.
+- **Windows background git commands and first-open logo**:
+  - Run git lookups (Find in files, margin diff, and folder git status) through `gt:process` with `CREATE_NO_WINDOW`, stopping Windows from flashing visible console windows during searches and file actions.
+  - Display Plume's embedded quill logo on the first-open welcome screen and Windows setup dialog instead of the Lucide feather icon.
+
 ## [0.9.0] - 2026-12-03 23:54
 
 ### Added
@@ -125,6 +139,7 @@ and the versions follow [semantic versioning](https://semver.org/).
 ### Added
 - **Plume, a text editor for code and prose.** A file opens with its text in the first frame, a large one shows its start while the rest is read. Tabs and panes, colour schemes dark and light, several carets and a column, find and replace with patterns and inside the selection, find in the folder's files, the folder's tree, the lines changed since the last commit with their preview, folding, wrap, minimap, rulers and guides. The session keeps the tabs and their unsaved text; a file changed on the disk is read again or you choose. Encodings and line endings are kept and switched from the status bar. plume file:12:5 opens a file at a line, in the running window, and a name with no file opens empty for the save to make it. A save never leaves a file half written, keeps its mode and its links, never writes over what another program wrote since, and never writes a character its encoding cannot hold.
 
+[0.10.0]: https://github.com/sachahjkl/plume/releases/tag/v0.10.0
 [0.9.0]: https://github.com/sachahjkl/plume/releases/tag/v0.9.0
 [0.8.1]: https://github.com/sachahjkl/plume/releases/tag/v0.8.1
 [0.8.0]: https://github.com/sachahjkl/plume/releases/tag/v0.8.0

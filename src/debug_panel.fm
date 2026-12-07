@@ -6,9 +6,11 @@
 // ("Document/Read again"). The tests press and set them on a headless window (debug_panel_test.fm).
 
 #import "std:collections"
+fmt :: #import "std:format"
 time :: #import "std:temporal"
 gt_base :: #import "trame:base"
 debug :: #import "trame:debug"
+#import "trame:draw"
 host :: #import "trame:host"
 tasks :: #import "trame:tasks"
 #import "trame:ui"
@@ -22,6 +24,7 @@ PANEL_FIND     :: "Find"
 PANEL_GIT      :: "Git"
 PANEL_SESSION  :: "Session"
 PANEL_FOLDER   :: "Folder"
+PANEL_LPF      :: "LPF"
 
 debug_panel_register :: proc(app: ^App) {
 	s := &app.main.state
@@ -33,6 +36,13 @@ debug_panel_register :: proc(app: ^App) {
 	debug.panel(s, PANEL_GIT, panel_git, app)
 	debug.panel(s, PANEL_SESSION, panel_session, app)
 	debug.panel(s, PANEL_FOLDER, panel_folder, app)
+	debug.panel(s, PANEL_LPF, panel_lpf, app)
+}
+
+debug_open_lpf :: proc(app: ^App) {
+	debug.open(&app.main.state)
+	_ = debug.show_panel(&app.main.state, PANEL_LPF)
+	host.host_settle(&app.main)
 }
 
 ms :: proc(d: time.Duration) -> f64 { return time.duration_milliseconds(d) }
@@ -239,5 +249,106 @@ panel_folder :: proc(app: ^App) {
 		watch_val("busy", s.busy)
 		if debug.act("Find again") { search_start(app) }
 		if s.busy && debug.act("Stop") { search_stop(app) }
+	}
+}
+
+@(private = "file")
+Ring_Bar_Data :: struct {
+	tail: u64,
+	head: u64,
+	cap:  u32,
+	col:  ui.Color,
+}
+
+@(private = "file")
+ring_bar_draw :: proc(box: ^ui.Box, user: rawptr, dc: ^draw.Context) {
+	rd := (^Ring_Bar_Data)(user)
+	if rd == nil || box.size.x <= 4 { return }
+	r := box.rect
+	bg := ui.color("well")
+	border := ui.color("border")
+	draw.rect(dc, r, bg)
+	draw.rect(dc, {{r.min.x, r.min.y}, {r.max.x, r.min.y + 1}}, border)
+	draw.rect(dc, {{r.min.x, r.max.y - 1}, {r.max.x, r.max.y}}, border)
+	// Wrap cursor position around a 4 KiB visual window so even small edits animate cleanly.
+	vis_cap := u64(4096)
+	w := r.max.x - r.min.x - 4
+	bar_w := max(f32(18), w * 0.08)
+	pos := f32(rd.tail % vis_cap) / f32(vis_cap) * max(w - bar_w, 1)
+	x0 := r.min.x + 2 + pos
+	draw.rect(dc, {{x0, r.min.y + 2}, {x0 + bar_w, r.max.y - 2}}, rd.col)
+}
+
+// Live LPF binary protocol, shared-memory rings, latency plots, wire log, and crash-injection controls.
+@(private = "file")
+panel_lpf :: proc(app: ^App) {
+	l := &app.lpf
+	st := &l.stats
+	watch_val("state", st.state)
+	watch_val("provider PID", st.provider_pid)
+	watch_val("restarts", st.restarts)
+	watch_val("active docs", st.active_docs)
+	watch_val("diagnostics", st.diag_count)
+	watch_val("memfd SHM (KiB)", st.shm_bytes / 1024)
+	if !l.started {
+		if debug.act("Start provider") { lpf_start(app) }
+		debug.note("LPF starts lazily after the first frame or when PLUME_LPF_PROVIDER is set.")
+		return
+	}
+	if debug.act("Kill provider (SIGKILL)") { lpf_kill_provider(app) }
+	if debug.act("Restart and resync") { lpf_restart_provider(app) }
+	if debug.act("Refresh diagnostics") { lpf_refresh_diagnostics(app) }
+
+	if debug.section("Shared-memory SPSC rings (memfd)") {
+		watch_val("Ring_A TX", fmt.temp("{} B ({} frames)", st.ring_a_tail, st.tx_frames))
+		if ui.current_state() != nil && ui.parent_box() != nil {
+			em := ui.font_size()
+			ra := ui.frame_new(Ring_Bar_Data)
+			ra^ = {tail = st.ring_a_tail, head = st.ring_a_head, cap = st.ring_a_cap, col = ui.color("accent")}
+			ui.next({width = ui.fill(), height = ui.px(max(f32(12), em * 0.85))})
+			_ = ui.custom("###lpf_ring_a", ring_bar_draw, ra, {})
+		}
+
+		watch_val("Ring_B RX", fmt.temp("{} B ({} frames)", st.ring_b_tail, st.rx_frames))
+		if ui.current_state() != nil && ui.parent_box() != nil {
+			em := ui.font_size()
+			rb := ui.frame_new(Ring_Bar_Data)
+			rb^ = {tail = st.ring_b_tail, head = st.ring_b_head, cap = st.ring_b_cap, col = ui.color("hue_green")}
+			ui.next({width = ui.fill(), height = ui.px(max(f32(12), em * 0.85))})
+			_ = ui.custom("###lpf_ring_b", ring_bar_draw, rb, {})
+		}
+	}
+
+	if debug.section("Latency (us)") {
+		watch_val("submit (us)", st.last_submit_us)
+		watch_val("diagnostics (us)", st.last_diag_us)
+		watch_val("hover (us)", st.last_hover_us)
+		watch_val("completion (us)", st.last_comp_us)
+		if st.last_detect_us > 0 {
+			watch_val("SIGKILL detect (us)", st.last_detect_us)
+			watch_val("crash recover (us)", st.last_recover_us)
+		}
+		debug.plot("round-trip (us)", &l.rtt_plot)
+		debug.plot("submit (us)", &l.submit_plot)
+	}
+
+	if debug.section("Wire & supervisor log") {
+		if l.log_count == 0 {
+			debug.note("No events yet")
+		} else if ui.current_state() != nil && ui.parent_box() != nil {
+			em := ui.font_size()
+			mono := editor_mono_face(&app.shared.fonts, &app.main.state, app.shared.font)
+			for i := l.log_count - 1; i >= 0; i -= 1 {
+				ev := l.log_entries[i]
+				fg := ui.color("weak text")
+				if ev.is_err { fg = ui.color("hue_red") } else if ev.is_tx { fg = ui.color("accent") }
+				ui.next({width = ui.fill(), font = mono, font_size = em * 0.82, fg = fg})
+				ui.label(fmt.temp("{}###lpf_ev{}", ev.text, i))
+			}
+		} else {
+			for i := l.log_count - 1; i >= 0; i -= 1 {
+				debug.note(l.log_entries[i].text)
+			}
+		}
 	}
 }

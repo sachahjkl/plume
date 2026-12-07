@@ -222,6 +222,7 @@ load_done :: proc(data: rawptr, _: u64) {
 		git_ask(app, d)
 		recent_add(app, d.path)
 		markdown_preview_dirty(app, d)
+		lpf_doc_open(app, d)
 	}
 	if app.shown_first == 0 { app.shown_first = ui.now_ms() }
 	host.host_settle(&app.main)

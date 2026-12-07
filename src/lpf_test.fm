@@ -1,0 +1,294 @@
+#module plume
+
+// End-to-end headless tests for LPF inside Plume:
+// - Live diagnostics, rich clickable hover card, go-to-definition, completion popup,
+//   LPF Debug Panel inspection, and mid-session SIGKILL crash recovery with zero UI stalls.
+// - Opt-in video recorder (-D PLUME_LPF_VIDEO=<raw_rgba_path>) capturing real Plume frames.
+
+#import "std:collections"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+debug :: #import "trame:debug"
+render :: #import "trame:render"
+session :: #import "trame:testkit/session"
+syntax :: #import "trame:syntax"
+#import "trame:ui"
+text :: #import "text"
+
+LPF_VIDEO_OUT :: #config(PLUME_LPF_VIDEO, "")
+
+@(private = "file")
+LPF_SAMPLE :: `#module ring_demo
+#import "std:sync"
+
+// Aligns a frame payload upward to the 32-byte LPF ring stride.
+// Ensures trailing space before wrap always holds a 32-byte Pad header,
+// so frames never split across the ring boundary.
+compute_stride :: proc(payload_len: u32) -> u32 {
+	return (32 + payload_len + 31) & ~u32(31)
+}
+
+// Computes an FNV-1a checksum over a contiguous ring payload slice.
+compute_checksum :: proc(data: []u8) -> u64 {
+	h := u64(14695981039346656037)
+	for b in data { h = (h ~ u64(b)) * 1099511628211 }
+	return h
+}
+
+// Marks a frame complete and publishes the ring cursor with Seq_Cst.
+complete_frame :: proc(cursor: ^Atomic(u64), stride: u32) {
+	_ = cursor.add(u64(stride), .Seq_Cst)
+}
+
+run_frame :: proc(len: u32) -> u32 {
+	
+	return len
+}
+`
+
+@(test)
+lpf_live_diagnostics_hover_completion_and_crash_recovery :: proc(t: ^testing.T) {
+	provider_bin := "../lpf/build/lpf_provider"
+	if !os.exists(provider_bin) { return }
+
+	path := write_file(t, "ring_demo.fm", transmute([]u8)string(LPF_SAMPLE))
+	s, app := start(t, []Open_Request{{path = path, line = 24, col = 2}}, {1280, 760})
+	session.wait_until(s, app, doc_ready, "file loaded")
+	session.frames(s, 2)
+	focus_editor(app)
+	session.frames(s, 2)
+
+	lpf_start(app, provider_bin)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return app.lpf.stats.state == .Ready && app.lpf.stats.provider_pid != 0
+	}, "lpf provider ready")
+	pid1 := app.lpf.stats.provider_pid
+
+	// 1. Live diagnostics: type unclosed string -> error appears, close quote -> clears
+	d := current_doc(app)
+	session.type_text(s, "msg := \"broken")
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return current_doc(app).hints.count > 0
+	}, "live diagnostic arrives")
+	testing.expect(t, strings.contains(d.hints.data[0].message, "E001"), "E001 diagnostic reported")
+
+	session.type_text(s, "\"")
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return current_doc(app).hints.count == 0
+	}, "diagnostic clears after closing quote")
+
+	// 2. Live completion popup + Tab accept
+	session.key(s, .Return)
+	session.type_text(s, "stride := comp")
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return app.lpf.comp.open && app.lpf.comp.items.count >= 3
+	}, "completion popup opens with 3 matches")
+	session.key(s, .Tab)
+	session.frames(s, 3)
+	testing.expect(t, !app.lpf.comp.open, "completion accepted and closed")
+	testing.expect(t, strings.contains(text.line(d.version, doc_primary(d).head.line), "compute_stride"), "compute_stride inserted")
+
+	// 3. Rich hover card (multi-line doc + clickable definition target) + Go to definition
+	session.type_text(s, "(len)")
+	session.frames(s, 3)
+	// Place caret inside `compute_stride`
+	cur_line := doc_primary(d).head.line
+	col := strings.index(text.line(d.version, cur_line), "compute_stride") + 3
+	doc_caret(d, {cur_line, col})
+	session.frames(s, 2)
+	lpf_show_hover_at_caret(app, d)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return app.lpf.hover.open && app.lpf.hover.has_def
+	}, "rich hover card opens with definition link")
+	testing.expect_value(t, app.lpf.hover.name, "compute_stride")
+	testing.expect(t, strings.contains(app.lpf.hover.doc, "32-byte Pad header"), "multi-line doc preserved")
+
+	// Jump to definition via F12 action
+	action_run(app, .Go_To_Definition)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return doc_primary(current_doc(app)).head.line == 6
+	}, "jumped to compute_stride declaration")
+
+	// 4. LPF Debug Panel + mid-session SIGKILL crash recovery
+	debug_open_lpf(app)
+	session.frames(s, 4)
+	testing.expect_value(t, debug.press(&app.main.state, PANEL_LPF + "/Kill provider (SIGKILL)"), "")
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return app.lpf.stats.restarts >= 1 && app.lpf.stats.state == .Ready && app.lpf.stats.provider_pid != 0
+	}, "provider recovered after SIGKILL")
+	testing.expect(t, app.lpf.stats.provider_pid != pid1, "restarted child has new PID")
+
+	// Confirm recovered provider still produces live diagnostics
+	focus_editor(app)
+	session.frames(s, 2)
+	doc_caret(d, {cur_line, len(text.line(d.version, cur_line))})
+	session.key(s, .Return)
+	session.type_text(s, "bad := (")
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return current_doc(app).hints.count > 0
+	}, "recovered provider reports E002")
+}
+
+// Opt-in headless video capture of REAL Plume running LPF live.
+// Run with -D PLUME_LPF_VIDEO=/path/to/frames.rgba (1280x760 RGBA, 30 fps).
+@(test)
+lpf_plume_video_capture :: proc(t: ^testing.T) {
+	#if LPF_VIDEO_OUT == "" { return }
+	provider_bin := "../lpf/build/lpf_provider"
+	if !os.exists(provider_bin) { return }
+
+	// Set up a crisp 1280x760 Plume window with all lines visible from the top.
+	path := write_file(t, "ring_demo.fm", transmute([]u8)string(LPF_SAMPLE))
+	s, app := start(t, []Open_Request{{path = path, line = 1, col = 1}}, {1280, 760})
+	session.wait_until(s, app, doc_ready, "file loaded")
+	session.frames(s, 2)
+	// Set syntax language explicitly so Plume highlights Formula/Odin cleanly
+	if lang, ok := syntax.language("odin"); ok {
+		d := current_doc(app)
+		d.language, d.has_language = lang, true
+		d.view.dirty = true
+	}
+	pref_set_string(app, "editor.font_size", "13.5")
+	pref_set_string(app, "editor.scroll_past_end", "false")
+	d := current_doc(app)
+	doc_caret(d, {23, 1})
+
+	f, ferr := os.create(LPF_VIDEO_OUT)
+	if ferr != .None { return }
+	defer os.close(f)
+
+	write_frame :: proc(f: os.File, s: ^session.Session, repeat: int = 1) {
+		px := render.read_pixels(s.renderer, context.temp_allocator)
+		if px == nil { return }
+		for _ in 0 ..< repeat {
+			off := 0
+			for off < len(px) {
+				n, err := os.write(f, px[off:])
+				if err != .None || n <= 0 { break }
+				off += n
+			}
+		}
+	}
+
+	step_and_rec :: proc(f: os.File, s: ^session.Session, n: int = 1) {
+		for _ in 0 ..< n {
+			session.frames(s, 1)
+			write_frame(f, s, 1)
+		}
+	}
+
+	// Open Plume's real Debug Panel on the right showing the live LPF panel!
+	lpf_start(app, provider_bin)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return app.lpf.stats.state == .Ready && app.lpf.stats.provider_pid != 0
+	}, "provider ready")
+	debug_open_lpf(app)
+	session.frames(s, 4)
+	focus_editor(app)
+	session.frames(s, 2)
+	doc_caret(d, {23, 1})
+	step_and_rec(f, s, 24) // 0.8s establishing shot (real Plume + LPF Debug Panel)
+
+	// Scene 1: Live typing -> unclosed string diagnostic -> fix quote (3.5s)
+	err_text := "msg := \"unterminated"
+	for i in 0 ..< len(err_text) {
+		session.type_text(s, err_text[i : i + 1])
+		step_and_rec(f, s, 2)
+	}
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return current_doc(app).hints.count > 0
+	}, "E001 shown")
+	step_and_rec(f, s, 35) // hold so viewer reads E001 wavy underline + inline text + LPF debug panel
+
+	session.type_text(s, "\"")
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return current_doc(app).hints.count == 0
+	}, "E001 cleared")
+	step_and_rec(f, s, 18)
+
+	// Scene 2: Live completion popup + arrow selection + Tab accept (3.5s)
+	session.key(s, .Return)
+	comp_text := "stride := comp"
+	for i in 0 ..< len(comp_text) {
+		session.type_text(s, comp_text[i : i + 1])
+		step_and_rec(f, s, 2)
+	}
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return app.lpf.comp.open && app.lpf.comp.items.count >= 3
+	}, "completions open")
+	step_and_rec(f, s, 20)
+	session.key(s, .Down)
+	step_and_rec(f, s, 14)
+	session.key(s, .Up)
+	step_and_rec(f, s, 14)
+	session.key(s, .Tab)
+	step_and_rec(f, s, 8)
+	after_text := "(len)"
+	for i in 0 ..< len(after_text) {
+		session.type_text(s, after_text[i : i + 1])
+		step_and_rec(f, s, 2)
+	}
+	step_and_rec(f, s, 12)
+
+	// Scene 3: Rich VS Code-style clickable hover card + click "Go to definition"! (4.5s)
+	cur_line := doc_primary(d).head.line
+	col := strings.index(text.line(d.version, cur_line), "compute_stride") + 3
+	doc_caret(d, {cur_line, col})
+	step_and_rec(f, s, 6)
+	lpf_show_hover_at_caret(app, d)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return app.lpf.hover.open && app.lpf.hover.has_def
+	}, "rich hover card opens")
+	step_and_rec(f, s, 55) // let viewer read signature, multi-line docs, clickable buttons!
+
+	// Move mouse over the real "Go to definition" button inside the hover popover and click it!
+	btn_box := ui.box_from_key(ui.key_from_string(app.main.state.root.key, "lpf_hov_goto"))
+	if btn_box != nil {
+		cx := (btn_box.rect.min.x + btn_box.rect.max.x) * 0.5
+		cy := (btn_box.rect.min.y + btn_box.rect.max.y) * 0.5
+		session.move(s, {cx, cy})
+		step_and_rec(f, s, 12) // show hover highlight on button!
+		session.click(s, {cx, cy})
+	} else {
+		action_run(app, .Go_To_Definition)
+	}
+	step_and_rec(f, s, 32) // show caret jumped to compute_stride declaration!
+
+	// Scene 4: Mid-typing SIGKILL crash isolation & auto-recovery right in Plume! (5.0s)
+	focus_editor(app)
+	session.frames(s, 2)
+	doc_caret(d, {cur_line, len(text.line(d.version, cur_line))})
+	session.key(s, .Return)
+	step_and_rec(f, s, 6)
+	burst := "// typing live during provider SIGKILL!"
+	for i in 0 ..< len(burst) {
+		if i == 12 {
+			// Inject REAL SIGKILL via the LPF Debug Panel button mid-typing!
+			_ = debug.press(&app.main.state, PANEL_LPF + "/Kill provider (SIGKILL)")
+		}
+		session.type_text(s, burst[i : i + 1])
+		step_and_rec(f, s, 2)
+	}
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return app.lpf.stats.restarts >= 1 && app.lpf.stats.state == .Ready
+	}, "recovered after SIGKILL")
+	step_and_rec(f, s, 24)
+
+	// Prove restarted provider is live: type unclosed `(` -> E002 -> close `)` -> 0 errors!
+	session.key(s, .Return)
+	check_str := "check := compute_stride(len"
+	for i in 0 ..< len(check_str) {
+		session.type_text(s, check_str[i : i + 1])
+		step_and_rec(f, s, 2)
+	}
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return current_doc(app).hints.count > 0
+	}, "recovered E002 shown")
+	step_and_rec(f, s, 30)
+	session.type_text(s, ")")
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return current_doc(app).hints.count == 0
+	}, "recovered E002 cleared")
+	step_and_rec(f, s, 45) // final clean hold
+}

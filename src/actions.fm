@@ -20,6 +20,7 @@ Action :: enum u8 {
 	Go_To_File,
 	Run_Recipe, Rerun_Recipe, Terminal, Focus_Terminal, Focus_Editor, Toggle_Terminal, Next_Place, Previous_Place, Reopen_Tab,
 	Undo, Redo, Find, Replace, Find_Next, Find_Previous, Find_In_Files, Go_To_Line,
+	Go_To_Definition, Trigger_Suggest, Show_Hover, Open_Lpf_Debug,
 	Select_Next, Select_All_Matches, Split_Lines, Select_Line, Delete_Line, Duplicate_Line, Move_Line_Up, Move_Line_Down,
 	Toggle_Comment, Join_Lines, Line_Below, Line_Above, Go_To_Bracket, Upper_Case, Lower_Case, Sort_Lines,
 	Fold, Unfold, Fold_All, Unfold_All, Next_Change, Previous_Change, Show_Change,
@@ -60,6 +61,10 @@ ACTIONS := [Action]ui.Command{
 	.Reopen_Tab     = {id = "reopen_tab", label = i18n.later("Reopen the closed tab"), group = i18n.later("File"), keys = {{.T, {.Ctrl, .Shift}}}, icon = lucide.HISTORY, tags = {"undo close", "restore", "last"}, scope = .Window},
 	.Go_To_File     = {id = "go_to_file", label = i18n.later("Go to a file…"), group = i18n.later("File"), keys = {{.P, {.Ctrl}}}, icon = lucide.FILE_SEARCH_2, tags = {"quick open", "find file", "name"}, scope = .Window},
 	.Go_To_Line     = {id = "go_to_line", label = i18n.later("Go to a line…"), group = i18n.later("Find"), keys = {{.G, {.Ctrl}}}, icon = lucide.HASH, tags = {"line number", "column", "jump"}},
+	.Go_To_Definition = {id = "go_to_definition", label = i18n.later("Go to definition"), group = i18n.later("Code"), keys = {{.F12, {}}}, icon = lucide.ARROW_UP_RIGHT, tags = {"symbol", "declaration", "jump", "lpf"}},
+	.Trigger_Suggest  = {id = "trigger_suggest", label = i18n.later("Show completions"), group = i18n.later("Code"), keys = {{.Space, {.Ctrl}}}, icon = lucide.CODE, tags = {"autocomplete", "suggest", "lpf"}},
+	.Show_Hover       = {id = "show_hover", label = i18n.later("Show symbol info"), group = i18n.later("Code"), keys = {{.I, {.Ctrl, .Shift}}}, icon = lucide.INFO, tags = {"hover", "documentation", "signature", "lpf"}},
+	.Open_Lpf_Debug   = {id = "open_lpf_debug", label = i18n.later("LPF inspector"), group = i18n.later("View"), icon = lucide.CPU, tags = {"lpf", "debug", "ring", "shm", "provider"}, scope = .Window},
 	.Select_Next    = {id = "select_next", label = i18n.later("Select the next one too"), group = i18n.later("Selection"), keys = {{.D, {.Ctrl}}}, icon = lucide.TEXT_CURSOR_INPUT, tags = {"multiple cursors", "occurrence", "word"}},
 	.Select_All_Matches = {id = "select_all_matches", label = i18n.later("Select every one"), group = i18n.later("Selection"), keys = {{.L, {.Ctrl, .Shift}}}, icon = lucide.SQUARE_DASHED_TEXT, tags = {"multiple cursors", "occurrences", "all"}},
 	.Split_Lines    = {id = "split_lines", label = i18n.later("A caret on each line of the selection"), group = i18n.later("Selection"), keys = {{.I, {.Alt, .Shift}}}, icon = lucide.TEXT_CURSOR, tags = {"multiple cursors", "lines", "column"}},
@@ -139,7 +144,8 @@ action_enabled :: proc(app: ^App, a: Action) -> bool {
 	case .Save_All:        return app.docs.count > 0
 	case .Reload:          return named
 	case .Close_Tab:       return d != nil
-	case .Find, .Replace, .Find_Next, .Find_Previous, .Go_To_Line, .Go_To_Bracket, .Fold, .Unfold, .Fold_All, .Unfold_All,
+	case .Find, .Replace, .Find_Next, .Find_Previous, .Go_To_Line, .Go_To_Definition, .Trigger_Suggest, .Show_Hover,
+	     .Go_To_Bracket, .Fold, .Unfold, .Fold_All, .Unfold_All,
 	     .Select_Next, .Select_All_Matches, .Split_Lines, .Select_Line, .Language, .Focus_Editor:
 		return doc
 	case .Delete_Line, .Duplicate_Line, .Move_Line_Up, .Move_Line_Down, .Toggle_Comment, .Join_Lines, .Line_Below,
@@ -205,6 +211,10 @@ action_run :: proc(app: ^App, a: Action) {
 	case .Find_Previous:  find_step(app, -1)
 	case .Find_In_Files:  search_open(app)
 	case .Go_To_Line:     palette_open_on(app, .Go_To)
+	case .Go_To_Definition: lpf_query_definition(app, d, doc_primary(d).head)
+	case .Trigger_Suggest:  lpf_query_completion(app, d, doc_primary(d).head)
+	case .Show_Hover:       lpf_show_hover_at_caret(app, d)
+	case .Open_Lpf_Debug:   debug_open_lpf(app)
 	case .Select_Next:    select_next(app, d)
 	case .Select_All_Matches: select_all_matches(app, d)
 	case .Split_Lines:    split_lines(app, d)

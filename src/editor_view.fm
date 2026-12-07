@@ -163,6 +163,8 @@ editor_build :: proc(app: ^App, d: ^Doc) {
 			if ui.a11y_wanted() { ui.a11y_set(c, {role = .Document, name = doc_title(d)}) }
 			editor_input(app, d, c, sb, draw_data)
 			hints_hover(app, d, c, gb, draw_data)
+			lpf_hover_build(app, d, c, draw_data)
+			lpf_comp_build(app, d, c, draw_data)
 			draw_data.focused = ui.focus_key() == c.key
 			app.editor_key = c.key
 			if v.peek_rows > 0 && app.git_preview.open && app.git_preview.doc == d.id {

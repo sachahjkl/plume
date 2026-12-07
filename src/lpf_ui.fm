@@ -1,0 +1,417 @@
+#module plume
+
+// Native Trame UI for LPF inside Plume:
+// - Rich clickable VS Code-style hover popover (kind badge, syntax-highlighted signature,
+//   full multi-line doc comments, clickable "Go to definition" and "Copy signature" buttons).
+// - Caret-anchored completion popover (Up/Down/Tab/Enter/Escape + click).
+// - Go-to-definition target flash and automatic suggest trigger while typing.
+
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:strings"
+#import "trame:draw"
+#import "trame:font"
+host :: #import "trame:host"
+lucide :: #import "trame:lucide"
+#import "trame:platform"
+syntax :: #import "trame:syntax"
+#import "trame:ui"
+wire :: #import "lpf:wire"
+text :: #import "text"
+
+LPF_HOVER_MS :: 300.0
+LPF_HOVER_POPOVER_ID :: "###lpf_hover_card"
+LPF_COMP_POPOVER_ID  :: "###lpf_comp_menu"
+
+@(private = "file")
+symbol_kind_meta :: proc(k: wire.Symbol_Kind) -> (icon, label: string) {
+	switch k {
+	case .Function: return lucide.CODE, "proc"
+	case .Struct:   return lucide.BOX, "struct"
+	case .Enum:     return lucide.LIST, "enum"
+	case .Constant: return lucide.HASH, "const"
+	case .Variable: return lucide.VARIABLE, "var"
+	case .Field:    return lucide.TAG, "field"
+	case .Module:   return lucide.PACKAGE, "module"
+	case .File:     return lucide.FILE_CODE, "file"
+	}
+	return lucide.CODE, "symbol"
+}
+
+@(private = "file")
+comp_kind_icon :: proc(k: wire.Completion_Kind) -> string {
+	switch k {
+	case .Function: return lucide.CODE
+	case .Type:     return lucide.BOX
+	case .Constant: return lucide.HASH
+	case .Variable: return lucide.VARIABLE
+	case .Field:    return lucide.TAG
+	case .Keyword:  return lucide.KEY
+	case .Module:   return lucide.PACKAGE
+	case .Snippet:  return lucide.FILE_CODE
+	case .Text:     return lucide.TEXT_CURSOR
+	}
+	return lucide.CODE
+}
+
+@(private = "file")
+is_ident_byte :: proc(c: u8) -> bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+}
+
+// Compute the window-space rectangle of a word at `pos` inside editor content box `c`.
+@(private = "file")
+word_rect_at :: proc(d: ^Doc, c: ^ui.Box, p: text.Pos) -> (rect: ui.Rect, ok: bool) {
+	if d == nil || d.version == nil { return {}, false }
+	l := text.line(d.version, p.line)
+	if len(l) == 0 { return {}, false }
+	lo, hi := word_at(l, clamp(p.col, 0, len(l)))
+	if hi <= lo || !is_ident_byte(l[lo]) { return {}, false }
+	v := &d.view
+	row, _ := caret_place(d, {p.line, lo})
+	y := c.rect.min.y + v.pad + f32(row) * v.line_h
+	x0 := c.rect.min.x + v.pad + f32(text.cells_at(l, lo, v.tab)) * v.cell
+	x1 := c.rect.min.x + v.pad + f32(text.cells_at(l, hi, v.tab)) * v.cell
+	return {{x0, y}, {max(x1, x0 + v.cell), y + v.line_h}}, true
+}
+
+// Trigger rich hover card explicitly at the primary caret (keyboard command or test).
+lpf_show_hover_at_caret :: proc(app: ^App, d: ^Doc) {
+	if d == nil || d.version == nil { return }
+	head := doc_primary(d).head
+	anchor: ui.Rect
+	if cb := ui.box_from_key(app.editor_key); cb != nil {
+		if r, ok := word_rect_at(d, cb, head); ok {
+			anchor = r
+		} else {
+			row, x := caret_place(d, head)
+			y := cb.rect.min.y + d.view.pad + f32(row) * d.view.line_h
+			anchor = {{cb.rect.min.x + x, y}, {cb.rect.min.x + x + d.view.cell * 4, y + d.view.line_h}}
+		}
+	}
+	lpf_query_hover(app, d, head, anchor)
+}
+
+// Syntax-coloured monospace signature renderer inside the hover card.
+@(private = "file")
+Sig_Draw_Data :: struct {
+	text: string,
+	mono: font.Font_Id,
+	size: f32,
+	pal:  Palette,
+	lang: syntax.Language,
+	has_lang: bool,
+	fonts: ^font.State,
+}
+
+@(private = "file")
+sig_draw_cb :: proc(box: ^ui.Box, user: rawptr, dc: ^draw.Context) {
+	sd := (^Sig_Draw_Data)(user)
+	if sd == nil || sd.text == "" { return }
+	m := font.metrics(sd.fonts, sd.mono, sd.size)
+	pad_x := math.round(sd.size * 0.55)
+	y := math.round(box.rect.min.y + (box.size.y + m.ascent - m.descent) * 0.5)
+	x := box.rect.min.x + pad_x
+
+	spans := collections.array_make(syntax.Span, 16, context.temp_allocator)
+	if sd.has_lang {
+		syntax.spans(sd.text, sd.lang, &spans)
+	}
+	sp_slice := collections.to_slice(&spans)
+	pos := 0
+	for sp in sp_slice {
+		if sp.start > pos {
+			seg := sd.text[pos:sp.start]
+			draw.text(dc, sd.mono, sd.size, {x, y}, sd.pal.classes[0], seg)
+			x += font.text_width(sd.fonts, sd.mono, sd.size, seg)
+		}
+		if sp.end > sp.start && sp.end <= len(sd.text) {
+			seg := sd.text[sp.start:sp.end]
+			col := sd.pal.classes[clamp(int(sp.class), 0, len(sd.pal.classes) - 1)]
+			draw.text(dc, sd.mono, sd.size, {x, y}, col, seg)
+			x += font.text_width(sd.fonts, sd.mono, sd.size, seg)
+			pos = sp.end
+		}
+	}
+	if pos < len(sd.text) {
+		draw.text(dc, sd.mono, sd.size, {x, y}, sd.pal.classes[0], sd.text[pos:])
+	}
+}
+
+@(private = "file")
+point_in_rect :: proc(p: [2]f32, r: ui.Rect, pad: f32 = 0) -> bool {
+	return p.x >= r.min.x - pad && p.x <= r.max.x + pad && p.y >= r.min.y - pad && p.y <= r.max.y + pad
+}
+
+// Handles pointer dwell hover and builds the interactive VS Code-style hover popover.
+lpf_hover_build :: proc(app: ^App, d: ^Doc, c: ^ui.Box, e: ^Editor_Draw) {
+	if !app.lpf.started || d == nil || d.version == nil { return }
+	hv := &app.lpf.hover
+	m := ui.mouse_pos()
+	moved := m != hv.last_mouse
+	hv.last_mouse = m
+	now := ui.now_ms()
+
+	// Keep an open hover card alive while the pointer is on the anchor word or inside the card.
+	pop_box := ui.box_from_key(ui.key_from_string(ui.current_state().root.key, LPF_HOVER_POPOVER_ID))
+	pointer_in_pop := pop_box != nil && point_in_rect(m, pop_box.rect, 10)
+	pointer_on_anchor := hv.open && hv.doc_id == d.id && point_in_rect(m, hv.anchor, 8)
+
+	if ui.hot_within(c.key) && !pointer_in_pop && !app.lpf.comp.open {
+		local := m - c.rect.min
+		p, beyond := place_at(d, local)
+		if !beyond {
+			if rect, ok := word_rect_at(d, c, p); ok {
+				if hv.pending_doc != d.id || hv.pending_pos.line != p.line || abs(hv.pending_pos.col - p.col) > 1 {
+					hv.pending_doc = d.id
+					hv.pending_pos = p
+					hv.pending_at = rect
+					hv.pending_ms = now
+				}
+				if now - hv.pending_ms < LPF_HOVER_MS {
+					ui.wake_within(&app.main.state, int(LPF_HOVER_MS - (now - hv.pending_ms)) + 1)
+				} else if hv.asked_doc != d.id || hv.asked_pos != p {
+					hv.asked_doc = d.id
+					hv.asked_pos = p
+					lpf_query_hover(app, d, p, rect)
+				}
+			} else if !pointer_on_anchor && hv.open && hv.doc_id == d.id {
+				// Pointer moved off the symbol onto whitespace (only dismiss on real pointer motion).
+				if moved { lpf_hover_clear(&app.lpf) }
+			}
+		}
+	} else if hv.open && hv.doc_id == d.id && !pointer_in_pop && !pointer_on_anchor {
+		if moved { lpf_hover_clear(&app.lpf) }
+	}
+
+	if !hv.open || hv.doc_id != d.id { return }
+	if ui.key_press(.Escape) { lpf_hover_clear(&app.lpf); return }
+
+	em := ui.font_size()
+	sig_size := max(e.size * 0.92, em * 0.85)
+	sig_w := font.text_width(&app.shared.fonts, e.mono, sig_size, hv.signature) + sig_size * 1.4
+	w := clamp(max(sig_w + em * 2.0, em * 24), em * 22, em * 44)
+	side := hv.anchor.min.y > em * 14 ? ui.Popover_Side.Above : ui.Popover_Side.Below
+
+	do_goto := false
+	goto_doc := u32(0)
+	goto_pos := text.Pos{}
+
+	if ui.popover(LPF_HOVER_POPOVER_ID, hv.anchor, w, side, align_right = false) {
+		icon, kind_word := symbol_kind_meta(hv.symbol_kind)
+		ui.next({width = ui.fill(), height = ui.children_sum(), axis = .Y, gap = {em * 0.45, em * 0.45}})
+		if ui.column(id = "###lpf_hov_body") {
+			// 1. Header: kind icon + kind badge + symbol name + file:line
+			ui.next({width = ui.fill(), height = ui.px(em * 1.4)})
+			if ui.row(.Center, id = "###lpf_hov_head") {
+				ui.next({width = ui.px(em * 1.2), height = ui.pct(1), font = ui.lucide_icons(), text_align = .Center, fg = e.pal.classes[int(syntax.Class.Func)]})
+				ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###hov_ico", icon))
+				ui.space(ui.SPACE_1)
+				ui.next({fg = e.pal.classes[int(syntax.Class.Keyword)]})
+				ui.label(fmt.temp("{}###hov_kind", kind_word))
+				ui.space(ui.SPACE_1)
+				if ui.tags("bright") { ui.label(fmt.temp("{}###hov_name", hv.name)) }
+				ui.spacer(ui.fill())
+				if hv.has_def {
+					where_s := fmt.temp("{}:{}", d.title, hv.def_pos.line + 1)
+					if ui.tags("weak") { ui.label(fmt.temp("{}###hov_where", where_s)) }
+				}
+			}
+
+			// 2. Syntax-highlighted monospace signature card
+			if hv.signature != "" {
+				sd := ui.frame_new(Sig_Draw_Data)
+				sd^ = {
+					text     = hv.signature,
+					mono     = e.mono,
+					size     = sig_size,
+					pal      = e.pal,
+					lang     = d.language,
+					has_lang = d.has_language,
+					fonts    = &app.shared.fonts,
+				}
+				ui.next({width = ui.fill(), height = ui.px(math.round(sig_size * 2.0)), bg = e.pal.background, radius = em * 0.3})
+				_ = ui.custom("###hov_sig", sig_draw_cb, sd, {.Draw_Background, .Draw_Border})
+			}
+
+			// 3. Full multi-line documentation body
+			if hv.doc != "" {
+				ui.hline(ui.fill())
+				rest := hv.doc
+				line_i := 0
+				for para in strings.lines_iterator(&rest) {
+					if strings.trim_space(para) == "" { continue }
+					ui.next({width = ui.fill()})
+					ui.paragraph(fmt.temp("{}###hov_doc{}", para, line_i))
+					line_i += 1
+				}
+			}
+
+			// 4. Interactive VS Code-style action bar (clickable Go to definition + Copy signature)
+			ui.hline(ui.fill())
+			ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 1.85))})
+			if ui.row(.Center, id = "###hov_actions") {
+				if hv.has_def {
+					def_sig := ui.button(
+						"lpf_hov_goto",
+						tr("Go to definition"),
+						icon = lucide.ARROW_UP_RIGHT,
+						o = {face = .Raised, intent = .Primary, icon_font = ui.lucide_icons(), tip = "F12"},
+					)
+					if def_sig.clicked {
+						do_goto = true
+						goto_doc = hv.def_doc_id
+						goto_pos = hv.def_pos
+					}
+					ui.space(ui.SPACE_1)
+				}
+				if hv.signature != "" {
+					cp_sig := ui.button(
+						"lpf_hov_copy",
+						tr("Copy signature"),
+						icon = lucide.COPY,
+						o = {face = .Ghost, icon_font = ui.lucide_icons()},
+					)
+					if cp_sig.clicked {
+						platform.set_clipboard(app.main.win, hv.signature)
+						say(app, tr("Signature copied"))
+					}
+				}
+				ui.spacer(ui.fill())
+				if ui.tags("weak") { ui.label("F12###hov_f12") }
+			}
+		}
+	}
+
+	if do_goto {
+		if target := doc_by_id(app, goto_doc); target != nil {
+			lpf_jump_to(app, target, goto_pos)
+		}
+	}
+}
+
+// ---- Caret-anchored Completion Popup ----
+
+// Intercepts Up/Down/Tab/Return/Escape before editor_input moves the caret.
+// Returns true if a key was consumed by the completion menu.
+lpf_comp_keys :: proc(app: ^App, d: ^Doc) -> bool {
+	c := &app.lpf.comp
+	if !c.open || c.doc_id != d.id || c.items.count == 0 { return false }
+
+	if ui.key_press(.Escape) {
+		lpf_comp_clear(&app.lpf)
+		return true
+	}
+	if ui.key_press(.Down) {
+		c.selected = (c.selected + 1) % c.items.count
+		return true
+	}
+	if ui.key_press(.Up) {
+		c.selected = (c.selected - 1 + c.items.count) % c.items.count
+		return true
+	}
+	if ui.key_press(.Tab) || ui.key_press(.Return) {
+		lpf_comp_accept(app, d, c.selected)
+		return true
+	}
+	return false
+}
+
+lpf_comp_accept :: proc(app: ^App, d: ^Doc, index: int) {
+	c := &app.lpf.comp
+	if !c.open || c.doc_id != d.id || index < 0 || index >= c.items.count { return }
+	item := c.items.data[index]
+	insert_copy, _ := strings.clone(item.insert_text, context.temp_allocator)
+	from, to := c.replace_from, c.replace_to
+	lpf_comp_clear(&app.lpf)
+	edits := [1]text.Edit{{from, to, insert_copy}}
+	if doc_apply_and_notify(app, d, edits[:], .Insert) {
+		doc_changed(app, d)
+		app.follow_caret = true
+	}
+}
+
+// Auto-triggers completion while typing an identifier of 2+ characters.
+lpf_maybe_trigger_comp :: proc(app: ^App, d: ^Doc) {
+	if !app.lpf.started || d == nil || d.version == nil || d.sels.count != 1 { return }
+	s := doc_primary(d)
+	if !sel_empty(s) { lpf_comp_clear(&app.lpf); return }
+	l := text.line(d.version, s.head.line)
+	col := clamp(s.head.col, 0, len(l))
+	lo := col
+	for lo > 0 && is_ident_byte(l[lo - 1]) { lo -= 1 }
+	if col - lo >= 2 {
+		lpf_query_completion(app, d, s.head)
+	} else if app.lpf.comp.open {
+		lpf_comp_clear(&app.lpf)
+	}
+}
+
+lpf_comp_build :: proc(app: ^App, d: ^Doc, c_box: ^ui.Box, e: ^Editor_Draw) {
+	c := &app.lpf.comp
+	if !c.open || c.doc_id != d.id || c.items.count == 0 || d.version == nil { return }
+
+	head := doc_primary(d).head
+	row, x := caret_place(d, head)
+	v := &d.view
+	y := c_box.rect.min.y + v.pad + f32(row) * v.line_h
+	anchor := ui.Rect{{c_box.rect.min.x + x, y}, {c_box.rect.min.x + x + v.cell, y + v.line_h}}
+
+	em := ui.font_size()
+	w := em * 30
+	win_h := ui.current_state().window_size.y
+	side := (anchor.max.y + em * 12 < win_h) ? ui.Popover_Side.Below : ui.Popover_Side.Above
+
+	clicked := -1
+	if ui.popover(LPF_COMP_POPOVER_ID, anchor, w, side, align_right = false) {
+		if ui.dense_scope() {
+			row_h := ui.dense_row_height()
+			shown := min(c.items.count, 8)
+			ui.next({width = ui.fill(), height = ui.children_sum(), axis = .Y, gap = {2, 2}})
+			if ui.column(id = "###lpf_comp_list") {
+				for i in 0 ..< shown {
+					it := c.items.data[i]
+					sel := i == c.selected
+					row_bg := sel ? ui.color("accent") : ui.Color{}
+					if sel { row_bg.a = 0.22 }
+					ui.next({width = ui.fill(), height = ui.px(row_h), bg = row_bg, radius = em * 0.25, axis = .X, cross = .Center, gap = {em * 0.4, 0}})
+					row_flags := ui.Box_Flags{.Clickable, .Clip}
+					if sel { row_flags += {.Draw_Background} }
+					row_box := ui.build_box(row_flags, fmt.temp("###lpf_cmp_{}", i))
+					row_box.cursor = .Arrow
+					if ui.signal(row_box).clicked { clicked = i }
+					if ui.parent(row_box) {
+						ui.space(ui.SPACE_1)
+						ui.next({width = ui.px(em * 1.1), height = ui.pct(1), font = ui.lucide_icons(), text_align = .Center, fg = e.pal.classes[int(syntax.Class.Func)]})
+						ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###cmp_ic{}", comp_kind_icon(it.kind), i))
+						ui.next({font = e.mono, font_size = em * 0.9})
+						if sel {
+							if ui.tags("bright") { ui.label(fmt.temp("{}###cmp_lb{}", it.label, i)) }
+						} else {
+							ui.label(fmt.temp("{}###cmp_lb{}", it.label, i))
+						}
+						ui.spacer(ui.fill())
+						if it.detail != "" {
+							ui.next({font = e.mono, font_size = em * 0.82})
+							if ui.tags("weak") { ui.label(fmt.temp("{}###cmp_dt{}", it.detail, i)) }
+						}
+						ui.space(ui.SPACE_1)
+					}
+				}
+			}
+		}
+	}
+	if clicked >= 0 { lpf_comp_accept(app, d, clicked) }
+}
+
+// Helper wrapping doc_apply so every edit also pushes an incremental LPF Doc_Edit diff.
+doc_apply_and_notify :: proc(app: ^App, d: ^Doc, edits: []text.Edit, kind: Edit_Kind) -> bool {
+	if !doc_writable(d) || len(edits) == 0 { return false }
+	old_v := text.retain(d.version)
+	defer text.release(old_v)
+	old_rev := d.revision
+	if !doc_apply(d, edits, kind) { return false }
+	lpf_doc_edit(app, d, old_v, old_rev, edits)
+	return true
+}

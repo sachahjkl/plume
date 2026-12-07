@@ -21,7 +21,7 @@ the_debug_panels_read_and_act :: proc(t: ^testing.T) {
 	s, app := start(t, []Open_Request{{path = path}})
 	session.wait_until(s, app, doc_ready, "the file")
 	all := listed(app)
-	for name in ([]string{PANEL_OPENING, PANEL_DOCUMENT, PANEL_EDITOR, PANEL_WORKERS, PANEL_FIND, PANEL_GIT, PANEL_SESSION, PANEL_FOLDER}) {
+	for name in ([]string{PANEL_OPENING, PANEL_DOCUMENT, PANEL_EDITOR, PANEL_WORKERS, PANEL_FIND, PANEL_GIT, PANEL_SESSION, PANEL_FOLDER, PANEL_LPF}) {
 		testing.expectf(t, !strings.has_prefix(name, "Plume "), "panel {} has no redundant Plume prefix", name)
 		testing.expectf(t, strings.contains(all, name), "the panel {} is listed", name)
 	}

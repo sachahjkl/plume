@@ -39,6 +39,7 @@ Version :: struct {
 	refs:       Atomic(int), // its holders (atomic): the document, the undo steps, the workers' jobs
 	blocks:     []^Block,
 	first_line: []int,       // the line each block starts at; one more entry: the line count
+	first_byte: []int,       // the UTF-8 byte each block starts at (LF-joined); one more entry: total bytes + 1
 	bytes:      int,         // the text's bytes, one '\n' between lines
 }
 
@@ -101,6 +102,7 @@ release :: proc(v: ^Version) {
 	for b in v.blocks { block_release(b) }
 	memory.free(v.blocks, heap())
 	memory.free(v.first_line, heap())
+	memory.free(v.first_byte, heap())
 	memory.free(v, heap())
 }
 
@@ -154,15 +156,48 @@ version_make :: proc(blocks: []^Block) -> ^Version {
 	v.blocks, _ = memory.make_slice(^Block, len(blocks), heap())
 	copy(v.blocks, blocks)
 	v.first_line, _ = memory.make_slice(int, len(blocks) + 1, heap())
+	v.first_byte, _ = memory.make_slice(int, len(blocks) + 1, heap())
 	n, bytes := 0, 0
 	for b, i in blocks {
 		v.first_line[i] = n
+		v.first_byte[i] = bytes
 		n += len(b.starts)
 		bytes += len(b.text)
 	}
 	v.first_line[len(blocks)] = n
+	v.first_byte[len(blocks)] = bytes
 	v.bytes = max(bytes - 1, 0)
 	return v
+}
+
+// Converts a (line, col) place to its UTF-8 byte offset in the LF-joined text in O(log blocks).
+pos_to_byte :: proc(v: ^Version, p: Pos) -> int {
+	if v == nil || len(v.blocks) == 0 { return 0 }
+	q := clamp_pos(v, p)
+	bi, k := block_of(v, q.line)
+	return v.first_byte[bi] + int(v.blocks[bi].starts[k]) + q.col
+}
+
+// Converts a UTF-8 byte offset in the LF-joined text to a (line, col) place in O(log blocks).
+byte_to_pos :: proc(v: ^Version, offset: int) -> Pos {
+	if v == nil || len(v.blocks) == 0 { return {0, 0} }
+	off := clamp(offset, 0, v.bytes)
+	lo, hi := 0, len(v.blocks) - 1
+	for lo < hi {
+		mid := (lo + hi + 1) / 2
+		if v.first_byte[mid] <= off { lo = mid } else { hi = mid - 1 }
+	}
+	b := v.blocks[lo]
+	in_block := u32(off - v.first_byte[lo])
+	llo, lhi := 0, len(b.starts) - 1
+	for llo < lhi {
+		mid := (llo + lhi + 1) / 2
+		if b.starts[mid] <= in_block { llo = mid } else { lhi = mid - 1 }
+	}
+	l := block_line(b, llo)
+	col := clamp(int(in_block) - int(b.starts[llo]), 0, len(l))
+	for col > 0 && col < len(l) && (l[col] & 0xc0) == 0x80 { col -= 1 }
+	return {v.first_line[lo] + llo, col}
 }
 
 // A version of `text`, its lines cut at '\n' (a '\r' is a byte like another: the decoder took the file's endings

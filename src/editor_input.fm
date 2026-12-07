@@ -23,6 +23,7 @@ editor_input :: proc(app: ^App, d: ^Doc, c: ^ui.Box, sb: ^ui.Box, e: ^Editor_Dra
 	pointer_input(app, d, c, sb, sig)
 	if ui.focus_key() != c.key { return }
 	if d.version == nil { return }
+	if lpf_comp_keys(app, d) { return }
 	before_rev := d.revision
 	before_sels := sels_key(d)
 	keys_typing(app, d)
@@ -32,7 +33,13 @@ editor_input :: proc(app: ^App, d: ^Doc, c: ^ui.Box, sb: ^ui.Box, e: ^Editor_Dra
 	if d.revision != before_rev || sels_key(d) != before_sels {
 		d.view.blink_from = ui.now_ms()
 		app.follow_caret = true
-		if d.revision != before_rev { doc_changed(app, d) }
+		if d.revision != before_rev {
+			lpf_hover_clear(&app.lpf)
+			doc_changed(app, d)
+			lpf_maybe_trigger_comp(app, d)
+		} else if app.lpf.comp.open {
+			lpf_comp_clear(&app.lpf)
+		}
 	}
 }
 
@@ -85,13 +92,21 @@ pointer_input :: proc(app: ^App, d: ^Doc, c: ^ui.Box, sb: ^ui.Box, sig: ui.Signa
 			doc_caret(d, p)
 			v.drag = .None
 			results_go(app, d, p.line)
+		case !d.results && sig.mods == {.Ctrl}:
+			doc_caret(d, p)
+			v.drag = .None
+			lpf_query_definition(app, d, p)
 		case clicks == 2:
+			lpf_comp_clear(&app.lpf)
+			lpf_hover_clear(&app.lpf)
 			lo, hi := word_at(text.line(d.version, p.line), p.col)
 			collections.clear(&d.sels)
 			collections.append(&d.sels, Sel{anchor = {p.line, lo}, head = {p.line, hi}, cells = -1})
 			d.primary = 0
 			v.drag = .Word
 		case:
+			lpf_comp_clear(&app.lpf)
+			lpf_hover_clear(&app.lpf)
 			doc_caret(d, p)
 			v.drag = .Text
 		}

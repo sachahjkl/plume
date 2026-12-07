@@ -321,3 +321,27 @@ a_bracket_in_a_string_is_left_out :: proc(t: ^testing.T) {
 	_, far, far_ok := match_bracket(v, {1, 1})
 	testing.expect(t, far_ok && far == Pos{2, 0}, "across lines")
 }
+
+@(test)
+pos_and_byte_offsets_round_trip_across_blocks :: proc(t: ^testing.T) {
+	b := strings.builder_make(0, context.temp_allocator)
+	for i in 0 ..< 2500 {
+		fmt.write(&b, "line {} alpha beta\n", i)
+	}
+	full := strings.to_string(&b)
+	v := from_text(full)
+	defer release(v)
+	testing.expect(t, len(v.blocks) > 2, "spans multiple blocks")
+	off := 0
+	for l in 0 ..< line_count(v) {
+		s := line(v, l)
+		testing.expect_value(t, pos_to_byte(v, {l, 0}), off)
+		testing.expect_value(t, byte_to_pos(v, off), Pos{l, 0})
+		if len(s) > 5 {
+			testing.expect_value(t, pos_to_byte(v, {l, 5}), off + 5)
+			testing.expect_value(t, byte_to_pos(v, off + 5), Pos{l, 5})
+		}
+		off += len(s) + 1
+	}
+	testing.expect_value(t, byte_to_pos(v, v.bytes + 999), end_pos(v))
+}

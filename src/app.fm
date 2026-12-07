@@ -151,6 +151,7 @@ App :: struct {
 	menu_was_open: bool,
 	git_preview:   Git_Preview,
 	hint_hover:    Hint_Hover,   // the pointer on a hint (hints.fm)
+	lpf:           Lpf_Client,   // LPF language provider client, worker, hover/completion, telemetry (lpf.fm)
 	shells:        Shells,       // the Terminal panel and the project's recipes (shells.fm)
 	focus_editor:  bool,         // the next build gives the current document's text the keyboard
 	autosave_at:   f64,          // when the save by itself is due (ui clock; 0: none)
@@ -220,6 +221,7 @@ app_open :: proc(o: App_Options) -> ^App {
 	app.closed = collections.array_make(Open_Request, 0, heap)
 	app.docs_gone = collections.array_make(^Doc, 0, heap)
 	app.exe, _ = strings.clone(process.executable_path(), heap)
+	lpf_init(app)
 	crash_bar.init(&app.crash_bar, o.last_crash)
 	// the workers first: the files asked are read while the window opens
 	tasks.start(&app.io, {threads = 2})
@@ -308,6 +310,7 @@ app_after_first_frame :: proc(app: ^App) {
 		}
 	}
 	updates_init(app)
+	lpf_start(app)
 }
 
 // One turn of the program's loop after the wait.
@@ -356,6 +359,7 @@ app_close :: proc(app: ^App) {
 	if !app.headless && app.main.win != nil { prefs_page.placement_keep(&app.placement, &app.prefs, app.main.win) }
 	session_write_now(app)
 	ui.post_close(&app.main.state)
+	lpf_destroy(app)
 	doc_watch_stop(app)
 	tasks.stop(&app.io)
 	tasks.stop(&app.bg)
@@ -632,6 +636,7 @@ doc_changed :: proc(app: ^App, d: ^Doc) {
 	git_diff_ask(app, d)
 	find_refresh(app, d)
 	markdown_preview_dirty(app, d)
+	lpf_doc_sync(app, d)
 	if app.settings.autosave == .Delay && d.path != "" { app.autosave_at = ui.now_ms() + f64(app.settings.autosave_ms); ui.wake_within(&app.main.state, app.settings.autosave_ms + 1) }
 }
 
@@ -639,6 +644,7 @@ doc_changed :: proc(app: ^App, d: ^Doc) {
 doc_remove :: proc(app: ^App, d: ^Doc) {
 	heap := os.heap_allocator()
 	if app.git_preview.open && app.git_preview.doc == d.id { git_preview_close(app) }
+	lpf_doc_close(app, d)
 	ui.dock_close(&app.dock, d.id)
 	for x, i in collections.to_slice(&app.docs) { if x == d { collections.ordered_remove(&app.docs, i); break } }
 	if app.current == d.id {

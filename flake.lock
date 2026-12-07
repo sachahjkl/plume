@@ -134,6 +134,23 @@
         "url": "https://flakehub.com/f/cachix/git-hooks.nix/0.1"
       }
     },
+    "lpf": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796656091,
+        "narHash": "sha256-/KRSD2U5C+JlX5hPhYRzJ35KRkmzSqmjKrEubNV8ob4=",
+        "owner": "sachahjkl",
+        "repo": "lpf",
+        "rev": "f278df014ee33ae8ad4295a1353bd1ee3a812bff",
+        "type": "github"
+      },
+      "original": {
+        "owner": "sachahjkl",
+        "repo": "lpf",
+        "rev": "f278df014ee33ae8ad4295a1353bd1ee3a812bff",
+        "type": "github"
+      }
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1793865203,
@@ -151,6 +168,7 @@
     "root": {
       "inputs": {
         "git-hooks": "git-hooks",
+        "lpf": "lpf",
         "nixpkgs": "nixpkgs",
         "trame": "trame"
       }

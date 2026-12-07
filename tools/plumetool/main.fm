@@ -28,7 +28,7 @@ REPOSITORY :: "https://github.com/sachahjkl/plume"
 @(private = "file")
 LINUX_DEFINES := [1]string{"THREADS_PTHREAD=true"}
 @(private = "file")
-EXTRA_COLLECTIONS := [1][2]string{{"lpf", "../lpf/src"}}
+EXTRA_COLLECTIONS := [1][2]string{{"lpf", "ext/lpf/src"}}
 
 project :: proc() -> toolbox.Project {
 	return {

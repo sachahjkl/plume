@@ -1,3 +1,6 @@
 [submodule "ext/trame"]
 	path = ext/trame
 	url = https://github.com/sachahjkl/trame.git
+[submodule "ext/lpf"]
+	path = ext/lpf
+	url = https://github.com/sachahjkl/lpf.git

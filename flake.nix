@@ -16,6 +16,10 @@
       url = "github:sachahjkl/trame/b06e13726c763ce8eaae77860f9c5da70b22350e";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    lpf = {
+      url = "github:sachahjkl/lpf/f278df014ee33ae8ad4295a1353bd1ee3a812bff";
+      flake = false;
+    };
     nixpkgs.url = "https://flakehub.com/f/NixOS/nixpkgs/0.2605";
     git-hooks = {
       url = "https://flakehub.com/f/cachix/git-hooks.nix/0.1";
@@ -27,6 +31,7 @@
     nixpkgs,
     git-hooks,
     trame,
+    lpf,
     ...
   }: let
     system = "x86_64-linux";
@@ -62,13 +67,15 @@
       inherit version;
       src = lib.fileset.toSource {
         root = ./.;
-        fileset = lib.fileset.difference ./. (lib.fileset.unions [(lib.fileset.maybeMissing ./build) (lib.fileset.maybeMissing ./ext/trame)]);
+        fileset = lib.fileset.difference ./. (lib.fileset.unions [(lib.fileset.maybeMissing ./build) (lib.fileset.maybeMissing ./ext/trame) (lib.fileset.maybeMissing ./ext/lpf)]);
       };
       # (the toolkit from its input, where the submodule goes; trame build_native reuses TRAME_NATIVE_PREBUILT directly)
       postUnpack = ''
         mkdir -p $sourceRoot/ext
         cp -r ${trame} $sourceRoot/ext/trame
         chmod -R u+w $sourceRoot/ext/trame
+        cp -r ${lpf} $sourceRoot/ext/lpf
+        chmod -R u+w $sourceRoot/ext/lpf
       '';
 
       TRAME_NATIVE_PREBUILT = trameNative;

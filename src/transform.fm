@@ -5,16 +5,19 @@
 // its answer is taken only if the text did not change meanwhile, as one undo step.
 
 #import "std:collections"
+fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
 #import "std:slice"
 #import "std:strings"
+fsx :: #import "trame:fsx"
 host :: #import "trame:host"
+process :: #import "trame:process"
 tasks :: #import "trame:tasks"
 #import "trame:ui"
 text :: #import "text"
 
-Transform_Kind :: enum u8 { Sort, Indent_Spaces, Indent_Tabs, Matches }
+Transform_Kind :: enum u8 { Sort, Indent_Spaces, Indent_Tabs, Matches, Format_Formula }
 
 Transform :: struct {
 	app:         ^App,
@@ -25,8 +28,16 @@ Transform :: struct {
 	first, last: int,               // Sort: the lines
 	tab:         int,
 	needle:      string,            // Matches (heap)
-	result:      ^text.Version,     // Sort, Indent (held)
+	result:      ^text.Version,     // Sort, Indent, Format_Formula (held)
 	ranges:      collections.Array(text.Range),
+	failed:      bool,              // Format_Formula: formatter unavailable or failed
+}
+
+// Whether `d` holds Formula source (by detected language or `.fm` extension).
+doc_is_formula :: proc(d: ^Doc) -> bool {
+	if d == nil { return false }
+	if d.has_language && d.language.label == "Formula" { return true }
+	return strings.has_suffix(d.path, ".fm")
 }
 
 transform_ask :: proc(app: ^App, d: ^Doc, kind: Transform_Kind, first: int = 0, last: int = 0, needle: string = "") {
@@ -88,6 +99,28 @@ transform_run :: proc(data: rawptr) {
 			text.find_all(v, &f, &j.ranges)
 			text.finder_destroy(&f)
 		}
+	case .Format_Formula:
+		heap := os.heap_allocator()
+		src := text.whole_text(v, "\n", heap)
+		defer memory.free(src, heap)
+		tmp_dir := fsx.temp_dir(context.temp_allocator)
+		tmp_path := fmt.temp("{}/plume_fmt_{}_{}_{}.fm", tmp_dir, j.id, j.revision, uintptr(j))
+		if os.write_entire_file(tmp_path, transmute([]u8)src) != .None {
+			j.failed = true
+		} else {
+			defer _ = os.remove(tmp_path)
+			ran := process.run([]string{"formula", "fmt", tmp_path}, {}, heap)
+			defer memory.free(ran.stdout, heap)
+			defer memory.free(ran.stderr, heap)
+			if !ran.ok {
+				j.failed = true
+			} else {
+				clean, _ := strings.replace_all(ran.stdout, "\r\n", "\n", context.temp_allocator)
+				if clean != src {
+					j.result = text.from_text(clean)
+				}
+			}
+		}
 	}
 	if !ui.post(&j.app.main.state, transform_done, j) { transform_free(j) }
 }
@@ -118,6 +151,16 @@ transform_done :: proc(data: rawptr, _: u64) {
 		d.primary = 0
 		sels_normalize(d)
 		app.follow_caret = true
+	case .Format_Formula:
+		if j.failed {
+			say(app, tr("Could not format the document"))
+		} else if j.result == nil {
+			say(app, tr("Already formatted"))
+		} else {
+			doc_take_version(d, j.result)
+			after_command(app, d)
+			say(app, tr("Document formatted"))
+		}
 	}
 	host.host_settle(&app.main)
 }

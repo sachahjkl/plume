@@ -44,6 +44,7 @@ menus_build :: proc(app: ^App, em: f32) {
 		item(app, .Select_Next)
 		item(app, .Select_All_Matches)
 		item(app, .Toggle_Comment)
+		item(app, .Format_Document)
 		item(app, .Duplicate_Line)
 		item(app, .Delete_Line)
 		ui.menu_separator()
@@ -190,7 +191,7 @@ menus_bar :: proc(app: ^App, em: f32) {
 			ui.menu_separator()
 		}
 		item(app, .Toggle_Comment); item(app, .Duplicate_Line); item(app, .Delete_Line); item(app, .Join_Lines)
-		item(app, .Upper_Case); item(app, .Lower_Case); item(app, .Sort_Lines)
+		item(app, .Upper_Case); item(app, .Lower_Case); item(app, .Sort_Lines); item(app, .Format_Document)
 		ui.menu_separator()
 		item(app, .Encoding); item(app, .Line_Ending); item(app, .Indentation); item(app, .Language)
 	}

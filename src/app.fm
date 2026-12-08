@@ -131,6 +131,8 @@ App :: struct {
 	search:        Search_Panel,
 	find:          Find_Bar,
 	doc_watch:     Doc_Watch,
+	workspace_watch: Workspace_Watch,
+	workspace_watch_events: u64,
 	memory:        Memory,
 	session:       Session,
 	editor_key:       ui.Key,    // the text box of the document built last
@@ -292,6 +294,7 @@ app_open :: proc(o: App_Options) -> ^App {
 	palette_init(app)
 	shells_register(app)
 	doc_watch_start(app)
+	workspace_watch_start(app)
 	debug_panel_register(app)
 	// the answers of the workers may come now: the window is there
 	ready_signal(&app.ready)
@@ -361,6 +364,7 @@ app_close :: proc(app: ^App) {
 	ui.post_close(&app.main.state)
 	lpf_destroy(app)
 	doc_watch_stop(app)
+	workspace_watch_stop(app)
 	tasks.stop(&app.io)
 	tasks.stop(&app.bg)
 	tasks.stop(&app.pool)

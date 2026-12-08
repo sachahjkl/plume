@@ -193,8 +193,8 @@ a_pattern_sees_the_whole_line_around_each_match :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(found(v, {needle = "^a", regex = true})), 1)
 	testing.expect_value(t, len(found(v, {needle = "^ ", regex = true})), 1)
 	testing.expect_value(t, len(found(v, {needle = "\\bfoo\\b", regex = true})), 1)
-	// an empty match moves on by a character, and is found at each place
-	testing.expect_value(t, len(found(v, {needle = "x*", regex = true})), 4 + 5 + 9)
+	// an empty match moves on by a character, following RE2/Go semantics (no zero-length match right after a non-empty match)
+	testing.expect_value(t, len(found(v, {needle = "x*", regex = true})), 4 + 4 + 8)
 	// the groups keep their numbers when one takes no part, and see the text around the match
 	f, _ := finder_make({needle = "(a)?(b)", regex = true})
 	defer finder_destroy(&f)
@@ -344,4 +344,25 @@ pos_and_byte_offsets_round_trip_across_blocks :: proc(t: ^testing.T) {
 		off += len(s) + 1
 	}
 	testing.expect_value(t, byte_to_pos(v, v.bytes + 999), end_pos(v))
+}
+
+@(test)
+std_regex_finder_handles_matches_and_invalid_patterns :: proc(t: ^testing.T) {
+	v := from_text("item_12 item_345\nalpha beta 99")
+	defer release(v)
+	f, err := finder_make({needle = "[0-9]+", regex = true, match_case = true})
+	defer finder_destroy(&f)
+	testing.expect_value(t, err, Find_Error.None)
+	testing.expect(t, f.has_std_re, "uses std:text/regex Thompson NFA")
+	out := collections.array_make(Range, 8, context.temp_allocator)
+	find_all(v, &f, &out)
+	testing.expect_value(t, out.count, 3)
+	testing.expect_value(t, out.data[0], Range{{0, 5}, {0, 7}})
+	testing.expect_value(t, out.data[1], Range{{0, 13}, {0, 16}})
+	testing.expect_value(t, out.data[2], Range{{1, 11}, {1, 13}})
+
+	_, bad1 := finder_make({needle = "[unclosed", regex = true, match_case = true})
+	testing.expect_value(t, bad1, Find_Error.Pattern)
+	_, bad2 := finder_make({needle = "(abc", regex = true, match_case = true})
+	testing.expect_value(t, bad2, Find_Error.Pattern)
 }

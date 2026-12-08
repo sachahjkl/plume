@@ -401,3 +401,32 @@ lpf_plume_video_capture :: proc(t: ^testing.T) {
 	}, "recovered E002 cleared")
 	step_and_rec(f, s, 45) // final clean hold
 }
+
+@(test)
+lpf_lex_language_detection_and_provider_argv :: proc(t: ^testing.T) {
+	testing.expect_value(t, lpf_lang_for_path("grammar.lex"), "lex")
+	testing.expect_value(t, lpf_lang_for_path("/tmp/RULES.LEX"), "lex")
+	testing.expect_value(t, lpf_lang_for_path("main.fm"), "formula")
+	testing.expect_value(t, lpf_lang_for_path("notes.txt", "Plain"), "Plain")
+
+	testing.expect_value(t, lpf_provider_kind_for_doc("grammar.lex"), Lpf_Provider_Kind.Lex)
+	testing.expect_value(t, lpf_provider_kind_for_doc("main.fm"), Lpf_Provider_Kind.Formula)
+
+	buf: [6]string
+	lex_args := lpf_provider_argv(.Lex, "lex", "7", "1048576", &buf)
+	testing.expect_value(t, len(lex_args), 6)
+	testing.expect_value(t, lex_args[0], "lex")
+	testing.expect_value(t, lex_args[1], "lpf")
+	testing.expect_value(t, lex_args[2], "--lpf-fd")
+	testing.expect_value(t, lex_args[3], "7")
+	testing.expect_value(t, lex_args[4], "--lpf-size")
+	testing.expect_value(t, lex_args[5], "1048576")
+
+	fm_cli_args := lpf_provider_argv(.Formula, "/usr/bin/formula", "8", "524288", &buf)
+	testing.expect_value(t, len(fm_cli_args), 6)
+	testing.expect_value(t, fm_cli_args[1], "lpf")
+
+	direct_args := lpf_provider_argv(.Formula, "build/lpf_provider", "9", "524288", &buf)
+	testing.expect_value(t, len(direct_args), 5)
+	testing.expect_value(t, direct_args[1], "--lpf-fd")
+}

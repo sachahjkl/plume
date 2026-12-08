@@ -889,3 +889,70 @@ formula_auto_indent_and_closing_brace :: proc(t: ^testing.T) {
 	testing.expect_value(t, text.line(d.version, 6), "}")
 	testing.expect_value(t, doc_primary(d).head, text.Pos{6, 1})
 }
+
+@(test)
+regex_find_replace_all_and_invalid_pattern :: proc(t: ^testing.T) {
+	original := "id=10 id=200\nvalue=3\n"
+	path := write_file(t, "regex.txt", transmute([]u8)string(original))
+	s, app := start(t, []Open_Request{{path = path}})
+	session.wait_until(s, app, doc_ready, "file loaded")
+	d := current_doc(app)
+
+	find_open(app, true)
+	app.find.regex = true
+	app.find.match_case = true
+
+	// Invalid pattern reports an error without trapping
+	ui.line_edit_set(&app.find.needle, "[unclosed")
+	app.find.asked_rev = 0
+	find_refresh(app, d)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return !current_doc(app).find.busy && app.find.error
+	}, "invalid regex error reported")
+	testing.expect(t, app.find.error, "invalid regex sets error state")
+	testing.expect_value(t, d.find.ranges.count, 0)
+
+	// Valid pattern finds all matches and Replace All applies as one undoable edit
+	ui.line_edit_set(&app.find.needle, "[0-9]+")
+	ui.line_edit_set(&app.find.with, "#")
+	app.find.asked_rev = 0
+	find_refresh(app, d)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return !current_doc(app).find.busy && current_doc(app).find.ranges.count == 3
+	}, "regex matches found")
+	testing.expect(t, !app.find.error, "valid regex clears error state")
+
+	rev_before := d.revision
+	find_replace_all(app)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return current_doc(app).revision > 0 && whole(current_doc(app)) == "id=# id=#\nvalue=#\n"
+	}, "regex replace all applied")
+	testing.expect(t, d.revision > rev_before, "revision advanced")
+
+	action_run(app, .Undo)
+	session.frames(s, 2)
+	testing.expect_value(t, whole(d), original)
+}
+
+@(test)
+format_document_runs_formula_fmt_and_undoes_as_one_step :: proc(t: ^testing.T) {
+	unformatted := "#module demo\nmain::proc(){\n    x:=1+2\n}\n"
+	path := write_file(t, "demo.fm", transmute([]u8)string(unformatted))
+	s, app := start(t, []Open_Request{{path = path}})
+	session.wait_until(s, app, doc_ready, "formula file loaded")
+	d := current_doc(app)
+	testing.expect(t, doc_is_formula(d), "demo.fm recognized as Formula")
+	testing.expect(t, action_enabled(app, .Format_Document), "Format Document enabled for .fm")
+
+	rev_before := d.revision
+	action_run(app, .Format_Document)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return strings.contains(whole(current_doc(app)), "main :: proc() {")
+	}, "formula fmt formatted buffer")
+	testing.expect(t, d.revision > rev_before, "formatting created a new revision")
+	testing.expect(t, strings.contains(whole(d), "\tx := 1 + 2"), "indentation and spacing formatted")
+
+	action_run(app, .Undo)
+	session.frames(s, 2)
+	testing.expect_value(t, whole(d), unformatted)
+}

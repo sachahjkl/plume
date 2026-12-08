@@ -8,9 +8,11 @@
 #import "std:collections"
 #import "std:memory"
 #import "std:os"
+watch :: #import "std:os/watch"
 filepath :: #import "std:path"
 #import "std:strings"
 #import "std:sync"
+time :: #import "std:temporal"
 thread :: #import "std:threads"
 fsx :: #import "trame:fsx"
 host :: #import "trame:host"
@@ -160,4 +162,121 @@ disk_bar_build :: proc(app: ^App, d: ^Doc) {
 		if ui.button("disk_keep", tr("Keep my edits")).clicked { d.disk_changed = false; d.stamp = d.disk_stamp; doc_watch_follow(app) }
 		ui.space(ui.SPACE_2)
 	}
+}
+
+////////////////////////////////
+// Live workspace folder watching (std:os/watch)
+
+// Watches the opened workspace root on a dedicated worker thread using std:os/watch so external file creations,
+// deletions, renames or edits post a wake event to refresh the file tree and git status without blocking the UI thread.
+Workspace_Watch :: struct {
+	thread:    ^thread.Thread,
+	app:       ^App,
+	mutex:     sync.Mutex,
+	folder:    string,       // currently watched workspace root (heap)
+	gen:       u64,          // incremented whenever `folder` changes
+	armed_gen: Atomic(u64),  // latest `gen` armed with an OS watcher
+	stop_flag: Atomic(bool),
+}
+
+workspace_watch_start :: proc(app: ^App) {
+	if app.headless && !app.watch_in_tests { return }
+	w := &app.workspace_watch
+	if w.thread != nil { return }
+	w.app = app
+	w.stop_flag.store(false, .Release)
+	w.thread = thread.create_and_start_with_poly_data(w, workspace_watch_run, context)
+}
+
+workspace_watch_stop :: proc(app: ^App) {
+	w := &app.workspace_watch
+	if w.thread == nil { return }
+	w.stop_flag.store(true, .Release)
+	thread.join(w.thread)
+	thread.destroy(w.thread)
+	memory.free(w.folder, os.heap_allocator())
+	w^ = {}
+}
+
+// Hands the opened workspace folder to the watcher thread without blocking the UI thread.
+workspace_watch_set :: proc(app: ^App, folder: string) {
+	w := &app.workspace_watch
+	heap := os.heap_allocator()
+	sync.mutex_lock(&w.mutex)
+	if w.folder != folder {
+		memory.free(w.folder, heap)
+		w.folder, _ = strings.clone(folder, heap)
+		w.gen += 1
+	}
+	sync.mutex_unlock(&w.mutex)
+}
+
+@(private = "file")
+workspace_watch_run :: proc(w: ^Workspace_Watch) {
+	heap := os.heap_allocator()
+	watcher: watch.Watcher
+	has_watcher := false
+	active_gen := u64(0)
+	defer {
+		if has_watcher { watch.watcher_destroy(&watcher) }
+	}
+	for !w.stop_flag.load(.Acquire) {
+		cur_folder := ""
+		changed_folder := false
+		sync.mutex_lock(&w.mutex)
+		if w.gen != active_gen {
+			active_gen = w.gen
+			cur_folder, _ = strings.clone(w.folder, context.temp_allocator)
+			changed_folder = true
+		}
+		sync.mutex_unlock(&w.mutex)
+		if changed_folder {
+			if has_watcher {
+				watch.watcher_destroy(&watcher)
+				has_watcher = false
+			}
+			if cur_folder != "" {
+				nw, err := watch.watcher_create(cur_folder, heap)
+				if err == .None {
+					watcher = nw
+					has_watcher = true
+					w.armed_gen.store(active_gen, .Release)
+				}
+			}
+		}
+		if !has_watcher {
+			thread.sleep(time.from_milliseconds(50))
+			memory.free_all(context.temp_allocator)
+			continue
+		}
+		events, err := watch.watcher_poll(&watcher, 100, context.temp_allocator)
+		if err == .None && len(events) > 0 && !w.stop_flag.load(.Acquire) {
+			if w.app.doc_watch.thread != nil { doc_watch_check(&w.app.doc_watch) }
+			msg, _ := memory.new(Workspace_Changed, heap)
+			msg^ = {app = w.app}
+			if !ui.post(&w.app.main.state, workspace_changed_on_disk, msg) {
+				memory.free(msg, heap)
+			}
+		}
+		watch.watch_events_destroy(events, context.temp_allocator)
+		memory.free_all(context.temp_allocator)
+	}
+}
+
+@(private = "file")
+Workspace_Changed :: struct {
+	app: ^App,
+}
+
+@(private = "file")
+workspace_changed_on_disk :: proc(data: rawptr, _: u64) {
+	m := (^Workspace_Changed)(data)
+	app := m.app
+	memory.free(m, os.heap_allocator())
+	if app.folder == "" { return }
+	app.workspace_watch_events += 1
+	ui.file_tree_refresh(&app.files)
+	app.palette_state.sources.files_due = true
+	git_status_ask(app)
+	host.host_settle(&app.main)
 }

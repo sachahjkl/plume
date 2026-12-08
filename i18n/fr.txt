@@ -112,6 +112,9 @@ fr Symboles du document
 en Find references
 fr Rechercher les références
 
+en Format document
+fr Mettre en forme le document
+
 en LPF inspector
 fr Inspecteur LPF
 
@@ -852,6 +855,15 @@ fr {} : échec, {} erreurs (F8)
 
 en The text changed meanwhile: nothing was done
 fr Le texte a changé entre-temps : rien n'a été fait
+
+en Could not format the document
+fr Impossible de mettre en forme le document
+
+en Already formatted
+fr Déjà mis en forme
+
+en Document formatted
+fr Document mis en forme
 
 en New file
 fr Nouveau fichier

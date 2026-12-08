@@ -180,3 +180,22 @@ recent_files_track_order_and_forget :: proc(t: ^testing.T) {
 	recent_forget(app, "/tmp/second.txt")
 	testing.expect(t, !action_enabled(app, .Recent), "recent action disabled once empty")
 }
+
+@(test)
+workspace_watch_refreshes_on_external_file_creation :: proc(t: ^testing.T) {
+	dir := testkit.temp_folder(t, "plume-watch")
+	_ = os.write_entire_file(fmt.temp("{}/initial.txt", dir), transmute([]u8)string("hello\n"))
+	s, app := start(t)
+	app.watch_in_tests = true
+	workspace_watch_start(app)
+	folder_set(app, dir)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return app.workspace_watch.armed_gen.load(.Acquire) > 0
+	}, "workspace watcher armed")
+
+	_ = os.write_entire_file(fmt.temp("{}/external_new.txt", dir), transmute([]u8)string("created\n"))
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return app.workspace_watch_events > 0
+	}, "workspace watch noticed external file creation")
+	testing.expect(t, app.workspace_watch_events > 0, "workspace watch posted refresh event")
+}

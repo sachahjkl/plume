@@ -8,6 +8,7 @@
 #import "std:collections"
 #import "std:memory"
 #import "std:strings"
+std_regex :: #import "std:text/regex"
 #import "std:text/unicode"
 #import "std:text/utf8"
 
@@ -33,23 +34,54 @@ Find_Error :: enum u8 {
 // The groups a pattern's replacement can name: $0 (the whole match) to $9.
 GROUPS :: 10
 
-// A pattern compiled once for a find. Holds the regex's memory (heap).
+// A pattern compiled once for a find. Uses std:text/regex (Thompson NFA) for linear-time matching, falling back to
+// the PikeVM for word-boundary assertions, counted/lazy quantifiers, and capture-group substitutions.
 Finder :: struct {
-	o:       Find_Options,
-	re:      Regex,
-	has_re:  bool,
-	groups:  [GROUPS][2]int,   // the last match's groups, by their number ({-1, -1}: the group took no part)
-	folded:  string,   // the needle in small ASCII letters, without match_case
-	scratch: memory.Growing_Arena,   // a line's passing memory (the folded line, the pattern's machine), let go after it
+	o:          Find_Options,
+	std_re:     std_regex.Regex,
+	has_std_re: bool,
+	re:         Regex,
+	has_re:     bool,
+	groups:     [GROUPS][2]int,   // the last match's groups, by their number ({-1, -1}: the group took no part)
+	folded:     string,           // the needle in small ASCII letters, without match_case
+	scratch:    memory.Growing_Arena, // a line's passing memory (the folded line, the pattern's machine), let go after it
+}
+
+// Whether `std:text/regex` supports `pattern` directly without PikeVM-only features.
+@(private = "file")
+can_use_std_regex :: proc(pattern: string, match_case: bool) -> bool {
+	if len(pattern) == 0 { return false }
+	for i := 0; i < len(pattern); i += 1 {
+		c := pattern[i]
+		if !match_case && c >= 'A' && c <= 'Z' { return false }
+		if c == '\\' {
+			if i + 1 >= len(pattern) { return true }
+			n := pattern[i + 1]
+			if n == 'b' || n == 'B' { return false }
+			if !match_case && (n == 'D' || n == 'W' || n == 'S') { return false }
+			i += 1
+			continue
+		}
+		if c == '{' { return false }
+		if c == '(' && i + 1 < len(pattern) && pattern[i + 1] == '?' { return false }
+		if (c == '*' || c == '+' || c == '?') && i + 1 < len(pattern) && pattern[i + 1] == '?' { return false }
+	}
+	return true
 }
 
 finder_make :: proc(o: Find_Options) -> (f: Finder, err: Find_Error) {
 	f.o = o
 	f.scratch = memory.growing_arena_make(heap())
 	if o.regex {
-		re, ok := regex_compile(o.needle, !o.match_case, heap())
-		if !ok { memory.growing_arena_destroy(&f.scratch); return f, .Pattern }
-		f.re, f.has_re = re, true
+		if can_use_std_regex(o.needle, o.match_case) {
+			re, rerr := std_regex.compile(o.needle, heap())
+			if rerr != .None { memory.growing_arena_destroy(&f.scratch); return f, .Pattern }
+			f.std_re, f.has_std_re = re, true
+		} else {
+			re, ok := regex_compile(o.needle, !o.match_case, heap())
+			if !ok { memory.growing_arena_destroy(&f.scratch); return f, .Pattern }
+			f.re, f.has_re = re, true
+		}
 	} else if !o.match_case {
 		f.folded = ascii_lower(o.needle, heap())
 	}
@@ -57,6 +89,7 @@ finder_make :: proc(o: Find_Options) -> (f: Finder, err: Find_Error) {
 }
 
 finder_destroy :: proc(f: ^Finder) {
+	if f.has_std_re { std_regex.destroy(&f.std_re) }
 	if f.has_re { regex_destroy(&f.re, heap()) }
 	if f.folded != "" { memory.free(f.folded, heap()) }
 	memory.growing_arena_destroy(&f.scratch)
@@ -69,6 +102,18 @@ find_in_line :: proc(f: ^Finder, l: int, s: string, out: ^collections.Array(Rang
 	scratch := memory.growing_arena_allocator(&f.scratch)
 	mark := memory.growing_arena_mark(&f.scratch)
 	defer memory.growing_arena_reset(&f.scratch, mark)
+	if f.has_std_re {
+		hay := f.o.match_case ? s : ascii_lower(s, scratch)
+		matches, rerr := std_regex.find_all(&f.std_re, hay, scratch)
+		if rerr != .None { return true }
+		for m in matches {
+			if !f.o.whole_word || word_bounded(s, m.start, m.end) {
+				if out.count >= FIND_MAX { return false }
+				collections.append(out, Range{{l, m.start}, {l, m.end}})
+			}
+		}
+		return true
+	}
 	hay := s
 	if !f.o.regex && !f.o.match_case { hay = ascii_lower(s, scratch) }
 	at := 0
@@ -108,11 +153,14 @@ find_all :: proc(v: ^Version, f: ^Finder, out: ^collections.Array(Range), stop: 
 // What replaces the match [from, to) of line "s": the replacement as written, where a pattern's $0 to $9 are its groups
 // ($$: a $). The pattern runs again on the line from the match's start, so the groups are those the find saw.
 replacement :: proc(f: ^Finder, s: string, from, to: int, with: string, allocator: Allocator = context.allocator) -> string {
-	if !f.has_re || strings.index_byte(with, '$') < 0 { out, _ := strings.clone(with, allocator); return out }
+	if (!f.has_re && !f.has_std_re) || strings.index_byte(with, '$') < 0 { out, _ := strings.clone(with, allocator); return out }
+	if f.has_std_re && !f.has_re {
+		if re, ok := regex_compile(f.o.needle, !f.o.match_case, heap()); ok { f.re, f.has_re = re, true }
+	}
 	scratch := memory.allocator(&f.scratch)
 	mark := memory.mark(&f.scratch)
 	defer memory.reset(&f.scratch, mark)
-	ok := regex_find(&f.re, s, from, &f.groups, scratch) && f.groups[0][0] == from && f.groups[0][1] == to
+	ok := f.has_re && regex_find(&f.re, s, from, &f.groups, scratch) && f.groups[0][0] == from && f.groups[0][1] == to
 	b := strings.builder_make(0, allocator)
 	for i := 0; i < len(with); i += 1 {
 		c := with[i]

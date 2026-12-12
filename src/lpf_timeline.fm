@@ -13,7 +13,7 @@ Lpf_Timing :: struct {
 	revision: u64,
 	edit_frame, frame_gap: int,
 	queued, received: time.Monotonic_Instant,
-	queue_ms, check_ms, frame_ms: f64,
+	queue, check, frame: time.Duration,
 }
 
 lpf_timing_begin :: proc(app: ^App, d: ^Doc) {
@@ -28,10 +28,10 @@ lpf_timing_reply :: proc(app: ^App, d: ^Doc, revision: u64, sent, received: time
 		t^ = {}
 		return
 	}
-	queue := ms(time.monotonic_diff(t.queued, sent))
+	queue := time.monotonic_diff(t.queued, sent)
 	if queue < 0 { return }
-	t.queue_ms = queue
-	t.check_ms = ms(time.monotonic_diff(sent, received))
+	t.queue = queue
+	t.check = time.monotonic_diff(sent, received)
 	t.received = received
 	t.phase = .Received
 }
@@ -40,7 +40,7 @@ lpf_timing_finish :: proc(app: ^App) {
 	d := current_doc(app)
 	if d == nil || d.lpf_timing.phase != .Drawing { return }
 	t := &d.lpf_timing
-	t.frame_ms = ms(time.monotonic_since(t.received))
+	t.frame = time.monotonic_since(t.received)
 	t.phase = .Complete
 	d.lpf_display.latest = t^
 	// Only the next frame can report the cost of the one just submitted.
@@ -51,6 +51,7 @@ LPF_HOLD_MS :: 1600.0
 
 Lpf_Display :: struct {
 	latest, shown: Lpf_Timing,
+	selected: ui.Timeline_Selection,
 	since_ms: f64,
 }
 
@@ -63,6 +64,7 @@ lpf_display_update :: proc(display: ^Lpf_Display, now: f64) -> f64 {
 		if left > 0 { return left }
 	}
 	display.shown = display.latest
+	display.selected = {}
 	display.since_ms = now
 	return 0
 }
@@ -117,18 +119,36 @@ lpf_timeline_build :: proc(app: ^App, em: f32) {
 	}
 
 	ui.hline(ui.fill())
-	ui.next({width = ui.fill(), height = ui.px(em * 5.2)})
+	durations := [3]time.Duration{t.queue, t.check, t.frame}
+	titles := [3]string{"Send edit", "Type check", "Draw frame"}
+	items: [3]ui.Timeline_Item
+	count := 0
+	total: time.Duration
+	for duration, i in durations {
+		if duration <= 0 { continue }
+		items[count] = {u64(i + 1), i64(total), i64(total + duration), titles[i]}
+		total += duration
+		count += 1
+	}
+	if count > 0 {
+		ui.next({height = ui.px(em * 1.6)})
+		choice := ui.timeline("###lpf_stages", "Edit timeline", items[:count], 0, i64(total), display.selected)
+		if choice.id != 0 { display.selected = choice }
+	} else {
+		ui.spacer(ui.px(em * 1.6))
+	}
+	ui.next({width = ui.fill(), height = ui.px(em * 3.6)})
 	if ui.row(.Center, {}, "###lpf_times") {
-		timeline_step("###send", lucide.KEYBOARD, "Send edit", ready ? fmt.temp("{:.2f} ms", t.queue_ms) : "—", ui.color("hue_yellow"), em, emphasis)
+		timeline_step("###send", lucide.KEYBOARD, titles[0], ready ? fmt.temp("{:.2f} ms", ms(t.queue)) : "—", ui.color("hue_yellow"), em, emphasis)
 		timeline_arrow("to_check", em)
 		check := d.lpf_timing.phase == .Checking ? "Checking…" : "—"
-		timeline_step("###check", lucide.CPU, "Type check", ready ? fmt.temp("{:.2f} ms", t.check_ms) : check, ui.color("hue_green"), em, emphasis)
+		timeline_step("###check", lucide.CPU, titles[1], ready ? fmt.temp("{:.2f} ms", ms(t.check)) : check, ui.color("hue_green"), em, emphasis)
 		timeline_arrow("to_frame", em)
-		timeline_step("###frame", lucide.MONITOR, "Draw frame", ready ? fmt.temp("{:.2f} ms", t.frame_ms) : "—", ui.color("accent"), em, emphasis)
+		timeline_step("###frame", lucide.MONITOR, titles[2], ready ? fmt.temp("{:.2f} ms", ms(t.frame)) : "—", ui.color("accent"), em, emphasis)
 		ui.next({width = ui.px(1), height = ui.px(em * 3), bg = ui.color("border")})
 		ui.build_box({.Draw_Background}, "###divider")
-		total := ready ? fmt.temp("{:.2f} ms", t.queue_ms + t.check_ms + t.frame_ms) : "—"
-		timeline_step("###total", lucide.TIMER, ready ? fmt.temp("Total · rev {}", t.revision) : "Total", total, ui.color("text"), em, emphasis)
+		value := ready ? fmt.temp("{:.2f} ms", ms(total)) : "—"
+		timeline_step("###total", lucide.TIMER, ready ? fmt.temp("Total · rev {}", t.revision) : "Total", value, ui.color("text"), em, emphasis)
 		if ui.parent_box().rect.max.x - ui.parent_box().rect.min.x > em * 61 {
 			gap := t.frame_gap == 0 ? "Same frame" : t.frame_gap == 1 ? "Next frame" : fmt.temp("+{} frames", t.frame_gap)
 			ui.next({width = ui.px(em * 8.5), fg = ui.color("weak text")})

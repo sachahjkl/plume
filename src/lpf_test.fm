@@ -53,13 +53,35 @@ run_frame :: proc(len: u32) -> u32 {
 lpf_timeline_holds_a_burst :: proc(t: ^testing.T) {
 	display := Lpf_Display{latest = {phase = .Complete, revision = 7}}
 	_ = lpf_display_update(&display, 0)
+	display.selected = {2, 1, 2}
 	display.latest.revision = 8
 	testing.expect(t, lpf_display_update(&display, 100) > 0, "the reader gets time to read the first result")
 	display.latest.revision = 9
 	_ = lpf_display_update(&display, 900)
 	testing.expect_value(t, display.shown.revision, u64(7))
+	testing.expect_value(t, display.selected.id, u64(2))
 	_ = lpf_display_update(&display, 1700)
 	testing.expect_value(t, display.shown.revision, u64(9))
+	testing.expect_value(t, display.selected.id, u64(0))
+}
+
+@(test)
+lpf_timeline_stage_selection :: proc(t: ^testing.T) {
+	path := write_file(t, "edit.fm", transmute([]u8)string("#module edit\n"))
+	s, app := start(t, []Open_Request{{path = path}})
+	session.wait_until(s, app, doc_ready, "edit.fm loaded")
+	app.lpf.show_timeline = true
+	app.lpf.stats.state = .Ready
+	display := &current_doc(app).lpf_display
+	display.latest = {phase = .Complete, revision = 7, queue = 1, check = 2_500_000, frame = 7_500_000}
+	session.frames(s, 2)
+	session.click(s, "interval_2")
+	testing.expect_value(t, display.selected.start, i64(1))
+	testing.expect_value(t, display.selected.end, i64(2_500_001))
+	session.key(s, .Right)
+	testing.expect_value(t, display.selected.end, i64(10_000_001))
+	testing.expect(t, session.find_text(s, "10.00 ms") != nil, "the total includes all three stages")
+	session.save_png(s, "lpf-timeline.png")
 }
 
 @(test)
@@ -94,6 +116,8 @@ lpf_reply_between_layout_and_paint :: proc(t: ^testing.T) {
 	testing.expect_value(t, app.lpf.stats.diag_count, 0)
 	session.frames(s, 1)
 	testing.expect_value(t, app.lpf.stats.diag_count, 1)
+	testing.expect(t, session.find(s, "interval_1") == nil && session.find(s, "interval_2") == nil, "empty stages have no width")
+	testing.expect(t, session.find(s, "interval_3") != nil, "the frame keeps its stage ID")
 }
 
 @(test)
@@ -137,7 +161,7 @@ main :: proc() {
 		}, "the editor drew this revision's diagnostics")
 		testing.expect(t, (d.hints.count > 0) == (i % 2 == 0), "the edit toggles the type error")
 		m := d.lpf_timing
-		fmt.println("LPF edit {} gap {} queue {:.3f} check {:.3f} frame {:.3f} ms", i, m.frame_gap, m.queue_ms, m.check_ms, m.frame_ms)
+		fmt.println("LPF edit {} gap {} queue {:.3f} check {:.3f} frame {:.3f} ms", i, m.frame_gap, ms(m.queue), ms(m.check), ms(m.frame))
 	}
 }
 

@@ -42,7 +42,10 @@ Count editor builds between the edit and the draw that reads its diagnostics. Ze
 
 Separate the live measurement from the displayed sample. Hold a completed revision for at least 1.6 seconds.
 During a burst, skip intermediate samples and show the latest completed revision when the hold ends.
-Keep the stages in fixed positions. Arrows show order, not elapsed time. Only the numbers measure duration.
+Keep the values in fixed positions because a short stage can occupy less than one pixel.
+Use Trame's timeline to compare the three stages of the displayed revision. Keep integer nanoseconds until formatting.
+Omit empty intervals from the lane, but keep their numeric values. The total is not a fourth interval.
+Clear the selection when a new sample replaces the displayed one. Its boundaries belong to the old revision.
 Fade the emphasis on the values, never interpolate measurements or delay input.
 
 Keep the send clock on the worker's document. A shared clock attributes one tab's response to another tab's edit.

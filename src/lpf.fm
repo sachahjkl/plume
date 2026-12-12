@@ -243,6 +243,7 @@ Lpf_Worker_Doc :: struct {
 Lpf_Client :: struct {
 	diagnostics:   ui.Post_Queue,
 	draw_frame:    int,
+	diagnostic_stale: bool, // UI thread only: the last dequeue rejected a batch
 	complete_after_build: u32,
 	show_timeline: bool,
 	app:           ^App,
@@ -635,7 +636,7 @@ Lpf_Diag_Item_Post :: struct {
 	detail:   string,
 }
 
-@(private = "file")
+@(private)
 Lpf_Diag_Post :: struct {
 	sent, received: time.Monotonic_Instant,
 	app:    ^App,
@@ -667,6 +668,19 @@ lpf_drain_diagnostics :: proc(raw: rawptr, _: u64) {
 	_, _ = ui.post_queue_drain(&l.diagnostics, 1)
 }
 
+// Keep one wake per batch even if late drawing consumes it first.
+@(private)
+lpf_post_diagnostics :: proc(m: ^Lpf_Diag_Post) {
+	app := m.app
+	if ui.post_queue_push(&app.lpf.diagnostics, lpf_on_diagnostics, m) {
+		_ = ui.post(&app.main.state, lpf_drain_diagnostics, &app.lpf)
+	} else if !ui.post(&app.main.state, lpf_on_diagnostics, m) {
+		lpf_diag_post_free(m)
+	}
+}
+
+LPF_DRAW_BATCH_LIMIT :: 8
+
 // Only diagnostics can run after layout. General posts can invalidate the built tree.
 lpf_before_paint :: proc(app: ^App, d: ^Doc) {
 	l := &app.lpf
@@ -681,7 +695,12 @@ lpf_before_paint :: proc(app: ^App, d: ^Doc) {
 				}
 			}
 		}
-		if ui.post_queue_pending(&l.diagnostics) { lpf_drain_diagnostics(l, 0) }
+		if ui.post_queue_pending(&l.diagnostics) {
+			for _ in 0 ..< LPF_DRAW_BATCH_LIMIT {
+				ran, more := ui.post_queue_drain(&l.diagnostics, 1)
+				if ran == 0 || !more || !l.diagnostic_stale { break }
+			}
+		}
 	}
 	if l.show_timeline && d.lpf_timing.phase == .Received {
 		d.lpf_timing.phase = .Drawing
@@ -695,9 +714,8 @@ lpf_on_diagnostics :: proc(raw: rawptr, _: u64) {
 	defer lpf_diag_post_free(m)
 	app := m.app
 	d := doc_by_id(app, m.doc_id)
-	if d == nil || d.version == nil { return }
-	// Drop stale diagnostic batches immediately if the editor moved to a newer revision.
-	if m.rev != d.revision { return }
+	app.lpf.diagnostic_stale = d == nil || d.version == nil || m.rev != d.revision
+	if app.lpf.diagnostic_stale { return }
 	lpf_timing_reply(app, d, m.rev, m.sent, m.received)
 
 	heap := os.heap_allocator()
@@ -1524,11 +1542,7 @@ worker_drain_channel :: proc(w: ^Lpf_Worker, sup: ^lpf_tr.Supervisor, primary: b
 					items[i] = {start = r.start, len = r.len, severity = r.severity, code = c_c, message = m_c, detail = d_c}
 				}
 				m^ = {app = w.client.app, doc_id = d.plume_id, rev = hdr.rev, items = items, sent = d.sent, received = received}
-				if ui.post_queue_push(&w.client.diagnostics, lpf_on_diagnostics, m) {
-					_ = ui.post(&w.client.app.main.state, lpf_drain_diagnostics, w.client)
-				} else if !ui.post(&w.client.app.main.state, lpf_on_diagnostics, m) {
-					lpf_diag_post_free(m)
-				}
+				lpf_post_diagnostics(m)
 
 				buf: [96]u8
 				s, _ := fmt.to_buffer(buf[:], "RX Diagnostics rev={} ({} err, {} us)", hdr.rev, len(diags.records), rtt)

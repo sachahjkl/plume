@@ -7,6 +7,7 @@
 
 #import "std:collections"
 fmt :: #import "std:format"
+#import "std:memory"
 #import "std:os"
 #import "std:strings"
 #import "std:testing"
@@ -85,6 +86,54 @@ lpf_timeline_stage_selection :: proc(t: ^testing.T) {
 	session.save_png(s, "lpf-timeline.png")
 }
 
+@(private = "file")
+post_empty_diagnostics :: proc(app: ^App, d: ^Doc, revision: u64) {
+	m, _ := memory.new(Lpf_Diag_Post, os.heap_allocator())
+	started := d.lpf_timing.queued
+	m^ = {app = app, doc_id = d.id, rev = revision, sent = started, received = started}
+	lpf_post_diagnostics(m)
+}
+
+@(test)
+lpf_draw_budget_and_other_document :: proc(t: ^testing.T) {
+	s, app := start(t)
+	other := doc_untitled(app)
+	d := doc_untitled(app)
+	session.frames(s, 2)
+	l := &app.lpf
+	ui.post_queue_init(&l.diagnostics, LPF_DRAW_BATCH_LIMIT + 2, allocator = os.heap_allocator())
+	l.started = true
+	defer l.started = false
+	l.show_timeline = true
+	l.stats.state = .Ready
+	lpf_timing_begin(app, d)
+	post_empty_diagnostics(app, other, other.revision)
+	post_empty_diagnostics(app, d, d.revision)
+	l.stats.diag_count = 1
+	lpf_before_paint(app, d)
+	testing.expect_value(t, l.stats.diag_count, 0)
+	testing.expect(t, ui.post_queue_pending(&l.diagnostics), "a valid reply for another document uses the draw slot")
+	testing.expect(t, d.lpf_timing.phase == .Checking, "the current reply still waits")
+	session.frames(s, 1)
+	testing.expect(t, d.lpf_timing.phase == .Complete, "the ordinary post delivers the remaining reply")
+
+	app.main.after_build = proc(h: ^host.Host) {
+		h.after_build = nil
+		a := (^App)(h.user)
+		doc := current_doc(a)
+		lpf_timing_begin(a, doc)
+		for _ in 0 ..< LPF_DRAW_BATCH_LIMIT { post_empty_diagnostics(a, doc, doc.revision - 1) }
+		post_empty_diagnostics(a, doc, doc.revision)
+	}
+	session.frames(s, 1)
+	testing.expect(t, d.lpf_timing.phase == .Checking && ui.post_queue_pending(&l.diagnostics), "the draw budget is finite")
+	testing.expect(t, ui.posts_pending(&app.main.state), "the ordinary wake remains queued")
+	// A second draw must not mask a missing ordinary delivery.
+	l.draw_frame = app.frames + 1
+	session.frames(s, 1)
+	testing.expect(t, d.lpf_timing.phase == .Complete && d.lpf_timing.frame_gap == 1, "the queued wake survives budget exhaustion")
+}
+
 @(test)
 lpf_reply_during_status_draw :: proc(t: ^testing.T) {
 	path := write_file(t, "edit.fm", transmute([]u8)string("#module edit\n"))
@@ -110,12 +159,9 @@ lpf_reply_during_status_draw :: proc(t: ^testing.T) {
 		status.custom_user = a
 		status.custom = proc(_: ^ui.Box, user: rawptr, _: ^draw.Context) {
 			editor := (^App)(user)
-			_ = ui.post_queue_push(&editor.lpf.diagnostics, proc(p: rawptr, rev: u64) {
-				app := (^App)(p)
-				active := current_doc(app)
-				started := active.lpf_timing.queued
-				lpf_timing_reply(app, active, rev, started, started)
-			}, editor, current_doc(editor).revision)
+			active := current_doc(editor)
+			post_empty_diagnostics(editor, active, active.revision - 1)
+			post_empty_diagnostics(editor, active, active.revision)
 		}
 	}
 	session.frames(s, 1)

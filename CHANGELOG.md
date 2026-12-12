@@ -3,6 +3,29 @@
 All notable changes to plume are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.11.0] - 2026-12-12 23:13
+
+### Added
+- **LPF edit timeline.** Enable Edit timeline in the LPF inspector to see queue, language check and frame times above the status bar.
+- **Formula v0.14.0 editor capabilities**: linear-time Thompson NFA regex search via `std:text/regex`, Format Document (`Alt+Shift+F`) for Formula buffers via `formula fmt` on a worker thread as a single undoable edit, live workspace file watching via `std:os/watch` to automatically refresh the file tree and git status, and `.lex` language provider support (`lex lpf`) in the LPF client.
+- **LPF language intelligence and live LPF debug panel**: connected Plume to the crash-isolated LPF shared-memory provider (`memfd` SPSC rings) with live diagnostics, caret-anchored completions (`Ctrl+Space` and auto-suggest), rich clickable hover cards (symbol kind, syntax-highlighted signature, multi-line documentation, and **Go to definition** / **Copy signature** actions), go-to-definition (`F12` and `Ctrl+Click`), automatic crash recovery with document resync, and an **LPF** panel in Plume's debug window (`Ctrl+Alt+Shift+D`) displaying live ring cursors, microsecond latency plots, wire logs, and a `SIGKILL` crash-test control.
+
+### Changed
+- **Rulers.** Add several columns at once in Settings. Remove individual rulers with the keyboard or a click.
+- **Later diagnostic check.** Plume can include a reply that arrives while it draws the rest of the window, without delaying typing.
+- **LPF edit timeline.** Compare stage durations by width. Select a stage with the mouse or arrow keys. The values stay in fixed positions.
+- **Earlier type checks.** Plume sends ordinary typing before it builds the editor. Diagnostics that arrive while it draws the text can appear in the same frame.
+- **Readable LPF timings.** The edit timeline keeps each reading visible while you type. Icons and arrows show the order of the three steps.
+- **Earlier diagnostics.** Plume can show a type error or clear it in the same frame as the edit. The LPF timeline shows how many extra frames each check took.
+- **Read-only Trame**: Nix builds Plume directly from the pinned Trame source without copying it. Release archives include the Lucide licence from the selected Trame source.
+- **Resize the Markdown preview.** Drag either margin to set the reading width. Plume remembers it and lays out only nearby blocks when scrolling. The Files sidebar keeps its panel controls in the menu.
+
+### Fixed
+- **Diagnostics after rapid edits.** Plume skips outdated replies during drawing so a ready type error can appear with the edit.
+- **Faster language feedback.** Edits wake the language worker as soon as a launch thread is available.
+- **Formula and Lex language services start again.** Plume now passes the shared memory arguments that both command-line providers expect.
+- **The Files sidebar follows the active file.** Opening a file or switching tabs selects its row and expands its parent folders. An active sidebar filter stays open.
+
 ## [0.10.0] - 2026-12-07 06:11
 
 ### Changed
@@ -139,6 +162,7 @@ and the versions follow [semantic versioning](https://semver.org/).
 ### Added
 - **Plume, a text editor for code and prose.** A file opens with its text in the first frame, a large one shows its start while the rest is read. Tabs and panes, colour schemes dark and light, several carets and a column, find and replace with patterns and inside the selection, find in the folder's files, the folder's tree, the lines changed since the last commit with their preview, folding, wrap, minimap, rulers and guides. The session keeps the tabs and their unsaved text; a file changed on the disk is read again or you choose. Encodings and line endings are kept and switched from the status bar. plume file:12:5 opens a file at a line, in the running window, and a name with no file opens empty for the save to make it. A save never leaves a file half written, keeps its mode and its links, never writes over what another program wrote since, and never writes a character its encoding cannot hold.
 
+[0.11.0]: https://github.com/sachahjkl/plume/releases/tag/v0.11.0
 [0.10.0]: https://github.com/sachahjkl/plume/releases/tag/v0.10.0
 [0.9.0]: https://github.com/sachahjkl/plume/releases/tag/v0.9.0
 [0.8.1]: https://github.com/sachahjkl/plume/releases/tag/v0.8.1

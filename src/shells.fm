@@ -78,8 +78,7 @@ Shells :: struct {
 shells_register :: proc(app: ^App) {
 	heap := os.heap_allocator()
 	ui.view_register(&app.views, VIEW_TERMINAL, shell_view, ui.View_Options{title = "Terminal", icon = lucide.TERMINAL, home = .Panel,
-		home_place = {space = BODY_SPACE, edge = .Bottom}, extent_em = TERMINAL_EM,
-		new_tab = proc(data: rawptr) { shell_new((^Shell)(data).app) }, new_tab_label = "New terminal"})
+		panel = {place = {space = BODY_SPACE, edge = .Bottom}, extent_em = TERMINAL_EM, new_tab = proc(data: rawptr) { shell_new((^Shell)(data).app) }, new_tab_label = "New terminal"}})
 	s := &app.shells
 	s.list = collections.array_make(^Shell, 0, heap)
 	s.recipes = collections.array_make(Recipe, 0, heap)

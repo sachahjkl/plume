@@ -47,16 +47,10 @@ lpf_provider_kind_for_doc :: proc(path: string, lang: string = "") -> Lpf_Provid
 }
 
 // Builds the argv slice for launching an LPF provider over shared memory.
-// Both `lex` and `formula` CLI binaries use `<bin> lpf --lpf-fd <fd> --lpf-size <bytes>`;
-// standalone provider binaries (e.g. `lpf_provider`, `stage3_release`) take `--lpf-fd` directly.
 lpf_provider_argv :: proc(kind: Lpf_Provider_Kind, binary, fd_str, size_str: string, buf: ^[6]string) -> []string {
-	use_subcmd := kind == .Lex
-	if !use_subcmd {
-		base := filepath.base_name(binary)
-		use_subcmd = base == "formula" || base == "formula.exe"
-	}
-	if use_subcmd {
-		buf^ = {binary, "lpf", "--lpf-fd", fd_str, "--lpf-size", size_str}
+	base := filepath.base_name(binary)
+	if kind == .Lex || base == "formula" || base == "formula.exe" {
+		buf^ = {binary, "lpf", "--descriptor", fd_str, "--size", size_str}
 		return buf[:6]
 	}
 	buf^ = {binary, "--lpf-fd", fd_str, "--lpf-size", size_str, ""}

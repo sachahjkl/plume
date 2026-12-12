@@ -48,6 +48,37 @@ run_frame :: proc(len: u32) -> u32 {
 `
 
 @(test)
+lpf_formula_diagnostic_after_edit :: proc(t: ^testing.T) {
+	if os.get_env("PLUME_LPF_PROVIDER", context.temp_allocator) == "" { return }
+	path := write_file(t, "demo.fm", transmute([]u8)string("#module demo\nanswer :: proc() -> u32 {\n\treturn 64\n}\n"))
+	s, app := start(t, []Open_Request{{path = path}})
+	session.wait_until(s, app, doc_ready, "demo.fm loaded")
+	d := current_doc(app)
+	focus_editor(app)
+	session.frames(s, 2)
+	lpf_start(app)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return app.lpf.stats.state == .Ready && app.lpf.stats.provider_pid != 0
+	}, "Formula LPF connected")
+	doc_caret(d, {2, 10})
+	session.key(s, .Backspace)
+	session.key(s, .Backspace)
+	session.type_text(s, "\"wrong\"")
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		for h in collections.to_slice(&current_doc(app).hints) {
+			if h.recipe == LPF_RECIPE_TAG && h.line == 2 && h.kind == .Error && strings.contains(h.message, "string") { return true }
+		}
+		return false
+	}, "Formula reports a type error on the edited line")
+	session.key(s, .End)
+	for _ in 0 ..< 7 { session.key(s, .Backspace) }
+	session.type_text(s, "64")
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return app.lpf.stats.diag_count == 0 && current_doc(app).hints.count == 0
+	}, "Formula clears the diagnostic after the fix")
+}
+
+@(test)
 lpf_live_diagnostics_hover_completion_and_crash_recovery :: proc(t: ^testing.T) {
 	provider_bin := "../lpf/build/lpf_provider"
 	if !os.exists(provider_bin) { return }
@@ -130,12 +161,16 @@ lpf_live_diagnostics_hover_completion_and_crash_recovery :: proc(t: ^testing.T) 
 	}, "recovered provider reports E002")
 }
 
+@(private = "file")
+lpf_test_provider :: proc() -> string {
+	if path := os.get_env("PLUME_LPF_PROVIDER", context.temp_allocator); path != "" { return path }
+	compiler := "../formula/build/selfhost/stage3_release"
+	return os.exists(compiler) ? compiler : "../lpf/build/lpf_provider"
+}
+
 @(test)
 lpf_signature_symbols_and_references :: proc(t: ^testing.T) {
-	provider_bin := "../formula/build/selfhost/stage3_release"
-	if !os.exists(provider_bin) {
-		provider_bin = "../lpf/build/lpf_provider"
-	}
+	provider_bin := lpf_test_provider()
 	if !os.exists(provider_bin) { return }
 
 	path := write_file(t, "ring_demo.fm", transmute([]u8)string(LPF_SAMPLE))
@@ -232,10 +267,7 @@ lpf_signature_symbols_and_references :: proc(t: ^testing.T) {
 @(test)
 lpf_plume_video_capture :: proc(t: ^testing.T) {
 	#if LPF_VIDEO_OUT == "" { return }
-	provider_bin := "../formula/build/selfhost/stage3_release"
-	if !os.exists(provider_bin) {
-		provider_bin = "../lpf/build/lpf_provider"
-	}
+	provider_bin := lpf_test_provider()
 	if !os.exists(provider_bin) { return }
 
 	// Set up a crisp 1280x760 Plume window with all lines visible from the top.
@@ -417,14 +449,16 @@ lpf_lex_language_detection_and_provider_argv :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(lex_args), 6)
 	testing.expect_value(t, lex_args[0], "lex")
 	testing.expect_value(t, lex_args[1], "lpf")
-	testing.expect_value(t, lex_args[2], "--lpf-fd")
+	testing.expect_value(t, lex_args[2], "--descriptor")
 	testing.expect_value(t, lex_args[3], "7")
-	testing.expect_value(t, lex_args[4], "--lpf-size")
+	testing.expect_value(t, lex_args[4], "--size")
 	testing.expect_value(t, lex_args[5], "1048576")
 
 	fm_cli_args := lpf_provider_argv(.Formula, "/usr/bin/formula", "8", "524288", &buf)
 	testing.expect_value(t, len(fm_cli_args), 6)
 	testing.expect_value(t, fm_cli_args[1], "lpf")
+	testing.expect_value(t, fm_cli_args[2], "--descriptor")
+	testing.expect_value(t, fm_cli_args[4], "--size")
 
 	direct_args := lpf_provider_argv(.Formula, "build/lpf_provider", "9", "524288", &buf)
 	testing.expect_value(t, len(direct_args), 5)

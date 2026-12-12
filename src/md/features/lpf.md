@@ -2,6 +2,9 @@
 
 Plume integrates LPF (`../lpf/src`, collection `lpf`) for live diagnostics, completions, rich clickable hover cards, and go-to-definition (`src/lpf.fm`, `src/lpf_ui.fm`, `src/debug_panel.fm`).
 
+Formula and Lex expose LPF as a CLI subcommand. Pass the shared memory descriptor and size with
+`lpf --descriptor N --size N`. Standalone providers accept their own flags directly.
+
 ## Threading and opening budget
 
 - **Lazy startup:** LPF never starts before the first frame (`app_after_first_frame` starts it lazily so the opening budget is unchanged; headless tests opt in via `lpf_start`).

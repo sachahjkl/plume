@@ -68,6 +68,8 @@ Do not count time spent on a hidden tab as rendering time.
 - **Completions:** typing an identifier of 2+ characters (or `Ctrl+Space`) opens a caret-anchored `ui.popover` navigated by `Up`/`Down`/`Tab`/`Return`/`Escape` or pointer click.
 - **Go to definition:** `F12`, `Ctrl+Click`, or clicking **Go to definition** inside the hover card jumps directly to the declaration.
 - **Debug panel (`LPF`):** `PANEL_LPF` in the debug window (`Ctrl+Alt+Shift+D`, or clicking the status bar LPF badge) shows live provider state, PID, restarts, `memfd` size, `Ring_A`/`Ring_B` cursor bars, microsecond latency plots, wire log, and a **Kill provider (SIGKILL)** button for live resilience testing.
+  Tool requests can run the same panel outside a frame. Keep the counters available to tools.
+  Build the meters and event rows only through `debug.widget`. A current window can belong to another panel.
 
 ## Crash isolation and recovery
 

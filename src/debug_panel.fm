@@ -254,10 +254,17 @@ panel_folder :: proc(app: ^App) {
 
 @(private = "file")
 Ring_Bar_Data :: struct {
+	id: string,
 	tail: u64,
-	head: u64,
-	cap:  u32,
-	col:  ui.Color,
+	color: string,
+}
+
+@(private = "file")
+ring_bar :: proc(data: Ring_Bar_Data) {
+	bar := ui.frame_new(Ring_Bar_Data)
+	bar^ = data
+	ui.next({width = ui.fill(), height = ui.px(max(f32(12), ui.font_size() * 0.85))})
+	_ = ui.custom(data.id, ring_bar_draw, bar, {})
 }
 
 @(private = "file")
@@ -276,7 +283,7 @@ ring_bar_draw :: proc(box: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	bar_w := max(f32(18), w * 0.08)
 	pos := f32(rd.tail % vis_cap) / f32(vis_cap) * max(w - bar_w, 1)
 	x0 := r.min.x + 2 + pos
-	draw.rect(dc, {{x0, r.min.y + 2}, {x0 + bar_w, r.max.y - 2}}, rd.col)
+	draw.rect(dc, {{x0, r.min.y + 2}, {x0 + bar_w, r.max.y - 2}}, ui.color(rd.color))
 }
 
 // Live LPF binary protocol, shared-memory rings, latency plots, wire log, and crash-injection controls.
@@ -308,22 +315,10 @@ panel_lpf :: proc(app: ^App) {
 
 	if debug.section("Shared-memory SPSC rings (memfd)") {
 		watch_val("Ring_A TX", fmt.temp("{} B ({} frames)", st.ring_a_tail, st.tx_frames))
-		if ui.current_state() != nil && ui.parent_box() != nil {
-			em := ui.font_size()
-			ra := ui.frame_new(Ring_Bar_Data)
-			ra^ = {tail = st.ring_a_tail, head = st.ring_a_head, cap = st.ring_a_cap, col = ui.color("accent")}
-			ui.next({width = ui.fill(), height = ui.px(max(f32(12), em * 0.85))})
-			_ = ui.custom("###lpf_ring_a", ring_bar_draw, ra, {})
-		}
+		debug.widget(Ring_Bar_Data{"###lpf_ring_a", st.ring_a_tail, "accent"}, ring_bar)
 
 		watch_val("Ring_B RX", fmt.temp("{} B ({} frames)", st.ring_b_tail, st.rx_frames))
-		if ui.current_state() != nil && ui.parent_box() != nil {
-			em := ui.font_size()
-			rb := ui.frame_new(Ring_Bar_Data)
-			rb^ = {tail = st.ring_b_tail, head = st.ring_b_head, cap = st.ring_b_cap, col = ui.color("hue_green")}
-			ui.next({width = ui.fill(), height = ui.px(max(f32(12), em * 0.85))})
-			_ = ui.custom("###lpf_ring_b", ring_bar_draw, rb, {})
-		}
+		debug.widget(Ring_Bar_Data{"###lpf_ring_b", st.ring_b_tail, "hue_green"}, ring_bar)
 	}
 
 	if debug.section("Latency (us)") {
@@ -342,20 +337,22 @@ panel_lpf :: proc(app: ^App) {
 	if debug.section("Wire & supervisor log") {
 		if l.log_count == 0 {
 			debug.note("No events yet")
-		} else if ui.current_state() != nil && ui.parent_box() != nil {
-			em := ui.font_size()
-			mono := editor_mono_face(&app.shared.fonts, &app.main.state, app.shared.font)
-			for i := l.log_count - 1; i >= 0; i -= 1 {
-				ev := l.log_entries[i]
-				fg := ui.color("weak text")
-				if ev.is_err { fg = ui.color("hue_red") } else if ev.is_tx { fg = ui.color("accent") }
-				ui.next({width = ui.fill(), font = mono, font_size = em * 0.82, fg = fg})
-				ui.label(fmt.temp("{}###lpf_ev{}", ev.text, i))
-			}
 		} else {
-			for i := l.log_count - 1; i >= 0; i -= 1 {
-				debug.note(l.log_entries[i].text)
-			}
+			debug.widget(app, lpf_event_rows)
 		}
+	}
+}
+
+@(private = "file")
+lpf_event_rows :: proc(app: ^App) {
+	l := &app.lpf
+	em := ui.font_size()
+	mono := editor_mono_face(&app.shared.fonts, &app.main.state, app.shared.font)
+	for i := l.log_count - 1; i >= 0; i -= 1 {
+		ev := l.log_entries[i]
+		fg := ui.color("weak text")
+		if ev.is_err { fg = ui.color("hue_red") } else if ev.is_tx { fg = ui.color("accent") }
+		ui.next({width = ui.fill(), font = mono, font_size = em * 0.82, fg = fg})
+		ui.label(fmt.temp("{}###lpf_ev{}", ev.text, i))
 	}
 }

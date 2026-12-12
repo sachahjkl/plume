@@ -16,6 +16,24 @@ listed :: proc(app: ^App) -> string {
 }
 
 @(test)
+the_lpf_panel_builds_meters_only_in_the_debug_window :: proc(t: ^testing.T) {
+	s, app := start(t)
+	l := &app.lpf
+	if !testing.expect(t, !l.started && l.log_count == 0) { return }
+	l.started = true
+	l.log_entries[0] = {is_tx = true, text = "diagnostics"}
+	l.log_count = 1
+	defer { l.started = false; l.log_count = 0; l.log_entries[0] = {} }
+	tools := listed(app)
+	testing.expect(t, strings.contains(tools, "Ring_A TX") && strings.contains(tools, "Ring_B RX"))
+	debug.open(s.state)
+	testing.expect(t, debug.show_panel(s.state, PANEL_LPF))
+	session.wait_box(s, "lpf_ring_a")
+	session.wait_box(s, "lpf_ring_b")
+	session.wait_box(s, "lpf_ev0")
+}
+
+@(test)
 the_debug_panels_read_and_act :: proc(t: ^testing.T) {
 	path := write_file(t, "dbg.odin", transmute([]u8)string("package dbg\n\nmain :: proc() {\n\tx := 1\n}\n"))
 	s, app := start(t, []Open_Request{{path = path}})

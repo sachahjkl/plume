@@ -14,6 +14,7 @@ Lpf_Timing :: struct {
 	edit_frame, frame_gap: int,
 	queued, received: time.Monotonic_Instant,
 	queue, check, frame: time.Duration,
+	cutoff: Maybe(time.Duration),
 }
 
 lpf_timing_begin :: proc(app: ^App, d: ^Doc) {

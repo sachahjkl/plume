@@ -113,6 +113,7 @@ lpf_reply_between_layout_and_paint :: proc(t: ^testing.T) {
 	}
 	session.frames(s, 1)
 	testing.expect(t, d.lpf_timing.phase == .Complete && d.lpf_timing.frame_gap == 0, "the current draw uses the ready reply")
+	testing.expect(t, d.lpf_timing.cutoff != nil, "the edit frame records its queue check")
 	testing.expect_value(t, app.lpf.stats.diag_count, 0)
 	session.frames(s, 1)
 	testing.expect_value(t, app.lpf.stats.diag_count, 1)
@@ -161,7 +162,11 @@ main :: proc() {
 		}, "the editor drew this revision's diagnostics")
 		testing.expect(t, (d.hints.count > 0) == (i % 2 == 0), "the edit toggles the type error")
 		m := d.lpf_timing
-		fmt.println("LPF edit {} gap {} queue {:.3f} check {:.3f} frame {:.3f} ms", i, m.frame_gap, ms(m.queue), ms(m.check), ms(m.frame))
+		if testing.expect(t, m.cutoff != nil, "the edit frame checked for a reply") {
+			cutoff := m.cutoff.?
+			fmt.println("LPF edit {} gap {} queue {:.3f} check {:.3f} frame {:.3f} cutoff {:.3f} margin {:.3f} ms",
+				i, m.frame_gap, ms(m.queue), ms(m.check), ms(m.frame), ms(cutoff), ms(cutoff - m.queue - m.check))
+		}
 	}
 }
 

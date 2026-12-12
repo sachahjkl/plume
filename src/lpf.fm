@@ -673,6 +673,14 @@ lpf_before_paint :: proc(app: ^App, d: ^Doc) {
 	if !l.started { return }
 	if l.draw_frame != app.frames {
 		l.draw_frame = app.frames
+		if l.show_timeline {
+			if active := current_doc(app); active != nil {
+				t := &active.lpf_timing
+				if t.edit_frame == app.frames && t.phase == .Checking {
+					t.cutoff = time.monotonic_since(t.queued)
+				}
+			}
+		}
 		if ui.post_queue_pending(&l.diagnostics) { lpf_drain_diagnostics(l, 0) }
 	}
 	if l.show_timeline && d.lpf_timing.phase == .Received {

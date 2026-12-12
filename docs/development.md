@@ -54,6 +54,9 @@ Run `PLUME_LPF_FRAMES=1 ./build/plumetool test plume.lpf_edit_frames` in the dev
 The test replaces one digit twelve times and checks that a type error appears and clears in turn.
 Each output line gives the frame gap and the three [timeline intervals](usage.md#the-status-bar).
 A gap of zero means that Plume drew the edit and the diagnostic in the same frame.
+`cutoff` measures the time from queuing the edit to checking for diagnostics in that frame.
+`margin` compares that check with the time the worker decoded the reply. A negative margin means the reply was late.
+Both values are in milliseconds. A positive margin does not guarantee delivery: the worker still has to queue the reply.
 The test uses a debug build and a headless renderer. It does not measure monitor refresh.
 
 ## A change

@@ -39,6 +39,8 @@ Measure from enqueue to send, send to decoded diagnostics, then to the return of
 The middle interval includes transport and provider work. The last boundary is not monitor scanout.
 The next frame can show the final duration without delaying the diagnostic frame.
 Count editor builds between the edit and the draw that reads its diagnostics. Zero means the same build, not zero latency.
+Record the first diagnostic queue check in the edit frame, even when the queue is empty.
+Compare it with the worker's decode time. A decoded batch still has to reach the queue, so the frame gap is decisive.
 
 Separate the live measurement from the displayed sample. Hold a completed revision for at least 1.6 seconds.
 During a burst, skip intermediate samples and show the latest completed revision when the hold ends.

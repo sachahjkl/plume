@@ -57,7 +57,7 @@ settings_dialog_view :: proc(v: ^ui.View, app: ^App) {
 		app.settings_open = false
 		return
 	}
-	if prefs_page.escape_leaves(&app.settings_page) {
+	if !ruler_cancel(&app.ruler_field) && prefs_page.escape_leaves(&app.settings_page) {
 		ui.view_end(v, 0)
 		app.settings_open = false
 		return
@@ -85,7 +85,10 @@ SETTINGS_PAGES := [11]prefs_page.Page_Info{
 // The page, as large as the body.
 settings_build :: proc(app: ^App) {
 	ui.next({width = ui.fill(), height = ui.fill()})
-	prefs_page.build(&app.settings_page, &app.prefs, settings_options(app))
+	o := settings_options(app)
+	o.custom_names = []string{RULERS_PREF}
+	o.custom = ruler_control
+	prefs_page.build(&app.settings_page, &app.prefs, o)
 }
 
 // What the page is given; the palette lists the settings by it too.

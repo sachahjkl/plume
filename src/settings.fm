@@ -30,6 +30,7 @@ AUTOSAVE_CHOICES   := [3]string{"off", "focus", "delay"}
 
 FONT_SIZE_PREF   :: "editor.font_size"
 SCHEME_PREF      :: "editor.scheme"
+RULERS_PREF      :: "editor.rulers"
 RESTORE_PREF     :: "general.restore_session"
 
 // plume's identity in the standard settings: its theme and its name; the rest is the toolkit's.
@@ -52,7 +53,7 @@ PREF_DEFS := [29]config.Def{
 	{name = "editor.whitespace", title = i18n.later("Show whitespace"), description = i18n.later("Spaces as dots and tabs as arrows: never, in the selection, at the end of lines, or everywhere."), kind = .String, default = {s = "selection"}, choices = WHITESPACE_CHOICES[:], tags = {"invisibles", "spaces", "tabs", "trailing"}},
 	{name = "editor.indent_guides", title = i18n.later("Indent guides"), description = i18n.later("A thin line at each step of a line's indentation."), kind = .Bool, default = {b = true}, tags = {"indentation", "lines"}},
 	{name = "editor.preview_width", title = i18n.later("Markdown preview width"), description = i18n.later("Maximum width in logical pixels. Drag either preview margin to change it."), kind = .Int, default = {i = 880}, min = 240, max = 4096, bounded = true},
-	{name = "editor.rulers", title = i18n.later("Rulers"), description = i18n.later("Vertical lines at these columns, separated by commas (80,120). Empty: none."), kind = .String, default = {s = ""}, tags = {"column", "margin", "line length"}},
+	{name = RULERS_PREF, title = i18n.later("Rulers"), description = i18n.later("Vertical lines at these columns, separated by commas (80,120). Empty: none."), kind = .String, default = {s = ""}, tags = {"column", "margin", "line length"}},
 	{name = "editor.wrap", title = i18n.later("Wrap long lines"), description = i18n.later("Off: a long line goes on to the right. Window: it wraps at the view's edge. Column: at the wrap column."), kind = .String, default = {s = "off"}, choices = WRAP_CHOICES[:], tags = {"word wrap", "soft wrap", "lines"}},
 	{name = "editor.wrap_column", title = i18n.later("Wrap column"), description = i18n.later("Where lines wrap when Wrap long lines is Column."), kind = .Int, default = {i = 100}, min = 20, max = 1000, bounded = true, tags = {"word wrap", "width"}},
 	{name = "editor.line_numbers", title = i18n.later("Line numbers"), description = i18n.later("Absolute, relative to the caret's line, or none."), kind = .String, default = {s = "absolute"}, choices = NUMBERS_CHOICES[:], tags = {"gutter", "relative"}},
@@ -139,6 +140,11 @@ prefs_open :: proc(p: ^config.Prefs, args: []string, read_file: bool = true, des
 	return
 }
 
+ruler_column :: proc(part: string) -> int {
+	if n, ok := strconv.parse_int(strings.trim_space(part)); ok && n > 0 { return n }
+	return 0
+}
+
 prefs_read :: proc(p: ^config.Prefs, allocator: Allocator = context.allocator) -> (s: Settings) {
 	e := &s.editor
 	e.font_size = f32(config.float_of(p, FONT_SIZE_PREF))
@@ -150,9 +156,9 @@ prefs_read :: proc(p: ^config.Prefs, allocator: Allocator = context.allocator) -
 	e.whitespace = Whitespace_Mode(choice_index(config.string_of(p, "editor.whitespace"), WHITESPACE_CHOICES[:]))
 	e.indent_guides = config.bool_of(p, "editor.indent_guides")
 	e.rulers = collections.array_make(int, 0, allocator)
-	ruler_parts, _ := strings.split(config.string_of(p, "editor.rulers"), ",", context.temp_allocator)
+	ruler_parts, _ := strings.split(config.string_of(p, RULERS_PREF), ",", context.temp_allocator)
 	for part in ruler_parts {
-		if n, ok := strconv.parse_int(strings.trim_space(part)); ok && n > 0 { collections.append(&e.rulers, n) }
+		if n := ruler_column(part); n > 0 { collections.append(&e.rulers, n) }
 	}
 	e.wrap = Wrap_Mode(choice_index(config.string_of(p, "editor.wrap"), WRAP_CHOICES[:]))
 	e.preview_width = int(config.int_of(p, "editor.preview_width"))

@@ -4,6 +4,8 @@
 fmt :: #import "std:format"
 #import "std:strings"
 #import "std:testing"
+config :: #import "trame:config"
+#import "trame:platform"
 session :: #import "trame:testkit/session"
 #import "trame:ui"
 
@@ -89,4 +91,71 @@ settings_opens_in_a_modal_over_the_editor :: proc(t: ^testing.T) {
 	session.frames(s, 4)
 	session.key(s, .Escape)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return !app.settings_open }, "Escape closes settings modal")
+}
+
+@(test)
+rulers_in_settings :: proc(t: ^testing.T) {
+	s, app := start(t, nil, {1200, 760})
+	ui.a11y_capture(s.state, true)
+	pref_set_string(app, RULERS_PREF, " 80 ,bad,80")
+	session.key(s, .Comma, {.Ctrl})
+	session.wait_box(s, "prefs_query")
+	session.type_text(s, "editor.rulers")
+	session.wait_box(s, "draft")
+	session.click(s, "draft")
+	session.key(s, .Backspace)
+	testing.expect_value(t, config.string_of(&app.prefs, RULERS_PREF), " 80 ,bad,80")
+	session.key(s, .Backspace)
+	testing.expect_value(t, config.string_of(&app.prefs, RULERS_PREF), " 80 ,bad")
+	session.type_text(s, "72")
+	session.set_clipboard(s, "0, 96; -4\n120")
+	session.key(s, .V, {.Ctrl})
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return config.string_of(&app.prefs, RULERS_PREF) == " 80 ,bad,96,120"
+	}, "paste adds only positive columns")
+	testing.expect_value(t, ui.line_edit_string(&app.ruler_field.field.draft), "72")
+	testing.expect(t, app.ruler_field.field.error_text.count > 0, "invalid columns are reported")
+	session.key(s, .Return)
+	testing.expect_value(t, config.string_of(&app.prefs, RULERS_PREF), " 80 ,bad,96,120,72")
+	testing.expect_value(t, app.settings.editor.rulers.count, 4)
+	session.type_text(s, "88")
+	session.key(s, .Escape)
+	testing.expect(t, app.settings_open && app.ruler_field.field.draft.buf.count == 0, "Escape cancels just the draft")
+	session.click(s, "draft")
+	session.key(s, .Backspace)
+	pref_set_string(app, RULERS_PREF, "60,100,132,144")
+	session.frames(s, 2)
+	testing.expect_value(t, app.ruler_field.field.selected, u64(0))
+	modes := [2]string{"light", "dark"}
+	for mode in modes {
+		pref_set_string(app, "appearance.mode", mode)
+		session.wait_until(s, mode, proc(s: ^session.Session, mode: string) -> bool {
+			return (^App)(s.user).theme_shown.light == (mode == "light")
+		}, "theme changes")
+		session.frames(s, 3)
+		button := session.get(s, "token-4")
+		node := ui.a11y_find(s.state, button.key)
+		if testing.expect(t, node >= 0, "remove button in the accessibility tree") {
+			testing.expect_value(t, platform.a11y_node_string(ui.a11y_tree(s.state), node, .Label), "Remove ruler at column 144")
+		}
+		img := session.capture(s)
+		x0, y0 := int(button.rect.min.x), int(button.rect.min.y)
+		x1, y1 := int(button.rect.max.x), int(button.rect.max.y)
+		ground := session.pixel(img, (x0 + x1) / 2, (y0 + y1) / 2)
+		testing.expect(t, (ground[1] > 128) == (mode == "light"), "the row uses the selected theme")
+		ink := 0
+		for y in y0+3 ..< y1-3 {
+			for x in x0+4 ..< min(x0+100, x1) {
+				if !session.near(session.pixel(img, x, y), ground, 55) { ink += 1 }
+			}
+		}
+		testing.expect(t, ink > 12, "the rendered column has visible text")
+	}
+	session.click(s, "token-3")
+	testing.expect_value(t, config.string_of(&app.prefs, RULERS_PREF), "60,100,144")
+	session.click(s, "draft")
+	session.type_text(s, "111")
+	session.click(s, "reset")
+	testing.expect_value(t, app.settings.editor.rulers.count, 0)
+	testing.expect_value(t, app.ruler_field.field.draft.buf.count, 0)
 }

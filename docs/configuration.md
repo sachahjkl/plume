@@ -19,7 +19,7 @@ monospace font of the editor is the toolkit's `appearance.text.mono_font`. plume
 | `editor.whitespace` | selection | Spaces and tabs shown: off, selection, trailing, all |
 | `editor.indent_guides` | true | A thin line at each step of the indentation |
 | `editor.preview_width` | 880 | Maximum Markdown preview width in logical pixels. Drag either margin to change it. |
-| `editor.rulers` | (none) | Vertical lines at these columns: `80,120` |
+| `editor.rulers` | (none) | Vertical lines at positive column numbers. The file uses commas: `80,120`. |
 | `editor.wrap` | off | Long lines: off, window (the view's edge), column |
 | `editor.wrap_column` | 100 | The column lines wrap at with `column` |
 | `editor.line_numbers` | absolute | absolute, relative (to the caret's line), off |
@@ -42,3 +42,13 @@ monospace font of the editor is the toolkit's `appearance.text.mono_font`. plume
 The state plume keeps (not settings): the session (`session/session.txt` and the unsaved texts in
 `session/unsaved/`), the recent files, the palette's memory, the dialogs' places, in the state folder
 (`$XDG_STATE_HOME/FromentSoftware/Plume`, `%LOCALAPPDATA%\FromentSoftware\Plume`).
+
+## Rulers
+
+In Settings, search for Rulers. Type a column number and press Enter. Escape discards unfinished typing.
+Paste several numbers separated by commas, semicolons or line breaks. Plume adds valid numbers immediately.
+It keeps duplicates and reports the first invalid number. A batch can contain up to 128 numbers and 8192 bytes.
+
+Activate a column to remove it. In the empty field, press Backspace twice to remove the last column.
+The field shows the last three columns and counts the others. Reset removes all rulers.
+To edit the entire list, open the command palette and type `:rulers`.

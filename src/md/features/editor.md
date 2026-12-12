@@ -113,6 +113,14 @@ pointer is on it.
 Each row two pixels high, each word a bar of its class's colour. It follows the view by the share scrolled; a press or a
 drag moves the view.
 
+## Rulers
+
+The saved string is authoritative. Each positive integer has one ruler, in file order, including duplicates.
+Keep the original spelling and any ignored parts when editing another column. A removal identifies one occurrence.
+Only the settings page uses the token field. Keep the palette's text editor: its Escape can undo only its own writes.
+An external replacement or reset invalidates the draft and the selected occurrence. A paste adds the valid columns
+in one write without replacing unfinished typing. Escape discards that typing before it can close Settings.
+
 ## Colours
 
 A scheme (src/schemes.fm) gives each class of trame:syntax its colour, and the editor's own (ground, caret, selection,

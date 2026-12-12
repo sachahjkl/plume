@@ -625,6 +625,18 @@ fr Taille du texte : {}
 en The path is copied
 fr Le chemin est copié
 
+en Ruler column
+fr Colonne de la règle
+
+en Remove ruler at column
+fr Supprimer la règle à la colonne
+
+en Enter up to 128 columns and 8192 bytes at a time.
+fr Saisissez au maximum 128 colonnes et 8 192 octets à la fois.
+
+en Enter a positive integer.
+fr Saisissez un entier supérieur à zéro.
+
 en Find results
 fr Résultats
 

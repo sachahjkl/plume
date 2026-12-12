@@ -638,12 +638,12 @@ doc_titles :: proc(app: ^App) {
 // Something changed in a document's text: what follows it (the session's copy, the save by itself, the margin's
 // changes, the find's matches).
 doc_changed :: proc(app: ^App, d: ^Doc) {
+	lpf_doc_sync(app, d)
 	if app.git_preview.open && app.git_preview.doc == d.id { git_preview_close(app) }
 	session_dirty(app)
 	git_diff_ask(app, d)
 	find_refresh(app, d)
 	markdown_preview_dirty(app, d)
-	lpf_doc_sync(app, d)
 	if app.settings.autosave == .Delay && d.path != "" { app.autosave_at = ui.now_ms() + f64(app.settings.autosave_ms); ui.wake_within(&app.main.state, app.settings.autosave_ms + 1) }
 }
 

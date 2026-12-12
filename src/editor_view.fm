@@ -791,6 +791,7 @@ line_spans :: proc(d: ^Doc, line: int) -> []syntax.Span {
 gutter_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	e := (^Editor_Draw)(user)
 	d := e.d
+	lpf_before_paint(e.app, d)
 	v := &d.view
 	sb := e.scroll
 	if sb == nil || d.version == nil { return }

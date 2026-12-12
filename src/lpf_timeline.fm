@@ -11,13 +11,14 @@ Lpf_Phase :: enum { Idle, Checking, Received, Drawing, Complete }
 Lpf_Timing :: struct {
 	phase: Lpf_Phase,
 	revision: u64,
+	edit_frame, frame_gap: int,
 	queued, received: time.Monotonic_Instant,
 	queue_ms, check_ms, frame_ms: f64,
 }
 
 lpf_timing_begin :: proc(app: ^App, d: ^Doc) {
 	if !app.lpf.show_timeline || current_doc(app) != d { return }
-	d.lpf_timing = {phase = .Checking, revision = d.revision, queued = time.monotonic_now()}
+	d.lpf_timing = {phase = .Checking, revision = d.revision, edit_frame = app.frames, queued = time.monotonic_now()}
 }
 
 lpf_timing_reply :: proc(app: ^App, d: ^Doc, revision: u64, sent, received: time.Monotonic_Instant) {
@@ -67,13 +68,12 @@ lpf_timeline_build :: proc(app: ^App, em: f32) {
 	if d == nil || d.results { return }
 	t := &d.lpf_timing
 	if t.revision != d.revision || app.lpf.stats.state != .Ready { t^ = {} }
-	if t.phase == .Received { t.phase = .Drawing }
 	ui.next({width = ui.fill(), height = ui.px(em * 0.6)})
 	_ = ui.custom("###lpf_timeline", timeline_draw, t, {})
 	ui.next({width = ui.fill(), height = ui.px(em * 3.4), font_size = em * 1.25})
 	if ui.row(.Center, {}, "###lpf_times") {
 		ui.spacer(ui.px(em))
-		ui.label(fmt.temp("rev {}###revision", d.revision))
+		ui.label(t.phase == .Complete ? fmt.temp("rev {}  ·  +{}f###revision", d.revision, t.frame_gap) : fmt.temp("rev {}###revision", d.revision))
 		ui.spacer(ui.fill())
 		switch t.phase {
 		case .Idle:

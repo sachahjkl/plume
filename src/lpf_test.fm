@@ -10,6 +10,7 @@
 #import "std:strings"
 #import "std:testing"
 debug :: #import "trame:debug"
+host :: #import "trame:host"
 render :: #import "trame:render"
 session :: #import "trame:testkit/session"
 syntax :: #import "trame:syntax"
@@ -46,6 +47,40 @@ run_frame :: proc(len: u32) -> u32 {
 	return len
 }
 `
+
+@(test)
+lpf_reply_between_layout_and_paint :: proc(t: ^testing.T) {
+	path := write_file(t, "edit.fm", transmute([]u8)string("#module edit\n"))
+	s, app := start(t, []Open_Request{{path = path}})
+	session.wait_until(s, app, doc_ready, "edit.fm loaded")
+	d := current_doc(app)
+	ui.post_queue_init(&app.lpf.diagnostics, 2, allocator = os.heap_allocator())
+	app.lpf.started = true
+	defer app.lpf.started = false
+	app.lpf.show_timeline = true
+	app.lpf.stats.state = .Ready
+	// Inject both callbacks at the same boundary, independent of provider speed.
+	app.main.after_build = proc(h: ^host.Host) {
+		h.after_build = nil
+		a := (^App)(h.user)
+		doc := current_doc(a)
+		lpf_timing_begin(a, doc)
+		_ = ui.post(&h.state, proc(p: rawptr, _: u64) {
+			(^App)(p).lpf.stats.diag_count = 1
+		}, a)
+		_ = ui.post_queue_push(&a.lpf.diagnostics, proc(p: rawptr, rev: u64) {
+			editor := (^App)(p)
+			active := current_doc(editor)
+			started := active.lpf_timing.queued
+			lpf_timing_reply(editor, active, rev, started, started)
+		}, a, doc.revision)
+	}
+	session.frames(s, 1)
+	testing.expect(t, d.lpf_timing.phase == .Complete && d.lpf_timing.frame_gap == 0, "the current draw uses the ready reply")
+	testing.expect_value(t, app.lpf.stats.diag_count, 0)
+	session.frames(s, 1)
+	testing.expect_value(t, app.lpf.stats.diag_count, 1)
+}
 
 @(test)
 lpf_formula_diagnostic_after_edit :: proc(t: ^testing.T) {

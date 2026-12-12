@@ -241,6 +241,8 @@ Lpf_Worker_Doc :: struct {
 
 // UI-thread and shared worker state owned by App.lpf.
 Lpf_Client :: struct {
+	diagnostics:   ui.Post_Queue,
+	draw_frame:    int,
 	show_timeline: bool,
 	app:           ^App,
 	started:       bool,
@@ -285,6 +287,7 @@ lpf_init :: proc(app: ^App) {
 
 lpf_destroy :: proc(app: ^App) {
 	lpf_stop(app)
+	ui.post_queue_destroy(&app.lpf.diagnostics)
 	heap := os.heap_allocator()
 	l := &app.lpf
 	lpf_hover_clear(l)
@@ -426,6 +429,9 @@ lpf_start :: proc(app: ^App, provider_override: string = "") {
 		l.provider_hint, _ = strings.clone(provider_override, heap)
 	}
 	l.stop_flag.store(0, .Release)
+	if l.diagnostics.slots == nil {
+		ui.post_queue_init(&l.diagnostics, 64, .Fail, on_drop = lpf_drop_diagnostics, allocator = heap)
+	}
 	t, ok := threads.thread_spawn(lpf_worker_entry, l)
 	if !ok { return }
 	l.worker = t
@@ -647,6 +653,31 @@ lpf_diag_post_free :: proc(m: ^Lpf_Diag_Post) {
 	}
 	if len(m.items) > 0 { memory.free(m.items, heap) }
 	memory.free(m, heap)
+}
+
+@(private = "file")
+lpf_drop_diagnostics :: proc(raw: rawptr, _: u64) {
+	lpf_diag_post_free((^Lpf_Diag_Post)(raw))
+}
+
+@(private = "file")
+lpf_drain_diagnostics :: proc(raw: rawptr, _: u64) {
+	l := (^Lpf_Client)(raw)
+	_, _ = ui.post_queue_drain(&l.diagnostics, 1)
+}
+
+// Only diagnostics can run after layout. General posts can invalidate the built tree.
+lpf_before_paint :: proc(app: ^App, d: ^Doc) {
+	l := &app.lpf
+	if !l.started { return }
+	if l.draw_frame != app.frames {
+		l.draw_frame = app.frames
+		if ui.post_queue_pending(&l.diagnostics) { lpf_drain_diagnostics(l, 0) }
+	}
+	if l.show_timeline && d.lpf_timing.phase == .Received {
+		d.lpf_timing.phase = .Drawing
+		d.lpf_timing.frame_gap = app.frames - d.lpf_timing.edit_frame
+	}
 }
 
 @(private = "file")
@@ -1484,7 +1515,11 @@ worker_drain_channel :: proc(w: ^Lpf_Worker, sup: ^lpf_tr.Supervisor, primary: b
 					items[i] = {start = r.start, len = r.len, severity = r.severity, code = c_c, message = m_c, detail = d_c}
 				}
 				m^ = {app = w.client.app, doc_id = d.plume_id, rev = hdr.rev, items = items, sent = d.sent, received = received}
-				if !ui.post(&w.client.app.main.state, lpf_on_diagnostics, m) { lpf_diag_post_free(m) }
+				if ui.post_queue_push(&w.client.diagnostics, lpf_on_diagnostics, m) {
+					_ = ui.post(&w.client.app.main.state, lpf_drain_diagnostics, w.client)
+				} else if !ui.post(&w.client.app.main.state, lpf_on_diagnostics, m) {
+					lpf_diag_post_free(m)
+				}
 
 				buf: [96]u8
 				s, _ := fmt.to_buffer(buf[:], "RX Diagnostics rev={} ({} err, {} us)", hdr.rev, len(diags.records), rtt)

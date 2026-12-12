@@ -77,6 +77,7 @@ Click **LPF**. In the LPF inspector, enable **Edit timeline**. Close the inspect
 The bar shows the last edit in the active tab. **Queue** ends when Plume sends the text.
 **LPF** includes the provider check and the round trip. **Frame** ends when Plume submits the frame with the diagnostic.
 The total excludes the monitor's display delay.
+The number after the revision counts extra editor frames. `+0f` means the edit and its diagnostic appeared in the same frame.
 
 The caret's line and column, then the indentation, the encoding, the line ending and the language: a click on each
 changes it (an encoding or an ending changed is saved with the file).

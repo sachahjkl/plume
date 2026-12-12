@@ -9,7 +9,15 @@ Formula and Lex expose LPF as a CLI subcommand. Pass the shared memory descripto
 
 - **Lazy startup:** LPF never starts before the first frame (`app_after_first_frame` starts it lazily so the opening budget is unchanged; headless tests opt in via `lpf_start`).
 - **Dedicated worker:** all shared-memory setup (`memfd`), provider child spawning (`transport.Supervisor`), ring pushes/pops, and crash recovery run on a dedicated background worker thread. The UI thread only retains an immutable `^text.Version` and enqueues a command.
-- **UI delivery:** diagnostics, hover cards, definition jumps, completion lists, and telemetry snapshots arrive on the UI thread via `ui.post`, dropping any frame older than `d.revision`.
+- **UI delivery:** `ui.post` delivers results before input. Diagnostics also have a bounded queue for the draw pass.
+
+## Diagnostics before paint
+
+The normal post queue runs before the keystroke. A check that finishes during layout can still affect that frame.
+Start the check before optional work. At the first editor gutter, take at most one ready diagnostic batch without waiting.
+The gutter and text read the same hints. Never drain arbitrary UI callbacks during drawing: they can close tabs or change layout.
+The normal post still wakes the window and takes any batch that missed the draw pass. Both paths consume the same queue.
+Only a matching document and revision can replace hints. An empty batch removes the previous diagnostic.
 
 ## Waking the worker
 
@@ -25,6 +33,7 @@ The LPF inspector can pin one timeline above the status bar. Each document owns 
 Measure from enqueue to send, send to decoded diagnostics, then to the return of the editor frame that includes them.
 The middle interval includes transport and provider work. The last boundary is not monitor scanout.
 The next frame can show the final duration without delaying the diagnostic frame.
+Count editor builds between the edit and the draw that reads its diagnostics. Zero means the same build, not zero latency.
 
 Keep the send clock on the worker's document. A shared clock attributes one tab's response to another tab's edit.
 Only the matching revision can complete a pending sample. A superseding edit replaces it.

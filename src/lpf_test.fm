@@ -49,6 +49,19 @@ run_frame :: proc(len: u32) -> u32 {
 `
 
 @(test)
+lpf_timeline_holds_a_burst :: proc(t: ^testing.T) {
+	display := Lpf_Display{latest = {phase = .Complete, revision = 7}}
+	_ = lpf_display_update(&display, 0)
+	display.latest.revision = 8
+	testing.expect(t, lpf_display_update(&display, 100) > 0, "the reader gets time to read the first result")
+	display.latest.revision = 9
+	_ = lpf_display_update(&display, 900)
+	testing.expect_value(t, display.shown.revision, u64(7))
+	_ = lpf_display_update(&display, 1700)
+	testing.expect_value(t, display.shown.revision, u64(9))
+}
+
+@(test)
 lpf_reply_between_layout_and_paint :: proc(t: ^testing.T) {
 	path := write_file(t, "edit.fm", transmute([]u8)string("#module edit\n"))
 	s, app := start(t, []Open_Request{{path = path}})

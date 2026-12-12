@@ -2,7 +2,7 @@
 
 fmt :: #import "std:format"
 time :: #import "std:temporal"
-#import "trame:draw"
+lucide :: #import "trame:lucide"
 host :: #import "trame:host"
 #import "trame:ui"
 
@@ -42,57 +42,97 @@ lpf_timing_finish :: proc(app: ^App) {
 	t := &d.lpf_timing
 	t.frame_ms = ms(time.monotonic_since(t.received))
 	t.phase = .Complete
+	d.lpf_display.latest = t^
 	// Only the next frame can report the cost of the one just submitted.
 	host.host_settle(&app.main)
 }
 
-@(private = "file")
-timeline_draw :: proc(box: ^ui.Box, user: rawptr, dc: ^draw.Context) {
-	t := (^Lpf_Timing)(user)
-	r := box.rect
-	total := t.queue_ms + t.check_ms + t.frame_ms
-	if t.phase != .Complete || total <= 0 {
-		draw.rect(dc, r, ui.color(t.phase == .Checking ? "hue_green" : "border"))
-		return
+LPF_HOLD_MS :: 1600.0
+
+Lpf_Display :: struct {
+	latest, shown: Lpf_Timing,
+	since_ms: f64,
+}
+
+// A burst replaces the pending sample, never the one the reader is still reading.
+lpf_display_update :: proc(display: ^Lpf_Display, now: f64) -> f64 {
+	if display.latest.phase != .Complete { return 0 }
+	if display.shown.phase == .Complete {
+		if display.shown.revision == display.latest.revision { return 0 }
+		left := display.since_ms + LPF_HOLD_MS - now
+		if left > 0 { return left }
 	}
-	scale := box.size.x / f32(total)
-	x := r.min.x + scale * f32(t.queue_ms)
-	y := x + scale * f32(t.check_ms)
-	draw.rect(dc, {r.min, {x, r.max.y}}, ui.color("hue_yellow"))
-	draw.rect(dc, {{x, r.min.y}, {y, r.max.y}}, ui.color("hue_green"))
-	draw.rect(dc, {{y, r.min.y}, r.max}, ui.color("accent"))
+	display.shown = display.latest
+	display.since_ms = now
+	return 0
+}
+
+@(private = "file")
+timeline_step :: proc(id, icon, title, value: string, color: ui.Color, em, emphasis: f32) {
+	ui.next({width = ui.fill(), height = ui.pct(1)})
+	if ui.row(.Center, {}, id) {
+		ui.spacer(ui.fill())
+		ui.next({width = ui.px(em * 2.4), height = ui.pct(1), font = ui.lucide_icons(), font_size = em * 1.6, text_align = .Center, text_pad = 0, fg = color})
+		ui.build_box({.Draw_Text, .No_Text_Trunc}, icon)
+		ui.spacer(ui.px(em * 0.4))
+		ui.next({width = ui.px(em * 8.6), height = ui.px(em * 3.2)})
+		if ui.column() {
+			ui.next({width = ui.fill(), height = ui.px(em * 1.4), font_size = em, fg = ui.color("weak text")})
+			ui.label(fmt.temp("{}###title", title))
+			color_value := color
+			color_value.a *= emphasis
+			ui.next({width = ui.fill(), height = ui.px(em * 1.8), font_size = em * 1.25, fg = color_value})
+			ui.label(fmt.temp("{}###value", value))
+		}
+		ui.spacer(ui.fill())
+	}
+}
+
+@(private = "file")
+timeline_arrow :: proc(id: string, em: f32) {
+	ui.next({width = ui.px(em * 1.6), height = ui.pct(1), font = ui.lucide_icons(), font_size = em * 1.35, text_align = .Center, text_pad = 0, fg = ui.color("weak text")})
+	ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###{}", lucide.ARROW_RIGHT, id))
 }
 
 lpf_timeline_build :: proc(app: ^App, em: f32) {
 	d := current_doc(app)
 	if d == nil || d.results { return }
-	t := &d.lpf_timing
-	if t.revision != d.revision || app.lpf.stats.state != .Ready { t^ = {} }
-	ui.next({width = ui.fill(), height = ui.px(em * 0.6)})
-	_ = ui.custom("###lpf_timeline", timeline_draw, t, {})
-	ui.next({width = ui.fill(), height = ui.px(em * 3.4), font_size = em * 1.25})
+	if d.lpf_timing.revision != d.revision { d.lpf_timing = {} }
+	if app.lpf.stats.state != .Ready {
+		d.lpf_timing = {}
+		d.lpf_display = {}
+	}
+	now := ui.now_ms()
+	display := &d.lpf_display
+	if left := lpf_display_update(display, now); left > 0 {
+		ui.wake_within(&app.main.state, int(left) + 1)
+	}
+	t := &display.shown
+	ready := t.phase == .Complete
+	emphasis := f32(1)
+	if ready && ui.animations_on() {
+		progress := clamp(f32((now - display.since_ms) / 400), 0, 1)
+		emphasis = 1 - 0.45 * (1 - progress) * (1 - progress)
+		if progress < 1 { ui.keep_animating() }
+	}
+
+	ui.hline(ui.fill())
+	ui.next({width = ui.fill(), height = ui.px(em * 5.2)})
 	if ui.row(.Center, {}, "###lpf_times") {
-		ui.spacer(ui.px(em))
-		ui.label(t.phase == .Complete ? fmt.temp("rev {}  ·  +{}f###revision", d.revision, t.frame_gap) : fmt.temp("rev {}###revision", d.revision))
-		ui.spacer(ui.fill())
-		switch t.phase {
-		case .Idle:
-			ui.label(app.lpf.stats.state == .Ready ? "Waiting for edit" : "LPF unavailable")
-		case .Checking:
-			ui.next({fg = ui.color("hue_green")})
-			ui.label("LPF   Checking…")
-		case .Received, .Drawing, .Complete:
-			ui.next({fg = ui.color("hue_yellow")})
-			ui.label(fmt.temp("Queue  {:.2f} ms###queue", t.queue_ms))
-			ui.spacer(ui.fill())
-			ui.next({fg = ui.color("hue_green")})
-			ui.label(fmt.temp("LPF  {:.2f} ms###check", t.check_ms))
-			ui.spacer(ui.fill())
-			ui.next({fg = ui.color("accent")})
-			ui.label(t.phase == .Complete ? fmt.temp("Frame  {:.2f} ms###frame", t.frame_ms) : "Frame…###frame")
-			ui.spacer(ui.fill())
-			ui.label(t.phase == .Complete ? fmt.temp("Total  {:.2f} ms###total", t.queue_ms + t.check_ms + t.frame_ms) : "—###total")
+		timeline_step("###send", lucide.KEYBOARD, "Send edit", ready ? fmt.temp("{:.2f} ms", t.queue_ms) : "—", ui.color("hue_yellow"), em, emphasis)
+		timeline_arrow("to_check", em)
+		check := d.lpf_timing.phase == .Checking ? "Checking…" : "—"
+		timeline_step("###check", lucide.CPU, "Type check", ready ? fmt.temp("{:.2f} ms", t.check_ms) : check, ui.color("hue_green"), em, emphasis)
+		timeline_arrow("to_frame", em)
+		timeline_step("###frame", lucide.MONITOR, "Draw frame", ready ? fmt.temp("{:.2f} ms", t.frame_ms) : "—", ui.color("accent"), em, emphasis)
+		ui.next({width = ui.px(1), height = ui.px(em * 3), bg = ui.color("border")})
+		ui.build_box({.Draw_Background}, "###divider")
+		total := ready ? fmt.temp("{:.2f} ms", t.queue_ms + t.check_ms + t.frame_ms) : "—"
+		timeline_step("###total", lucide.TIMER, ready ? fmt.temp("Total · rev {}", t.revision) : "Total", total, ui.color("text"), em, emphasis)
+		if ui.parent_box().rect.max.x - ui.parent_box().rect.min.x > em * 61 {
+			gap := t.frame_gap == 0 ? "Same frame" : t.frame_gap == 1 ? "Next frame" : fmt.temp("+{} frames", t.frame_gap)
+			ui.next({width = ui.px(em * 8.5), fg = ui.color("weak text")})
+			ui.label(ready ? gap : "—")
 		}
-		ui.spacer(ui.px(em))
 	}
 }

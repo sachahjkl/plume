@@ -35,6 +35,11 @@ The middle interval includes transport and provider work. The last boundary is n
 The next frame can show the final duration without delaying the diagnostic frame.
 Count editor builds between the edit and the draw that reads its diagnostics. Zero means the same build, not zero latency.
 
+Separate the live measurement from the displayed sample. Hold a completed revision for at least 1.6 seconds.
+During a burst, skip intermediate samples and show the latest completed revision when the hold ends.
+Keep the stages in fixed positions. Arrows show order, not elapsed time. Only the numbers measure duration.
+Fade the emphasis on the values, never interpolate measurements or delay input.
+
 Keep the send clock on the worker's document. A shared clock attributes one tab's response to another tab's edit.
 Only the matching revision can complete a pending sample. A superseding edit replaces it.
 Do not count time spent on a hidden tab as rendering time.

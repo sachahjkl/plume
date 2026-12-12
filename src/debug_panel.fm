@@ -285,7 +285,10 @@ panel_lpf :: proc(app: ^App) {
 	l := &app.lpf
 	st := &l.stats
 	if debug.toggle("Edit timeline", &l.show_timeline) {
-		if d := current_doc(app); d != nil { d.lpf_timing = {} }
+		if d := current_doc(app); d != nil {
+			d.lpf_timing = {}
+			d.lpf_display = {}
+		}
 		host.host_settle(&app.main)
 	}
 	watch_val("state", st.state)

@@ -75,6 +75,7 @@ Doc :: struct {
 	indent_spaces:  Maybe(bool),  // nil: detect or use app.settings.editor.insert_spaces
 	revision:       u64,          // moves with each new version (the jobs and the caches key on it)
 	lpf_timing:     Lpf_Timing,
+	lpf_display:    Lpf_Display,
 	sels:           collections.Array(Sel),
 	primary:        int,          // the selection the view follows
 	undo, redo:     collections.Array(Step),

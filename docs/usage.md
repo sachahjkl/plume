@@ -74,10 +74,10 @@ A pattern's replacement takes its groups: `$1` to `$9`, `$0` the whole match, `$
 ## The status bar
 
 Click **LPF**. In the LPF inspector, enable **Edit timeline**. Close the inspector and edit a file.
-The bar shows the last edit in the active tab. **Queue** ends when Plume sends the text.
-**LPF** includes the provider check and the round trip. **Frame** ends when Plume submits the frame with the diagnostic.
-The total excludes the monitor's display delay.
-The number after the revision counts extra editor frames. `+0f` means the edit and its diagnostic appeared in the same frame.
+Read the steps from left to right. **Send edit** measures the wait before Plume sends the change.
+**Type check** includes the LPF round trip. **Draw frame** ends when Plume submits the frame with the result.
+**Total** excludes the monitor's display delay. **Same frame** means the edit and the result appeared together.
+During rapid typing, the panel holds each displayed revision for at least 1.6 seconds, then shows the latest completed edit.
 
 The caret's line and column, then the indentation, the encoding, the line ending and the language: a click on each
 changes it (an encoding or an ending changed is saved with the file).

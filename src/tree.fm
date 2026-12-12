@@ -60,6 +60,7 @@ git_status_clear :: proc(g: ^Git_Status) {
 folder_set :: proc(app: ^App, path: string) {
 	heap := os.heap_allocator()
 	if app.folder != path {
+		ui.file_tree_set_open_file(&app.files, "")
 		memory.free(app.folder, heap)
 		app.folder, _ = strings.clone(path, heap)
 	}
@@ -135,7 +136,13 @@ files_view :: proc(v: ^ui.View, app: ^App) {
 			if ui.empty_state("###files_empty", {icon = lucide.FOLDER_TREE, title = tr("No folder"), actions = {{text = tr("Open a folder…"), icon = lucide.FOLDER_OPEN}}}) == 0 { folder_dialog(app) }
 			return
 		}
-		if d := current_doc(app); d != nil && d.path != t.open_file { ui.file_tree_set_open_file(t, d.path) }
+		d := current_doc(app)
+		path := d != nil ? d.path : ""
+		if path != t.open_file {
+			ui.file_tree_set_open_file(t, path)
+			// Revealing every frame steals the tree cursor. A reveal also closes an active filter.
+			if !t.filter_open { ui.file_tree_reveal(t, path) }
+		}
 		ui.next({width = ui.fill(), height = ui.fill()})
 		if shown, ok := ui.file_tree("###tree", t); ok {
 			for i in shown.first ..< shown.last {

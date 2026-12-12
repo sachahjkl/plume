@@ -28,6 +28,10 @@ ctrl_p_opens_a_file_of_the_folder :: proc(t: ^testing.T) {
 		f := &app.palette_state.sources.files
 		return !f.opening && f.index != 0
 	}, "the folder's index")
+	ui.file_tree_reveal(&app.files, fmt.temp("{}/readme.md", dir))
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return strings.has_suffix(ui.file_tree_path(&app.files, app.files.sel), "readme.md")
+	}, "the tree initially selects readme.md")
 	session.key(s, .P, {.Ctrl})
 	testing.expect(t, ui.palette_is_open(&app.palette), "Ctrl+P opens the palette")
 	session.type_text(s, "shcema")
@@ -37,6 +41,9 @@ ctrl_p_opens_a_file_of_the_folder :: proc(t: ^testing.T) {
 	session.key(s, .Return)
 	session.wait_until(s, app, doc_ready, "the file opens")
 	testing.expect(t, strings.has_suffix(current_doc(app).path, "schema.odin"), "schema.odin is the tab shown")
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return strings.has_suffix(ui.file_tree_path(&app.files, app.files.sel), "schema.odin")
+	}, "the tree follows Ctrl+P into the models folder")
 }
 
 // The side panels open at the right of the documents, inside the window's body: under the title bar (its window

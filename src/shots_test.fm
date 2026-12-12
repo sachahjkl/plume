@@ -36,7 +36,7 @@ coloured :: proc(s: ^session.Session, app: ^App) -> bool {
 
 // A small project: a few files in a git repository with a change since its commit.
 shot_project :: proc(t: ^testing.T) -> (dir, main_path: string) {
-	dir = testkit.temp_folder(t, "plume-shots")
+	dir = fmt.temp("{}/Inkwell", testkit.temp_folder(t, "plume-shots"))
 	write :: proc(dir, name, body: string) -> string {
 		path := fmt.temp("{}/{}", dir, name)
 		_ = os.write_entire_file(path, transmute([]u8)body)
@@ -69,7 +69,6 @@ shots :: proc(t: ^testing.T) {
 	{
 		s, app := start(t, []Open_Request{{path = main_path, line = 14, col = 9}}, SHOT_SIZE)
 		folder_set(app, dir)
-		ui.file_tree_reveal(&app.files, main_path)
 		session.wait_until(s, app, coloured, "the text is coloured")
 		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return current_doc(app).marks.runs.count > 0 }, "the changes are marked")
 		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return app.files.file_rows.count > 4 && app.git_status.letters.count > 0 }, "the folder is read, its git letters")
@@ -86,7 +85,7 @@ shots :: proc(t: ^testing.T) {
 		session.key(s, .R, {.Alt})
 		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return current_doc(app).find.ranges.count > 3 }, "the matches")
 		save(s, "find.png")
-		session.key(s, .Escape)
+		find_close(app)
 		// the palette
 		session.key(s, .K, {.Ctrl})
 		save(s, "palette.png")
@@ -128,7 +127,6 @@ shots :: proc(t: ^testing.T) {
 		session.key(s, .Escape)
 
 		// Markdown side-by-side live preview (clean full-width view)
-		find_close(app)
 		if py := doc_by_path(app, fmt.temp("{}/src/words.py", dir)); py != nil { doc_remove(app, py) }
 		pref_set_string(app, "editor.minimap", "false")
 		pref_set_string(app, "editor.whitespace", "selection")
@@ -159,7 +157,6 @@ shots :: proc(t: ^testing.T) {
 	{
 		s, app := start(t, []Open_Request{{path = main_path, line = 30}}, SHOT_SIZE, []string{"--pref", "appearance.mode=light", "--pref", "editor.scheme=harbour"})
 		folder_set(app, dir)
-		ui.file_tree_reveal(&app.files, main_path)
 		session.wait_until(s, app, coloured, "the text is coloured, light")
 		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return app.files.file_rows.count > 2 }, "the folder is read")
 		save(s, "light.png")

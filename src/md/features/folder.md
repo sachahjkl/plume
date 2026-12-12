@@ -13,6 +13,8 @@ git's letter at each changed file's right (M, A, U, D, R; their colours the tool
   person dragged elsewhere stays there (the views' memory).
 - Each panel's top is a dense row: its title, uppercase and weak, then its acts, shown while the pointer is on the row.
   An act is an icon with a tooltip that says its words and its key.
+- When the active file changes, reveal its row once. The open-file dot alone leaves the cursor on the previous file.
+  Keep manual navigation independent between changes. Trame closes the filter on reveal, so preserve an active filter.
 - Git's letters: a worker runs `git rev-parse --show-toplevel`, `git branch --show-current`, then
   `git status --porcelain=v1 -uall`, when the folder is set, after a save, and when the tree is read again. The letters
   are kept by path relative to the repository's top; the branch is the status bar's first item. An answer for an older

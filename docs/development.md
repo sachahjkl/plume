@@ -36,11 +36,14 @@ rm -f build/plumetool.o
 | `site build\|check\|card` | the site; `check` also checks that each system's browser is offered its own download |
 | `i18n fr [-check]` | `i18n/fr.txt` from the code's texts |
 
-`build`, `test` and `check` are trame's (`toolbox.build_commands`). `TRAME=<folder>` builds against another checkout
-of trame.
+`build`, `test` and `check` use Trame's `toolbox.build_commands`. By default, Plume reads Trame from `ext/trame`.
+To use a read-only checkout, export `TRAME` with its absolute path. Compile plumetool with
+`--collection trame=$TRAME/src --collection vendor=$TRAME/vendor`. Keep `TRAME` set when you run plumetool.
+The startup sample and the Lucide licence come from that checkout. Plume writes build outputs to its own
+`build/` folder. On Windows, CI caches `build/D3D12`, `build/d3d10warp.dll` and `build/LICENSE-WARP.txt`.
 
 The flake's package does not read the submodule: `nix run github:sachahjkl/plume` fetches a tarball, which has no
-submodule. It takes the toolkit from the input `trame` of `flake.nix`, pinned to a commit. A move of the
+submodule. Nix sets `TRAME` to the pinned input's store path and reads it directly. A move of the
 submodule moves the pin too: set the input's url to `github:sachahjkl/trame/<the submodule's commit>`, then
 `nix flake lock`. `check` refuses a pin that is not the submodule's commit.
 

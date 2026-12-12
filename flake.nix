@@ -64,13 +64,7 @@
         root = ./.;
         fileset = lib.fileset.difference ./. (lib.fileset.unions [(lib.fileset.maybeMissing ./build) (lib.fileset.maybeMissing ./ext/trame)]);
       };
-      # (the toolkit from its input, where the submodule goes; trame build_native reuses TRAME_NATIVE_PREBUILT directly)
-      postUnpack = ''
-        mkdir -p $sourceRoot/ext
-        cp -r ${trame} $sourceRoot/ext/trame
-        chmod -R u+w $sourceRoot/ext/trame
-      '';
-
+      TRAME = trame;
       TRAME_NATIVE_PREBUILT = trameNative;
 
       nativeBuildInputs = [formula pkgs.clang pkgs.lld pkgs.autoPatchelfHook pkgs.copyDesktopItems];
@@ -83,8 +77,8 @@
         runHook preBuild
         mkdir -p build
         formula build --emit obj \
-          --collection trame=ext/trame/src \
-          --collection vendor=ext/trame/vendor \
+          --collection trame=$TRAME/src \
+          --collection vendor=$TRAME/vendor \
           tools/plumetool -o build/plumetool.o
         cc -no-pie build/plumetool.o -lm -ldl -lpthread -o build/plumetool
         rm -f build/plumetool.o
@@ -114,7 +108,7 @@
           install -Dm644 assets/logo_$size.png "$out/share/icons/hicolor/''${size}x''${size}/apps/plume.png"
         done
         install -Dm644 -t $out/share/doc/plume LICENSE README.md CHANGELOG.md THIRD-PARTY-NOTICES
-        install -Dm644 ext/trame/src/lucide/LICENSE.txt $out/share/doc/plume/LUCIDE-LICENSE.txt
+        install -Dm644 "$TRAME/src/lucide/LICENSE.txt" $out/share/doc/plume/LUCIDE-LICENSE.txt
         runHook postInstall
       '';
 

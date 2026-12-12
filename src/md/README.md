@@ -50,6 +50,9 @@ shape. The plan is [ROADMAP.md](../../ROADMAP.md); the developer's how-to is [do
 
 ## Subtleties
 
+- Plume owns the build outputs. Trame can be a read-only Nix store path because the build writes to Plume's
+  `build/`. The compiler, the startup sample and the Lucide licence must use the same Trame source.
+  A GitHub source archive has no submodule, so the Nix package passes its pinned input as `TRAME`.
 - A version's lines are cut at `'\n'`; the file's own ending (LF or CRLF) and encoding are the document's, put back when
   it is written. A file of mixed endings is written with the ending most of its lines had.
 - A block's cache is keyed by its address and checked by its serial: a freed block's address can come back for another.

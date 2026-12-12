@@ -16,8 +16,8 @@ time :: #import "std:temporal"
 #import "std:text/strconv"
 cli :: #import "trame:cli"
 tk_process :: #import "trame:process"
+toolbox :: #import "trame:toolbox"
 
-STARTUP_FILE_DEFAULT :: "ext/trame/src/ui/text_edit.fm"
 STARTUP_RUNS_DEFAULT :: 9
 
 @(private = "file")
@@ -59,7 +59,7 @@ record_step_sample :: proc(all: ^collections.Array(Step_Samples), what: string, 
 }
 
 run_startup :: proc(args: []string) -> cli.Exit {
-	file := STARTUP_FILE_DEFAULT
+	file := fmt.temp("{}/src/ui/text_edit.fm", toolbox.toolkit_dir(project()))
 	runs := STARTUP_RUNS_DEFAULT
 	if len(args) > 0 { file = args[0] }
 	if len(args) > 1 { runs, _ = strconv.parse_int(args[1]) }

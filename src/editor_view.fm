@@ -7,6 +7,7 @@
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:math"
+#import "std:memory"
 #import "std:strings"
 utf8 :: #import "std:text/utf8"
 #import "trame:draw"
@@ -37,6 +38,9 @@ Gutter_Layout :: struct {
 
 // What a build hands its draws: the document, its metrics and its colours (frame memory).
 Editor_Draw :: struct {
+	hint_rows: []Hint_Row,
+	gutter: ^ui.Box,
+	origin_x: f32,
 	app:       ^App,
 	d:         ^Doc,
 	mono:      font.Font_Id,
@@ -139,6 +143,7 @@ editor_build :: proc(app: ^App, d: ^Doc) {
 	if ui.row(id = fmt.temp("###editor{}", d.id)) {
 		ui.next({width = ui.px(gutter), height = ui.fill()})
 		gb := ui.custom(fmt.temp("###gutter{}", d.id), gutter_draw, draw_data, {.Clickable})
+		draw_data.gutter = gb
 		gutter_input(app, d, gb, draw_data)
 
 		ui.next({width = ui.fill(), height = ui.fill(), bg = draw_data.pal.background})
@@ -170,9 +175,14 @@ editor_build :: proc(app: ^App, d: ^Doc) {
 			lpf_refs_build(app, d, c, draw_data)
 			draw_data.focused = ui.focus_key() == c.key
 			app.editor_key = c.key
+			app.editor_doc = d.id
 			if v.peek_rows > 0 && app.git_preview.open && app.git_preview.doc == d.id {
 				if ui.parent(c) { peek_header(app, d, sb, view, draw_data) }
 			}
+		}
+		if app.lpf.started || d.hints.count > 0 {
+			ui.next({fixed_x = 0, fixed_y = 0, width = ui.pct(1), height = ui.pct(1)})
+			ui.custom(fmt.temp("###hints{}", d.id), editor_hints_draw, draw_data, {})
 		}
 		overview_build(app, d, sb, draw_data)
 		// (the minimap inside the editor, as in VS Code: over the text's right edge, left of the scroll bar, on the
@@ -376,7 +386,12 @@ content_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	matches := find_first_on(d, line)
 	ranges := collections.to_slice(&d.find.ranges)
 	sels := collections.to_slice(&d.sels)
-	hints := collections.to_slice(&d.hints)
+	rows: []Hint_Row
+	if e.app.lpf.started || d.hints.count > 0 {
+		rows, _ = memory.make_slice(Hint_Row, last_v - first_v + 1, context.temp_allocator)
+		e.origin_x = origin.x
+	}
+	count := 0
 	vrow := first_v
 	if v.peek_rows > 0 && first_v >= v.peek_v && first_v < v.peek_v + v.peek_rows { line, sub, vrow = v.peek_at, 0, v.peek_v }
 	for ; vrow <= last_v && line < n; {
@@ -397,13 +412,6 @@ content_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 			// the view is drawn: millions of marks there were past what a frame's buffer holds)
 			rv := row_view(e, l, a, z, base, origin.x, vx0, vx1)
 			zv := rv.zv
-			x_of := proc(e: ^Editor_Draw, l: string, col, base: int, x0: f32, rv: Row_View) -> f32 {
-				switch {
-				case col < rv.av: return x0 + e.pad + f32(rv.cells_av - base - 1) * e.cell
-				case col > rv.zv: return x0 + e.pad + f32(rv.cells_zv - base + 1) * e.cell
-				}
-				return x0 + e.pad + f32(cells_from(l, rv.av, rv.cells_av, col, e.d.view.tab) - base) * e.cell
-			}
 			// the caret's line
 			if es.current_line && primary.head.line == line && sel_empty(primary) {
 				draw.rect(dc, {{clip.min.x, y}, {clip.max.x, y + e.lh}}, e.pal.current_line)
@@ -479,21 +487,9 @@ content_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 				draw.rect(dc, box, e.pal.guide, radius = 3)
 				for r in dots { draw.rect(dc, r, e.pal.gutter_text, radius = (r.max.x - r.min.x) * 0.5) }
 			}
-			// a run's hint: a wavy line under its word, its message after the line's end
-			if len(hints) > 0 {
-				if k := hint_at(d, line); k >= 0 {
-					h := hints[k]
-					from, to := hint_span(l, h.col)
-					if to > a && from < z || (from == z && last_row) {
-						x0, x1 := x_of(e, l, max(from, a), base, origin.x, rv), x_of(e, l, min(to, z), base, origin.x, rv)
-						hint_wave(dc, x0, max(x1, x0 + e.cell), y + e.lh - max(math.round(2 * ui.scale()), 2), hint_colour(e.pal, h.kind))
-					}
-					if last_row {
-						end_x := x_of(e, l, len(l), base, origin.x, rv) + e.cell * HINT_GAP_CELLS
-						if fold_at(d, line) >= 0 { end_x += e.cell * 4 }
-						hint_message_draw(dc, e, h, end_x, y + e.baseline, vx1)
-					}
-				}
+			if count < len(rows) {
+				rows[count] = {line, a, z, base, y, rv, last_row}
+				count += 1
 			}
 			// the carets
 			if e.caret_on || v.gliding {
@@ -525,6 +521,62 @@ content_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	}
 	// (a peek after the last line)
 	if v.peek_rows > 0 && v.peek_at >= n && vrow == v.peek_v && vrow <= last_v { peek_draw(dc, e, clip, origin, origin.y + e.pad + f32(vrow) * e.lh) }
+	e.hint_rows = rows[:count]
+}
+
+@(private = "file")
+x_of :: proc(e: ^Editor_Draw, l: string, col, base: int, x0: f32, rv: Row_View) -> f32 {
+	switch {
+	case col < rv.av: return x0 + e.pad + f32(rv.cells_av - base - 1) * e.cell
+	case col > rv.zv: return x0 + e.pad + f32(rv.cells_zv - base + 1) * e.cell
+	}
+	return x0 + e.pad + f32(cells_from(l, rv.av, rv.cells_av, col, e.d.view.tab) - base) * e.cell
+}
+
+Hint_Row :: struct {
+	line, a, z, base: int,
+	y: f32,
+	rv: Row_View,
+	last: bool,
+}
+
+// Keep the gutter and the message on one revision, even when a reply arrives during text drawing.
+@(private = "file")
+editor_hints_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
+	e := (^Editor_Draw)(user)
+	d := e.d
+	lpf_before_paint(e.app, d)
+	hints := collections.to_slice(&d.hints)
+	if len(hints) == 0 { return }
+	clip := e.scroll.rect
+	clip.max.x -= ui.scrollbar_room(e.scroll, .Y)
+	clip.max.y -= ui.scrollbar_room(e.scroll, .X)
+	for row in e.hint_rows {
+		k := hint_at(d, row.line)
+		if k < 0 { continue }
+		h := hints[k]
+		if row.a == 0 {
+			draw.push_clip(dc, e.gutter.rect)
+			r := math.round(e.lh * 0.16)
+			cx, cy := e.gutter.rect.min.x + math.round(e.size * 0.55), row.y + math.round(e.lh * 0.5)
+			draw.rect(dc, {{cx - r, cy - r}, {cx + r, cy + r}}, hint_colour(e.pal, h.kind), radius = r)
+			draw.pop_clip(dc)
+		}
+		draw.push_clip(dc, clip)
+		l := text.line(d.version, row.line)
+		from, to := hint_span(l, h.col)
+		if to > row.a && from < row.z || (from == row.z && row.last) {
+			x0 := x_of(e, l, max(from, row.a), row.base, e.origin_x, row.rv)
+			x1 := x_of(e, l, min(to, row.z), row.base, e.origin_x, row.rv)
+			hint_wave(dc, x0, max(x1, x0 + e.cell), row.y + e.lh - max(math.round(2 * ui.scale()), 2), hint_colour(e.pal, h.kind))
+		}
+		if row.last {
+			end_x := x_of(e, l, len(l), row.base, e.origin_x, row.rv) + e.cell * HINT_GAP_CELLS
+			if fold_at(d, row.line) >= 0 { end_x += e.cell * 4 }
+			hint_message_draw(dc, e, h, end_x, row.y + e.baseline, clip.max.x)
+		}
+		draw.pop_clip(dc)
+	}
 }
 
 // A change's peek between the lines: a band across the view, its first row the change's title and acts (the
@@ -791,7 +843,6 @@ line_spans :: proc(d: ^Doc, line: int) -> []syntax.Span {
 gutter_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	e := (^Editor_Draw)(user)
 	d := e.d
-	lpf_before_paint(e.app, d)
 	v := &d.view
 	sb := e.scroll
 	if sb == nil || d.version == nil { return }
@@ -814,7 +865,6 @@ gutter_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	marks_x := b.rect.min.x + gl.mark_x
 	num_right := b.rect.min.x + gl.num_right
 	fold_w := gl.fold_w
-	hints := collections.to_slice(&d.hints)
 	line, sub := line_of_vrow(d, first_v)
 	n := text.line_count(d.version)
 	vrow := first_v
@@ -851,14 +901,6 @@ gutter_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 				}
 			}
 			if es.git_gutter { git_mark_draw(dc, e, d, line, sub, {marks_x, y}) }
-			// (a run's hint: a dot in its kind's colour, left of the numbers)
-			if sub == 0 && len(hints) > 0 {
-				if k := hint_at(d, line); k >= 0 {
-					r := math.round(e.lh * 0.16)
-					cx, cy := b.rect.min.x + math.round(e.size * 0.55), y + math.round(e.lh * 0.5)
-					draw.rect(dc, {{cx - r, cy - r}, {cx + r, cy + r}}, hint_colour(e.pal, hints[k].kind), radius = r)
-				}
-			}
 			vrow += 1
 		}
 		if vrow > last_v { break }

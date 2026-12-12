@@ -18,6 +18,40 @@ text :: #import "text"
 // Two presses this close in time and place make a double, then a triple click.
 CLICK_MS :: 450
 
+// A click or drag can move the selection before the text reaches the editor.
+editor_type_early :: proc(app: ^App) {
+	st := &app.main.state
+	if st.typed.count == 0 || ui.focus_key() != app.editor_key || app.current != app.editor_doc { return }
+	if ui.mouse_pressed() || ui.mouse_pressed(.Right) || ui.mouse_pressed(.Middle) { return }
+	if ui.key_pressed_peek(.Escape) || ui.key_pressed_peek(.Tab) || ui.key_pressed_peek(.Return) { return }
+	if app.lpf.comp.open && (ui.key_pressed_peek(.Up) || ui.key_pressed_peek(.Down)) { return }
+	d := current_doc(app)
+	if d == nil || !doc_writable(d) || d.results || d.view.drag != .None || d.sels.count != 1 { return }
+	for r in collections.to_slice(&st.typed) {
+		if electric_character(rune(r)) { return }
+	}
+	s := take_typed(app)
+	if s == "" { return }
+	sel := doc_primary(d)
+	edits := [1]text.Edit{{sel_lo(sel), sel_hi(sel), s}}
+	if doc_apply_and_notify(app, d, edits[:], .Insert) {
+		d.view.blink_from = ui.now_ms()
+		app.follow_caret = true
+		editor_after_typing(app, d, s)
+	}
+}
+
+@(private = "file")
+editor_after_typing :: proc(app: ^App, d: ^Doc, typed: string) {
+	lpf_hover_clear(&app.lpf)
+	app.lpf.complete_after_build = d.id
+	if strings.index_byte(typed, ')') >= 0 {
+		lpf_sig_clear(&app.lpf)
+	} else if strings.index_byte(typed, '(') >= 0 || strings.index_byte(typed, ',') >= 0 {
+		lpf_query_signature(app, d, doc_primary(d).head)
+	}
+}
+
 editor_input :: proc(app: ^App, d: ^Doc, c: ^ui.Box, sb: ^ui.Box, e: ^Editor_Draw) {
 	sig := ui.signal(c)
 	pointer_input(app, d, c, sb, sig)
@@ -40,14 +74,8 @@ editor_input :: proc(app: ^App, d: ^Doc, c: ^ui.Box, sb: ^ui.Box, e: ^Editor_Dra
 		d.view.blink_from = ui.now_ms()
 		app.follow_caret = true
 		if d.revision != before_rev {
-			lpf_hover_clear(&app.lpf)
 			doc_changed(app, d)
-			lpf_maybe_trigger_comp(app, d)
-			if strings.index_byte(typed, ')') >= 0 {
-				lpf_sig_clear(&app.lpf)
-			} else if strings.index_byte(typed, '(') >= 0 || strings.index_byte(typed, ',') >= 0 {
-				lpf_query_signature(app, d, doc_primary(d).head)
-			}
+			editor_after_typing(app, d, typed)
 		} else if app.lpf.comp.open {
 			lpf_comp_clear(&app.lpf)
 		}
@@ -225,17 +253,21 @@ char_kind :: proc(r: rune) -> int {
 // Typing
 
 @(private = "file")
-keys_typing :: proc(app: ^App, d: ^Doc) -> (typed: string) {
+take_typed :: proc(app: ^App) -> string {
 	st := &app.main.state
 	if st.typed.count > 0 && .Ctrl not_in st.typed_mods && .Alt not_in st.typed_mods {
 		b := strings.builder_make(0, context.temp_allocator)
 		for r in collections.to_slice(&st.typed) { if r >= ' ' && r != 0x7f { strings.builder_write_rune(&b, rune(r)) } }
 		collections.clear(&st.typed)
-		if s := strings.to_string(&b); s != "" {
-			typed = s
-			insert_typed(app, d, s)
-		}
+		return strings.to_string(&b)
 	}
+	return ""
+}
+
+@(private = "file")
+keys_typing :: proc(app: ^App, d: ^Doc) -> (typed: string) {
+	typed = take_typed(app)
+	if typed != "" { insert_typed(app, d, typed) }
 	if d.results {
 		if ui.key_press(.Return) { results_go(app, d, doc_primary(d).head.line) }
 		return
@@ -254,13 +286,18 @@ insert_text :: proc(app: ^App, d: ^Doc, s: string, kind: Edit_Kind) {
 	doc_apply(d, edits, kind)
 }
 
+@(private = "file")
+electric_character :: proc(c: rune) -> bool {
+	return c == '}' || c == ']' || c == ')' || c == ':'
+}
+
 // Inserts typed text, running electric dedent for closing brackets ('}', ']', ')') and switch-label colons (':').
 @(private = "file")
 insert_typed :: proc(app: ^App, d: ^Doc, s: string) {
 	start := 0
 	for i in 0 ..< len(s) {
 		c := s[i]
-		if c != '}' && c != ']' && c != ')' && c != ':' { continue }
+		if !electric_character(rune(c)) { continue }
 		if i > start { insert_text(app, d, s[start:i], .Insert) }
 		if c == ':' {
 			insert_colon(app, d)

@@ -47,6 +47,15 @@ submodule. Nix sets `TRAME` to the pinned input's store path and reads it direct
 submodule moves the pin too: set the input's url to `github:sachahjkl/trame/<the submodule's commit>`, then
 `nix flake lock`. `check` refuses a pin that is not the submodule's commit.
 
+## Measure LPF diagnostics
+
+Set `PLUME_LPF_PROVIDER` to the absolute path of the Formula executable.
+Run `PLUME_LPF_FRAMES=1 ./build/plumetool test plume.lpf_edit_frames` in the development shell.
+The test replaces one digit twelve times and checks that a type error appears and clears in turn.
+Each output line gives the frame gap and the three [timeline intervals](usage.md#the-status-bar).
+A gap of zero means that Plume drew the edit and the diagnostic in the same frame.
+The test uses a debug build and a headless renderer. It does not measure monitor refresh.
+
 ## A change
 
 - Comments and commit messages are in English. Comments say why.

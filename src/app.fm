@@ -136,6 +136,7 @@ App :: struct {
 	memory:        Memory,
 	session:       Session,
 	editor_key:       ui.Key,    // the text box of the document built last
+	editor_doc:       u32,
 	status_lang_key:  ui.Key,    // status bar buttons that anchor the scoped document pickers
 	status_enc_key:   ui.Key,
 	status_eol_key:   ui.Key,
@@ -639,6 +640,10 @@ doc_titles :: proc(app: ^App) {
 // changes, the find's matches).
 doc_changed :: proc(app: ^App, d: ^Doc) {
 	lpf_doc_sync(app, d)
+	doc_changed_local(app, d)
+}
+
+doc_changed_local :: proc(app: ^App, d: ^Doc) {
 	if app.git_preview.open && app.git_preview.doc == d.id { git_preview_close(app) }
 	session_dirty(app)
 	git_diff_ask(app, d)

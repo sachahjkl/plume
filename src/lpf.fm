@@ -243,6 +243,7 @@ Lpf_Worker_Doc :: struct {
 Lpf_Client :: struct {
 	diagnostics:   ui.Post_Queue,
 	draw_frame:    int,
+	complete_after_build: u32,
 	show_timeline: bool,
 	app:           ^App,
 	started:       bool,

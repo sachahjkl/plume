@@ -363,7 +363,6 @@ lpf_comp_accept :: proc(app: ^App, d: ^Doc, index: int) {
 	lpf_comp_clear(&app.lpf)
 	edits := [1]text.Edit{{from, to, insert_copy}}
 	if doc_apply_and_notify(app, d, edits[:], .Insert) {
-		doc_changed(app, d)
 		app.follow_caret = true
 	}
 }
@@ -668,5 +667,6 @@ doc_apply_and_notify :: proc(app: ^App, d: ^Doc, edits: []text.Edit, kind: Edit_
 	old_rev := d.revision
 	if !doc_apply(d, edits, kind) { return false }
 	lpf_doc_edit(app, d, old_v, old_rev, edits)
+	doc_changed_local(app, d)
 	return true
 }

@@ -14,7 +14,12 @@ Formula and Lex expose LPF as a CLI subcommand. Pass the shared memory descripto
 ## Diagnostics before paint
 
 The normal post queue runs before the keystroke. A check that finishes during layout can still affect that frame.
-Start the check before optional work. At the first editor gutter, take at most one ready diagnostic batch without waiting.
+After shortcuts, send ordinary typing from the focused document before building the page. A pointer press, a drag,
+completion navigation or a change of focus leaves input to the editor box. Use one LPF edit for one replacement.
+Queue automatic completion at the end of the build. Providers can then start checking before they receive optional queries.
+Compound edits still send the resulting snapshot. Never send both forms for the same change.
+Keep geometry only for visible rows. After the editor text, take one ready batch without waiting.
+Draw the diagnostics before the minimap and popups so they cannot cover controls.
 The gutter and text read the same hints. Never drain arbitrary UI callbacks during drawing: they can close tabs or change layout.
 The normal post still wakes the window and takes any batch that missed the draw pass. Both paths consume the same queue.
 Only a matching document and revision can replace hints. An empty batch removes the previous diagnostic.

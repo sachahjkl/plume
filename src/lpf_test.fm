@@ -6,6 +6,7 @@
 // - Opt-in video recorder (-D PLUME_LPF_VIDEO=<raw_rgba_path>) capturing real Plume frames.
 
 #import "std:collections"
+fmt :: #import "std:format"
 #import "std:os"
 #import "std:strings"
 #import "std:testing"
@@ -93,6 +94,51 @@ lpf_reply_between_layout_and_paint :: proc(t: ^testing.T) {
 	testing.expect_value(t, app.lpf.stats.diag_count, 0)
 	session.frames(s, 1)
 	testing.expect_value(t, app.lpf.stats.diag_count, 1)
+}
+
+@(test)
+lpf_edit_frames :: proc(t: ^testing.T) {
+	if os.get_env("PLUME_LPF_FRAMES", context.temp_allocator) == "" { return }
+	source := `#module main
+
+fps1 :: proc() -> int  { return 144 }
+fps2 :: proc() -> bool { return true }
+
+draw :: proc(hz: int) {
+    assert(hz > 0)
+}
+
+main :: proc() {
+    hz := fps1()
+
+    draw(hz)
+}
+`
+	path := write_file(t, "refresh.fm", transmute([]u8)source)
+	s, app := start(t, []Open_Request{{path = path}}, {1024, 682})
+	session.wait_until(s, app, doc_ready, "refresh.fm loaded")
+	d := current_doc(app)
+	focus_editor(app)
+	session.frames(s, 2)
+	lpf_start(app)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return app.lpf.stats.state == .Ready && app.lpf.stats.provider_pid != 0
+	}, "Formula LPF connected")
+	app.lpf.show_timeline = true
+	for i in 0 ..< 12 {
+		doc_caret(d, {10, 14})
+		d.sels.data[0].anchor.col = 13
+		rev := d.revision
+		session.type_text(s, i % 2 == 0 ? "2" : "1")
+		testing.expect_value(t, d.revision, rev + 1)
+		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+			doc := current_doc(app)
+			return doc.lpf_timing.phase == .Complete && doc.lpf_timing.revision == doc.revision
+		}, "the editor drew this revision's diagnostics")
+		testing.expect(t, (d.hints.count > 0) == (i % 2 == 0), "the edit toggles the type error")
+		m := d.lpf_timing
+		fmt.println("LPF edit {} gap {} queue {:.3f} check {:.3f} frame {:.3f} ms", i, m.frame_gap, m.queue_ms, m.check_ms, m.frame_ms)
+	}
 }
 
 @(test)

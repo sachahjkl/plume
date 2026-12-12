@@ -11,6 +11,7 @@ fmt :: #import "std:format"
 #import "std:strings"
 #import "std:testing"
 debug :: #import "trame:debug"
+#import "trame:draw"
 host :: #import "trame:host"
 render :: #import "trame:render"
 session :: #import "trame:testkit/session"
@@ -85,7 +86,7 @@ lpf_timeline_stage_selection :: proc(t: ^testing.T) {
 }
 
 @(test)
-lpf_reply_between_layout_and_paint :: proc(t: ^testing.T) {
+lpf_reply_during_status_draw :: proc(t: ^testing.T) {
 	path := write_file(t, "edit.fm", transmute([]u8)string("#module edit\n"))
 	s, app := start(t, []Open_Request{{path = path}})
 	session.wait_until(s, app, doc_ready, "edit.fm loaded")
@@ -95,7 +96,7 @@ lpf_reply_between_layout_and_paint :: proc(t: ^testing.T) {
 	defer app.lpf.started = false
 	app.lpf.show_timeline = true
 	app.lpf.stats.state = .Ready
-	// Inject both callbacks at the same boundary, independent of provider speed.
+	// The status bar follows the editor. An ordinary editor draw misses this reply.
 	app.main.after_build = proc(h: ^host.Host) {
 		h.after_build = nil
 		a := (^App)(h.user)
@@ -104,12 +105,18 @@ lpf_reply_between_layout_and_paint :: proc(t: ^testing.T) {
 		_ = ui.post(&h.state, proc(p: rawptr, _: u64) {
 			(^App)(p).lpf.stats.diag_count = 1
 		}, a)
-		_ = ui.post_queue_push(&a.lpf.diagnostics, proc(p: rawptr, rev: u64) {
-			editor := (^App)(p)
-			active := current_doc(editor)
-			started := active.lpf_timing.queued
-			lpf_timing_reply(editor, active, rev, started, started)
-		}, a, doc.revision)
+		status := ui.box_of(&h.state, a.status_lang_key)
+		if status == nil { return }
+		status.custom_user = a
+		status.custom = proc(_: ^ui.Box, user: rawptr, _: ^draw.Context) {
+			editor := (^App)(user)
+			_ = ui.post_queue_push(&editor.lpf.diagnostics, proc(p: rawptr, rev: u64) {
+				app := (^App)(p)
+				active := current_doc(app)
+				started := active.lpf_timing.queued
+				lpf_timing_reply(app, active, rev, started, started)
+			}, editor, current_doc(editor).revision)
+		}
 	}
 	session.frames(s, 1)
 	testing.expect(t, d.lpf_timing.phase == .Complete && d.lpf_timing.frame_gap == 0, "the current draw uses the ready reply")

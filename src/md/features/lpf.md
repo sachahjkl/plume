@@ -18,8 +18,8 @@ After shortcuts, send ordinary typing from the focused document before building 
 completion navigation or a change of focus leaves input to the editor box. Use one LPF edit for one replacement.
 Queue automatic completion at the end of the build. Providers can then start checking before they receive optional queries.
 Compound edits still send the resulting snapshot. Never send both forms for the same change.
-Keep geometry only for visible rows. After the editor text, take one ready batch without waiting.
-Draw the diagnostics before the minimap and popups so they cannot cover controls.
+Keep geometry only for visible rows. Use Trame's late draw to take one ready batch without waiting.
+The draw runs late but keeps its place under the minimap and popups. A topmost overlay can cover controls.
 The gutter and text read the same hints. Never drain arbitrary UI callbacks during drawing: they can close tabs or change layout.
 The normal post still wakes the window and takes any batch that missed the draw pass. Both paths consume the same queue.
 Only a matching document and revision can replace hints. An empty batch removes the previous diagnostic.

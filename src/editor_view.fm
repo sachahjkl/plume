@@ -182,7 +182,7 @@ editor_build :: proc(app: ^App, d: ^Doc) {
 		}
 		if app.lpf.started || d.hints.count > 0 {
 			ui.next({fixed_x = 0, fixed_y = 0, width = ui.pct(1), height = ui.pct(1)})
-			ui.custom(fmt.temp("###hints{}", d.id), editor_hints_draw, draw_data, {})
+			ui.custom_late(fmt.temp("###hints{}", d.id), editor_hints_draw, draw_data, {})
 		}
 		overview_build(app, d, sb, draw_data)
 		// (the minimap inside the editor, as in VS Code: over the text's right edge, left of the scroll bar, on the
@@ -388,7 +388,7 @@ content_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	sels := collections.to_slice(&d.sels)
 	rows: []Hint_Row
 	if e.app.lpf.started || d.hints.count > 0 {
-		rows, _ = memory.make_slice(Hint_Row, last_v - first_v + 1, context.temp_allocator)
+		rows, _ = memory.make_slice(Hint_Row, last_v - first_v + 1, ui.frame_allocator())
 		e.origin_x = origin.x
 	}
 	count := 0

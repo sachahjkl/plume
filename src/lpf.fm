@@ -17,6 +17,7 @@ filepath :: #import "std:path"
 time :: #import "std:temporal"
 #import "std:threads"
 host :: #import "trame:host"
+tasks :: #import "trame:tasks"
 #import "trame:ui"
 wire :: #import "std:devenv/lpf/wire"
 lpf_tr :: #import "std:devenv/lpf/transport"
@@ -246,6 +247,7 @@ Lpf_Client :: struct {
 	// Command queue (UI thread pushes, LPF worker pops)
 	mu:            sync.Mutex,
 	cond:          sync.Cond,
+	waiting:       ^lpf_tr.Channel,
 	cmds:          collections.Array(Lpf_Cmd),
 	stop_flag:     Atomic(u32),
 	worker:        threads.Thread,
@@ -376,8 +378,40 @@ lpf_enqueue :: proc(app: ^App, cmd: Lpf_Cmd) {
 	}
 	sync.mutex_lock(&l.mu)
 	collections.append(&l.cmds, cmd)
-	sync.cond_signal(&l.cond)
+	wake := l.waiting != nil && l.cmds.count == 1
+	if l.waiting == nil { sync.cond_signal(&l.cond) }
 	sync.mutex_unlock(&l.mu)
+	if wake { _ = tasks.add(&app.pool, lpf_wake_worker, l, {urgent = true}) }
+}
+
+lpf_wake_worker :: proc(data: rawptr) {
+	l := (^Lpf_Client)(data)
+	sync.mutex_lock(&l.mu)
+	if l.waiting != nil { lpf_tr.provider_wake_host(l.waiting) }
+	sync.mutex_unlock(&l.mu)
+}
+
+lpf_wait_for_work :: proc(client: ^Lpf_Client, ch: ^lpf_tr.Channel) {
+	// Arm the provider before checking both sources. A concurrent wake changes seq.
+	ctrl := ch.ctrl
+	seq := ctrl.host_doorbell.load(.Acquire)
+	ctrl.host_wait_flag.store(1, .Seq_Cst)
+	defer ctrl.host_wait_flag.store(0, .Release)
+	state := wire.Provider_State(ctrl.provider_state.load(.Seq_Cst))
+	if state == .Crashed || state == .Closed || wire.ring_has_data(ch.prov_ring) { return }
+
+	sync.mutex_lock(&client.mu)
+	if client.cmds.count != 0 || client.stop_flag.load(.Acquire) != 0 {
+		sync.mutex_unlock(&client.mu)
+		return
+	}
+	client.waiting = ch
+	sync.mutex_unlock(&client.mu)
+	_ = lpf_tr.doorbell_wait(&ctrl.host_doorbell, seq, 8)
+	// No queued wake can hold the channel across recovery or shutdown.
+	sync.mutex_lock(&client.mu)
+	client.waiting = nil
+	sync.mutex_unlock(&client.mu)
 }
 
 // Starts the background LPF worker lazily (never called before the first frame).
@@ -1879,14 +1913,6 @@ lpf_worker_entry :: proc "contextless" (raw: rawptr) {
 		// 3. Drain responses from Ring_B
 		worker_drain_ring_b(&w)
 
-		// 4. Short bounded wait on Ring_B doorbell or UI command signal (never busy-spins)
-		if w.sup.channel.ctrl != nil && !wire.ring_has_data(w.sup.channel.prov_ring) {
-			sync.mutex_lock(&client.mu)
-			has_cmds := client.cmds.count > 0
-			sync.mutex_unlock(&client.mu)
-			if !has_cmds && client.stop_flag.load(.Acquire) == 0 {
-				_ = lpf_tr.host_wait_readable(&w.sup.channel, 8)
-			}
-		}
+		if w.sup.channel.ctrl != nil { lpf_wait_for_work(client, &w.sup.channel) }
 	}
 }

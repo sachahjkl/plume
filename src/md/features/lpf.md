@@ -11,6 +11,14 @@ Formula and Lex expose LPF as a CLI subcommand. Pass the shared memory descripto
 - **Dedicated worker:** all shared-memory setup (`memfd`), provider child spawning (`transport.Supervisor`), ring pushes/pops, and crash recovery run on a dedicated background worker thread. The UI thread only retains an immutable `^text.Version` and enqueues a command.
 - **UI delivery:** diagnostics, hover cards, definition jumps, completion lists, and telemetry snapshots arrive on the UI thread via `ui.post`, dropping any frame older than `d.revision`.
 
+## Waking the worker
+
+The queue and the provider must wake the same wait. Otherwise an edit can spend the full 8 ms provider timeout in the queue.
+The worker reads the doorbell sequence before it checks the queue. It publishes the channel under the queue lock only while it waits.
+The first command in a batch schedules a wake on the launch pool. This keeps the shared-memory wake off the UI thread.
+The worker clears the channel under the same lock before recovery or shutdown can unmap it.
+The timeout still covers the secondary provider and a busy launch pool.
+
 ## Byte offsets
 
 `plume_text.Version` keeps `first_byte: []int` alongside `first_line: []int` (`src/text/version.fm`). `text.pos_to_byte` and `text.byte_to_pos` convert between Plume's `(line, col)` places and LPF's UTF-8 byte offsets in O(log blocks).

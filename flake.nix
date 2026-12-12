@@ -13,7 +13,12 @@
     # as a flake lets us reuse its prebuilt `formula` and `native` (libtrame_native.a, libghostty-vt.a)
     # derivations directly from https://cache.froment.software.
     trame = {
-      url = "github:sachahjkl/trame/0f08893c2909a7f990199b8380d8d4c25491fd11";
+      url = "github:sachahjkl/trame/90680256913a78a0edd9583eac7a0e2e5694e258";
+      inputs.formula.follows = "formula";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+    formula = {
+      url = "github:sachahjkl/formula/6bb1c3658a90b39f8eab6b08fa7780ca789ed842";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     nixpkgs.url = "https://flakehub.com/f/NixOS/nixpkgs/0.2611";
@@ -82,7 +87,7 @@
       buildPhase = ''
         runHook preBuild
         mkdir -p build
-        formula build --emit-obj \
+        formula build --emit obj \
           --collection trame=ext/trame/src \
           --collection vendor=ext/trame/vendor \
           tools/plumetool -o build/plumetool.o

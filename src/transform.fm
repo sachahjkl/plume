@@ -116,7 +116,7 @@ transform_run :: proc(data: rawptr) {
 				j.failed = true
 			} else {
 				clean, _ := strings.replace_all(ran.stdout, "\r\n", "\n", context.temp_allocator)
-				if clean != src {
+				if clean != string(src) {
 					j.result = text.from_text(clean)
 				}
 			}

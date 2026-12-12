@@ -358,7 +358,7 @@ lpf_plume_video_capture :: proc(t: ^testing.T) {
 		cy := (btn_box.rect.min.y + btn_box.rect.max.y) * 0.5
 		session.move(s, {cx, cy})
 		step_and_rec(f, s, 12) // show hover highlight on button!
-		session.click(s, {cx, cy})
+		session.click_at(s, {cx, cy})
 	} else {
 		action_run(app, .Go_To_Definition)
 	}

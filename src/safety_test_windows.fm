@@ -1,6 +1,7 @@
 #+build windows
 #module plume
 
+#import "trame:base"
 win :: #import "std:sys/windows"
 time :: #import "std:temporal"
 
@@ -13,7 +14,7 @@ kernel32_safety_test :: #foreign "system:Kernel32.lib"
 }
 
 test_bump_mtime :: proc(path: string, secs: i64) -> bool {
-	h := win.CreateFileW(win.utf8_to_wstring(path, context.temp_allocator), win.FILE_WRITE_ATTRIBUTES, win.FILE_SHARE_READ | win.FILE_SHARE_WRITE | win.FILE_SHARE_DELETE, nil, win.OPEN_EXISTING, win.FILE_ATTRIBUTE_NORMAL, nil)
+	h := win.CreateFileW(base.utf8_to_wstring(path, context.temp_allocator), win.FILE_WRITE_ATTRIBUTES, win.FILE_SHARE_READ | win.FILE_SHARE_WRITE | win.FILE_SHARE_DELETE, nil, win.OPEN_EXISTING, win.FILE_ATTRIBUTE_NORMAL, nil)
 	if h == win.INVALID_HANDLE_VALUE { return false }
 	defer win.CloseHandle(h)
 	// Windows FILETIME: 100-ns intervals since 1601-01-01 (11644473600 seconds before 1970-01-01).

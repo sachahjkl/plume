@@ -1,6 +1,7 @@
 #+build windows
 #module plume
 
+#import "trame:base"
 win :: #import "std:sys/windows"
 
 @(private = "file")
@@ -15,6 +16,6 @@ kernel32_io_win :: #foreign "system:Kernel32.lib"
 running_as_root :: proc() -> bool { return false }
 
 set_read_only :: proc(path: string, ro: bool) {
-	w := win.utf8_to_wstring(path, context.temp_allocator)
+	w := base.utf8_to_wstring(path, context.temp_allocator)
 	_ = SetFileAttributesW(w, ro ? win.FILE_ATTRIBUTE_READONLY : win.FILE_ATTRIBUTE_NORMAL)
 }

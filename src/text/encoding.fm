@@ -8,7 +8,7 @@
 
 #import "std:collections"
 #import "std:memory"
-#import "std:text/unicode"
+#import "std:text/utf16"
 #import "std:text/utf8"
 
 Encoding :: enum u8 {
@@ -125,7 +125,7 @@ encode :: proc(text: []u8, enc: Encoding, allocator: Allocator = context.allocat
 			if size <= 0 { break }
 			// (a byte that is not UTF-8 decodes as U+FFFD with size != 3: written, it would not be the byte the text held)
 			if cp == utf8.REPLACEMENT_RUNE && size != 3 { exact = false }
-			units, ucount := unicode.utf16_encode_rune(cp)
+			units, ucount := utf16.encode_rune(cp)
 			for k in 0 ..< ucount { put(&buf, units[k], big) }
 			pos += size
 		}
@@ -156,12 +156,11 @@ utf16_decode :: proc(data: []u8, big: bool, allocator: Allocator = context.alloc
 	for i := 0; i < len(units); i += 1 {
 		u := u32(units[i])
 		cp := u
-		if u >= unicode.UTF16_SURROGATE_HIGH_MIN && u <= unicode.UTF16_SURROGATE_LOW_MAX {
-			if u > unicode.UTF16_SURROGATE_HIGH_MAX || i + 1 >= len(units) { return nil, false }
-			lo := u32(units[i + 1])
-			if lo < unicode.UTF16_SURROGATE_LOW_MIN || lo > unicode.UTF16_SURROGATE_LOW_MAX { return nil, false }
-			cp = 0x10000 + ((u - unicode.UTF16_SURROGATE_HIGH_MIN) << 10) + (lo - unicode.UTF16_SURROGATE_LOW_MIN)
+		if utf16.is_low_surrogate(u) { return nil, false }
+		if utf16.is_high_surrogate(u) {
+			if i + 1 >= len(units) || !utf16.is_low_surrogate(u32(units[i + 1])) { return nil, false }
 			i += 1
+			cp = utf16.join_pair(u, u32(units[i]))
 		}
 		bytes, n := utf8.encode_rune(cp)
 		collections.append_slice(&out, bytes[:n])

@@ -12,7 +12,7 @@ Read first: [README.md](README.md), [src/md/README.md](src/md/README.md) (the in
 
 Every step is a command of `tools/plumetool` (`help` lists them). Build `tools/plumetool` once:
 
-    mkdir -p build && formula build --emit-obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/plumetool -o build/plumetool.o && cc -no-pie build/plumetool.o -lm -ldl -lpthread -o build/plumetool && rm -f build/plumetool.o
+    mkdir -p build && formula build --emit obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/plumetool -o build/plumetool.o && cc -no-pie build/plumetool.o -lm -ldl -lpthread -o build/plumetool && rm -f build/plumetool.o
 
 - `./build/plumetool build [release]` builds `build/plume` (`build.sh` and `build.bat` are shortcuts).
 - `./build/plumetool test [names]`: the tests of `src`, `src/text` and the tool, headless. `check`: the changelog and the roadmap, the

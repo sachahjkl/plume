@@ -1,0 +1,98 @@
+#module plume
+
+fmt :: #import "std:format"
+time :: #import "std:temporal"
+#import "trame:draw"
+host :: #import "trame:host"
+#import "trame:ui"
+
+Lpf_Phase :: enum { Idle, Checking, Received, Drawing, Complete }
+
+Lpf_Timing :: struct {
+	phase: Lpf_Phase,
+	revision: u64,
+	queued, received: time.Monotonic_Instant,
+	queue_ms, check_ms, frame_ms: f64,
+}
+
+lpf_timing_begin :: proc(app: ^App, d: ^Doc) {
+	if !app.lpf.show_timeline || current_doc(app) != d { return }
+	d.lpf_timing = {phase = .Checking, revision = d.revision, queued = time.monotonic_now()}
+}
+
+lpf_timing_reply :: proc(app: ^App, d: ^Doc, revision: u64, sent, received: time.Monotonic_Instant) {
+	t := &d.lpf_timing
+	if t.phase != .Checking || t.revision != revision { return }
+	if !app.lpf.show_timeline || d != current_doc(app) {
+		t^ = {}
+		return
+	}
+	queue := ms(time.monotonic_diff(t.queued, sent))
+	if queue < 0 { return }
+	t.queue_ms = queue
+	t.check_ms = ms(time.monotonic_diff(sent, received))
+	t.received = received
+	t.phase = .Received
+}
+
+lpf_timing_finish :: proc(app: ^App) {
+	d := current_doc(app)
+	if d == nil || d.lpf_timing.phase != .Drawing { return }
+	t := &d.lpf_timing
+	t.frame_ms = ms(time.monotonic_since(t.received))
+	t.phase = .Complete
+	// Only the next frame can report the cost of the one just submitted.
+	host.host_settle(&app.main)
+}
+
+@(private = "file")
+timeline_draw :: proc(box: ^ui.Box, user: rawptr, dc: ^draw.Context) {
+	t := (^Lpf_Timing)(user)
+	r := box.rect
+	total := t.queue_ms + t.check_ms + t.frame_ms
+	if t.phase != .Complete || total <= 0 {
+		draw.rect(dc, r, ui.color(t.phase == .Checking ? "hue_green" : "border"))
+		return
+	}
+	scale := box.size.x / f32(total)
+	x := r.min.x + scale * f32(t.queue_ms)
+	y := x + scale * f32(t.check_ms)
+	draw.rect(dc, {r.min, {x, r.max.y}}, ui.color("hue_yellow"))
+	draw.rect(dc, {{x, r.min.y}, {y, r.max.y}}, ui.color("hue_green"))
+	draw.rect(dc, {{y, r.min.y}, r.max}, ui.color("accent"))
+}
+
+lpf_timeline_build :: proc(app: ^App, em: f32) {
+	d := current_doc(app)
+	if d == nil || d.results { return }
+	t := &d.lpf_timing
+	if t.revision != d.revision || app.lpf.stats.state != .Ready { t^ = {} }
+	if t.phase == .Received { t.phase = .Drawing }
+	ui.next({width = ui.fill(), height = ui.px(em * 0.6)})
+	_ = ui.custom("###lpf_timeline", timeline_draw, t, {})
+	ui.next({width = ui.fill(), height = ui.px(em * 3.4), font_size = em * 1.25})
+	if ui.row(.Center, {}, "###lpf_times") {
+		ui.spacer(ui.px(em))
+		ui.label(fmt.temp("rev {}###revision", d.revision))
+		ui.spacer(ui.fill())
+		switch t.phase {
+		case .Idle:
+			ui.label(app.lpf.stats.state == .Ready ? "Waiting for edit" : "LPF unavailable")
+		case .Checking:
+			ui.next({fg = ui.color("hue_green")})
+			ui.label("LPF   Checking…")
+		case .Received, .Drawing, .Complete:
+			ui.next({fg = ui.color("hue_yellow")})
+			ui.label(fmt.temp("Queue  {:.2f} ms###queue", t.queue_ms))
+			ui.spacer(ui.fill())
+			ui.next({fg = ui.color("hue_green")})
+			ui.label(fmt.temp("LPF  {:.2f} ms###check", t.check_ms))
+			ui.spacer(ui.fill())
+			ui.next({fg = ui.color("accent")})
+			ui.label(t.phase == .Complete ? fmt.temp("Frame  {:.2f} ms###frame", t.frame_ms) : "Frame…###frame")
+			ui.spacer(ui.fill())
+			ui.label(t.phase == .Complete ? fmt.temp("Total  {:.2f} ms###total", t.queue_ms + t.check_ms + t.frame_ms) : "—###total")
+		}
+		ui.spacer(ui.px(em))
+	}
+}

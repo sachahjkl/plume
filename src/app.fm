@@ -325,7 +325,10 @@ app_step :: proc(app: ^App) {
 		config.user_writer_save(&app.prefs_writer, &app.prefs)
 		if config.user_writer_failed(&app.prefs_writer) { say(app, tr("The preferences cannot be written")) }
 	}
-	if !app.quit && !platform.is_closed(app.main.win) { host.host_frame(&app.main) }
+	if !app.quit && !platform.is_closed(app.main.win) {
+		host.host_frame(&app.main)
+		if app.lpf.show_timeline { lpf_timing_finish(app) }
+	}
 	if app.phases[.First_Frame] == 0 { phase(app, .First_Frame) }
 	go_to_file_follow(app)
 	shells_follow(app)

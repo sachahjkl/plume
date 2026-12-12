@@ -284,6 +284,10 @@ ring_bar_draw :: proc(box: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 panel_lpf :: proc(app: ^App) {
 	l := &app.lpf
 	st := &l.stats
+	if debug.toggle("Edit timeline", &l.show_timeline) {
+		if d := current_doc(app); d != nil { d.lpf_timing = {} }
+		host.host_settle(&app.main)
+	}
 	watch_val("state", st.state)
 	watch_val("provider PID", st.provider_pid)
 	watch_val("restarts", st.restarts)

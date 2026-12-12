@@ -60,6 +60,7 @@ lpf_formula_diagnostic_after_edit :: proc(t: ^testing.T) {
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
 		return app.lpf.stats.state == .Ready && app.lpf.stats.provider_pid != 0
 	}, "Formula LPF connected")
+	testing.expect_value(t, debug.set(&app.main.state, PANEL_LPF + "/Edit timeline", "true"), "")
 	doc_caret(d, {2, 10})
 	session.key(s, .Backspace)
 	session.key(s, .Backspace)
@@ -70,12 +71,18 @@ lpf_formula_diagnostic_after_edit :: proc(t: ^testing.T) {
 		}
 		return false
 	}, "Formula reports a type error on the edited line")
+	testing.expect(t, d.lpf_timing.phase == .Complete && d.lpf_timing.revision == d.revision, "the submitted frame includes the error for this revision")
+	error_revision := d.revision
 	session.key(s, .End)
 	for _ in 0 ..< 7 { session.key(s, .Backspace) }
 	session.type_text(s, "64")
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return app.lpf.stats.diag_count == 0 && current_doc(app).hints.count == 0
+		doc := current_doc(app)
+		return app.lpf.stats.diag_count == 0 && doc.hints.count == 0 && doc.lpf_timing.phase == .Complete && doc.lpf_timing.revision == doc.revision
 	}, "Formula clears the diagnostic after the fix")
+	testing.expect(t, d.lpf_timing.revision != error_revision, "the corrected revision has its own sample")
+	testing.expect_value(t, debug.set(&app.main.state, PANEL_LPF + "/Edit timeline", "false"), "")
+	testing.expect(t, d.lpf_timing.phase == .Idle, "closing the timeline clears the sample")
 }
 
 @(test)

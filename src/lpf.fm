@@ -228,6 +228,7 @@ Lpf_Telemetry :: struct {
 // Worker-private mirror of one synced open document so crash recovery resyncs automatically.
 @(private = "file")
 Lpf_Worker_Doc :: struct {
+	sent:     time.Monotonic_Instant,
 	active:   bool,
 	plume_id: u32,
 	lpf_id:   u32,
@@ -240,6 +241,7 @@ Lpf_Worker_Doc :: struct {
 
 // UI-thread and shared worker state owned by App.lpf.
 Lpf_Client :: struct {
+	show_timeline: bool,
 	app:           ^App,
 	started:       bool,
 	provider_hint: string, // optional explicit path from PLUME_LPF_PROVIDER or tests (heap owned)
@@ -483,6 +485,7 @@ lpf_doc_sync :: proc(app: ^App, d: ^Doc) {
 	lang := lpf_lang_for_path(raw_path, fallback)
 	path_c, _ := strings.clone(raw_path, heap)
 	lang_c, _ := strings.clone(lang, heap)
+	lpf_timing_begin(app, d)
 	lpf_enqueue(app, Lpf_Cmd{
 		kind    = .Sync_Doc,
 		doc_id  = d.id,
@@ -511,6 +514,7 @@ lpf_doc_edit :: proc(app: ^App, d: ^Doc, old_version: ^text.Version, old_rev: u6
 			new_text = txt_c,
 		}
 	}
+	lpf_timing_begin(app, d)
 	lpf_enqueue(app, Lpf_Cmd{
 		kind     = .Edit_Doc,
 		doc_id   = d.id,
@@ -626,6 +630,7 @@ Lpf_Diag_Item_Post :: struct {
 
 @(private = "file")
 Lpf_Diag_Post :: struct {
+	sent, received: time.Monotonic_Instant,
 	app:    ^App,
 	doc_id: u32,
 	rev:    u64,
@@ -652,7 +657,8 @@ lpf_on_diagnostics :: proc(raw: rawptr, _: u64) {
 	d := doc_by_id(app, m.doc_id)
 	if d == nil || d.version == nil { return }
 	// Drop stale diagnostic batches immediately if the editor moved to a newer revision.
-	if m.rev < d.revision { return }
+	if m.rev != d.revision { return }
+	lpf_timing_reply(app, d, m.rev, m.sent, m.received)
 
 	heap := os.heap_allocator()
 	// Remove previous LPF hints while keeping recipe hints intact.
@@ -1116,7 +1122,6 @@ Lpf_Worker :: struct {
 	refs_doc_id:    u32,
 	refs_rev:       u64,
 	refs_t0:        time.Monotonic_Instant,
-	edit_t0:        time.Monotonic_Instant,
 }
 
 @(private = "file")
@@ -1380,7 +1385,7 @@ worker_send_doc_full :: proc(w: ^Lpf_Worker, d: ^Lpf_Worker_Doc, kind: wire.Msg_
 	err := lpf_tr.host_send_doc_transfer(&sup.channel, kind, d.lpf_id, d.rev, d.lang, d.path, bytes, w.tx_buf)
 	if err == .None {
 		w.tx_frames += 1
-		w.edit_t0 = t0
+		d.sent = t0
 		w.stats.last_submit_us = time.to_microseconds(time.monotonic_diff(t0, time.monotonic_now()))
 		buf: [96]u8
 		tag := kind == .Doc_Open ? "Doc_Open" : "Doc_Sync"
@@ -1462,8 +1467,9 @@ worker_drain_channel :: proc(w: ^Lpf_Worker, sup: ^lpf_tr.Supervisor, primary: b
 		case .Diagnostics:
 			diags, ok := wire.decode_diagnostics(payload)
 			d := worker_find_doc_by_lpf(w, hdr.doc_id)
-			if ok && d != nil {
-				rtt := time.to_microseconds(time.monotonic_diff(w.edit_t0, time.monotonic_now()))
+			if ok && d != nil && hdr.rev == d.rev {
+				received := time.monotonic_now()
+				rtt := time.to_microseconds(time.monotonic_diff(d.sent, received))
 				if rtt < 1 { rtt = 1 }
 				w.stats.last_diag_us = rtt
 				m, _ := memory.new(Lpf_Diag_Post, heap)
@@ -1477,7 +1483,7 @@ worker_drain_channel :: proc(w: ^Lpf_Worker, sup: ^lpf_tr.Supervisor, primary: b
 					d_c, _ := strings.clone(det, heap)
 					items[i] = {start = r.start, len = r.len, severity = r.severity, code = c_c, message = m_c, detail = d_c}
 				}
-				m^ = {app = w.client.app, doc_id = d.plume_id, rev = hdr.rev, items = items}
+				m^ = {app = w.client.app, doc_id = d.plume_id, rev = hdr.rev, items = items, sent = d.sent, received = received}
 				if !ui.post(&w.client.app.main.state, lpf_on_diagnostics, m) { lpf_diag_post_free(m) }
 
 				buf: [96]u8
@@ -1705,7 +1711,7 @@ worker_process_cmd :: proc(w: ^Lpf_Worker, cmd: Lpf_Cmd) -> bool {
 				wire.doc_publish_rev(sup.channel.ctrl, d.lpf_id, d.rev)
 				if lpf_tr.host_push(&sup.channel, wire.Msg_Header{kind = .Doc_Edit, doc_id = d.lpf_id, rev = d.rev}, ep) == .None {
 					w.tx_frames += 1
-					w.edit_t0 = t0
+					d.sent = t0
 					w.stats.last_submit_us = time.to_microseconds(time.monotonic_diff(t0, time.monotonic_now()))
 					worker_post_telemetry(w, push_sub = true, sub_us = f32(w.stats.last_submit_us))
 					return true

@@ -19,6 +19,17 @@ The first command in a batch schedules a wake on the launch pool. This keeps the
 The worker clears the channel under the same lock before recovery or shutdown can unmap it.
 The timeout still covers the secondary provider and a busy launch pool.
 
+## Edit timeline
+
+The LPF inspector can pin one timeline above the status bar. Each document owns its latest edit.
+Measure from enqueue to send, send to decoded diagnostics, then to the return of the editor frame that includes them.
+The middle interval includes transport and provider work. The last boundary is not monitor scanout.
+The next frame can show the final duration without delaying the diagnostic frame.
+
+Keep the send clock on the worker's document. A shared clock attributes one tab's response to another tab's edit.
+Only the matching revision can complete a pending sample. A superseding edit replaces it.
+Do not count time spent on a hidden tab as rendering time.
+
 ## Byte offsets
 
 `plume_text.Version` keeps `first_byte: []int` alongside `first_line: []int` (`src/text/version.fm`). `text.pos_to_byte` and `text.byte_to_pos` convert between Plume's `(line, col)` places and LPF's UTF-8 byte offsets in O(log blocks).

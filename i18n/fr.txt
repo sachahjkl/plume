@@ -520,6 +520,9 @@ fr Le fichier est trop volumineux pour l'aperçu.
 en Rendering preview…
 fr Rendu de l'aperçu…
 
+en Markdown preview width
+fr Largeur de l’aperçu Markdown
+
 en Cut
 fr Couper
 
@@ -702,6 +705,9 @@ fr Guides d'indentation
 
 en A thin line at each step of a line's indentation.
 fr Un trait fin à chaque pas de l'indentation d'une ligne.
+
+en Maximum width in logical pixels. Drag either preview margin to change it.
+fr Largeur maximale en pixels logiques. Faites glisser une marge de l’aperçu pour la modifier.
 
 en Rulers
 fr Règles

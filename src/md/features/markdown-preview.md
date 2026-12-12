@@ -10,12 +10,15 @@ The interface thread never parses Markdown and never flattens the document's blo
 
 - When preview opens or the document changes while preview is open, `markdown_preview_follow` schedules a worker on
   `app.bg` (immediately on open, after a short debounce of `PREVIEW_DEBOUNCE_MS` while typing).
-- The worker retains the document's `text.Version`, joins it with `text.whole_text` into a heap buffer, parses it into
-  a heap-allocated `markdown.Doc` with `markdown.read`, and posts the result back via `ui.post`.
-- The interface thread installs the parsed `markdown.Doc` and its source buffer, and hands them to `markdown.view`.
-  Because `markdown.Doc` caches by source address and length, `markdown.read` inside `markdown.view` returns at once
-  without reparsing.
-- Stale revisions are discarded; edits that arrive while a parse is in flight trigger one more parse when it finishes.
+- The worker retains the text version. It calls `markdown.viewport_prepare` once to parse the source and index block heights.
+- The interface thread keeps the source alive with its document. Trame builds visible blocks and a small margin in the
+  existing scroll box. This keeps scroll sync independent of the number of blocks.
+- A worker retires the previous document and its cached runs. A stale parse never replaces the current revision.
+
+## Reading width
+
+Trame's reading column keeps the text centred. Both grips change the same logical width. Save it on release.
+A narrow pane limits the displayed width without changing the saved value. The split controls the editor's share independently.
 
 ## Side-by-side layout and scroll sync
 

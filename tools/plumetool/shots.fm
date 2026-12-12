@@ -53,7 +53,6 @@ run_shots :: proc(args: []string) -> cli.Exit {
 	}
 	o := build_options()
 	if !toolbox.build_native(o.project) { return .Failed }
-	if !prepare_windows_warp(o.project) { return .Failed }
 	lucide := ""
 	if os.exists(toolbox.LUCIDE_SUBSET_FILE) {
 		if labs, lerr := os.absolute_path(toolbox.LUCIDE_SUBSET_FILE, context.temp_allocator); lerr == .None {

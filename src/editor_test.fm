@@ -394,6 +394,37 @@ moving_lines_keeps_syntax_highlighting_without_blinking :: proc(t: ^testing.T) {
 	}, "background highlight refreshes stale carried spans")
 }
 
+@(test)
+markdown_width_and_viewport :: proc(t: ^testing.T) {
+	b := strings.builder_make(0, context.temp_allocator)
+	for i in 0 ..< 1024 { strings.builder_write_string(&b, "A paragraph.\n\n") }
+	s, app, d := open_text(t, strings.to_string(&b), "long.md")
+	pref_set_string(app, "editor.preview_width", "420")
+	session.key(s, .V, {.Ctrl, .Shift})
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return current_doc(app).preview.doc != nil
+	}, "long Markdown parsed")
+	session.frames(s, 4)
+	p := &d.preview
+	v := p.doc.viewport
+	testing.expect_value(t, p.doc.blocks.count, 1024)
+	testing.expect(t, v.first == 0 && v.last > 0 && v.last < 128, "only nearby blocks at the top")
+	for right in ([]bool{false, true}) {
+		grip := session.find(s, fmt.temp("md_grip{}_{}", d.id, right ? "right" : "left"))
+		if !testing.expect(t, grip != nil, "width grip visible") { return }
+		at := draw.rect_center(grip.rect)
+		width := app.settings.editor.preview_width
+		session.drag(s, at, at + [2]f32{right ? 24 : -24, 0})
+		session.frames(s, 2)
+		testing.expect(t, app.settings.editor.preview_width > width, "dragging outward widens the preview")
+	}
+	sb := ui.box_from_key(ui.Key(p.scroll_key))
+	ui.view_jump(sb, ui.view_limit(sb, .Y))
+	session.frames(s, 4)
+	testing.expect(t, v.last == 1024 && v.first > 896, "only nearby blocks after jumping to the end")
+	testing.expect_value(t, p.doc.parses, 1)
+}
+
 // Markdown files support rendered preview (Ctrl+Shift+V) and live side-by-side preview (Ctrl+Alt+V),
 // parsed on a background worker without reparsing on the interface thread.
 @(test)

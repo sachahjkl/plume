@@ -21,7 +21,7 @@ holes, as `eslint  {file}:{line}:{col}: {kind} {message}` (`{file}`, `{line}`, `
 | Ctrl+S, Ctrl+Shift+S, Ctrl+Alt+S | save; save as; save every file |
 | Ctrl+W | close the tab (with edits, Plume asks) |
 | Ctrl+B | the folder's files |
-| Ctrl+Shift+V, Ctrl+Alt+V | Markdown preview; live Markdown preview beside the text |
+| Ctrl+Shift+V, Ctrl+Alt+V | Markdown preview; live preview beside the text. Drag either margin to set the reading width. |
 | Ctrl+Alt+Shift+Right, Left | move the tab to a pane at the right, at the left (or drag its tab) |
 
 Drop files on the window to open them. `plume file:12:5` opens a file at line 12, column 5 (docs/desktop.md).

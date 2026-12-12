@@ -41,7 +41,7 @@ standard_defaults :: proc() -> prefs_page.Standard_Defaults {
 }
 
 // Registered in English before the language is known: the settings page translates them where it shows them.
-PREF_DEFS := [28]config.Def{
+PREF_DEFS := [29]config.Def{
 	{name = RESTORE_PREF, title = i18n.later("Restore the last session"), description = i18n.later("With no file given, Plume opens the tabs of the last session again, their unsaved text kept, the shown tab first."), kind = .Bool, default = {b = true}, tags = {"tabs", "start", "reopen", "session", "unsaved"}},
 	{name = FONT_SIZE_PREF, title = i18n.later("Text size"), description = i18n.later("The size of the text in the editor. Ctrl+wheel and Ctrl+= zoom one window's editors on top of it."), kind = .Float, default = {f = 14}, min = 6, max = 72, bounded = true, tags = {"font", "zoom", "bigger", "smaller"}},
 	{name = "editor.line_height", title = i18n.later("Line height"), description = i18n.later("The height of a line, as a multiple of the text's size."), kind = .Float, default = {f = 1.45}, min = 1, max = 3, bounded = true, value_kind = .Factor, unit = .Times, tags = {"spacing", "leading"}},
@@ -51,6 +51,7 @@ PREF_DEFS := [28]config.Def{
 	{name = "editor.detect_indent", title = i18n.later("Follow the file's indentation"), description = i18n.later("A file indented with tabs, or with a number of spaces, is indented that way."), kind = .Bool, default = {b = true}, tags = {"tabs", "spaces", "indent"}},
 	{name = "editor.whitespace", title = i18n.later("Show whitespace"), description = i18n.later("Spaces as dots and tabs as arrows: never, in the selection, at the end of lines, or everywhere."), kind = .String, default = {s = "selection"}, choices = WHITESPACE_CHOICES[:], tags = {"invisibles", "spaces", "tabs", "trailing"}},
 	{name = "editor.indent_guides", title = i18n.later("Indent guides"), description = i18n.later("A thin line at each step of a line's indentation."), kind = .Bool, default = {b = true}, tags = {"indentation", "lines"}},
+	{name = "editor.preview_width", title = i18n.later("Markdown preview width"), description = i18n.later("Maximum width in logical pixels. Drag either preview margin to change it."), kind = .Int, default = {i = 880}, min = 240, max = 4096, bounded = true},
 	{name = "editor.rulers", title = i18n.later("Rulers"), description = i18n.later("Vertical lines at these columns, separated by commas (80,120). Empty: none."), kind = .String, default = {s = ""}, tags = {"column", "margin", "line length"}},
 	{name = "editor.wrap", title = i18n.later("Wrap long lines"), description = i18n.later("Off: a long line goes on to the right. Window: it wraps at the view's edge. Column: at the wrap column."), kind = .String, default = {s = "off"}, choices = WRAP_CHOICES[:], tags = {"word wrap", "soft wrap", "lines"}},
 	{name = "editor.wrap_column", title = i18n.later("Wrap column"), description = i18n.later("Where lines wrap when Wrap long lines is Column."), kind = .Int, default = {i = 100}, min = 20, max = 1000, bounded = true, tags = {"word wrap", "width"}},
@@ -84,6 +85,7 @@ Editor_Settings :: struct {
 	indent_guides:   bool,
 	rulers:          collections.Array(int),
 	wrap:            Wrap_Mode,
+	preview_width:   int,
 	wrap_column:     int,
 	numbers:         Numbers_Mode,
 	current_line:    bool,
@@ -153,6 +155,7 @@ prefs_read :: proc(p: ^config.Prefs, allocator: Allocator = context.allocator) -
 		if n, ok := strconv.parse_int(strings.trim_space(part)); ok && n > 0 { collections.append(&e.rulers, n) }
 	}
 	e.wrap = Wrap_Mode(choice_index(config.string_of(p, "editor.wrap"), WRAP_CHOICES[:]))
+	e.preview_width = int(config.int_of(p, "editor.preview_width"))
 	e.wrap_column = int(config.int_of(p, "editor.wrap_column"))
 	e.numbers = Numbers_Mode(choice_index(config.string_of(p, "editor.line_numbers"), NUMBERS_CHOICES[:]))
 	e.current_line = config.bool_of(p, "editor.current_line")

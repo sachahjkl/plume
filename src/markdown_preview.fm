@@ -31,10 +31,10 @@ PREVIEW_MAX_BYTES   :: 8 * 1024 * 1024
 Markdown_Preview :: struct {
 	mode:         Preview_Mode,
 	split:        f32,            // editor width share in Side_By_Side (default 0.5)
-	doc:          ^markdown.Doc,  // heap-allocated so it never moves while shown
-	src:          string,         // heap-allocated text referenced by doc's slices
+	doc:          ^markdown.Doc,
+	src:          string,
+	drag_width:   f32,
 	parsed_rev:   u64,
-	asked_rev:    u64,
 	busy:         bool,
 	dirty:        bool,
 	due_ms:       f64,
@@ -56,13 +56,17 @@ doc_is_markdown :: proc(d: ^Doc) -> bool {
 	return is_markdown_path(d.path)
 }
 
-markdown_preview_destroy :: proc(p: ^Markdown_Preview) {
+preview_free :: proc(doc: ^markdown.Doc, src: string) {
 	heap := os.heap_allocator()
-	if p.doc != nil {
-		markdown.doc_destroy(p.doc)
-		memory.free(p.doc, heap)
+	if doc != nil {
+		markdown.doc_destroy(doc)
+		memory.free(doc, heap)
 	}
-	memory.free(p.src, heap)
+	memory.free(src, heap)
+}
+
+markdown_preview_destroy :: proc(p: ^Markdown_Preview) {
+	preview_free(p.doc, p.src)
 	p^ = {}
 }
 
@@ -121,18 +125,14 @@ Markdown_Job :: struct {
 	rev:     u64,
 	version: ^text.Version,  // held until worker finishes
 	src:     string,         // heap-allocated result text
-	md_doc:  ^markdown.Doc,  // heap-allocated parsed Markdown doc
+	doc:     ^markdown.Doc,
 }
 
 @(private = "file")
 markdown_job_free :: proc(j: ^Markdown_Job) {
 	heap := os.heap_allocator()
 	text.release(j.version)
-	if j.md_doc != nil {
-		markdown.doc_destroy(j.md_doc)
-		memory.free(j.md_doc, heap)
-	}
-	memory.free(j.src, heap)
+	preview_free(j.doc, j.src)
 	memory.free(j, heap)
 }
 
@@ -144,7 +144,6 @@ markdown_preview_dispatch :: proc(app: ^App, d: ^Doc) {
 	j^ = {app = app, id = d.id, rev = d.revision, version = text.retain(d.version)}
 	d.preview.dirty = false
 	d.preview.busy = true
-	d.preview.asked_rev = d.revision
 	if !tasks.add(&app.bg, markdown_preview_run, j, {urgent = true}) {
 		d.preview.busy = false
 		markdown_job_free(j)
@@ -159,29 +158,26 @@ markdown_preview_run :: proc(data: rawptr) {
 		bytes := text.whole_text(j.version, "\n", heap)
 		j.src = string(bytes)
 	}
-	j.md_doc, _ = memory.new(markdown.Doc, heap)
-	j.md_doc.alloc = heap
-	markdown.read(j.md_doc, j.src)
+	j.doc, _ = memory.new(markdown.Doc, heap)
+	j.doc.alloc = heap
+	markdown.viewport_prepare(j.doc, j.src)
 	if !ui.post(&j.app.main.state, markdown_preview_done, j) { markdown_job_free(j) }
 }
 
 @(private = "file")
 markdown_preview_done :: proc(data: rawptr, _: u64) {
 	j := (^Markdown_Job)(data)
-	defer markdown_job_free(j)
+	// Retire the previous parse on a worker. It can own thousands of cached runs.
+	defer {
+		if !tasks.add(&j.app.bg, preview_retire, j) { markdown_job_free(j) }
+	}
 	d := doc_by_id(j.app, j.id)
 	if d == nil { return }
 	p := &d.preview
 	p.busy = false
-	if j.rev >= p.parsed_rev {
-		heap := os.heap_allocator()
-		if p.doc != nil {
-			markdown.doc_destroy(p.doc)
-			memory.free(p.doc, heap)
-		}
-		memory.free(p.src, heap)
-		p.doc, j.md_doc = j.md_doc, nil
-		p.src, j.src = j.src, ""
+	if j.rev == d.revision {
+		p.doc, j.doc = j.doc, p.doc
+		p.src, j.src = j.src, p.src
 		p.parsed_rev = j.rev
 	}
 	// If the document changed while the worker ran, schedule one more parse immediately.
@@ -242,40 +238,41 @@ markdown_preview_pane :: proc(app: ^App, d: ^Doc) {
 	sb := ui.build_box(flags, fmt.temp("###md_preview{}", d.id))
 	p.scroll_key = u64(sb.key)
 	_ = ui.signal(sb)
+	avail := max(0, sb.size.x - ui.scrollbar_room(sb, .Y))
+	width := p.drag_width > 0 ? p.drag_width : f32(es.preview_width)
+	column := ui.reading_column(avail, width, zoom)
+	side := column.margin
 	if ui.parent(sb) {
-		pad_x := math.round(em * 2.0)
-		pad_y := math.round(em * 1.4)
-		avail := max(sb.size.x - ui.scrollbar_room(sb, .Y), em * 20)
-		col_w := min(avail - 2 * pad_x, em * 52)
-		side := max(math.round((avail - col_w) * 0.5), pad_x)
-		ui.next({width = ui.fill(), height = ui.children_sum(), axis = .Y})
-		if ui.column(id = fmt.temp("###md_pv_outer{}", d.id)) {
-			ui.spacer(ui.px(pad_y))
-			ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X})
-			if ui.row(id = fmt.temp("###md_pv_row{}", d.id)) {
-				ui.spacer(ui.px(side), exact = true)
-				ui.next({width = ui.fill(), height = ui.children_sum(), axis = .Y})
-				if ui.column(id = fmt.temp("###md_pv_body{}", d.id)) {
-					if d.version != nil && d.version.bytes > PREVIEW_MAX_BYTES {
-						if ui.tags("weak") { ui.label(tr("The file is too large to preview.")) }
-					} else if p.doc != nil {
-						opts := markdown.View_Options{
-							mono       = mono,
-							line_ratio = 1.5,
-							user       = app,
-							link       = markdown_open_link,
-						}
-						markdown.view(p.doc, fmt.temp("mdp{}", d.id), p.src, opts, size = prose_size)
-					} else {
-						if ui.tags("weak") { ui.label(tr("Rendering preview…")) }
-					}
+		ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X})
+		if ui.row(id = fmt.temp("###md_pv_row{}", d.id)) {
+			ui.spacer(ui.px(side), exact = true)
+			ui.next({width = ui.fill(), height = ui.children_sum(), axis = .Y})
+			if ui.column(id = fmt.temp("###md_pv_body{}", d.id)) {
+				pad := math.round(em * 1.4)
+				ui.spacer(ui.px(pad))
+				if d.version != nil && d.version.bytes > PREVIEW_MAX_BYTES {
+					if ui.tags("weak") { ui.label(tr("The file is too large to preview.")) }
+				} else if p.doc != nil {
+					opts := markdown.View_Options{mono = mono, line_ratio = 1.5, user = app, link = markdown_open_link}
+					_, _ = markdown.viewport(p.doc, fmt.temp("mdp{}", d.id), sb, opts, size = prose_size)
+				} else {
+					if ui.tags("weak") { ui.label(tr("Rendering preview…")) }
 				}
-				ui.spacer(ui.px(side), exact = true)
+				ui.spacer(ui.px(pad * 2))
 			}
-			ui.spacer(ui.px(pad_y * 2))
+			ui.spacer(ui.px(side), exact = true)
 		}
 	}
+	top := sb.rect.min.y - ui.parent_box().rect.min.y
+	if ui.reading_column_handles(fmt.temp("md_grip{}", d.id), tr("Markdown preview width"), column, &width, 240, 4096, top, sb.size.y) {
+		p.drag_width = 0
+		pref_set_string(app, "editor.preview_width", fmt.temp("{}", int(width)))
+	} else if p.drag_width > 0 || width != f32(es.preview_width) {
+		p.drag_width = width
+	}
 }
+
+preview_retire :: proc(data: rawptr) { markdown_job_free((^Markdown_Job)(data)) }
 
 // Proportional scroll sync between the editor and the preview pane in Side_By_Side mode.
 @(private = "file")

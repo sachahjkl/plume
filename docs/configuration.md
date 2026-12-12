@@ -18,6 +18,7 @@ monospace font of the editor is the toolkit's `appearance.text.mono_font`. plume
 | `editor.detect_indent` | true | A file indented with tabs or with spaces is indented its way |
 | `editor.whitespace` | selection | Spaces and tabs shown: off, selection, trailing, all |
 | `editor.indent_guides` | true | A thin line at each step of the indentation |
+| `editor.preview_width` | 880 | Maximum Markdown preview width in logical pixels. Drag either margin to change it. |
 | `editor.rulers` | (none) | Vertical lines at these columns: `80,120` |
 | `editor.wrap` | off | Long lines: off, window (the view's edge), column |
 | `editor.wrap_column` | 100 | The column lines wrap at with `column` |

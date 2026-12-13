@@ -140,6 +140,7 @@ App :: struct {
 	session:       Session,
 	editor_key:       ui.Key,    // the text box of the document built last
 	editor_doc:       u32,
+	row_pictures:     []Row_Picture,
 	status_lang_key:  ui.Key,    // status bar buttons that anchor the scoped document pickers
 	status_enc_key:   ui.Key,
 	status_eol_key:   ui.Key,
@@ -202,6 +203,7 @@ start_step_ms :: proc(steps: []trame_base.Start_Step, what: string) -> (ms: f64,
 App_Options :: struct {
 	paths:      []Open_Request,   // files to open at once, with a place in each
 	headless:   bool,
+	headless_gpu: bool,
 	size:       [2]int,
 	pref_args:  []string,
 	last_crash: string,
@@ -253,7 +255,10 @@ app_open :: proc(o: App_Options) -> ^App {
 	memory_open(app)
 	if !o.headless { platform.set_app_id(APP_NAME) }
 	size := o.size != {} ? o.size : app.settings.size
-	if !host.host_open(&app.main, &app.shared, {title = APP_TITLE, size = size, integrated_title = !o.headless && !app.settings.system_title, headless = o.headless}, view_build, app) {
+	if !host.host_open(&app.main, &app.shared, {
+		title = APP_TITLE, size = size, integrated_title = !o.headless && !app.settings.system_title,
+		headless = o.headless, headless_gpu = o.headless_gpu,
+	}, view_build, app) {
 		ready_signal(&app.ready)
 		app_free(app)
 		return nil
@@ -396,6 +401,7 @@ app_close :: proc(app: ^App) {
 	for d in collections.to_slice(&app.docs) { document_window_destroy(app, d) }
 	ui.tab_out_destroy(&app.tab_out)
 	ui.views_destroy(&app.views)
+	row_pictures_destroy(app)
 	host.host_close(&app.main)
 	prefs_page.install_launch(&app.install)
 	launch := app.launch_after

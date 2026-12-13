@@ -50,6 +50,17 @@ It reads the rows in view: their lines, their colours if the cache has them, the
 (the matches by a binary search). It asks a worker for the colours of the blocks in view that have none or whose carried
 colours are stale. It never goes over the text.
 
+Measure scrolling with one wheel event per frame. The test helper for a complete wheel action also draws follow-up
+frames. Timing the next frame after that action can measure an idle view. Use a fixed source file so changes to the
+renderer do not change the workload.
+Test binaries select software Vulkan even on machines with a GPU. The release probe uses the same scroll loop
+and reports the adapter. Offscreen times exclude the compositor and display refresh.
+
+Scrolling moves rendered text vertically. Keep only the letters of visible rows as Trame pictures.
+The caret, selections, marks and guides change independently. Draw them live in their original order.
+Bound storage across all documents. A slot already used in this frame cannot change until the renderer submits it.
+Keep fractional transforms on the direct path so replay never changes the pixel grid.
+
 - An edit creates new blocks for the lines it touches. Before the old version is released, `view_carry_spans` copies
   the previous version's cached spans onto the new blocks (exact matches for untouched and swapped lines, clamped spans
   for modified lines) and marks them `spans_stale`. The editor draws with carried colours immediately and the worker

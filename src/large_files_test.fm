@@ -51,6 +51,22 @@ open_large :: proc(t: ^testing.T, name, body: string, prefs: []string = nil) -> 
 }
 
 @(test)
+scroll_code_4k :: proc(t: ^testing.T) {
+	if trame_base.perf_skip("scroll code at 3840x2160") { return }
+	source :: #load("io.fm", string)
+	b := strings.builder_make(0, os.heap_allocator())
+	defer strings.destroy(&b)
+	for _ in 0 ..< 4 { strings.builder_write_string(&b, source) }
+	path := write_file(t, "scroll.fm", transmute([]u8)strings.to_string(&b))
+	s, app := start(t, []Open_Request{{path = path}}, size = {3840, 2160})
+	session.wait_until(s, app, doc_ready, "the whole file", 60 * time.Second)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return current_doc(app).view.colours > 0
+	}, "syntax colours", 10 * time.Second)
+	testing.expect(t, scroll_frames(app), "the editor scrolled on every frame")
+}
+
+@(test)
 frames_over_large_files_read_the_view :: proc(t: ^testing.T) {
 	if trame_base.perf_skip("frames over large files") { return }
 	_ = os.write_standard_output("frames over large files (median of 20):\n")

@@ -97,6 +97,35 @@ document_window_round_trip :: proc(t: ^testing.T) {
 }
 
 @(test)
+row_pictures_match_direct_text_after_edits :: proc(t: ^testing.T) {
+	s, app, d := open_text(t, "alpha\nbeta\n\télève → λ\ndelta\n")
+	app.main.partial_redraw = false
+	app.settings.editor.cursor_blink = false
+	marks := collections.array_make(draw.Text_Mark, 0, os.heap_allocator())
+	defer collections.destroy(&marks)
+	for pass in 0 ..< 2 {
+		if pass == 1 {
+			testing.expect(t, doc_apply(d, []text.Edit{{from = {1, 0}, to = {1, 4}, text = "edited"}}, .Other))
+			doc_caret(d, {0, 0})
+		}
+		session.frames(s, 2)
+		testing.expect(t, len(app.row_pictures) > 0, "rows were recorded")
+		cached := session.capture(s)
+		// Text marks request the immediate glyph path, including every syntax span.
+		app.shared.dc.text_marks = &marks
+		session.frame(s)
+		app.shared.dc.text_marks = nil
+		direct := session.capture(s)
+		// The title bar can finish decoding the unsaved quill between the two frames.
+		lo := int(session.get(s, "text100").rect.min.y) * cached.width * 4
+		hi := lo + int(d.view.line_h * 5) * cached.width * 4
+		// The two paths round coverage to adjacent 8-bit values.
+		cached.rgba, direct.rgba = cached.rgba[lo:hi], direct.rgba[lo:hi]
+		testing.expect_value(t, session.count_different(cached, direct, 1), 0)
+	}
+}
+
+@(test)
 document_caption_commands :: proc(t: ^testing.T) {
 	s, app, first := open_text(t, "body")
 	before := session.get(s, "dock_tab_100").rect

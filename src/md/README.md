@@ -63,7 +63,8 @@ shape. The plan is [ROADMAP.md](../../ROADMAP.md); the developer's how-to is [do
 - A path has one form (`path_clean`: the system's separators, no `.` nor `..`), taken where it comes in; on Windows
   the case does not count (`paths_same`). An 8.3 folder name is not resolved: that reads the disk.
 - Positions are bytes of a line. Find, wrap, folds and brackets read lines, never the whole text.
-- Each test writes its own files; the window is headless and draws on the software renderer.
+- Each test writes its own files. Headless tests use software rendering by default.
+  The release build's scroll probe measures hardware frames without opening a desktop window.
 
 ## File Index
 

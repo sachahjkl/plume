@@ -481,8 +481,8 @@ content_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 				}
 			}
 			// the text, its colours
-			spans := line_spans(d, line)
-			draw_row_text(dc, e, fonts, l, rv.av, zv, base, rv.cells_av, {origin.x, y + e.baseline}, spans, vx0, vx1)
+			spans, block, index, colours := row_spans(d, line)
+			paint_row_text(dc, e, vrow, l, rv, base, {origin.x, y + e.baseline}, spans, block, index, colours, vx0, vx1)
 			if es.whitespace != .Off { draw_whitespace(dc, e, fonts, l, line, rv.av, zv, base, rv.cells_av, {origin.x, y + e.baseline}) }
 			// a fold's mark at its line's end
 			if last_row && fold_at(d, line) >= 0 {
@@ -689,7 +689,6 @@ caret_rect :: proc(e: ^Editor_Draw, x, y: f32, l: string, col: int) -> (r: ui.Re
 
 // The bytes [a, z) of a line, from its cell "base" on, coloured by its spans: each piece at its cell, so that the grid
 // holds whatever the face's advances (a character outside ASCII is drawn alone at its own place).
-@(private = "file")
 draw_row_text :: proc(dc: ^draw.Context, e: ^Editor_Draw, fonts: ^font.State, l: string, a, z, base, a_cells: int, at: [2]f32, spans: []syntax.Span, vx0, vx1: f32) {
 	tab := e.d.view.tab
 	cells := a_cells
@@ -736,7 +735,6 @@ draw_row_text :: proc(dc: ^draw.Context, e: ^Editor_Draw, fonts: ^font.State, l:
 
 // The bytes of a row [a, z) in view: the first whose right edge is past the view's left edge, and the one where its
 // right edge falls (z when the row ends before it), with their cells.
-@(private = "file")
 Row_View :: struct {
 	av, zv:             int,
 	cells_av, cells_zv: int,
@@ -833,11 +831,16 @@ sels_from_line :: proc(d: ^Doc, line: int) -> int {
 
 // The colours of a line when its block has them ("": none yet).
 line_spans :: proc(d: ^Doc, line: int) -> []syntax.Span {
+	spans, _, _, _ := row_spans(d, line)
+	return spans
+}
+
+row_spans :: proc(d: ^Doc, line: int) -> ([]syntax.Span, u64, int, u64) {
 	b, k := text.block_of(d.version, line)
 	blk := d.version.blocks[b]
 	info, ok := collections.get(&d.view.cache, blk)
-	if !ok || info.serial != blk.serial || info.spans == nil || k >= len(info.spans) { return nil }
-	return info.spans[k]
+	if !ok || info.serial != blk.serial || info.spans == nil || k >= len(info.spans) { return nil, blk.serial, k, 0 }
+	return info.spans[k], blk.serial, k, info.span_revision
 }
 
 ////////////////////////////////

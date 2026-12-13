@@ -18,6 +18,7 @@ text :: #import "text"
 Block_Info :: struct {
 	block:       ^text.Block,      // held while it is in the cache: its address is not reused
 	serial:      u64,
+	span_revision: u64,
 	rows:        []u32,            // the rows up to and with each line (wrapped); nil: not counted, one row per line
 	spans:       [][]syntax.Span,  // the colours of each line; nil: not coloured yet
 	spans_stale: bool,             // carried across an edit until the worker replaces them with fresh spans
@@ -140,6 +141,7 @@ view_prepare :: proc(d: ^Doc, wrap, tab: int) {
 			info := e.value
 			spans_free(info.spans)
 			info.spans = nil
+			info.span_revision = 0
 			info.spans_stale = false
 			info.asked = false
 		}
@@ -595,6 +597,8 @@ view_carry_spans :: proc(d: ^Doc, old_ver, new_ver: ^text.Version, edits: []text
 		info := info_of(v, blk)
 		spans_free(info.spans)
 		info.spans = seeded
+		v.colours += 1
+		info.span_revision = v.colours
 		info.spans_stale = true
 		info.asked = false
 		carried += count

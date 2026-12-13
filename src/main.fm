@@ -38,6 +38,7 @@ USAGE :: `plume: text editor
   plume --uninstall      take the install away (your settings stay)
   plume --status         what is installed, and whether plume runs (exit 0 installed, 2 to repair, 1 not installed)
   plume --probe-start f  open f with no window of the system, print the times of the opening, end
+  plume --probe-scroll f measure 4K scrolling in a long source file offscreen
   plume version          the version
   --pref name=value      a preference for this run only
 `
@@ -49,7 +50,7 @@ run :: proc(given: []string) -> cli.Exit {
 	setup_asked := cmd == .Setup
 	paths := collections.array_make(Open_Request, 0, context.temp_allocator)
 	prefs := collections.array_make(string, 0, context.temp_allocator)
-	probe := false
+	probe := ""
 	next_line := 0
 	for i := 0; i < len(args); i += 1 {
 		a := args[i]
@@ -68,8 +69,8 @@ run :: proc(given: []string) -> cli.Exit {
 		case strings.has_prefix(a, "--pref="):
 			collections.append(&prefs, a)
 			continue
-		case a == "--probe-start":
-			probe = true
+		case a == "--probe-start" || a == "--probe-scroll":
+			probe = a
 			continue
 		case len(a) > 1 && a[0] == '+':
 			if n, ok := strconv.parse_int(a[1:]); ok { next_line = n; continue }
@@ -85,7 +86,8 @@ run :: proc(given: []string) -> cli.Exit {
 	}
 	path_slice := collections.to_slice(&paths)
 	pref_slice := collections.to_slice(&prefs)
-	if probe { return probe_start(path_slice, pref_slice) }
+	if probe == "--probe-start" { return probe_start(path_slice, pref_slice) }
+	if probe == "--probe-scroll" { return probe_scroll(path_slice, pref_slice) }
 
 	// One window per person: a second start hands its files to the first, which opens them, and ends.
 	message := app_message_make(platform.activation_token_from_env(context.temp_allocator), path_slice, setup_asked)

@@ -76,6 +76,7 @@ commands :: proc() -> []toolbox.Command {
 		b[0], b[1], b[2],
 		toolbox.Command{name = "shots", usage = "[--out folder] [--size WxH]: the pictures of the README and the site, the program's own frames, headless", run = run_shots},
 		toolbox.Command{name = "startup", usage = "[file] [runs]: the opening's times of the release build (--probe-start), their median", run = run_startup},
+		toolbox.Command{name = "scroll", usage = "[file]: measure 4K scrolling offscreen with the release build", run = run_scroll},
 		toolbox.logo_command(logo()),
 		r[0], r[1], r[2],
 		toolbox.Command{name = "update", usage = "keygen <file> | pubkey | manifest <program> <version> - <out> | verify <manifest> -: plume's update key and manifests", run = proc(args: []string) -> cli.Exit { return toolbox.update_command(plume_update.PRODUCT, args) }},

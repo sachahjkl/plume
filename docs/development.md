@@ -47,6 +47,16 @@ submodule. Nix sets `TRAME` to the pinned input's store path and reads it direct
 submodule moves the pin too: set the input's url to `github:sachahjkl/trame/<the submodule's commit>`, then
 `nix flake lock`. `check` refuses a pin that is not the submodule's commit.
 
+## Measure editor scrolling
+
+Run `./build/plumetool build release`. Then run `./build/plumetool scroll [file]`.
+Use the same long source file for each build. The default is Trame's `src/ui/text_edit.fm`.
+Check the reported adapter. Test binaries use software rendering.
+
+The probe renders at 3840 × 2160 without a desktop window. It disables smooth scrolling for repeatable wheel distances.
+It skips 12 warm-up frames and reports the median and 95th percentile of 120 moving frames.
+GPU work overlaps CPU work. Do not add their times. Offscreen times exclude the compositor and display refresh.
+
 ## Measure LPF diagnostics
 
 Put Formula and Lex packages with LPF manifests on PATH.

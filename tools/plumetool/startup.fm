@@ -58,6 +58,16 @@ record_step_sample :: proc(all: ^collections.Array(Step_Samples), what: string, 
 	collections.append(all, Step_Samples{what = name, values = vals})
 }
 
+run_scroll :: proc(args: []string) -> cli.Exit {
+	if len(args) > 1 { return .Usage }
+	file := fmt.temp("{}/src/ui/text_edit.fm", toolbox.toolkit_dir(project()))
+	if len(args) == 1 { file = args[0] }
+	r := tk_process.run({PROGRAM, "--probe-scroll", file}, {}, context.temp_allocator)
+	_ = os.write_standard_output(r.stdout)
+	if len(r.stderr) > 0 { _ = os.write_standard_error(r.stderr) }
+	return r.ok ? .Done : .Failed
+}
+
 run_startup :: proc(args: []string) -> cli.Exit {
 	file := fmt.temp("{}/src/ui/text_edit.fm", toolbox.toolkit_dir(project()))
 	runs := STARTUP_RUNS_DEFAULT

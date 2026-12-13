@@ -1,0 +1,72 @@
+#module plume
+
+fmt :: #import "std:format"
+#import "std:slice"
+time :: #import "std:temporal"
+#import "trame:cli"
+#import "trame:platform"
+#import "trame:render"
+#import "trame:ui"
+
+probe_scroll :: proc(paths: []Open_Request, prefs: []string) -> cli.Exit {
+	if len(paths) != 1 { fmt.eprintln("Pass one long source file to --probe-scroll."); return .Usage }
+	app := app_open({paths = paths, pref_args = prefs, headless = true, headless_gpu = true, size = {3840, 2160}})
+	if app == nil { return .Failed }
+	defer app_close(app)
+	started := time.monotonic_now()
+	for time.monotonic_since(started) < 10 * time.Second {
+		app_step(app)
+		d := current_doc(app)
+		if d == nil || d.state != .Ready || d.view.box_key == 0 { continue }
+		if d.has_language && d.view.colours == 0 { continue }
+		if scroll_frames(app) { return .Done }
+		fmt.eprintln("Scrolling stopped. Use a longer file.")
+		return .Failed
+	}
+	fmt.eprintln("The editor did not finish loading the file in 10 seconds.")
+	return .Failed
+}
+
+scroll_frames :: proc(app: ^App) -> bool {
+	at := [2]f32{1920, 1080}
+	// A faster frame must not scroll a shorter distance in the comparison.
+	ui.set_smooth_scroll(&app.main.state, .Off)
+	platform.inject_event(app.main.win, {kind = .Mouse_Move, pos = at})
+	app_step(app)
+	r := &app.shared.r
+	fmt.println("Renderer: {}", render.adapter_description(r))
+	render.set_gpu_timing(r, true)
+	// Each frame resets the temporary allocator. Keep the samples on the stack.
+	N :: 120
+	frames, builds, draws, submits, gpu: [N]f64
+	key := ui.Key(current_doc(app).view.box_key)
+	previous := ui.box_from_key(key).view_off.y
+	for i in 0 ..< N + 12 {
+		platform.inject_event(app.main.win, {kind = .Scroll, pos = at, delta = {0, 1}})
+		t0 := time.monotonic_now()
+		app_step(app)
+		elapsed := time.duration_milliseconds(time.monotonic_since(t0))
+		offset := ui.box_from_key(key).view_off.y
+		if offset <= previous { return false }
+		previous = offset
+		if i >= 12 {
+			frames[i - 12] = elapsed
+			builds[i - 12] = time.duration_milliseconds(app.last_build)
+			draws[i - 12] = time.duration_milliseconds(app.main.times.draw)
+			submits[i - 12] = time.duration_milliseconds(app.main.times.present)
+			gpu[i - 12] = f64(render.gpu_ms(r))
+		}
+	}
+	slice.sort(frames[:])
+	slice.sort(builds[:])
+	slice.sort(draws[:])
+	slice.sort(submits[:])
+	slice.sort(gpu[:])
+	P50 :: N / 2 - 1
+	P95 :: N * 95 / 100 - 1
+	fmt.println("3840x2160, {} scroll frames, final offset {} px. Times in ms (p50 / p95):", N, previous)
+	fmt.println("frame {:.3f} / {:.3f}, build {:.3f} / {:.3f}, draw before present {:.3f} / {:.3f}",
+		frames[P50], frames[P95], builds[P50], builds[P95], draws[P50], draws[P95])
+	fmt.println("submit {:.3f} / {:.3f}, GPU {:.3f} / {:.3f}", submits[P50], submits[P95], gpu[P50], gpu[P95])
+	return true
+}

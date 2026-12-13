@@ -486,6 +486,7 @@ highlight_done :: proc(data: rawptr, _: u64) {
 		if !ok || info.serial != blk.serial { continue }
 		spans_free(info.spans)
 		info.spans = h.spans.data[b - h.first]
+		info.span_revision = d.view.colours + 1
 		h.spans.data[b - h.first] = nil
 		info.spans_stale = false
 		info.asked = false

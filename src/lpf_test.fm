@@ -223,6 +223,89 @@ main :: proc() {
 	}
 }
 
+@(private = "file")
+completion_example :: proc(t: ^testing.T, body, typed, wanted: string) -> (^session.Session, ^App, ^Doc) {
+	path := write_file(t, "demo.fm", transmute([]u8)body)
+	s, app := start(t, []Open_Request{{path = path}})
+	session.wait_until(s, app, doc_ready, "demo.fm opened")
+	lpf_start(app)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return lpf_current_stats(app).state == .Ready
+	}, "Formula connected")
+	d := current_doc(app)
+	line := text.line_count(d.version) - 3
+	doc_caret(d, {line, len(text.line(d.version, line))})
+	session.type_text(s, typed)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return app.lpf.comp.open && app.lpf.comp.rev == current_doc(app).revision
+	}, "completion at the current revision")
+	c := &app.lpf.comp
+	for _ in 0 ..< c.items.count {
+		if c.items.data[c.selected].label == wanted { return s, app, d }
+		session.key(s, .Down)
+	}
+	testing.fail_now(t, "missing completion")
+	return s, app, d
+}
+
+@(test)
+lpf_receiver_parameters :: proc(t: ^testing.T) {
+	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" { return }
+	body := "#module demo\n\nPoint :: struct { x, y: int }\nmove :: proc(point: ^Point, dx, dy: int) {}\n\nmain :: proc() {\n    point: Point\n    point\n}\n"
+	s, app, d := completion_example(t, body, ".", "move")
+	x, y := false, false
+	for it in collections.to_slice(&app.lpf.comp.items) {
+		if it.label == "x" { x = true }
+		if it.label == "y" { y = true }
+		testing.expect(t, it.label != "main", "an unrelated procedure is absent")
+	}
+	testing.expect(t, x && y, "the receiver supplies both fields")
+	session.frames(s, 2)
+	session.save_png(s, "receiver.png")
+	session.key(s, .Tab)
+	testing.expect_value(t, text.line(d.version, 7), "    move(&point, dx, dy)")
+	session.type_text(s, "100")
+	session.key(s, .Tab)
+	session.type_text(s, "2")
+	session.key(s, .Tab, {.Shift})
+	session.type_text(s, "42")
+	session.key(s, .Tab)
+	session.key(s, .Tab)
+	testing.expect_value(t, text.line(d.version, 7), "    move(&point, 42, 2)")
+	testing.expect_value(t, doc_primary(d).head.col, len(text.line(d.version, 7)))
+}
+
+@(test)
+lpf_chained_field_beyond_first_page :: proc(t: ^testing.T) {
+	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" { return }
+	body := "#module demo\nPoint :: struct { a, b, c, d, e, f, g, h, i, j: int }\nBox :: struct { point: Point }\nmain :: proc() {\n    box: Box\n    box.point\n}\n"
+	s, app, d := completion_example(t, body, ".", "j")
+	index := app.lpf.comp.selected
+	testing.expect(t, index >= 8, "the selected field starts below the visible rows")
+	row := session.wait_box(s, fmt.temp("lpf_cmp_{}", index)).rect
+	menu := session.get(s, "lpf_comp_menu").rect
+	testing.expect(t, row.min.y >= menu.min.y && row.max.y <= menu.max.y, "the selected row is visible")
+	testing.expect(t, row.min.x - menu.min.x <= 1 && menu.max.x - row.max.x <= 1, "the highlight reaches both borders")
+	session.key(s, .Return)
+	testing.expect_value(t, text.line(d.version, 5), "    box.point.j")
+}
+
+@(test)
+lpf_import_and_call_undo :: proc(t: ^testing.T) {
+	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" { return }
+	body := "#module demo\n\nmain :: proc() {\n    message: string\n    message\n}\n"
+	s, _, d := completion_example(t, body, ".cont", "contains")
+	session.frames(s, 2)
+	session.save_png(s, "import.png")
+	session.key(s, .Return)
+	testing.expect_value(t, text.line(d.version, 1), "#import \"std:strings\"")
+	testing.expect_value(t, text.line(d.version, 5), "    strings.contains(message, needle)")
+	testing.expect(t, !sel_empty(doc_primary(d)), "the first parameter is selected")
+	session.key(s, .Z, {.Ctrl})
+	testing.expect_value(t, text.line(d.version, 1), "")
+	testing.expect_value(t, text.line(d.version, 4), "    message.cont")
+}
+
 @(test)
 lpf_standard_module_definition :: proc(t: ^testing.T) {
 	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" { return }

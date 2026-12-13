@@ -11,6 +11,7 @@ fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
 #import "std:strings"
+#import "std:text/utf8"
 #import "std:sync"
 time :: #import "std:temporal"
 #import "std:threads"
@@ -91,17 +92,16 @@ Lpf_Hover_State :: struct {
 Lpf_Comp_Item :: struct {
 	kind:        wire.Completion_Kind,
 	score:       u16,
-	label:       string, // heap owned
-	detail:      string, // heap owned
-	insert_text: string, // heap owned
+	label, detail: string, // borrowed from the response pool
+	plan: wire.Decoded_Completion_Plan,
 }
 
 Lpf_Comp_State :: struct {
 	open:         bool,
 	doc_id:       u32,
 	rev:          u64,
-	replace_from: text.Pos,
-	replace_to:   text.Pos,
+	caret:        text.Pos,
+	pool:         []u8,
 	items:        collections.Array(Lpf_Comp_Item),
 	selected:     int,
 }
@@ -235,7 +235,6 @@ lpf_init :: proc(app: ^App) {
 	l := &app.lpf
 	l.app = app
 	l.cmds = collections.array_make(Lpf_Cmd, 16, heap)
-	l.comp.items = collections.array_make(Lpf_Comp_Item, 16, heap)
 	l.symbols.items = collections.array_make(Lpf_Symbol_Entry, 16, heap)
 	l.refs.items = collections.array_make(Lpf_Ref_Entry, 16, heap)
 }
@@ -247,7 +246,6 @@ lpf_destroy :: proc(app: ^App) {
 	l := &app.lpf
 	lpf_hover_clear(l)
 	lpf_comp_clear(l)
-	collections.destroy(&l.comp.items)
 	lpf_sig_clear(l)
 	lpf_symbols_clear(l)
 	collections.destroy(&l.symbols.items)
@@ -276,15 +274,9 @@ lpf_hover_clear :: proc(l: ^Lpf_Client) {
 }
 
 lpf_comp_clear :: proc(l: ^Lpf_Client) {
-	heap := os.heap_allocator()
-	for it in collections.to_slice(&l.comp.items) {
-		if it.label != "" { memory.free(it.label, heap) }
-		if it.detail != "" { memory.free(it.detail, heap) }
-		if it.insert_text != "" { memory.free(it.insert_text, heap) }
-	}
-	collections.clear(&l.comp.items)
-	l.comp.open = false
-	l.comp.selected = 0
+	if l.comp.pool != nil { memory.free(l.comp.pool, os.heap_allocator()) }
+	collections.destroy(&l.comp.items)
+	l.comp = {}
 }
 
 lpf_sig_clear :: proc(l: ^Lpf_Client) {
@@ -514,6 +506,8 @@ lpf_query_definition :: proc(app: ^App, d: ^Doc, pos: text.Pos) {
 
 lpf_query_completion :: proc(app: ^App, d: ^Doc, pos: text.Pos) {
 	if d == nil || d.version == nil || d.results || !app.lpf.started { return }
+	lpf_comp_clear(&app.lpf)
+	app.lpf.comp = {doc_id = d.id, rev = d.revision, caret = pos}
 	off := u32(text.pos_to_byte(d.version, pos))
 	lpf_enqueue(app, Lpf_Cmd{
 		kind        = .Query_Completion,
@@ -837,24 +831,19 @@ lpf_jump_to :: proc(app: ^App, d: ^Doc, pos: text.Pos) {
 @(private = "file")
 Lpf_Comp_Post :: struct {
 	generation: u64,
-	app:           ^App,
-	doc_id:        u32,
-	rev:           u64,
-	replace_start: u32,
-	replace_len:   u32,
-	items:         []Lpf_Comp_Item,
+	app: ^App,
+	doc_id: u32,
+	rev: u64,
+	offset: u32,
+	pool: []u8,
+	items: collections.Array(Lpf_Comp_Item),
 }
 
 @(private = "file")
 lpf_comp_post_free :: proc(m: ^Lpf_Comp_Post) {
-	heap := os.heap_allocator()
-	for it in m.items {
-		if it.label != "" { memory.free(it.label, heap) }
-		if it.detail != "" { memory.free(it.detail, heap) }
-		if it.insert_text != "" { memory.free(it.insert_text, heap) }
-	}
-	if len(m.items) > 0 { memory.free(m.items, heap) }
-	memory.free(m, heap)
+	if m.pool != nil { memory.free(m.pool, os.heap_allocator()) }
+	collections.destroy(&m.items)
+	memory.free(m, os.heap_allocator())
 }
 
 @(private = "file")
@@ -862,34 +851,14 @@ lpf_on_completions :: proc(raw: rawptr, _: u64) {
 	m := (^Lpf_Comp_Post)(raw)
 	defer lpf_comp_post_free(m)
 	app := m.app
-	if m.generation != app.lpf.generation { return }
-	d := doc_by_id(app, m.doc_id)
-	if d == nil || d.version == nil || m.rev < d.revision { return }
-	lpf_comp_clear(&app.lpf)
-	if len(m.items) == 0 {
-		host.host_settle(&app.main)
-		return
-	}
-	heap := os.heap_allocator()
 	c := &app.lpf.comp
+	if c.open || m.generation != app.lpf.generation || c.doc_id != m.doc_id || c.rev != m.rev { return }
+	d := current_doc(app)
+	if d == nil || d.id != m.doc_id || !completion_at_caret(d, c) || text.pos_to_byte(d.version, c.caret) != int(m.offset) { return }
+	if m.items.count == 0 { lpf_comp_clear(&app.lpf); return }
 	c.open = true
-	c.doc_id = m.doc_id
-	c.rev = m.rev
-	c.replace_from = text.byte_to_pos(d.version, int(m.replace_start))
-	c.replace_to = text.byte_to_pos(d.version, int(m.replace_start + m.replace_len))
-	c.selected = 0
-	for it in m.items {
-		lbl, _ := strings.clone(it.label, heap)
-		det, _ := strings.clone(it.detail, heap)
-		ins, _ := strings.clone(it.insert_text, heap)
-		collections.append(&c.items, Lpf_Comp_Item{
-			kind        = it.kind,
-			score       = it.score,
-			label       = lbl,
-			detail      = det,
-			insert_text = ins,
-		})
-	}
+	c.pool, c.items = m.pool, m.items
+	m.pool, m.items = nil, {}
 	host.host_settle(&app.main)
 }
 
@@ -1143,6 +1112,7 @@ Lpf_Worker :: struct {
 	def_req_id:     u64,
 	def_t0:         time.Monotonic_Instant,
 	comp_req_id:    u64,
+	comp_offset:    u32,
 	comp_t0:        time.Monotonic_Instant,
 	sig_req_id:     u64,
 	sig_t0:         time.Monotonic_Instant,
@@ -1494,23 +1464,23 @@ worker_drain_ring_b :: proc(w: ^Lpf_Worker) {
 				if rtt < 1 { rtt = 1 }
 				w.stats.last_comp_us = rtt
 				m, _ := memory.new(Lpf_Comp_Post, heap)
-				items, _ := memory.make_slice(Lpf_Comp_Item, len(comps.records), heap)
-				for r, i in comps.records {
-					lbl, _ := wire.str_resolve(comps.pool, r.label)
-					det, _ := wire.str_resolve(comps.pool, r.detail)
-					ins, _ := wire.str_resolve(comps.pool, r.insert_text)
-					l_c, _ := strings.clone(lbl, heap)
-					d_c, _ := strings.clone(det, heap)
-					i_c, _ := strings.clone(ins, heap)
-					items[i] = {kind = r.kind, score = r.score, label = l_c, detail = d_c, insert_text = i_c}
-				}
-				m^ = {
-					app           = w.client.app, generation = w.client.generation,
-					doc_id        = d.plume_id,
-					rev           = hdr.rev,
-					replace_start = comps.replace_start,
-					replace_len   = comps.replace_len,
-					items         = items,
+				pool, _ := memory.make_slice(u8, len(comps.pool), heap)
+				copy(pool, comps.pool)
+				m^ = {app = w.client.app, generation = w.client.generation, doc_id = d.plume_id,
+					rev = hdr.rev, offset = w.comp_offset, pool = pool,
+					items = collections.array_make(Lpf_Comp_Item, len(comps.records), heap)}
+				for r in comps.records {
+					lbl, ok1 := wire.str_resolve(pool, r.label)
+					det, ok2 := wire.str_resolve(pool, r.detail)
+					ins, ok3 := wire.str_resolve(pool, r.insert_text)
+					if !ok1 || !ok2 || !ok3 || lbl == "" || !utf8.is_valid(lbl) || !utf8.is_valid(det) { continue }
+					plan := wire.Decoded_Completion_Plan{start = comps.replace_start, length = comps.replace_len, text = ins}
+					if r.flags & wire.COMPLETION_ITEM_PLAN != 0 {
+						decoded, valid := wire.decode_completion_plan(ins)
+						if !valid || decoded.stop_count > MAX_PARAMETER_STOPS { continue }
+						plan = decoded
+					} else if !utf8.is_valid(ins) { continue }
+					collections.append(&m.items, Lpf_Comp_Item{kind = r.kind, score = r.score, label = lbl, detail = det, plan = plan})
 				}
 				if !ui.post(&w.client.app.main.state, lpf_on_completions, m) { lpf_comp_post_free(m) }
 				buf: [96]u8
@@ -1631,7 +1601,8 @@ worker_process_cmd :: proc(w: ^Lpf_Worker, cmd: Lpf_Cmd) -> bool {
 		w.comp_req_id = w.req_id
 		w.comp_t0 = time.monotonic_now()
 		wire.query_publish(sup.channel.ctrl, .Completion, w.req_id)
-		qp, ok := wire.encode_query_completion(w.tx_buf, cmd.byte_offset)
+		w.comp_offset = cmd.byte_offset
+		qp, ok := wire.encode_query_completion(w.tx_buf, cmd.byte_offset, reserved = wire.QUERY_COMPLETION_PLANS)
 		if ok && lpf_tr.host_push(&sup.channel, wire.Msg_Header{kind = .Query_Completion, doc_id = d.lpf_id, req_id = w.req_id, rev = d.rev}, qp) == .None {
 			w.tx_frames += 1
 		}

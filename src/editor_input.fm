@@ -58,6 +58,7 @@ editor_input :: proc(app: ^App, d: ^Doc, c: ^ui.Box, sb: ^ui.Box, e: ^Editor_Dra
 	if ui.focus_key() != c.key { return }
 	if d.version == nil { return }
 	if lpf_comp_keys(app, d) { return }
+	if parameter_keys(app, d) { return }
 	if ui.key_press(.Escape) && (app.lpf.sig.open || app.lpf.symbols.open || app.lpf.refs.open) {
 		lpf_sig_clear(&app.lpf)
 		lpf_symbols_clear(&app.lpf)

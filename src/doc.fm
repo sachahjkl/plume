@@ -85,6 +85,7 @@ Doc :: struct {
 	primary:        int,          // the selection the view follows
 	undo, redo:     collections.Array(Step),
 	group:          Edit_Kind,
+	parameters:     Parameter_Stops,
 	group_ms:       f64,
 	scroll:         [2]f32,       // the view's offset as last built, kept in the session
 	go_to:          Maybe(text.Pos),   // a place to bring into view at the next build (an open at line:col, a find)
@@ -187,6 +188,7 @@ doc_break_group :: proc(d: ^Doc) { d.group = .Other }
 doc_apply :: proc(d: ^Doc, edits: []text.Edit, kind: Edit_Kind) -> bool {
 	if !doc_writable(d) || len(edits) == 0 { return false }
 	history_push(d, kind, ui.now_ms())
+	if d.parameters.count > 0 { parameters_edit(d, edits) }
 	afters, _ := memory.make_slice(text.Pos, len(edits), context.temp_allocator)
 	v := text.replace_many(d.version, edits, afters)
 	view_carry_spans(d, d.version, v, edits)

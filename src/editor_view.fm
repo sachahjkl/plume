@@ -574,7 +574,8 @@ editor_hints_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 			x1 := x_of(e, l, min(to, row.z), row.base, e.origin_x, row.rv)
 			hint_wave(dc, x0, max(x1, x0 + e.cell), row.y + e.lh - max(math.round(2 * ui.scale()), 2), hint_colour(e.pal, h.kind))
 		}
-		if row.last {
+		// Keep the diagnostic marker but leave room to read the completion next to the caret.
+		if row.last && !(e.app.lpf.comp.open && e.app.lpf.comp.doc_id == d.id && e.app.lpf.comp.caret.line == row.line) {
 			end_x := x_of(e, l, len(l), row.base, e.origin_x, row.rv) + e.cell * HINT_GAP_CELLS
 			if fold_at(d, row.line) >= 0 { end_x += e.cell * 4 }
 			hint_message_draw(dc, e, h, end_x, row.y + e.baseline, clip.max.x)

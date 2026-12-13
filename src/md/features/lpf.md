@@ -1,5 +1,17 @@
 # LPF: language intelligence
 
+## Completion edits
+
+The provider resolves the expression before a dot. Only it knows the receiver type, compatible calls and import syntax.
+Plume requests LPF edit plans and keeps the response pool alive until the menu closes. Reject a late result if
+the selection, revision or document changed. A plain completion uses the result range. A plan supplies its own
+replacement and an optional earlier insertion. Both edits form a single undo step.
+
+Parameter stops are UTF-8 byte ranges in the replacement, independent of language. Tab and Shift+Tab select them.
+An edit inside the current parameter moves the later ranges by its byte delta. Leaving the range, undo or Escape
+ends navigation. The last Tab puts the caret after the call. Keep the selected suggestion visible in a bounded list.
+The whole row is a target. Inset its contents, not the hover or selection background.
+
 Plume uses the LPF discovery contract and the standard library transport. The editor knows no provider names.
 Discovery reads installed manifests off the interface thread. An explicit association wins, even when its executable is missing.
 No match means no disclosure of document text. Cache the route at open and resync, never search the filesystem on an edit.

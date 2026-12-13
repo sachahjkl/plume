@@ -1,0 +1,112 @@
+#module plume
+
+#import "std:strings"
+#import "std:text/utf8"
+wire :: #import "std:devenv/lpf/wire"
+#import "trame:ui"
+text :: #import "text"
+
+MAX_PARAMETER_STOPS :: 64
+
+Parameter_Stops :: struct {
+	revision: u64,
+	at, count, finish: int,
+	ranges: [MAX_PARAMETER_STOPS]struct {start, end: int},
+}
+
+completion_at_caret :: proc(d: ^Doc, c: ^Lpf_Comp_State) -> bool {
+	if !doc_writable(d) || c.doc_id != d.id || c.rev != d.revision || d.sels.count != 1 { return false }
+	s := doc_primary(d)
+	return sel_empty(s) && s.head == c.caret
+}
+
+@(private = "file")
+completion_boundary :: proc(v: ^text.Version, offset: int) -> bool {
+	if offset < 0 || offset > v.bytes { return false }
+	p := text.byte_to_pos(v, offset)
+	l := text.line(v, p.line)
+	return text.pos_to_byte(v, p) == offset && (p.col == len(l) || utf8.rune_start(l[p.col]))
+}
+
+completion_apply :: proc(app: ^App, d: ^Doc, plan: wire.Decoded_Completion_Plan) -> bool {
+	start, end := int(plan.start), int(plan.start) + int(plan.length)
+	extra := int(plan.import_at)
+	if !completion_boundary(d.version, start) || !completion_boundary(d.version, end) || !completion_boundary(d.version, extra) { return false }
+	from, to := text.byte_to_pos(d.version, start), text.byte_to_pos(d.version, end)
+	edits: [2]text.Edit
+	n := 0
+	insert := plan.text
+	if plan.import_text != "" {
+		if extra == start {
+			insert = strings.concatenate([]string{plan.import_text, insert}, context.temp_allocator) or_else ""
+			if insert == "" { return false }
+		} else {
+			p := text.byte_to_pos(d.version, extra)
+			edits[n] = {p, p, plan.import_text}
+			n += 1
+		}
+	}
+	edits[n] = {from, to, insert}
+	if !doc_apply_and_notify(app, d, edits[:n + 1], .Other) { return false }
+	base := start + len(plan.import_text)
+	p := &d.parameters
+	p^ = {revision = d.revision, count = int(plan.stop_count), finish = base + len(plan.text)}
+	for i in 0 ..< p.count {
+		stop, _ := wire.completion_stop(plan, i)
+		lo := base + int(stop.start)
+		p.ranges[i] = {lo, lo + int(stop.len)}
+	}
+	select_parameter(d, 0)
+	app.follow_caret = true
+	return true
+}
+
+@(private = "file")
+select_parameter :: proc(d: ^Doc, index: int) {
+	p := &d.parameters
+	doc_break_group(d)
+	if index >= p.count {
+		doc_caret(d, text.byte_to_pos(d.version, p.finish))
+		p.count = 0
+		return
+	}
+	p.at = max(0, index)
+	r := p.ranges[p.at]
+	doc_caret(d, text.byte_to_pos(d.version, r.start))
+	d.sels.data[0].head = text.byte_to_pos(d.version, r.end)
+}
+
+// Keep byte positions in the edited document. Parameter order need not match source order.
+parameters_edit :: proc(d: ^Doc, edits: []text.Edit) {
+	p := &d.parameters
+	if p.revision != d.revision || len(edits) != 1 { p.count = 0; return }
+	e := edits[0]
+	lo := text.pos_to_byte(d.version, text.pos_min(e.from, e.to))
+	hi := text.pos_to_byte(d.version, text.pos_max(e.from, e.to))
+	current := p.ranges[p.at]
+	if lo < current.start || hi > current.end { p.count = 0; return }
+	delta := len(e.text) - (hi - lo)
+	for i in 0 ..< p.count {
+		r := &p.ranges[i]
+		if i == p.at { r.end += delta }
+		else if r.start >= hi { r.start += delta; r.end += delta }
+		else if r.end > lo { p.count = 0; return }
+	}
+	p.finish += delta
+	p.revision += 1
+}
+
+parameter_keys :: proc(app: ^App, d: ^Doc) -> bool {
+	p := &d.parameters
+	if p.count == 0 { return false }
+	if p.revision != d.revision || d.sels.count != 1 { p.count = 0; return false }
+	s := doc_primary(d)
+	r := p.ranges[p.at]
+	if text.pos_to_byte(d.version, sel_lo(s)) < r.start || text.pos_to_byte(d.version, sel_hi(s)) > r.end { p.count = 0; return false }
+	if ui.key_press(.Escape) { p.count = 0; return true }
+	back := ui.key_press(.Tab, {.Shift})
+	if !back && !ui.key_press(.Tab) { return false }
+	select_parameter(d, p.at + (back ? -1 : 1))
+	app.follow_caret = true
+	return true
+}

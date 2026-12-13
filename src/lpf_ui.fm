@@ -334,7 +334,9 @@ lpf_hover_build :: proc(app: ^App, d: ^Doc, c: ^ui.Box, e: ^Editor_Draw) {
 // Returns true if a key was consumed by the completion menu.
 lpf_comp_keys :: proc(app: ^App, d: ^Doc) -> bool {
 	c := &app.lpf.comp
+	if c.doc_id == d.id && !c.open && ui.key_pressed_peek(.Escape) { lpf_comp_clear(&app.lpf) }
 	if !c.open || c.doc_id != d.id || c.items.count == 0 { return false }
+	if !completion_at_caret(d, c) { lpf_comp_clear(&app.lpf); return false }
 
 	if ui.key_press(.Escape) {
 		lpf_comp_clear(&app.lpf)
@@ -358,17 +360,11 @@ lpf_comp_keys :: proc(app: ^App, d: ^Doc) -> bool {
 lpf_comp_accept :: proc(app: ^App, d: ^Doc, index: int) {
 	c := &app.lpf.comp
 	if !c.open || c.doc_id != d.id || index < 0 || index >= c.items.count { return }
-	item := c.items.data[index]
-	insert_copy, _ := strings.clone(item.insert_text, context.temp_allocator)
-	from, to := c.replace_from, c.replace_to
-	lpf_comp_clear(&app.lpf)
-	edits := [1]text.Edit{{from, to, insert_copy}}
-	if doc_apply_and_notify(app, d, edits[:], .Insert) {
-		app.follow_caret = true
-	}
+	defer lpf_comp_clear(&app.lpf)
+	if completion_at_caret(d, c) { completion_apply(app, d, c.items.data[index].plan) }
 }
 
-// Auto-triggers completion while typing an identifier of 2+ characters.
+// The provider decides what a dot means, including a dot after an expression.
 lpf_maybe_trigger_comp :: proc(app: ^App, d: ^Doc) {
 	if !app.lpf.started || d == nil || d.version == nil || d.sels.count != 1 { return }
 	s := doc_primary(d)
@@ -377,7 +373,7 @@ lpf_maybe_trigger_comp :: proc(app: ^App, d: ^Doc) {
 	col := clamp(s.head.col, 0, len(l))
 	lo := col
 	for lo > 0 && is_ident_byte(l[lo - 1]) { lo -= 1 }
-	if col - lo >= 2 {
+	if (lo > 0 && l[lo - 1] == '.') || (col - lo >= 2 && d.parameters.count == 0) {
 		lpf_query_completion(app, d, s.head)
 	} else if app.lpf.comp.open {
 		lpf_comp_clear(&app.lpf)
@@ -395,63 +391,72 @@ lpf_comp_build :: proc(app: ^App, d: ^Doc, c_box: ^ui.Box, e: ^Editor_Draw) {
 	anchor := ui.Rect{{c_box.rect.min.x + x, y}, {c_box.rect.min.x + x + v.cell, y + v.line_h}}
 
 	em := ui.font_size()
-	w := em * 30
+	w := min(em * 32, ui.current_state().window_size.x - em)
 	win_h := ui.current_state().window_size.y
-	side := (anchor.max.y + em * 12 < win_h) ? ui.Popover_Side.Below : ui.Popover_Side.Above
+	side := (anchor.max.y + em * 18 < win_h || anchor.max.y < win_h * 0.5) ? ui.Popover_Side.Below : ui.Popover_Side.Above
 
 	clicked := -1
 	if ui.popover(LPF_COMP_POPOVER_ID, anchor, w, side, align_right = false) {
 		if ui.dense_scope() {
-			pad_c := math.round(em * 0.35)
-			row_h := ui.dense_row_height()
+			row_h := max(ui.dense_row_height(), math.round(em * 1.65))
 			shown := min(c.items.count, 8)
-			ui.spacer(ui.px(pad_c))
-			ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X})
-			if ui.row(id = "###lpf_comp_pad") {
-				ui.spacer(ui.px(pad_c))
-				ui.next({width = ui.fill(), height = ui.children_sum(), axis = .Y, gap = {2, 2}})
-				if ui.column(id = "###lpf_comp_list") {
-					for i in 0 ..< shown {
-						it := c.items.data[i]
-						sel := i == c.selected
-						row_bg := sel ? ui.color("accent") : ui.Color{}
-						if sel { row_bg.a = 0.22 }
-						ui.next({width = ui.fill(), height = ui.px(row_h), bg = row_bg, radius = em * 0.25, axis = .X, cross = .Center, gap = {em * 0.4, 0}})
-						row_flags := ui.Box_Flags{.Clickable, .Clip}
-						if sel { row_flags += {.Draw_Background} }
-						row_box := ui.build_box(row_flags, fmt.temp("###lpf_cmp_{}", i))
-						row_box.cursor = .Arrow
-						if ui.signal(row_box).clicked { clicked = i }
-						if ui.parent(row_box) {
-							ui.space(ui.SPACE_1)
-							ui.next({width = ui.px(em * 1.1), height = ui.pct(1), font = ui.lucide_icons(), text_align = .Center, text_pad = 0, fg = e.pal.classes[int(syntax.Class.Func)]})
-							ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###cmp_ic{}", comp_kind_icon(it.kind), i))
-							ui.next({font = e.mono, font_size = em * 0.9, text_pad = 0})
-							if sel {
-								if ui.tags("bright") { ui.label(fmt.temp("{}###cmp_lb{}", it.label, i)) }
-							} else {
-								ui.label(fmt.temp("{}###cmp_lb{}", it.label, i))
-							}
-							ui.spacer(ui.fill())
-							if it.detail != "" {
-								ui.next({font = e.mono, font_size = em * 0.82, text_pad = 0})
-								if ui.tags("weak") { ui.label(fmt.temp("{}###cmp_dt{}", it.detail, i)) }
-							}
-							ui.space(ui.SPACE_1)
-						}
+			first := clamp(c.selected - shown / 2, 0, c.items.count - shown)
+			for i in first ..< first + shown {
+				it := c.items.data[i]
+				sel := i == c.selected
+				row_bg := sel ? ui.color("accent") : ui.Color{}
+				if sel { row_bg.a = 0.15 }
+				ui.next({width = ui.fill(), height = ui.px(row_h), bg = row_bg, radius = 0, axis = .X, cross = .Center, gap = {em * 0.4, 0}})
+				row_flags := ui.Box_Flags{.Clickable, .Clip, .Draw_Hot_Effects}
+				if sel { row_flags += {.Draw_Background} }
+				row_box := ui.build_box(row_flags, fmt.temp("###lpf_cmp_{}", i))
+				row_box.cursor = .Arrow
+				if ui.signal(row_box).clicked { clicked = i }
+				if ui.parent(row_box) {
+					ui.space(ui.SPACE_1)
+					ink := it.kind == .Field ? e.pal.classes[int(syntax.Class.Type)] : ui.color("accent")
+					ui.next({width = ui.px(em * 1.1), height = ui.pct(1), font = ui.lucide_icons(), text_align = .Center, text_pad = 0, fg = ink})
+					ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###cmp_ic{}", comp_kind_icon(it.kind), i))
+					ui.next({font = e.mono, font_size = em, text_pad = 0})
+					if sel {
+						if ui.tags("bright") { ui.label(fmt.temp("{}###cmp_lb{}", it.label, i)) }
+					} else {
+						ui.label(fmt.temp("{}###cmp_lb{}", it.label, i))
 					}
+					ui.spacer(ui.fill())
+					if it.detail != "" {
+						ui.next({width = ui.text_size(strictness = 0), font = e.mono, font_size = em * 0.92, text_pad = 0})
+						if ui.tags("weak") { ui.label(fmt.temp("{}###cmp_dt{}", it.detail, i)) }
+					}
+					ui.space(ui.SPACE_1)
 				}
-				ui.spacer(ui.px(pad_c))
 			}
-			ui.spacer(ui.px(pad_c))
+			completion_preview(c.items.data[c.selected], e, em)
 		}
 	}
 	if clicked >= 0 { lpf_comp_accept(app, d, clicked) }
 }
 
+@(private = "file")
+completion_preview :: proc(it: Lpf_Comp_Item, e: ^Editor_Draw, em: f32) {
+	p := it.plan
+	if p.text == it.label && p.import_text == "" { return }
+	ui.hline(ui.fill())
+	for line, i in ([2]string{p.text, strings.trim_space(p.import_text)}) {
+		if line == "" { continue }
+		ui.next({width = ui.fill(), height = ui.px(math.round(em * 1.65)), axis = .X, cross = .Center})
+		if ui.row(id = fmt.temp("###completion_preview_{}", i)) {
+			glyph(i == 0 ? lucide.ARROW_RIGHT : lucide.PLUS, em * 2, ui.color("accent"), em)
+			ui.next({width = ui.fill(), height = ui.pct(1), font = e.mono, font_size = em * 0.95, text_pad = 0, fg = i == 0 ? ui.color("text") : ui.color("accent")})
+			ui.build_box({.Draw_Text}, fmt.temp("{}###edit", line))
+		}
+	}
+}
+
 // ---- Caret-anchored Signature Help Strip ----
 
 lpf_sig_build :: proc(app: ^App, d: ^Doc, c_box: ^ui.Box, e: ^Editor_Draw) {
+	if app.lpf.comp.open { return }
 	sig := &app.lpf.sig
 	if !sig.open || sig.doc_id != d.id || sig.label == "" || d.version == nil { return }
 	if ui.key_press(.Escape) { lpf_sig_clear(&app.lpf); return }
@@ -531,44 +536,33 @@ lpf_symbols_build :: proc(app: ^App, d: ^Doc, c_box: ^ui.Box, e: ^Editor_Draw) {
 	clicked := -1
 	if ui.popover(LPF_SYMBOLS_POPOVER_ID, anchor, w, side, align_right = false) {
 		if ui.dense_scope() {
-			pad_c := math.round(em * 0.45)
 			row_h := ui.dense_row_height()
 			shown := min(sy.items.count, 12)
-			ui.spacer(ui.px(pad_c))
-			ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X})
-			if ui.row(id = "###lpf_sym_pad") {
-				ui.spacer(ui.px(pad_c))
-				ui.next({width = ui.fill(), height = ui.children_sum(), axis = .Y, gap = {0, 2}})
-				if ui.column(id = "###lpf_sym_list") {
-					ui.next({width = ui.fill(), height = ui.px(math.round(em * 1.25))})
-					if ui.row(.Center, id = "###lpf_sym_hdr") {
-						ui.next({text_pad = 0, font_size = math.round(em * 0.85)})
-						if ui.tags("weak") { ui.label(fmt.temp("{} ({})###lpf_sym_title", tr("Document symbols"), sy.items.count)) }
-					}
-					ui.hline(ui.fill())
-					for i in 0 ..< shown {
-						it := sy.items.data[i]
-						icon, _ := symbol_kind_meta(it.kind)
-						ui.next({width = ui.fill(), height = ui.px(row_h), radius = em * 0.25, axis = .X, cross = .Center, gap = {em * 0.4, 0}})
-						row_box := ui.build_box({.Clickable, .Clip}, fmt.temp("###lpf_sym_{}", i))
-						row_box.cursor = .Arrow
-						if ui.signal(row_box).clicked { clicked = i }
-						if ui.parent(row_box) {
-							ui.space(ui.SPACE_1)
-							ui.next({width = ui.px(em * 1.1), height = ui.pct(1), font = ui.lucide_icons(), text_align = .Center, text_pad = 0, fg = e.pal.classes[int(syntax.Class.Func)]})
-							ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###sym_ic{}", icon, i))
-							ui.next({font = e.mono, font_size = em * 0.9, text_pad = 0})
-							ui.label(fmt.temp("{}###sym_nm{}", it.name, i))
-							ui.spacer(ui.fill())
-							ui.next({font = e.mono, font_size = em * 0.82, text_pad = 0})
-							if ui.tags("weak") { ui.label(fmt.temp(":{}###sym_ln{}", it.pos.line + 1, i)) }
-							ui.space(ui.SPACE_1)
-						}
-					}
-				}
-				ui.spacer(ui.px(pad_c))
+			ui.next({width = ui.fill(), height = ui.px(math.round(em * 1.25))})
+			if ui.row(.Center, id = "###lpf_sym_hdr") {
+				ui.next({text_pad = em * 0.6, font_size = math.round(em * 0.85)})
+				if ui.tags("weak") { ui.label(fmt.temp("{} ({})###lpf_sym_title", tr("Document symbols"), sy.items.count)) }
 			}
-			ui.spacer(ui.px(pad_c))
+			ui.hline(ui.fill())
+			for i in 0 ..< shown {
+				it := sy.items.data[i]
+				icon, _ := symbol_kind_meta(it.kind)
+				ui.next({width = ui.fill(), height = ui.px(row_h), radius = 0, axis = .X, cross = .Center, gap = {em * 0.4, 0}})
+				row_box := ui.build_box({.Clickable, .Clip, .Draw_Hot_Effects}, fmt.temp("###lpf_sym_{}", i))
+				row_box.cursor = .Arrow
+				if ui.signal(row_box).clicked { clicked = i }
+				if ui.parent(row_box) {
+					ui.space(ui.SPACE_1)
+					ui.next({width = ui.px(em * 1.1), height = ui.pct(1), font = ui.lucide_icons(), text_align = .Center, text_pad = 0, fg = e.pal.classes[int(syntax.Class.Func)]})
+					ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###sym_ic{}", icon, i))
+					ui.next({font = e.mono, font_size = em * 0.9, text_pad = 0})
+					ui.label(fmt.temp("{}###sym_nm{}", it.name, i))
+					ui.spacer(ui.fill())
+					ui.next({font = e.mono, font_size = em * 0.82, text_pad = 0})
+					if ui.tags("weak") { ui.label(fmt.temp(":{}###sym_ln{}", it.pos.line + 1, i)) }
+					ui.space(ui.SPACE_1)
+				}
+			}
 		}
 	}
 	if clicked >= 0 && clicked < sy.items.count {
@@ -598,52 +592,41 @@ lpf_refs_build :: proc(app: ^App, d: ^Doc, c_box: ^ui.Box, e: ^Editor_Draw) {
 	clicked := -1
 	if ui.popover(LPF_REFS_POPOVER_ID, anchor, w, side, align_right = false) {
 		if ui.dense_scope() {
-			pad_c := math.round(em * 0.45)
 			row_h := ui.dense_row_height()
 			shown := min(rf.items.count, 12)
-			ui.spacer(ui.px(pad_c))
-			ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X})
-			if ui.row(id = "###lpf_ref_pad") {
-				ui.spacer(ui.px(pad_c))
-				ui.next({width = ui.fill(), height = ui.children_sum(), axis = .Y, gap = {0, 2}})
-				if ui.column(id = "###lpf_ref_list") {
-					ui.next({width = ui.fill(), height = ui.px(math.round(em * 1.25))})
-					if ui.row(.Center, id = "###lpf_ref_hdr") {
-						ui.next({text_pad = 0, font_size = math.round(em * 0.85)})
-						if ui.tags("weak") { ui.label(fmt.temp("{} ({})###lpf_ref_title", tr("References"), rf.items.count)) }
-					}
-					ui.hline(ui.fill())
-					for i in 0 ..< shown {
-						it := rf.items.data[i]
-						target_d := doc_by_id(app, it.doc_id)
-						if target_d == nil && it.doc_id == rf.doc_id { target_d = d }
-						preview := ""
-						if target_d != nil && target_d.version != nil && it.pos.line >= 0 && it.pos.line < text.line_count(target_d.version) {
-							preview = strings.trim_space(text.line(target_d.version, it.pos.line))
-						}
-						where_name := target_d != nil ? target_d.title : it.path
-						ui.next({width = ui.fill(), height = ui.px(row_h), radius = em * 0.25, axis = .X, cross = .Center, gap = {em * 0.4, 0}})
-						row_box := ui.build_box({.Clickable, .Clip}, fmt.temp("###lpf_ref_{}", i))
-						row_box.cursor = .Arrow
-						if ui.signal(row_box).clicked { clicked = i }
-						if ui.parent(row_box) {
-							ui.space(ui.SPACE_1)
-							ui.next({width = ui.px(em * 1.1), height = ui.pct(1), font = ui.lucide_icons(), text_align = .Center, text_pad = 0, fg = e.pal.classes[int(syntax.Class.Func)]})
-							ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###ref_ic{}", lucide.ARROW_UP_RIGHT, i))
-							ui.next({font = e.mono, font_size = em * 0.85, text_pad = 0})
-							if ui.tags("weak") { ui.label(fmt.temp("{}:{}###ref_loc{}", where_name, it.pos.line + 1, i)) }
-							if preview != "" {
-								ui.next({font = e.mono, font_size = em * 0.88, text_pad = 0})
-								ui.label(fmt.temp("{}###ref_pv{}", preview, i))
-							}
-							ui.spacer(ui.fill())
-							ui.space(ui.SPACE_1)
-						}
-					}
-				}
-				ui.spacer(ui.px(pad_c))
+			ui.next({width = ui.fill(), height = ui.px(math.round(em * 1.25))})
+			if ui.row(.Center, id = "###lpf_ref_hdr") {
+				ui.next({text_pad = em * 0.6, font_size = math.round(em * 0.85)})
+				if ui.tags("weak") { ui.label(fmt.temp("{} ({})###lpf_ref_title", tr("References"), rf.items.count)) }
 			}
-			ui.spacer(ui.px(pad_c))
+			ui.hline(ui.fill())
+			for i in 0 ..< shown {
+				it := rf.items.data[i]
+				target_d := doc_by_id(app, it.doc_id)
+				if target_d == nil && it.doc_id == rf.doc_id { target_d = d }
+				preview := ""
+				if target_d != nil && target_d.version != nil && it.pos.line >= 0 && it.pos.line < text.line_count(target_d.version) {
+					preview = strings.trim_space(text.line(target_d.version, it.pos.line))
+				}
+				where_name := target_d != nil ? target_d.title : it.path
+				ui.next({width = ui.fill(), height = ui.px(row_h), radius = 0, axis = .X, cross = .Center, gap = {em * 0.4, 0}})
+				row_box := ui.build_box({.Clickable, .Clip, .Draw_Hot_Effects}, fmt.temp("###lpf_ref_{}", i))
+				row_box.cursor = .Arrow
+				if ui.signal(row_box).clicked { clicked = i }
+				if ui.parent(row_box) {
+					ui.space(ui.SPACE_1)
+					ui.next({width = ui.px(em * 1.1), height = ui.pct(1), font = ui.lucide_icons(), text_align = .Center, text_pad = 0, fg = e.pal.classes[int(syntax.Class.Func)]})
+					ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###ref_ic{}", lucide.ARROW_UP_RIGHT, i))
+					ui.next({font = e.mono, font_size = em * 0.85, text_pad = 0})
+					if ui.tags("weak") { ui.label(fmt.temp("{}:{}###ref_loc{}", where_name, it.pos.line + 1, i)) }
+					if preview != "" {
+						ui.next({font = e.mono, font_size = em * 0.88, text_pad = 0})
+						ui.label(fmt.temp("{}###ref_pv{}", preview, i))
+					}
+					ui.spacer(ui.fill())
+					ui.space(ui.SPACE_1)
+				}
+			}
 		}
 	}
 	if clicked >= 0 && clicked < rf.items.count {

@@ -285,9 +285,9 @@ lpf_hover_build :: proc(app: ^App, d: ^Doc, c: ^ui.Box, e: ^Editor_Draw) {
 					}
 				}
 
-				// 4. Compact interactive action bar (Button_Size.Small inside dense_scope)
-				ui.hline(ui.fill())
-				if ui.dense_scope() {
+				if hv.has_def || hv.signature != "" {
+					ui.hline(ui.fill())
+					action_height := math.round(em * 2.4)
 					ui.next({width = ui.fill(), height = ui.children_sum()})
 					if ui.row(.Center, id = "###hov_actions") {
 						if hv.has_def {
@@ -295,28 +295,26 @@ lpf_hover_build :: proc(app: ^App, d: ^Doc, c: ^ui.Box, e: ^Editor_Draw) {
 								"lpf_hov_goto",
 								tr("Go to definition"),
 								icon = lucide.ARROW_UP_RIGHT,
-								o = {face = .Raised, intent = .Primary, size = .Small, icon_font = ui.lucide_icons(), tip = "F12"},
+								o = {face = .Ghost, intent = .Primary, height = action_height, icon_font = ui.lucide_icons()},
 							)
 							if def_sig.clicked {
 								do_goto = true
 							}
 							ui.space(ui.SPACE_1)
+							if ui.tags("weak") { ui.label("F12###hov_f12") }
 						}
+						ui.spacer(ui.fill())
 						if hv.signature != "" {
 							cp_sig := ui.button(
 								"lpf_hov_copy",
-								tr("Copy signature"),
 								icon = lucide.COPY,
-								o = {face = .Ghost, size = .Small, icon_font = ui.lucide_icons()},
+								o = {face = .Ghost, height = action_height, width = ui.px(action_height), icon_font = ui.lucide_icons(), tip = tr("Copy signature")},
 							)
 							if cp_sig.clicked {
 								platform.set_clipboard(app.main.win, hv.signature)
 								say(app, tr("Signature copied"))
 							}
 						}
-						ui.spacer(ui.fill())
-						ui.next({text_pad = 0, font_size = math.round(em * 0.8)})
-						if ui.tags("weak") { ui.label("F12###hov_f12") }
 					}
 				}
 			}

@@ -69,6 +69,8 @@ The LPF worker starts without a temporary allocator. Use its heap for PATH looku
 
 ## UI surfaces
 
+Use the normal control height for hover actions. Keep F12 beside the definition action and the copy icon at the other end.
+
 A pointer hover belongs to one visit to a word. Leaving it resets the dwell timer and permits a new request at the same position.
 
 - **Diagnostics:** LPF diagnostics map into `Doc.hints` with `recipe = "LPF"` so they reuse Plume's existing wavy underlines, margin dots, inline messages, and tooltips without clobbering recipe-run hints.

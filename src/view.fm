@@ -169,13 +169,18 @@ build_title :: proc(app: ^App, em: f32) {
 // The dock: the documents and the panels, each in its stack of tabs.
 @(private = "file")
 dock_build :: proc(app: ^App, em: f32) {
-	if app.docs.count == 0 {
+	document_drag_out(app)
+	if app.docs.count == 0 || (app.document_windows.count > 0 && app.dock.floats.count == 0 &&
+	    ui.dock_is_leaf(&app.dock, app.dock.main) && ui.dock_tab_count(&app.dock, app.dock.main) == 0) {
 		ui.next({width = ui.fill(), height = ui.fill()})
-		if ui.column() { empty_view(app) }
+		if ui.column() {
+			if app.docs.count != 0 { document_empty_strip(app, em) }
+			empty_view(app)
+		}
 		return
 	}
 	ui.next({width = ui.fill(), height = ui.fill()})
-	ui.dock_begin(&app.dock, "###dock", {title = dock_title, user = app, close_buttons = true, on_save = proc(user: rawptr, d: ^ui.Dock) { session_dirty((^App)(user)) }})
+	ui.dock_begin(&app.dock, "###dock", {title = dock_title, user = app, close_buttons = true, strip_end = document_strip, on_save = proc(user: rawptr, d: ^ui.Dock) { session_dirty((^App)(user)) }})
 	for d in collections.to_slice(&app.docs) {
 		if ui.dock_panel(&app.dock, d.id) { doc_build(app, d, em) }
 	}
@@ -205,7 +210,6 @@ dock_build :: proc(app: ^App, em: f32) {
 	if app.docs.count == 0 { app.current = 0 }
 }
 
-@(private = "file")
 dock_title :: proc(user: rawptr, panel: u32) -> string {
 	app := (^App)(user)
 	// (a dot after the name while it holds edits; a lock when it cannot be written)
@@ -220,7 +224,6 @@ dock_title :: proc(user: rawptr, panel: u32) -> string {
 }
 
 // A document's panel: the bars over it, then its editor (or why it shows none).
-@(private = "file")
 doc_build :: proc(app: ^App, d: ^Doc, em: f32) {
 	ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
 	if ui.column(id = fmt.temp("###doc{}", d.id)) {

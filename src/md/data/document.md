@@ -4,6 +4,13 @@
 held), its encoding and ending, its selections, its undo and redo steps, its view's caches, its folds, its margin's
 changes and its find's matches. It is the interface's thread's alone.
 
+The application owns each document until the tab closes. A native window borrows it. Reopening its path would lose
+unsaved text, history and the link to work in flight. The dock keeps the tab until Trame creates the window.
+Inside the main window the dock handles splits and reordering. Outside it, Tab_Out carries only the document id.
+On return the destination is a stack and a gap. Closing the window restores the original gap if its stack still exists.
+Each window has its own input and scroll boxes. Seed the new box from the document, even when an old box still exists.
+Retire a window between frames so its last build can finish before Trame frees its state.
+
 - **Edited** is `version != saved` (a pointer compare) or a format switched (`format_changed`). An undo back to the
   saved version is not edited: the pointer is the same.
 - **Selections**: an anchor and a head each, the primary the one the view follows. After each change they are sorted and

@@ -53,6 +53,8 @@ EDIT_GROUP_MS :: 1000
 UNDO_KEPT :: 2000
 
 Doc :: struct {
+	window:         ^Document_Window,
+	restore_scroll: bool,
 	id:             u32,          // its panel in the dock, and its name in the session
 	path:           string,       // "": a new text with no file yet (owned)
 	title:          string,       // its tab's name (owned)

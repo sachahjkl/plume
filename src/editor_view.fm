@@ -152,6 +152,10 @@ editor_build :: proc(app: ^App, d: ^Doc) {
 		sb := ui.build_box(flags, fmt.temp("###text{}", d.id))
 		draw_data.scroll = sb
 		v.box_key = u64(sb.key)
+		if d.restore_scroll {
+			sb.view_off, sb.view_target = d.scroll, d.scroll
+			d.restore_scroll = false
+		}
 		_ = ui.signal(sb)
 		view := [2]f32{sb.size.x - mm_w, sb.size.y}
 		if view.x <= 0 { view = {800, 600} }

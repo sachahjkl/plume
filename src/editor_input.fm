@@ -30,7 +30,7 @@ editor_type_early :: proc(app: ^App) {
 	for r in collections.to_slice(&st.typed) {
 		if electric_character(rune(r)) { return }
 	}
-	s := take_typed(app)
+	s := take_typed()
 	if s == "" { return }
 	sel := doc_primary(d)
 	edits := [1]text.Edit{{sel_lo(sel), sel_hi(sel), s}}
@@ -253,8 +253,8 @@ char_kind :: proc(r: rune) -> int {
 // Typing
 
 @(private = "file")
-take_typed :: proc(app: ^App) -> string {
-	st := &app.main.state
+take_typed :: proc() -> string {
+	st := ui.current_state()
 	if st.typed.count > 0 && .Ctrl not_in st.typed_mods && .Alt not_in st.typed_mods {
 		b := strings.builder_make(0, context.temp_allocator)
 		for r in collections.to_slice(&st.typed) { if r >= ' ' && r != 0x7f { strings.builder_write_rune(&b, rune(r)) } }
@@ -266,7 +266,7 @@ take_typed :: proc(app: ^App) -> string {
 
 @(private = "file")
 keys_typing :: proc(app: ^App, d: ^Doc) -> (typed: string) {
-	typed = take_typed(app)
+	typed = take_typed()
 	if typed != "" { insert_typed(app, d, typed) }
 	if d.results {
 		if ui.key_press(.Return) { results_go(app, d, doc_primary(d).head.line) }

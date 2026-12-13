@@ -126,6 +126,8 @@ App :: struct {
 	next_id:       u32,
 	current:       u32,          // the document the keys and the find act on (0: none)
 	dock:          ui.Dock,
+	tab_out:       ui.Tab_Out,
+	document_windows: collections.Array(^Document_Window),
 	folder:        string,       // the folder of the tree and of find in files (owned; "": none)
 	files:         ui.File_Tree,   // the folder's files
 	git_status:    Git_Status,     // the folder's git letters
@@ -222,6 +224,7 @@ app_open :: proc(o: App_Options) -> ^App {
 	app.next_id = DOC_FIRST_ID
 	app.opened = collections.array_make(string, 0, heap)
 	app.docs = collections.array_make(^Doc, 0, heap)
+	app.document_windows = collections.array_make(^Document_Window, 0, heap)
 	app.closed = collections.array_make(Open_Request, 0, heap)
 	app.docs_gone = collections.array_make(^Doc, 0, heap)
 	app.exe, _ = strings.clone(process.executable_path(), heap)
@@ -267,6 +270,8 @@ app_open :: proc(o: App_Options) -> ^App {
 	ui.views_init(&app.views, o.headless ? {} : {path = state_path("views.txt")})
 	ui.set_views(&h.state, &app.views)
 	ui.views_set_windows(&app.views, host.view_windows(h.shared))
+	app.tab_out.renderer = &app.shared.r
+	app.tab_out.program = {user = app, ended = document_drop}
 	side_views_register(app)
 	ui.keymap_known(&app.keymap, slice.enumerated_array(&ACTIONS))
 	ui.keymap_use(&h.state, &app.keymap)
@@ -329,6 +334,7 @@ app_step :: proc(app: ^App) {
 	}
 	if !app.quit && !platform.is_closed(app.main.win) {
 		host.host_frame(&app.main)
+		document_windows_step(app)
 		if app.lpf.show_timeline { lpf_timing_finish(app) }
 	}
 	if app.phases[.First_Frame] == 0 { phase(app, .First_Frame) }
@@ -355,7 +361,11 @@ reopen_tab :: proc(app: ^App) {
 
 // The documents removed since the last step: their frame is drawn, nothing reads them now.
 docs_gone_free :: proc(app: ^App) {
-	for d in collections.to_slice(&app.docs_gone) { view_destroy(&d.view); doc_destroy(d) }
+	for d in collections.to_slice(&app.docs_gone) {
+		document_window_destroy(app, d)
+		view_destroy(&d.view)
+		doc_destroy(d)
+	}
 	collections.clear(&app.docs_gone)
 }
 
@@ -382,6 +392,9 @@ app_close :: proc(app: ^App) {
 	crash_bar.destroy(&app.crash_bar)
 	// (the terminals before the views and the window: a grid's box is the window's until its next build)
 	shells_destroy(app)
+	docs_gone_free(app)
+	for d in collections.to_slice(&app.docs) { document_window_destroy(app, d) }
+	ui.tab_out_destroy(&app.tab_out)
 	ui.views_destroy(&app.views)
 	host.host_close(&app.main)
 	prefs_page.install_launch(&app.install)
@@ -404,6 +417,7 @@ app_free :: proc(app: ^App) {
 	collections.destroy(&app.docs)
 	docs_gone_free(app)
 	collections.destroy(&app.docs_gone)
+	collections.destroy(&app.document_windows)
 	for r in collections.to_slice(&app.closed) { memory.free(r.path, heap) }
 	collections.destroy(&app.closed)
 	ui.dock_destroy(&app.dock)
@@ -665,7 +679,9 @@ doc_remove :: proc(app: ^App, d: ^Doc) {
 		app.current = 0
 		docs := collections.to_slice(&app.docs)
 		for x in docs { if ui.dock_shown(&app.dock, x.id) { app.current = x.id } }
-		if app.current == 0 && len(docs) > 0 { app.current = docs[len(docs) - 1].id }
+		if app.current == 0 {
+			for x in docs { if ui.dock_has(&app.dock, x.id) { app.current = x.id } }
+		}
 	}
 	if app.find.doc == d.id { find_result_clear(&d.find) }
 	if d.path != "" && d.version != nil {

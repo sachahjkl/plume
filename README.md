@@ -36,7 +36,8 @@ One small native program, written in [Formula](https://github.com/sachahjkl/form
 - **Find and replace**: patterns and their groups, the case, whole words, inside the selection; find in the folder's
   files (Ctrl+Shift+F).
 - **Changes since the last commit** in the margin; a click shows what was there and puts it back.
-- **Tabs and panes**: drag a tab to split; the folder's tree (Ctrl+B).
+- **Tabs and panes**: drag a tab to split a pane or outside the window to edit separately.
+  Drag the tab back between tabs, or close its window to return it. Ctrl+B opens the folder tree.
 - **Nothing lost**: the session keeps the tabs, the carets and the unsaved text; a file changed on the disk is read
   again, or you choose, and a save never writes over it unasked; a save is whole or not at all.
 - **Files as they are**: UTF-8 with or without its mark, UTF-16, Latin-1; LF or CRLF; kept byte for byte, and switched

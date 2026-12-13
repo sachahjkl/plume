@@ -13,6 +13,7 @@ fmt :: #import "std:format"
 #import "trame:draw"
 #import "trame:font"
 host :: #import "trame:host"
+#import "trame:platform"
 session :: #import "trame:testkit/session"
 #import "trame:ui"
 text :: #import "text"
@@ -24,6 +25,101 @@ open_text :: proc(t: ^testing.T, body: string, name := "t.txt") -> (^session.Ses
 	session.wait_until(s, app, doc_ready, "the file")
 	session.frames(s, 2)
 	return s, app, current_doc(app)
+}
+
+@(test)
+document_window_round_trip :: proc(t: ^testing.T) {
+	b := strings.builder_make(0, context.temp_allocator)
+	for i in 0 ..< 200 { fmt.write(&b, "line {}\n", i) }
+	s, app, d := open_text(t, strings.to_string(&b))
+	app.tab_out.transport_set = .Window
+	session.type_text(s, "edited")
+	session.key(s, .Left, {.Shift})
+	version, sel, undo := d.version, doc_primary(d), d.undo.count
+	sb := session.get(s, "text100")
+	sb.view_off.y, sb.view_target.y = 400, 400
+	session.frames(s, 2)
+	tab := session.get(s, "dock_tab_100")
+	session.drag(s, tab.rect.min + [2]f32{12, 12}, {100, -90})
+	session.frames(s, 6)
+	if !testing.expect(t, d.window != nil && !ui.dock_has(&app.dock, d.id), "dragging the last tab opens its window") { return }
+	child := session.view_window(s, &d.window.views, DOCUMENT_VIEW)
+	if !testing.expect(t, child != nil, "the native host has a headless child") { return }
+	testing.expect_value(t, d.scroll.y, f32(400))
+	testing.expect_value(t, doc_primary(d), sel)
+	testing.expect_value(t, d.undo.count, undo)
+	testing.expect(t, d.version == version && doc_edited(d), "the unsaved version is still live")
+	session.type_text(child, "!")
+	testing.expect(t, d.version != version, "typing in the child edits the same document")
+	session.key(child, .Z, {.Ctrl})
+	testing.expect(t, d.version == version, "undo in the child restores the version before typing")
+	disk_changed(app, d.path, d.stamp + 1)
+	testing.expect(t, d.disk_changed, "a watch notification reaches the detached document")
+	left := doc_untitled(app)
+	right := doc_untitled(app)
+	session.frames(s, 2)
+	leaf := ui.dock_leaf_of(&app.dock, left.id)
+	sb = session.get(child, "text100")
+	sb.view_off.y, sb.view_target.y = 620, 620
+	session.frames(s, 2)
+	platform.move_window(child.win, 980, 100)
+	source := session.get(child, "document_tab").rect
+	dest := session.get(s, "dock_tab_102").rect
+	session.drag(child, (source.min + source.max) * 0.5, dest.min + [2]f32{2, 10} - [2]f32{980, 100})
+	session.frames(s, 2)
+	tabs := ui.dock_tabs(&app.dock, leaf)
+	if !testing.expect_value(t, len(tabs), 3) { return }
+	testing.expect(t, tabs[0] == left.id && tabs[1] == d.id && tabs[2] == right.id, "the tab lands in the chosen gap")
+	testing.expect(t, d.window == nil && current_doc(app) == d && d.version == version && d.disk_changed, "the live document returns")
+	testing.expect_value(t, d.scroll.y, f32(620))
+	testing.expect_value(t, doc_primary(d), sel)
+	testing.expect_value(t, app.closed.count, 0)
+}
+
+@(test)
+document_window_cancel_refusal_and_close :: proc(t: ^testing.T) {
+	s, app, d := open_text(t, "original")
+	session.type_text(s, "unsaved")
+	version := d.version
+	app.tab_out.transport_set = .Window
+	tab := session.get(s, "dock_tab_100")
+	session.press(s, tab.rect.min + [2]f32{12, 12})
+	session.move(s, {40, -80})
+	testing.expect(t, app.tab_out.phase == .Lifted, "the tab is lifted")
+	session.key(s, .Escape)
+	session.release(s, {40, -80})
+	testing.expect(t, d.window == nil && ui.dock_shown(&app.dock, d.id), "Escape cancels the transfer")
+	e := ui.Tab_Out_End{kind = .New_Window, tab = u64(d.id), from = {window = app.main.win, bar = u64(app.dock.main)}}
+	windows := app.views.windows
+	app.views.windows = {}
+	document_drop(app, e)
+	session.frames(s, 3)
+	app.views.windows = windows
+	testing.expect(t, d.window == nil && ui.dock_shown(&app.dock, d.id), "a refused opening keeps its tab")
+	document_drop(app, e)
+	session.frames(s, 6)
+	if !testing.expect(t, d.window != nil, "another opening succeeds") { return }
+	child := session.view_window(s, &d.window.views, DOCUMENT_VIEW)
+	source := session.get(child, "document_tab").rect
+	session.press(child, (source.min + source.max) * 0.5)
+	session.move(child, {100, 230})
+	session.key(child, .Escape)
+	session.release(child, {100, 230})
+	if !testing.expect(t, d.window != nil && app.tab_out.phase == .Idle, "Escape keeps the child window") { return }
+	ui.view_window_close_asked(ui.view_window_state(&d.window.views, DOCUMENT_VIEW))
+	session.frames(s, 3)
+	testing.expect(t, d.window == nil && ui.dock_shown(&app.dock, d.id), "closing the window restores the tab")
+	testing.expect(t, d.version == version && doc_edited(d) && app.docs.count == 1, "no edits lost")
+	document_drop(app, e)
+	session.frames(s, 6)
+	if !testing.expect(t, d.window != nil, "the document detaches again") { return }
+	child = session.view_window(s, &d.window.views, DOCUMENT_VIEW)
+	platform.move_window(child.win, 980, 100)
+	source = session.get(child, "document_tab").rect
+	dest := session.get(s, "empty_strip").rect
+	session.drag(child, (source.min + source.max) * 0.5, (dest.min + dest.max) * 0.5 - [2]f32{980, 100})
+	session.frames(s, 2)
+	testing.expect(t, d.window == nil && current_doc(app) == d, "the empty dock accepts the last tab")
 }
 
 @(test)

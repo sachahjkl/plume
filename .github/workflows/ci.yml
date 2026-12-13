@@ -71,9 +71,6 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Use Plume's Formula revision for the LPF codec
-        shell: bash
-        run: cp flake.lock ext/trame/flake.lock
       - uses: ./ext/trame/.github/actions/setup-formula
 
       - name: Restore D3D12 runtime cache

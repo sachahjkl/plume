@@ -146,7 +146,7 @@ row_pictures_match_direct_text_after_edits :: proc(t: ^testing.T) {
 		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
 			if len(app.row_pictures) < 4 { return false }
 			for row in app.row_pictures[:4] {
-				if row.picture.slug_runs.count != 0 { return false }
+				if row.picture.retry_frame != 0 { return false }
 			}
 			return true
 		}, "the row cache replaces temporary outlines with atlas glyphs")

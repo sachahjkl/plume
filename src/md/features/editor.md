@@ -64,7 +64,7 @@ The caret, selections, marks and guides change independently. Draw them live in 
 Bound storage across all documents. A slot already used in this frame cannot change until the renderer submits it.
 Keep fractional transforms on the direct path so replay never changes the pixel grid.
 For atlas-sized text, the first draw can use temporary outlines while a worker prepares the glyphs.
-Record those rows again on the next draw. Otherwise the cache preserves the outlines after the atlas is ready.
+Trame marks those pictures stale on the next frame. Plume records the row again when replay reports it stale.
 
 - An edit creates new blocks for the lines it touches. Before the old version is released, `view_carry_spans` copies
   the previous version's cached spans onto the new blocks (exact matches for untouched and swapped lines, clamped spans

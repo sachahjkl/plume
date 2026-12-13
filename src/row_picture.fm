@@ -48,9 +48,7 @@ paint_row_text :: proc(dc: ^draw.Context, e: ^Editor_Draw, vrow: int, l: string,
 	key := Row_Key{d.id, block, colours, index, rv.av, rv.zv, base, d.view.tab,
 		e.mono, font.word_epoch(dc.fonts), e.size, e.cell, e.pad, at.x, vx0, vx1, e.pal.classes}
 	move := draw.affine_translate({0, math.round(at.y)})
-	// Small glyphs use outlines only until the atlas worker has prepared their coverage.
-	pending := e.size <= font.SLUG_ATLAS_MAX_PPEM && row.picture.slug_runs.count != 0
-	if !pending && row.key == key && draw.replay(dc, &row.picture, move, compare = true) != .Stale { return }
+	if row.key == key && draw.replay(dc, &row.picture, move, compare = true) != .Stale { return }
 	row.key = key
 	draw.picture_begin(dc, &row.picture)
 	draw_row_text(dc, e, dc.fonts, l, rv.av, rv.zv, base, rv.cells_av, {at.x, 0}, spans, vx0, vx1)

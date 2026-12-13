@@ -254,6 +254,26 @@ lpf_standard_module_definition :: proc(t: ^testing.T) {
 	for line in 0 ..< text.line_count(target.version) {
 		col := strings.index(text.line(target.version, line), "format_template_to_writer(")
 		if col < 0 { continue }
+		// Exercise the in-memory override even when the package lives in a read-only store.
+		locked := target.read_only
+		target.read_only = false
+		pos := text.Pos{line, col}
+		changed := doc_apply(target, []text.Edit{{from = pos, to = pos, text = "missing_"}}, .Insert)
+		if !testing.expect(t, changed, "the test edit reached the buffer") { return }
+		lpf_doc_sync(app, target)
+		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+			for h in collections.to_slice(&current_doc(app).hints) {
+				if h.recipe == LPF_RECIPE_TAG && h.kind == .Error && strings.index(h.message, "missing_format_template_to_writer") >= 0 { return true }
+			}
+			return false
+		}, "the provider reports the unsaved typo")
+		testing.expect(t, doc_undo(target), "undo the test edit")
+		target.read_only = locked
+		lpf_doc_sync(app, target)
+		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+			d := current_doc(app)
+			return d.lpf_timing.phase == .Complete && d.lpf_timing.revision == d.revision && d.lpf_count == 0
+		}, "undo cleared the diagnostic")
 		doc_caret(target, {line, col + 2})
 		action_run(app, .Go_To_Definition)
 		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {

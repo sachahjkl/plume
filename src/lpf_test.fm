@@ -224,6 +224,48 @@ main :: proc() {
 }
 
 @(test)
+lpf_standard_module_definition :: proc(t: ^testing.T) {
+	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" { return }
+	source := "#module demo\nfmt :: #import \"std:format\"\nshow :: proc() { fmt.print(\"ok\") }\n"
+	path := write_file(t, "demo.fm", transmute([]u8)source)
+	s, app := start(t, []Open_Request{{path = path}})
+	session.wait_until(s, app, doc_ready, "demo.fm loaded")
+	lpf_start(app)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return lpf_current_stats(app).state == .Ready
+	}, "Formula connected")
+	d := current_doc(app)
+	doc_caret(d, {2, strings.index(text.line(d.version, 2), "print") + 1})
+	action_run(app, .Go_To_Definition)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return doc_ready(s, app) && app.lpf.def_flash_doc == current_doc(app).id
+	}, "F12 reached the standard library")
+	target := current_doc(app)
+	testing.expect(t, strings.has_prefix(text.line(target.version, doc_primary(target).head.line), "print ::"), "caret on print")
+	// An empty hint list before the first reply proves nothing.
+	app.lpf.show_timeline = true
+	lpf_doc_sync(app, target)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return current_doc(app).lpf_timing.phase == .Complete
+	}, "standard module diagnostics received")
+	for h in collections.to_slice(&target.hints) {
+		if h.recipe == LPF_RECIPE_TAG && h.kind == .Error { testing.expect(t, false, h.message); return }
+	}
+	for line in 0 ..< text.line_count(target.version) {
+		col := strings.index(text.line(target.version, line), "format_template_to_writer(")
+		if col < 0 { continue }
+		doc_caret(target, {line, col + 2})
+		action_run(app, .Go_To_Definition)
+		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+			doc := current_doc(app)
+			return doc_ready(s, app) && app.lpf.def_flash_doc == doc.id && strings.has_prefix(text.line(doc.version, doc_primary(doc).head.line), "format_template_to_writer ::")
+		}, "F12 reached the sibling declaration")
+		return
+	}
+	testing.expect(t, false, "missing call in std:format")
+}
+
+@(test)
 lpf_formula_import_definition :: proc(t: ^testing.T) {
 	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" { return }
 	source := "#module demo\ns :: #import \"std:strings\"\ncheck :: proc() -> bool { return s.contains(\"abc\", \"a\") }\n"

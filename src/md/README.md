@@ -68,6 +68,9 @@ shape. The plan is [ROADMAP.md](../../ROADMAP.md); the developer's how-to is [do
 - Each test writes its own files. Headless tests use software rendering by default.
   The release build's scroll probe measures hardware frames without opening a desktop window.
 
+On a tag push, publication requires the master CI run for the same commit.
+Manual builds run their own checks. The Linux package uses Debian for its glibc baseline.
+
 ## File Index
 
 - [data/text.md](data/text.md): versions and blocks, edits, encodings and endings, why not a rope or a piece table

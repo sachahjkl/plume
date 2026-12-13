@@ -50,6 +50,7 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 		install_follow(app)
 		about_build(app)
 	}
+	ui.tab_out_card(&app.tab_out, h.win)
 	if app.lpf.complete_after_build != 0 {
 		if app.current == app.lpf.complete_after_build { lpf_maybe_trigger_comp(app, current_doc(app)) }
 		app.lpf.complete_after_build = 0

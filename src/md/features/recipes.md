@@ -1,9 +1,9 @@
 # Recipes
 
 A recipe is a command of the project that plume runs: build, test, run. The palette lists them (Ctrl+Shift+R), each
-runs in a terminal of the toolkit (trame's local-terminal.md) in the Terminal panel below the documents
-(Ctrl+` opens or focuses the terminal, and closes it when it already has focus; Ctrl+Shift+` focuses it without closing;
-Ctrl+1 returns focus to the editor), and a place a compiler names in its output
+runs in a terminal of the toolkit (Trame's terminal.md) in the Terminal panel below the documents.
+Ctrl+` toggles the panel. Ctrl+Shift+` shows it and focuses the active terminal. Ctrl+1 focuses the editor.
+A place a compiler names in its output
 (`src/main.odin(12:5)`, `main.c:12:5:`) opens with Ctrl and a click. Ctrl+Shift+B runs the last one again. It is light
 project management: the commands a person types every day, one key away, and the errors one click away.
 
@@ -98,11 +98,14 @@ are places for F8, never hints: they say nothing is wrong.
   terminal's copy and paste, `Ctrl+Shift+C` and `Ctrl+Shift+V`), the command palette (`Ctrl+Shift+P`), and function keys
   (`F1`–`F12`) reach plume; every other key is the shell's. Bare Ctrl with a letter stays the shell's history and line
   editing (`Ctrl+P`, `Ctrl+N`, `Ctrl+R`, `Ctrl+W`, `Ctrl+U`): taking it would break what a person types every day.
-- **Smart terminal toggle.** ``Ctrl+` `` follows keyboard focus rather than blindly toggling visibility: when closed it
-  opens and focuses a shell; when open and another area has focus it focuses the terminal without closing it; when open
-  and the terminal already has focus it closes the panel and returns focus to the editor. Dedicated commands (`Focus
-  terminal`, `Focus editor`, `Toggle terminal`) are also available in the command palette and menus. Closing a terminal
-  panel restores focus to the active editor.
+- **Panel visibility and terminal lifetime.** As in Tower, closing the view hides the panel while the terminals keep
+  running. The terminal list owns the processes and retains the active tab while the panel is hidden.
+  One docked view contains Trame's tab strip. Trame's dock stack close button would close the entire stack.
+  The new terminal button stays outside the scrolling strip so hidden tabs cannot hide it.
+  Each grid has a stable box key. After Trame discards a hidden box, the new box takes its scroll position from the emulator.
+  Only an explicit tab close removes a terminal. Closing the last tab hides the panel and focuses the editor.
+  If a process exits on its own, its tab stays open so the output remains available.
+- **Recipe runs.** Running a recipe again replaces its previous terminal, even while the panel is hidden.
 - **A terminal, not a pipe** (trame's local-terminal.md): colours, output as it comes, `isatty` true, and a
   program that asks a question can be answered.
 - **Places read from the rows as the emulator has them**, after a row changed, on the interface's thread for the rows

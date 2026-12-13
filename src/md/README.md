@@ -79,6 +79,7 @@ Manual builds run their own checks. The Linux package uses Debian for its glibc 
   numbers and how they are measured
 - [features/editor.md](features/editor.md): the editor's view: rows, wrap, folds, the cells, what a frame reads, the
   margin, the minimap, the carets and the selections
+- [features/document-drag.md](features/document-drag.md): the cursor's card and the tab insertion preview
 - [features/find.md](features/find.md): find and replace in a document, patterns, in the selection
 - [features/find-in-files.md](features/find-in-files.md): find in a folder's files, which files, the list
 - [features/recipes.md](features/recipes.md): a project's recipes (`.plume/recipes`, justfile, Makefile, package.json, the Odin tool), run in a terminal; the places a compiler names, opened with Ctrl and a click

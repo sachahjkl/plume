@@ -1,7 +1,7 @@
 #module plume
 
 // The Terminal panel and the project's recipes (src/md/features/recipes.md): shells and recipes run in the toolkit's
-// local terminals (trame:terminal), each a view below the documents. A place a compiler names in a row opens with
+// local terminals (trame:terminal), in tabs below the documents. A place a compiler names in a row opens with
 // Ctrl and a click; the places of a recipe's run are a list that F8 and Shift+F8 walk.
 
 #import "base:target"
@@ -36,11 +36,10 @@ TERMINAL_EM :: 14
 Shell :: struct {
 	app:    ^App,
 	t:      ^terminal.Terminal,
-	name:   string,   // its view's instance (owned): "shell 2", or "recipe build"
+	id:     int,
 	title:  string,   // its tab's words (owned)
 	dir:    string,   // where the relative paths of its output are taken from (owned)
 	recipe: bool,
-	focus:  bool,     // its grid takes the keyboard at its next build
 	colours: vt.Colours,   // what its emulation was given last (a new scheme or theme gives it others)
 }
 
@@ -56,8 +55,13 @@ Found_Place :: struct {
 
 Shells :: struct {
 	list:     collections.Array(^Shell),
+	retired:  collections.Array(^Shell), // A replaced recipe can still be in the frame about to draw.
 	group:    terminal.Group,
 	serial:   int,
+	last_id:  int,
+	active:   int,
+	focus:    bool,
+	close_due: ^Shell, // The frame still holds the grid's draw data.
 	// the project's recipes, read by a worker when the folder is set (recipes_follow)
 	recipes:  collections.Array(Recipe),
 	problems: collections.Array(Recipe_Problem),
@@ -77,10 +81,11 @@ Shells :: struct {
 
 shells_register :: proc(app: ^App) {
 	heap := os.heap_allocator()
-	ui.view_register(&app.views, VIEW_TERMINAL, shell_view, ui.View_Options{title = "Terminal", icon = lucide.TERMINAL, home = .Panel,
-		panel = {place = {space = BODY_SPACE, edge = .Bottom}, extent_em = TERMINAL_EM, new_tab = proc(data: rawptr) { shell_new((^Shell)(data).app) }, new_tab_label = "New terminal"}})
+	ui.view_register(&app.views, VIEW_TERMINAL, shells_view, ui.View_Options{title = "Terminal", icon = lucide.TERMINAL, home = .Panel,
+		panel = {place = {space = BODY_SPACE, edge = .Bottom}, extent_em = TERMINAL_EM, fold = .Never}})
 	s := &app.shells
 	s.list = collections.array_make(^Shell, 0, heap)
+	s.retired = collections.array_make(^Shell, 0, heap)
 	s.recipes = collections.array_make(Recipe, 0, heap)
 	s.problems = collections.array_make(Recipe_Problem, 0, heap)
 	s.places = collections.array_make(Found_Place, 0, heap)
@@ -100,7 +105,9 @@ shells_destroy :: proc(app: ^App) {
 	heap := os.heap_allocator()
 	s := &app.shells
 	for sh in collections.to_slice(&s.list) { shell_free(sh) }
+	for sh in collections.to_slice(&s.retired) { shell_free(sh) }
 	collections.destroy(&s.list)
+	collections.destroy(&s.retired)
 	terminal.group_destroy(&s.group)
 	memory.growing_arena_destroy(&s.arena)
 	memory.growing_arena_destroy(&s.places_arena)
@@ -118,30 +125,29 @@ shells_destroy :: proc(app: ^App) {
 shell_free :: proc(sh: ^Shell) {
 	heap := os.heap_allocator()
 	terminal.destroy(sh.t)
-	memory.free(sh.name, heap)
 	memory.free(sh.title, heap)
 	memory.free(sh.dir, heap)
 	memory.free(sh, heap)
 }
 
-// At each step, out of a build: a shell whose view was closed goes, its child with it.
+// The tab strip can ask to close a process. Hiding the view never removes a terminal.
 shells_follow :: proc(app: ^App) {
 	s := &app.shells
-	closed_focused := false
-	for i := s.list.count - 1; i >= 0; i -= 1 {
-		sh := collections.to_slice(&s.list)[i]
-		if ui.view_is_open(&app.views, VIEW_TERMINAL, sh.name) { continue }
-		if s.group.focused == sh.t || (sh.t.view.box != 0 && app.main.state.focus_key == sh.t.view.box) {
-			closed_focused = true
-		}
-		collections.ordered_remove(&s.list, i)
-		shell_free(sh)
-	}
-	if closed_focused {
-		if terminal_is_open(app) {
-			terminal_focus(app)
-		} else if !app.settings_open && !app.about_open && !app.find.open && !app.search.open {
-			focus_editor(app)
+	for sh in collections.to_slice(&s.retired) { shell_free(sh) }
+	collections.clear(&s.retired)
+	if closing := s.close_due; closing != nil {
+		s.close_due = nil
+		for sh, i in collections.to_slice(&s.list) {
+			if sh != closing { continue }
+			active := s.active == i
+			collections.ordered_remove(&s.list, i)
+			shell_free(sh)
+			if i < s.active { s.active -= 1 }
+			s.active = clamp(s.active, 0, max(s.list.count - 1, 0))
+			if s.list.count == 0 { terminal_hide(app) }
+			else if active && terminal_is_open(app) { terminal_focus(app) }
+			else { host.host_settle(&app.main) }
+			break
 		}
 	}
 	recipes_follow(app)
@@ -151,108 +157,83 @@ shells_follow :: proc(app: ^App) {
 shell_new :: proc(app: ^App) {
 	s := &app.shells
 	s.serial += 1
-	shell_name := fmt.to_string("shell {}", s.serial, allocator = os.heap_allocator())
-	shell_open(app, shell_name, "Terminal", nil, app.folder, nil, false)
+	shell_open(app, fmt.temp(i18n.tr("Terminal {}"), s.serial), nil, app.folder, nil, false)
 }
 
-// Whether any terminal view is open.
+// Whether the panel is open. The list also holds terminals while the panel is hidden.
 terminal_is_open :: proc(app: ^App) -> bool {
-	for sh in collections.to_slice(&app.shells.list) {
-		if ui.view_is_open(&app.views, VIEW_TERMINAL, sh.name) { return true }
-	}
-	return false
+	return ui.view_is_open(&app.views, VIEW_TERMINAL)
 }
 
 // Whether a terminal currently holds (or has pending) keyboard focus.
 terminal_is_focused :: proc(app: ^App) -> bool {
-	if app.shells.group.focused != nil { return true }
-	for sh in collections.to_slice(&app.shells.list) {
-		if !ui.view_is_open(&app.views, VIEW_TERMINAL, sh.name) { continue }
-		if sh.focus || ui.view_has_focus(&app.views, VIEW_TERMINAL, sh.name) { return true }
-	}
-	return false
+	return terminal_is_open(app) && (app.shells.focus || ui.view_has_focus(&app.views, VIEW_TERMINAL))
 }
 
-// The open terminal to focus: the currently shown tab, else the last open one.
-@(private = "file")
-terminal_target :: proc(app: ^App) -> ^Shell {
-	sl := collections.to_slice(&app.shells.list)
-	for i := len(sl) - 1; i >= 0; i -= 1 {
-		sh := sl[i]
-		if ui.view_is_open(&app.views, VIEW_TERMINAL, sh.name) && sh.t.view.group_shown { return sh }
-	}
-	for i := len(sl) - 1; i >= 0; i -= 1 {
-		sh := sl[i]
-		if ui.view_is_open(&app.views, VIEW_TERMINAL, sh.name) { return sh }
-	}
-	return nil
-}
-
-// Opens a shell if closed, or focuses the open terminal without closing it.
+// Shows the panel and focuses its active tab. Only an empty list needs a new shell.
 terminal_focus :: proc(app: ^App) {
-	sh := terminal_target(app)
-	if sh == nil { shell_new(app); return }
+	if app.shells.list.count == 0 { shell_new(app); return }
 	app.focus_editor = false
-	for other in collections.to_slice(&app.shells.list) { other.focus = false }
-	sh.focus = true
-	ui.view_open(&app.views, VIEW_TERMINAL, sh, instance = sh.name)
+	app.shells.focus = true
+	ui.view_open(&app.views, VIEW_TERMINAL, app, owner = &app.main.state)
 	host.host_settle(&app.main)
 }
 
-// Closes every open terminal view and returns keyboard focus to the active editor.
-terminal_close :: proc(app: ^App) {
-	for sh in collections.to_slice(&app.shells.list) {
-		sh.focus = false
-		if ui.view_is_open(&app.views, VIEW_TERMINAL, sh.name) {
-			ui.view_close(&app.views, VIEW_TERMINAL, sh.name)
-		}
-	}
-	app.shells.group.focused = nil
+@(private = "file")
+terminal_hide :: proc(app: ^App) {
+	term.group_press_end(&app.shells.group.grids)
+	ui.view_close(&app.views, VIEW_TERMINAL)
 	focus_editor(app)
 }
 
-// Smart terminal shortcut (Ctrl+`):
-// - closed -> open and focus a terminal;
-// - open and not focused -> focus the terminal without closing it;
-// - open and already focused -> close the terminal panel and return focus to the editor.
 terminal_toggle :: proc(app: ^App) {
-	if !terminal_is_open(app) { shell_new(app); return }
-	if !terminal_is_focused(app) { terminal_focus(app); return }
-	terminal_close(app)
+	if terminal_is_open(app) { terminal_hide(app); return }
+	terminal_focus(app)
 }
 
-// Explicit show/hide toggle for the terminal panel.
-terminal_toggle_visibility :: proc(app: ^App) {
-	if terminal_is_open(app) { terminal_close(app); return }
-	shell_new(app)
-}
-
-@(private = "file")
-shell_open :: proc(app: ^App, name, title: string, command: []string, dir: string, env: []string, recipe: bool) -> ^Shell {
+@(private)
+shell_open :: proc(app: ^App, title: string, command: []string, dir: string, env: []string, recipe: bool) -> ^Shell {
 	heap := os.heap_allocator()
-	app.focus_editor = false
-	for other in collections.to_slice(&app.shells.list) { other.focus = false }
+	s := &app.shells
+	s.last_id += 1
 	sh, _ := memory.new(Shell, heap)
 	title_copy, _ := strings.clone(title, heap)
 	dir_copy, _ := strings.clone(dir, heap)
-	sh^ = {app = app, name = name, title = title_copy, dir = dir_copy, recipe = recipe, focus = true}
+	sh^ = {app = app, id = s.last_id, title = title_copy, dir = dir_copy, recipe = recipe}
 	es := &app.settings.editor
 	sh.colours = shell_colours(palette_of(es.scheme, app.theme_shown.light))
 	sh.t = terminal.start(&app.main.state, {command = command, dir = dir, env = env, user = sh, colours = sh.colours,
 		on_exit = proc(user: rawptr, code: int) { shell_exited((^Shell)(user), code) },
 		on_fail = proc(user: rawptr, why: string) { say((^Shell)(user).app, "{}", why) }})
 	ui.zoom_zone_set(&terminal.view(sh.t).zone, ui.zoom_zone_value(&app.zone))
-	terminal.group_add(&app.shells.group, sh.t)
-	collections.append(&app.shells.list, sh)
-	ui.view_open(&app.views, VIEW_TERMINAL, sh, instance = sh.name)
-	host.host_settle(&app.main)
+	terminal.group_add(&s.group, sh.t)
+	collections.append(&s.list, sh)
+	s.active = s.list.count - 1
+	terminal_focus(app)
 	return sh
 }
 
 @(private = "file")
-shell_view :: proc(v: ^ui.View, sh: ^Shell) {
-	app := sh.app
-	ui.view_title(v, sh.title)
+shells_view :: proc(v: ^ui.View, app: ^App) {
+	s := &app.shells
+	if s.list.count == 0 { return }
+	labels, _ := memory.make_slice(string, s.list.count, context.temp_allocator)
+	for sh, i in collections.to_slice(&s.list) { labels[i] = sh.title }
+	ui.next({width = ui.fill(), height = ui.px(ui.TAB_COMPACT_EM * ui.font_size())})
+	if ui.row(.Center, id = "###terminal_header") {
+		if ui.tabs_over(.Underline, compact = true) {
+			header := ui.parent_box()
+			header.custom, header.custom_user = ui.tab_line_draw, ui.tab_strip_look({})
+		}
+		ui.next({width = ui.fill(), height = ui.pct(1)})
+		tab := ui.tabs_ex("###terminal_tabs", labels, nil, &s.active, {
+			style = .Underline, compact = true, framed = true, user = app, content = shell_tab,
+		})
+		if tab.closed >= 0 { s.close_due = s.list.data[tab.closed] }
+		if tab.changed { s.focus = true }
+		shell_add_button(app)
+	}
+	sh := s.list.data[s.active]
 	es := &app.settings.editor
 	pal := palette_of(es.scheme, app.theme_shown.light)
 	mono := editor_mono_face(&app.shared.fonts, &app.main.state, app.shared.font)
@@ -260,8 +241,45 @@ shell_view :: proc(v: ^ui.View, sh: ^Shell) {
 	style := term.Style{fonts = &app.shared.fonts, font = mono, font_bold = mono, font_size = size, pad = 6,
 		background = pal.background, selection = pal.selection, faint = 0.55, cursor_alpha = 0.85}
 	if c := shell_colours(pal); c != sh.colours { sh.colours = c; terminal.recolour(sh.t, c) }
-	terminal.build(sh.t, style, sh.focus)
-	sh.focus = false
+	ui.next({width = ui.fill(), height = ui.fill()})
+	if ui.column(id = fmt.temp("###terminal_grid_{}", sh.id)) {
+		key := ui.key_from_string(ui.parent_box().key, "###term_box")
+		// A new box starts at zero. Match that target so Trame keeps the emulator's offset.
+		if ui.box_from_key(key) == nil { terminal.view(sh.t).bar_at = 0 }
+		terminal.build(sh.t, style, s.focus)
+	}
+	s.focus = false
+}
+
+@(private = "file")
+shell_tab :: proc(user: rawptr, tab: ui.Tab_Content) {
+	app := (^App)(user)
+	ui.a11y_default(tab.box, {role = .Tab, name = tab.label, selected = tab.on})
+	em := ui.font_size()
+	ui.spacer(ui.px(em * 0.6))
+	// Scroll before the terminal numbers become unreadable. Cap the width of long recipe names.
+	width := min(ui.text_width(ui.top_style().font, em, tab.label), em * 14)
+	ui.next({width = ui.px(width), height = ui.pct(1), text_pad = 0})
+	ui.build_box({.Draw_Text}, fmt.temp("{}###terminal_tab_label", tab.label))
+	if tab.on {
+		ui.spacer(ui.px(em * 0.3))
+		if ui.button("terminal_tab_close", icon = lucide.X, o = {
+			size = .Small, height = em * 1.4, width = ui.px(em * 1.4), icon_font = ui.lucide_icons(),
+			tip = fmt.temp(i18n.tr("Close {}"), tab.label),
+		}).clicked {
+			app.shells.close_due = app.shells.list.data[tab.index]
+		}
+	}
+	ui.spacer(ui.px(em * 0.6))
+}
+
+@(private = "file")
+shell_add_button :: proc(app: ^App) {
+	em := ui.font_size()
+	if ui.button("terminal_tab_new", icon = lucide.PLUS, o = {
+		size = .Small, height = em * 1.6, width = ui.px(em * 1.6), icon_font = ui.lucide_icons(),
+		tip = i18n.tr("New terminal"),
+	}).clicked { shell_new(app) }
 }
 
 // The emulation's colours from the editor's scheme: its text and its ground, and the 16 a program asks for by number
@@ -329,7 +347,7 @@ command_has_chord :: proc(km: ^ui.Keymap, c: ui.Command, key: platform.Key, mods
 @(private = "file")
 plume_key :: proc(app: ^App, e: platform.Event) -> bool {
 	if e.mods >= {.Ctrl, .Shift} && (e.key == .C || e.key == .V) { return false }
-	for a in ([4]Action{.Terminal, .Focus_Terminal, .Focus_Editor, .Toggle_Terminal}) {
+	for a in ([4]Action{.Toggle_Terminal, .Focus_Terminal, .Focus_Editor, .New_Terminal}) {
 		if command_has_chord(&app.keymap, ACTIONS[a], e.key, e.mods) { return true }
 	}
 	function := e.key >= .F1 && e.key <= .F12
@@ -381,7 +399,7 @@ place_path :: proc(dir, p: string) -> string {
 ////////////////////////////////
 // The recipes
 
-// Runs the recipe `name`: in its own terminal ("recipe <name>"), the one of its last run taken over.
+// A recipe gets its own tab. A new run takes over the previous run's tab.
 recipe_run :: proc(app: ^App, name: string) {
 	s := &app.shells
 	i := recipe_index(collections.to_slice(&s.recipes), name)
@@ -390,12 +408,11 @@ recipe_run :: proc(app: ^App, name: string) {
 	heap := os.heap_allocator()
 	memory.free(s.last, heap)
 	s.last, _ = strings.clone(name, heap)
-	view_name := fmt.to_string("recipe {}", name, allocator = heap)
 	for sh, k in collections.to_slice(&s.list) {
-		if sh.name != view_name { continue }
-		ui.view_close(&app.views, VIEW_TERMINAL, sh.name)
+		if !sh.recipe || sh.title != r.name { continue }
+		if s.close_due == sh { s.close_due = nil }
 		collections.ordered_remove(&s.list, k)
-		shell_free(sh)
+		collections.append(&s.retired, sh)
 		break
 	}
 	dir := app.folder
@@ -411,7 +428,7 @@ recipe_run :: proc(app: ^App, name: string) {
 	memory.growing_arena_clear(&s.places_arena)
 	collections.clear(&s.places)
 	s.place_at = -1
-	shell_open(app, view_name, name, command, dir, r.env, true)
+	shell_open(app, r.name, command, dir, r.env, true)
 }
 
 recipe_rerun :: proc(app: ^App) {

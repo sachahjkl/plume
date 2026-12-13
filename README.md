@@ -38,6 +38,8 @@ One small native program, written in [Formula](https://github.com/sachahjkl/form
 - **Changes since the last commit** in the margin; a click shows what was there and puts it back.
 - **Tabs and panes**: drag a tab to split a pane or outside the window to edit separately.
   Drag the tab back between tabs, or close its window to return it. Ctrl+B opens the folder tree.
+- **Terminal tabs**: use Ctrl+ù or Ctrl+&#96; to show or hide the panel. Select **+** to start another shell.
+  Commands keep running while the panel is hidden.
 - **Nothing lost**: the session keeps the tabs, the carets and the unsaved text; a file changed on the disk is read
   again, or you choose, and a save never writes over it unasked; a save is whole or not at all.
 - **Files as they are**: UTF-8 with or without its mark, UTF-16, Latin-1; LF or CRLF; kept byte for byte, and switched

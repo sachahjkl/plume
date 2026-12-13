@@ -7,6 +7,7 @@
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:os"
+filepath :: #import "std:path"
 #import "std:strings"
 #import "std:testing"
 #import "trame:platform"
@@ -135,65 +136,91 @@ terminal_below_editor :: proc(t: ^testing.T) {
 	testing.expect(t, current_doc(app) == d, "the editor stays open")
 	session.event(s, {kind = .Key_Press, char = 'ù', mods = {.Ctrl}})
 	session.frames(s, 3)
-	testing.expect(t, !terminal_is_open(app), "Ctrl+ù closes the focused terminal")
+	testing.expect(t, !terminal_is_open(app), "Ctrl+ù hides the panel while the terminal has focus")
 }
 
-// The same shortcut must focus a visible terminal before it can close it.
 @(test)
-terminal_shortcut_opens_focuses_and_closes_by_focus_state :: proc(t: ^testing.T) {
-	path := write_file(t, "term_ux.c", transmute([]u8)string("hello\n"))
+terminal_tabs_keep_processes_while_hidden :: proc(t: ^testing.T) {
+	if target.OS != .Linux { return }
+	path := write_file(t, "terminal.fm", transmute([]u8)string("main :: proc() {\n\t// Run a command in the terminal below.\n}\n"))
 	s, app := start(t, []Open_Request{{path = path}})
 	session.wait_until(s, app, doc_ready, "the file")
-	session.frames(s, 3)
-	d := current_doc(app)
+	folder_set(app, filepath.parent(current_doc(app).path))
 
-	ui.use(&app.main.state)
-	testing.expect(t, ui.focus_key() == app.editor_key && app.editor_key != 0, "editor starts focused")
-	testing.expect(t, !terminal_is_open(app), "terminal starts closed")
-	testing.expect(t, !terminal_is_focused(app), "terminal starts unfocused")
-
-	// 1. Ctrl+` when closed -> opens & focuses terminal.
 	session.key(s, .Grave, {.Ctrl})
-	session.frames(s, 3)
-	ui.use(&app.main.state)
-	testing.expect(t, terminal_is_open(app), "Ctrl+` opens terminal when closed")
-	testing.expect(t, terminal_is_focused(app), "Ctrl+` focuses terminal when opened")
-	testing.expect(t, app.shells.group.focused != nil, "terminal group tracks focused terminal")
-	testing.expect(t, ui.focus_key() != app.editor_key, "editor no longer holds focus")
-	opened_serial := app.shells.serial
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return app.shells.list.count == 1 && app.shells.group.focused == app.shells.list.data[0].t &&
+			terminal.state(app.shells.list.data[0].t) == .Running
+	}, "the first shell")
+	first := app.shells.list.data[0]
+	first_pid := terminal.pid(first.t)
+	terminal.write(first.t, "cd /; printf 'FIRST_%s\\n' READY\n")
+	session.wait_until(s, first, proc(s: ^session.Session, sh: ^Shell) -> bool {
+		return strings.contains(terminal.text(sh.t), "FIRST_READY")
+	}, "output from the first shell")
 
-	// 2. Focus Editor (Ctrl+1) while terminal is open & focused -> keeps terminal open, focuses editor.
+	session.click(s, "terminal_tab_new")
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return app.shells.list.count == 2 && app.shells.active == 1 && terminal.state(app.shells.list.data[1].t) == .Running
+	}, "the second shell from the + button")
+	second := app.shells.list.data[1]
+	second_pid := terminal.pid(second.t)
+	testing.expect(t, first_pid != second_pid, "the tabs have separate processes")
+	terminal.write(second.t, "printf 'SECOND_%s\\n' READY\n")
+	session.wait_until(s, second, proc(s: ^session.Session, sh: ^Shell) -> bool {
+		return strings.contains(terminal.text(sh.t), "SECOND_READY")
+	}, "output from the second shell")
+
+	session.click_text(s, first.title)
+	testing.expect_value(t, app.shells.active, 0)
+	testing.expect(t, app.shells.group.focused == first.t, "selecting a tab focuses its terminal")
 	session.key(s, .N1, {.Ctrl})
-	session.frames(s, 2)
-	ui.use(&app.main.state)
-	testing.expect(t, terminal_is_open(app), "Ctrl+1 keeps terminal open")
-	testing.expect(t, !terminal_is_focused(app), "Ctrl+1 unfocuses terminal")
-	testing.expect(t, app.shells.group.focused == nil, "terminal group clears focused terminal on same frame")
-	testing.expect(t, ui.focus_key() == app.editor_key, "Ctrl+1 gives focus back to editor")
-	// Typing immediately goes to the editor, not the terminal.
-	session.type_text(s, "x")
-	testing.expect_value(t, whole(d), "xhello\n")
-
-	// 3. Ctrl+` while terminal is open & editor focused -> focuses terminal, does NOT close or recreate it.
 	session.key(s, .Grave, {.Ctrl})
-	session.frames(s, 2)
-	ui.use(&app.main.state)
-	testing.expect(t, terminal_is_open(app), "Ctrl+` keeps terminal open when unfocused")
-	testing.expect_value(t, app.shells.serial, opened_serial)
-	testing.expect(t, terminal_is_focused(app), "Ctrl+` focuses open terminal")
-	testing.expect(t, app.shells.group.focused != nil, "terminal group has focus again")
+	testing.expect(t, !terminal_is_open(app) && session.find(s, "term_box") == nil, "Ctrl+` hides the grid from the editor")
+	if !testing.expect_value(t, app.shells.list.count, 2) { return }
+	testing.expect_value(t, app.main.state.focus_key, app.editor_key)
+	terminal.write(first.t, "seq 30; printf 'CWD:<%s>\\n' \"$PWD\"\n")
+	session.wait_until(s, first, proc(s: ^session.Session, sh: ^Shell) -> bool {
+		return strings.contains(terminal.text(sh.t), "CWD:</>")
+	}, "the first shell keeps running in its changed directory while hidden")
 
-	// 4. Ctrl+` while terminal is open & already focused -> closes terminal & restores focus to editor.
-	session.key(s, .Grave, {.Ctrl})
+	session.event(s, {kind = .Key_Press, char = 'ù', mods = {.Ctrl}})
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return terminal_is_open(app) && app.shells.group.focused == app.shells.list.data[0].t
+	}, "Ctrl+ù opens and focuses the same tab")
+	testing.expect_value(t, app.shells.active, 0)
+	testing.expect_value(t, terminal.pid(first.t), first_pid)
+	testing.expect_value(t, terminal.pid(second.t), second_pid)
+	testing.expect(t, strings.contains(terminal.text(first.t), "FIRST_READY"), "the first shell keeps its scrollback")
+	testing.expect(t, strings.contains(terminal.text(second.t), "SECOND_READY"), "the other shell keeps its output")
 	session.frames(s, 3)
-	ui.use(&app.main.state)
-	testing.expect(t, !terminal_is_open(app), "Ctrl+` closes terminal when already focused")
+	session.save_png(s, "terminal-tabs.png")
+
+	session.event(s, {kind = .Key_Press, char = 'ù', mods = {.Ctrl}})
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return !terminal_is_open(app) }, "Ctrl+ù hides the panel")
+	session.key(s, .Grave, {.Ctrl, .Shift})
+	testing.expect(t, terminal_is_open(app) && app.shells.group.focused == first.t, "Focus Terminal reopens the same tab")
+	action_run(app, .New_Terminal)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return app.shells.list.count == 3 && app.shells.active == 2 && terminal.state(app.shells.list.data[2].t) == .Running
+	}, "the new terminal command")
+
+	session.click(s, "terminal_tab_close")
+	testing.expect_value(t, app.shells.list.count, 2)
+	testing.expect(t, app.shells.group.focused == second.t, "the adjacent terminal takes focus")
+	session.click(s, "terminal_tab_close")
+	testing.expect_value(t, app.shells.list.count, 1)
+	testing.expect(t, app.shells.group.focused == first.t, "the remaining terminal takes focus")
+	session.wait_until(s, second_pid, proc(s: ^session.Session, pid: int) -> bool {
+		return !os.exists(fmt.temp("/proc/{}", pid))
+	}, "the explicitly closed second shell exits")
+	session.click(s, "terminal_tab_close")
 	testing.expect_value(t, app.shells.list.count, 0)
-	testing.expect(t, !terminal_is_focused(app), "closed terminal is not focused")
-	testing.expect(t, app.shells.group.focused == nil, "terminal group has no focused terminal")
-	testing.expect(t, ui.focus_key() == app.editor_key, "closing terminal restores focus to editor")
-	session.type_text(s, "y")
-	testing.expect_value(t, whole(d), "xyhello\n")
+	testing.expect(t, !terminal_is_open(app), "closing the last tab hides the panel")
+	testing.expect_value(t, app.main.state.focus_key, app.editor_key)
+	session.wait_until(s, first_pid, proc(s: ^session.Session, pid: int) -> bool {
+		return !os.exists(fmt.temp("/proc/{}", pid))
+	}, "the explicitly closed first shell exits")
 }
 
 // Explicit Focus Terminal (Ctrl+Shift+`), Focus Editor, Toggle Terminal, and mouse clicks between editor and terminal.
@@ -257,12 +284,12 @@ focus_terminal_focus_editor_toggle_and_clicks :: proc(t: ^testing.T) {
 	ui.use(&app.main.state)
 	testing.expect(t, terminal_is_focused(app), "clicking terminal focuses terminal")
 
-	// Explicit Toggle_Terminal closes even when editor is focused, and restores editor focus.
+	// Toggle Terminal hides the panel when the editor has focus.
 	action_run(app, .Focus_Editor)
 	session.frames(s, 2)
 	action_run(app, .Toggle_Terminal)
 	session.frames(s, 3)
 	ui.use(&app.main.state)
-	testing.expect(t, !terminal_is_open(app), "Toggle_Terminal closes open terminal")
+	testing.expect(t, !terminal_is_open(app), "Toggle Terminal hides the panel")
 	testing.expect(t, ui.focus_key() == app.editor_key, "Toggle_Terminal restores editor focus")
 }

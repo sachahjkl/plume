@@ -1,0 +1,81 @@
+#module plume
+
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:os"
+#import "std:testing"
+host :: #import "trame:host"
+#import "trame:lucide"
+#import "trame:platform"
+#import "trame:png"
+session :: #import "trame:testkit/session"
+#import "trame:ui"
+
+@(test)
+document_drag_card_capture :: proc(t: ^testing.T) {
+	path := write_file(t, "format_os.fm", transmute([]u8)string("#module format\n"))
+	s, app := start(t, []Open_Request{{path = path}})
+	session.wait_until(s, app, doc_ready, "the file")
+	current_doc(app).read_only = true
+	app.tab_out.transport_set = .Icon
+	session.frames(s, 2)
+	tab := session.get(s, "dock_tab_100").rect
+	grip: f32 = 0.35
+	session.press(s, tab.min + (tab.max - tab.min) * grip)
+	// Retain the renderer's capture just before the system drag would take it.
+	s.app_frame = proc(user: rawptr) { host.host_frame(&((^App)(user)).main, inner = true) }
+	session.event(s, {kind = .Mouse_Move, pos = {tab.min.x, -90}})
+	session.frame(s)
+	card := session.get(s, "tab_out_card")
+	title := session.get(s, "drag_title")
+	icon := ui.box_find(s.state, "", lucide.LOCK, within = card)
+	if !testing.expect(t, icon != nil, "the read-only document has a lock in the card") { return }
+	testing.expect_value(t, title.text, "format_os.fm")
+	card_rect, icon_rect, title_rect := card.rect, icon.rect, title.rect
+	session.wait_until(s, &app.tab_out, proc(s: ^session.Session, m: ^ui.Tab_Out) -> bool {
+		return m.phase == .Lifted && m.out && platform.drag_image_valid(m.picture)
+	}, "the extracted tab's picture")
+	image := ui.tab_out_drag_image(&app.tab_out, context.temp_allocator)
+	if !testing.expect(t, platform.drag_image_valid(image), "the drag icon contains the captured tab") { return }
+	size := app.tab_out.picture.size
+	pad := (image.size - size) / 2
+	background := drag_card_pixel(image, image.size.x - pad.x - 4, image.size.y / 2)
+	testing.expect_value(t, background[3], 255)
+	for x in ([2]int{pad.x, image.size.x - pad.x - 1}) {
+		for y in ([2]int{pad.y, image.size.y - pad.y - 1}) {
+			testing.expect(t, drag_card_pixel(image, x, y)[3] < 128, "each corner fades into the shadow")
+		}
+	}
+	origin := card_rect.min - ui.Vec2{f32(pad.x), f32(pad.y)}
+	testing.expect(t, drag_card_ink(image, icon_rect, origin, background), "the lock is drawn in the image")
+	testing.expect(t, drag_card_ink(image, title_rect, origin, background), "the title is drawn in the image")
+	for axis in 0 ..< 2 {
+		testing.expect(t, abs(image.offset[axis] - pad[axis] - int(math.round(grip * f32(size[axis])))) <= 1,
+			"the pointer keeps its relative position")
+	}
+	testing.expect_value(t, app.tab_out.tab_rect, tab)
+	if folder := #config(PLUME_DRAG_CAPTURE, ""); folder != "" {
+		output := fmt.temp("{}/drag-card.png", folder)
+		bytes := png.encode(image.rgba, image.size.x, image.size.y, allocator = context.temp_allocator)
+		testing.expect(t, os.write_entire_file(output, bytes) == .None, "the capture is saved")
+	}
+}
+
+@(private = "file")
+drag_card_pixel :: proc(image: platform.Drag_Image, x, y: int) -> [4]u8 {
+	start := (y * image.size.x + x) * 4
+	return {image.rgba[start], image.rgba[start + 1], image.rgba[start + 2], image.rgba[start + 3]}
+}
+
+@(private = "file")
+drag_card_ink :: proc(image: platform.Drag_Image, rect: ui.Rect, origin: ui.Vec2, background: [4]u8) -> bool {
+	lo, hi := rect.min - origin, rect.max - origin
+	quarter := (hi.y - lo.y) / 4
+	for y in int(lo.y + quarter) ..< int(hi.y - quarter) {
+		for x in int(lo.x) ..< int(hi.x) {
+			pixel := drag_card_pixel(image, x, y)
+			if pixel[3] == 255 && abs(int(pixel[0]) - int(background[0])) > 64 { return true }
+		}
+	}
+	return false
+}

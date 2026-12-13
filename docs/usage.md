@@ -7,18 +7,9 @@
 | Ctrl+N | a new text, with no file yet |
 | Ctrl+O, Ctrl+Alt+O, Ctrl+Shift+O | open a file; a folder (its tree, find in its files); a recent file |
 | Ctrl+P | go to a file of the open folder by its name (typos forgiven), or a recent file |
-| Ctrl+` | the Terminal panel: a shell in the folder |
 | Ctrl+Tab, Ctrl+Page Down / Page Up, Alt+1 … Alt+9 | the next, the previous tab of the stack; its first to eighth, Alt+9 its last |
 | Ctrl+Shift+Page Down / Page Up | move the tab along its strip |
 | Ctrl+Shift+T | reopen the tab closed last, its caret where it was |
-| Ctrl+Shift+R, Ctrl+Shift+B | run a recipe of the project (`.plume/recipes`, justfile, Makefile, package.json, the Formula tool); run the last one again |
-| F8, Shift+F8 | the next and the previous error of the last recipe's run; Ctrl and a click on `file:line:col` in a terminal opens it |
-| Ctrl+ù or Ctrl+&#96; | open or focus the terminal below the editor. Press again to close it. A new terminal starts at the editor zoom, limited to 50–300%. Ctrl+0 resets the focused terminal. |
-
-After a recipe's run, its errors, warnings and notes show in their files: a mark in the margin, a wavy line under the
-word, the message at the line's end, and the whole message with the compiler's own lines when the pointer rests on
-them. A tool plume does not know gets a finder in `.plume/finders`, one per line: a name, then the text it prints with
-holes, as `eslint  {file}:{line}:{col}: {kind} {message}` (`{file}`, `{line}`, `{col}`, `{kind}`, `{message}`, `{any}`).
 | Ctrl+S, Ctrl+Shift+S, Ctrl+Alt+S | save; save as; save every file |
 | Ctrl+W | close the tab (with edits, Plume asks) |
 | Ctrl+B | the folder's files |
@@ -26,6 +17,28 @@ holes, as `eslint  {file}:{line}:{col}: {kind} {message}` (`{file}`, `{line}`, `
 | Ctrl+Alt+Shift+Right, Left | move the tab to a pane at the right, at the left (or drag its tab) |
 
 Drop files on the window to open them. `plume file:12:5` opens a file at line 12, column 5 (docs/desktop.md).
+
+## Terminals and recipes
+
+| Key or gesture | |
+|---|---|
+| Ctrl+ù or Ctrl+&#96; | Hide or show the Terminal panel. |
+| Ctrl+Shift+&#96; | Show the panel and focus the active terminal. |
+| Ctrl+1 | Focus the editor. |
+| `+` or **New terminal** | Start a shell in the project folder. |
+| Tab close button or middle-click on a tab | Close that terminal. |
+| Ctrl+0 | Reset the zoom of the focused terminal. |
+| Ctrl+Shift+R, Ctrl+Shift+B | Run a project recipe or run the last recipe again. |
+| F8, Shift+F8 | Open the next or previous error from the last recipe. |
+| Ctrl+click on `file:line:col` | Open that location from the terminal output. |
+
+Hidden terminals keep running. When the panel reopens, it shows the same tab, with its working directory and output.
+When the last tab closes, focus returns to the editor. A new terminal starts at the editor zoom, limited to 50–300%.
+
+Plume finds recipes in `.plume/recipes`, justfile, Makefile, package.json and the project tool.
+After a recipe runs, its errors, warnings and notes appear in the editor. Hover over the underlined code for the full message.
+To read output from another tool, add a finder to `.plume/finders`. Each line contains a name and a pattern, for example
+`eslint  {file}:{line}:{col}: {kind} {message}`. Use `{any}` to skip text.
 
 ## Writing
 

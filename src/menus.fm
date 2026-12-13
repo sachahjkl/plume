@@ -211,7 +211,8 @@ menu_groups :: proc(app: ^App) {
 		ui.menu_separator()
 		item(app, .Theme_Next); item(app, .Text_Bigger); item(app, .Text_Smaller); item(app, .Full_Screen)
 		ui.menu_separator()
-		item(app, .Terminal); item(app, .Focus_Terminal); item(app, .Focus_Editor); item(app, .Run_Recipe); item(app, .Rerun_Recipe)
+		item(app, .Toggle_Terminal); item(app, .New_Terminal); item(app, .Focus_Terminal); item(app, .Focus_Editor)
+		item(app, .Run_Recipe); item(app, .Rerun_Recipe)
 	}
 	if ui.menu_submenu(i18n.tr("Go")) {
 		item(app, .Go_Back); item(app, .Go_Forward)

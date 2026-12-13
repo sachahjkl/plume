@@ -64,6 +64,9 @@ fr Terminal
 en Run the last recipe again
 fr Relancer la dernière recette
 
+en Toggle terminal
+fr Afficher ou masquer le terminal
+
 en Focus terminal
 fr Aller au terminal
 
@@ -73,8 +76,8 @@ fr Aller à l'éditeur
 en View
 fr Affichage
 
-en Toggle terminal
-fr Afficher ou masquer le terminal
+en New terminal
+fr Nouveau terminal
 
 en Next error
 fr Erreur suivante
@@ -933,6 +936,12 @@ fr Recettes
 
 en Run
 fr Lancer
+
+en Terminal {}
+fr Terminal {}
+
+en Close {}
+fr Fermer {}
 
 en {}: done
 fr {} : terminé

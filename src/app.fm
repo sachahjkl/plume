@@ -278,7 +278,10 @@ app_open :: proc(o: App_Options) -> ^App {
 	ui.set_views(&h.state, &app.views)
 	ui.views_set_windows(&app.views, host.view_windows(h.shared))
 	app.tab_out.renderer = &app.shared.r
-	app.tab_out.program = {user = app, frame = document_drag_frame, ended = document_drop}
+	app.tab_out.program = {
+		user = app, frame = document_drag_frame, ended = document_drop,
+		card = document_drag_card, card_surface = document_drag_card_surface,
+	}
 	side_views_register(app)
 	ui.keymap_known(&app.keymap, slice.enumerated_array(&ACTIONS))
 	ui.keymap_use(&h.state, &app.keymap)
@@ -730,7 +733,7 @@ doc_uses_spaces :: proc(app: ^App, d: ^Doc) -> bool {
 // The keyboard to the current document's text.
 focus_editor :: proc(app: ^App) {
 	app.focus_editor = true
-	for sh in collections.to_slice(&app.shells.list) { sh.focus = false }
+	app.shells.focus = false
 	app.shells.group.focused = nil
 	host.host_settle(&app.main)
 }
@@ -746,7 +749,7 @@ app_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
 		#partial switch e.kind {
 		case .Key_Press:
 			if e.char == 'ù' && e.mods == {.Ctrl} && !e.super && !e.repeat {
-				if _, bound := collections.get(&app.keymap.bindings, ACTIONS[.Terminal].id); !bound {
+				if _, bound := collections.get(&app.keymap.bindings, ACTIONS[.Toggle_Terminal].id); !bound {
 					// Layout characters have no release event. Complete the chord here.
 					collections.append(&kept, platform.Event{kind = .Key_Press, key = .Grave, mods = e.mods})
 					collections.append(&kept, platform.Event{kind = .Key_Release, key = .Grave, mods = e.mods})

@@ -8,8 +8,8 @@ shape. The plan is [ROADMAP.md](../../ROADMAP.md); the developer's how-to is [do
 ## Overview
 
 - Formula on Trame (collection `trame`), for Windows and Linux.
-  Both release jobs use Trame's setup actions. A separate Linux compiler pin let packaging use
-  Formula 0.9.4 after the project moved to 0.19.2. The compiler and its sources must match Trame.
+  Both release jobs use Trame's setup actions with Plume's lock file. Plume can require a newer LPF codec
+  than Trame. Packaging must use the same compiler and library as the development shell.
 - The text is a **version**: lines in blocks of about 16 KB that never change once made (`src/text`). An edit makes a new
   version that shares every block it did not touch. So:
   - a worker reads a version (a save, a find, the session's copy, git's comparison) while the person types the next one,

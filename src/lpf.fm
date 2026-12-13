@@ -1189,16 +1189,19 @@ Lpf_Worker :: struct {
 
 @(private = "file")
 worker_find_on_path :: proc(name: string, alloc: Allocator) -> string {
-	path_env := os.get_env("PATH", context.temp_allocator)
+	path_env := os.get_env("PATH", alloc)
 	if path_env == "" { return "" }
+	defer memory.free(path_env, alloc)
 	#if target.OS == .Windows {
 		sep := ";"
-		exe_name := fmt.temp("{}.exe", name)
+		exe_name := fmt.to_string("{}.exe", name, allocator = alloc)
+		defer memory.free(exe_name, alloc)
 	} else {
 		sep := ":"
 		exe_name := name
 	}
-	parts, _ := strings.split(path_env, sep, context.temp_allocator)
+	parts, _ := strings.split(path_env, sep, alloc)
+	defer memory.free(parts, alloc)
 	for dir in parts {
 		if dir == "" { continue }
 		cand := fmt.to_string("{}/{}", dir, exe_name, allocator = alloc)

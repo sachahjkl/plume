@@ -63,6 +63,7 @@ F12 and the hover card share one destination: a document ID or an external path,
 An external location has no open document ID. Convert its offset only when the full target text is ready.
 Use the installed Formula on PATH unless an explicit provider or a bundled provider takes precedence.
 An unrelated development checkout can contain an older compiler with a different library.
+The LPF worker starts without a temporary allocator. Use its heap for PATH lookup and release the search data before launching the provider.
 
 `plume_text.Version` keeps `first_byte: []int` alongside `first_line: []int` (`src/text/version.fm`). `text.pos_to_byte` and `text.byte_to_pos` convert between Plume's `(line, col)` places and LPF's UTF-8 byte offsets in O(log blocks).
 

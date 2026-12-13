@@ -257,7 +257,9 @@ lpf_formula_import_definition :: proc(t: ^testing.T) {
 
 @(test)
 lpf_formula_variable_hover :: proc(t: ^testing.T) {
-	if os.get_env("PLUME_LPF_PROVIDER", context.temp_allocator) == "" { return }
+	if os.get_env("PLUME_LPF_TEST_PATH", context.temp_allocator) == "1" {
+		testing.expect_value(t, os.get_env("PLUME_LPF_PROVIDER", context.temp_allocator), "")
+	} else if os.get_env("PLUME_LPF_PROVIDER", context.temp_allocator) == "" { return }
 	source := "#module demo\nvalue :: 123\ncheck :: proc(arg: string) -> string {\n    value := arg\n    return value\n}\n"
 	path := write_file(t, "demo.fm", transmute([]u8)source)
 	s, app := start(t, []Open_Request{{path = path}})

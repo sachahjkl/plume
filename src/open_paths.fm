@@ -1,0 +1,114 @@
+#module plume
+
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+fsx :: #import "trame:fsx"
+#import "trame:platform"
+tasks :: #import "trame:tasks"
+#import "trame:ui"
+
+// Keep special files distinct from missing names when the CLI checks for a caret suffix.
+open_path_kind :: proc(path: string) -> fsx.Path_Kind {
+	kind := fsx.path_kind(path)
+	if kind == .Link {
+		if target, _ := fsx.stat_follow(path); target == .Directory { return .Directory }
+	}
+	return kind
+}
+
+// On startup the reads can start before the Files view exists. Only the last folder needs a tree and a watch.
+open_batch_files :: proc(app: ^App, paths: []Open_Request) -> (folder: string) {
+	for r in paths {
+		if r.directory { folder = r.path } else { open_request(app, r) }
+	}
+	return
+}
+
+@(private = "file")
+open_batch_apply :: proc(app: ^App, paths: []Open_Request, raise_main: bool) {
+	if folder := open_batch_files(app, paths); folder != "" { folder_set(app, folder) }
+	if raise_main && !app.headless { platform.raise_window(app.main.win) }
+}
+
+Open_Batch_State :: enum u8 { Ready, Needs_Check, Checking }
+
+Open_Batch :: struct {
+	app:        ^App,
+	paths:      []Open_Request,
+	state:      Open_Batch_State,
+	raise_main: bool,
+}
+
+open_drop :: proc(app: ^App, paths: []string, raise_main: bool) {
+	requests, _ := memory.make_slice(Open_Request, len(paths), context.temp_allocator)
+	for path, i in paths { requests[i] = {path = path} }
+	open_external(app, requests, drop = true, raise_main = raise_main)
+}
+
+// The preceding restore or drop can still be in flight. Keep a copy that outlives the source message or window.
+open_external :: proc(app: ^App, paths: []Open_Request, drop := false, raise_main := false) {
+	if len(paths) == 0 { return }
+	if !drop && !app.session.reading && app.open_batches.count == 0 {
+		open_batch_apply(app, paths, raise_main)
+		return
+	}
+	heap := os.heap_allocator()
+	b, _ := memory.new(Open_Batch, heap)
+	owned, _ := memory.make_slice(Open_Request, len(paths), heap)
+	copy(owned, paths)
+	for &r in owned { r.path, _ = strings.clone(r.path, heap) }
+	b^ = {app = app, paths = owned, state = drop ? .Needs_Check : .Ready, raise_main = raise_main}
+	collections.append(&app.open_batches, b)
+	open_batches_follow(app)
+}
+
+open_batch_free :: proc(b: ^Open_Batch) {
+	heap := os.heap_allocator()
+	for r in b.paths { memory.free(r.path, heap) }
+	memory.free(b.paths, heap)
+	memory.free(b, heap)
+}
+
+open_batches_follow :: proc(app: ^App) {
+	if app.session.reading { return }
+	for app.open_batches.count > 0 {
+		b := app.open_batches.data[0]
+		switch b.state {
+		case .Ready:
+			open_batch_apply(app, b.paths, b.raise_main)
+		case .Checking:
+			return
+		case .Needs_Check:
+			if tasks.add(&app.io, open_drop_run, b, {urgent = true}) {
+				b.state = .Checking
+				return
+			}
+		}
+		collections.ordered_remove(&app.open_batches, 0)
+		open_batch_free(b)
+	}
+}
+
+@(private = "file")
+open_drop_run :: proc(data: rawptr) {
+	b := (^Open_Batch)(data)
+	heap := os.heap_allocator()
+	for &r in b.paths {
+		r.directory = open_path_kind(r.path) == .Directory
+		if !r.directory { continue }
+		clean := path_clean(r.path, heap)
+		memory.free(r.path, heap)
+		r.path = clean
+	}
+	// The queue owns this batch until the answer arrives or the app joins the worker at shutdown.
+	ui.post(&b.app.main.state, open_drop_done, b)
+}
+
+@(private = "file")
+open_drop_done :: proc(data: rawptr, _: u64) {
+	b := (^Open_Batch)(data)
+	b.state = .Ready
+	open_batches_follow(b.app)
+}

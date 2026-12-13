@@ -48,24 +48,26 @@ DOC_FIRST_ID :: 100
 // What waits for a save to end (Save, then close the tab or quit).
 After_Save :: enum u8 { None, Close, Quit }
 
-// One-shot readiness signal: workers wait until the window is open before posting answers.
+// One-shot readiness signal: workers can post only if the window opened.
 Ready_Event :: struct {
 	mu:   sync.Mutex,
 	cond: sync.Cond,
 	done: bool,
+	opened: bool,
 }
 
-ready_signal :: proc(e: ^Ready_Event) {
+ready_signal :: proc(e: ^Ready_Event, opened: bool) {
 	sync.mutex_lock(&e.mu)
-	e.done = true
+	e.done, e.opened = true, opened
 	sync.cond_broadcast(&e.cond)
 	sync.mutex_unlock(&e.mu)
 }
 
-ready_wait :: proc(e: ^Ready_Event) {
+ready_wait :: proc(e: ^Ready_Event) -> bool {
 	sync.mutex_lock(&e.mu)
+	defer sync.mutex_unlock(&e.mu)
 	for !e.done { sync.cond_wait(&e.cond, &e.mu) }
-	sync.mutex_unlock(&e.mu)
+	return e.opened
 }
 
 App :: struct {
@@ -121,6 +123,7 @@ App :: struct {
 
 	// the documents and the panels
 	docs:          collections.Array(^Doc),
+	open_batches:  collections.Array(^Open_Batch),
 	closed:        collections.Array(Open_Request),   // the files of the tabs closed, the last at the end (Ctrl+Shift+T; paths owned)
 	navigation:    Navigation,
 	docs_gone:     collections.Array(^Doc),   // removed this frame, freed at the next step: the frame's draw still reads them
@@ -202,19 +205,21 @@ start_step_ms :: proc(steps: []trame_base.Start_Step, what: string) -> (ms: f64,
 }
 
 App_Options :: struct {
-	paths:      []Open_Request,   // files to open at once, with a place in each
+	paths:      []Open_Request,   // files and folders to open at once
 	headless:   bool,
 	headless_gpu: bool,
 	size:       [2]int,
 	pref_args:  []string,
 	zoom_path:  string,
+	session_dir: string,
 	last_crash: string,
 }
 
-// A file asked on the command line or by a second start, and where to put the caret (line and column from 1; 0: none).
+// An external path, with an optional caret position (line and column from 1; 0: none).
 Open_Request :: struct {
 	path:      string,
 	line, col: int,
+	directory: bool,
 }
 
 app_open :: proc(o: App_Options) -> ^App {
@@ -228,6 +233,7 @@ app_open :: proc(o: App_Options) -> ^App {
 	app.next_id = DOC_FIRST_ID
 	app.opened = collections.array_make(string, 0, heap)
 	app.docs = collections.array_make(^Doc, 0, heap)
+	app.open_batches = collections.array_make(^Open_Batch, 0, heap)
 	app.document_windows = collections.array_make(^Document_Window, 0, heap)
 	app.closed = collections.array_make(Open_Request, 0, heap)
 	app.docs_gone = collections.array_make(^Doc, 0, heap)
@@ -244,8 +250,9 @@ app_open :: proc(o: App_Options) -> ^App {
 	app.settings = prefs_read(&app.prefs)
 	phase(app, .Settings)
 	ui.dock_init(&app.dock)
-	for r in o.paths { open_request(app, r) }
-	if len(o.paths) == 0 && app.settings.restore && !o.headless { session_read_ask(app) }
+	folder := open_batch_files(app, o.paths)
+	app.session.dir, _ = strings.clone(o.session_dir, heap)
+	if app.docs.count == 0 && app.settings.restore && (!o.headless || o.session_dir != "") { session_read_ask(app) }
 
 	if !o.headless {
 		prefs_page.language_start(&app.prefs, PROGRAM_CATALOGUES[:])
@@ -261,7 +268,10 @@ app_open :: proc(o: App_Options) -> ^App {
 		title = APP_TITLE, size = size, integrated_title = !o.headless && !app.settings.system_title,
 		headless = o.headless, headless_gpu = o.headless_gpu,
 	}, view_build, app) {
-		ready_signal(&app.ready)
+		ready_signal(&app.ready, false)
+		tasks.stop(&app.io)
+		tasks.stop(&app.bg)
+		tasks.stop(&app.pool)
 		app_free(app)
 		return nil
 	}
@@ -313,8 +323,9 @@ app_open :: proc(o: App_Options) -> ^App {
 	doc_watch_start(app)
 	workspace_watch_start(app)
 	debug_panel_register(app)
+	if folder != "" { folder_set(app, folder) }
 	// the answers of the workers may come now: the window is there
-	ready_signal(&app.ready)
+	ready_signal(&app.ready, true)
 	phase(app, .Ready)
 	return app
 	}
@@ -429,6 +440,8 @@ app_free :: proc(app: ^App) {
 	docs_gone_free(app)
 	collections.destroy(&app.docs_gone)
 	collections.destroy(&app.document_windows)
+	for b in collections.to_slice(&app.open_batches) { open_batch_free(b) }
+	collections.destroy(&app.open_batches)
 	for r in collections.to_slice(&app.closed) { memory.free(r.path, heap) }
 	collections.destroy(&app.closed)
 	navigation_clear(&app.navigation.back)
@@ -761,7 +774,7 @@ app_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
 			effect: Maybe(platform.Drop_Effect) = .Copy
 			if e.kind == .Drop {
 				if d != nil && d.files.count > 0 {
-					for f in collections.to_slice(&d.files) { open_request(app, {path = f}) }
+					open_drop(app, collections.to_slice(&d.files), h.win != app.main.win)
 				} else {
 					effect = nil
 				}

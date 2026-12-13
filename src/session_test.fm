@@ -3,6 +3,7 @@
 // The session: the tabs, their carets and their unsaved text come back at the next start.
 
 #import "std:collections"
+fmt :: #import "std:format"
 #import "std:os"
 #import "std:strings"
 time :: #import "std:temporal"
@@ -22,6 +23,41 @@ step_until :: proc(app: ^App, done: proc(app: ^App) -> bool) -> bool {
 		platform.precise_sleep(time.Millisecond)
 	}
 	return true
+}
+
+@(test)
+folder_open_restores_unsaved_tabs :: proc(t: ^testing.T) {
+	saved := testkit.temp_folder(t, "plume-saved-root")
+	explicit := testkit.temp_folder(t, "plume-explicit-root")
+	dir := testkit.temp_folder(t, "plume-folder-session")
+	file := write_file(t, "arrived.txt", transmute([]u8)string("one\ntwo\n"))
+	workspace := parse_place(explicit)
+	incoming := parse_place(fmt.temp("{}:2:2", file))
+	{
+		app := app_open({headless = true, session_dir = dir})
+		if !testing.expect(t, app != nil, "the fixture window opens") { return }
+		defer app_close(app)
+		if !testing.expect(t, step_until(app, proc(app: ^App) -> bool { return !app.session.reading }), "the fixture starts with an empty session") { return }
+		folder_set(app, saved)
+		doc := doc_untitled(app)
+		insert_text(app, doc, "unsaved draft", .Insert)
+	}
+	app := app_open({paths = []Open_Request{workspace}, headless = true, session_dir = dir})
+	if !testing.expect(t, app != nil, "the folder opens") { return }
+	defer app_close(app)
+	testing.expect(t, app.session.reading && files_shown(app), "the explicit folder opens while the session is read")
+	message := app_message_make("", []Open_Request{incoming}, false)
+	app_message(app, transmute([]u8)message)
+	if !testing.expect(t, step_until(app, proc(app: ^App) -> bool {
+		return !app.session.reading && app.docs.count == 2 &&
+			app.docs.data[0].state == .Ready && app.docs.data[1].state == .Ready
+	}), "the session and the incoming file are ready") { return }
+	testing.expect_value(t, app.folder, path_clean(explicit))
+	restored, opened := app.docs.data[0], app.docs.data[1]
+	testing.expect(t, restored.path == "" && doc_edited(restored), "the untitled tab keeps its edits")
+	testing.expect_value(t, whole(restored), "unsaved draft")
+	testing.expect_value(t, opened.path, path_clean(file))
+	testing.expect_value(t, doc_primary(opened).head, text.Pos{1, 1})
 }
 
 @(test)

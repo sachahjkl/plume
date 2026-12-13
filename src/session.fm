@@ -29,6 +29,7 @@ Session :: struct {
 	dirty:   bool,
 	due_ms:  f64,
 	writing: bool,
+	reading: bool,
 	lazy:    bool,   // tabs of the session still to read after the first frame
 	dir:     string, // where it is written (heap; "": the state folder; a test's folder)
 	run:     i64,    // this run's mark in the names of the unsaved texts: a name of an earlier run is never taken again
@@ -62,7 +63,7 @@ session_dirty :: proc(app: ^App) {
 // At each build: the session written when it is due.
 session_follow :: proc(app: ^App) {
 	s := &app.session
-	if !s.dirty || s.writing { return }
+	if !s.dirty || s.writing || s.reading { return }
 	now := ui.now_ms()
 	if now < s.due_ms { ui.wake_within(&app.main.state, int(s.due_ms - now + 1)); return }
 	s.dirty = false
@@ -74,6 +75,7 @@ session_follow :: proc(app: ^App) {
 // At the end: written now, on the worker, waited for (tasks.stop waits for it).
 session_write_now :: proc(app: ^App) {
 	if app.headless && app.session.dir == "" { return }
+	if app.session.reading { return }
 	j := session_job_make(app)
 	j.post = false
 	if !tasks.add(&app.io, session_write_run, j) { session_job_free(j) }
@@ -255,7 +257,8 @@ session_read_ask :: proc(app: ^App) {
 	heap := os.heap_allocator()
 	r, _ := memory.new(Session_Read, heap)
 	r^ = {app = app, dir = session_folder(app, heap), tabs = collections.array_make(Session_Entry, 0, heap)}
-	if !tasks.add(&app.io, session_read_run, r, {urgent = true}) { session_read_free(r) }
+	app.session.reading = tasks.add(&app.io, session_read_run, r, {urgent = true})
+	if !app.session.reading { session_read_free(r) }
 }
 
 @(private = "file")
@@ -277,10 +280,9 @@ session_read_run :: proc(data: rawptr) {
 	r := (^Session_Read)(data)
 	bytes, ok := fsx.read_all(path_join({r.dir, "session.txt"}, context.temp_allocator), context.temp_allocator)
 	if ok { session_parse(r, string(bytes)) }
-	r.folder_there = r.folder != "" && fsx.path_kind(r.folder) == .Directory
+	r.folder_there = r.folder != "" && open_path_kind(r.folder) == .Directory
 	// (the window opens meanwhile: its posts wait for it)
-	ready_wait(&r.app.ready)
-	if !ui.post(&r.app.main.state, session_read_done, r) { session_read_free(r) }
+	if !ready_wait(&r.app.ready) || !ui.post(&r.app.main.state, session_read_done, r) { session_read_free(r) }
 }
 
 // The session's lines read into "r" (a line it does not know is skipped).
@@ -325,9 +327,14 @@ session_read_done :: proc(data: rawptr, _: u64) {
 	r := (^Session_Read)(data)
 	defer session_read_free(r)
 	app := r.app
+	defer {
+		app.session.reading = false
+		open_batches_follow(app)
+	}
 	heap := os.heap_allocator()
-	if app.docs.count > 0 || r.tabs.count == 0 { return }   // (a file opened meanwhile: the session waits for another start)
-	if r.folder_there { folder_set(app, r.folder) }
+	if app.docs.count > 0 { return }   // (a file opened meanwhile: the session waits for another start)
+	if app.folder == "" && r.folder_there { folder_set(app, r.folder) }
+	if r.tabs.count == 0 { return }
 	ids := collections.map_make(u32, u32, r.tabs.count, context.temp_allocator)   // the session's ids to the new ones
 	active: ^Doc
 	for e in collections.to_slice(&r.tabs) {

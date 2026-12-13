@@ -16,7 +16,8 @@
 | Ctrl+Shift+V, Ctrl+Alt+V | Markdown preview; live preview beside the text. Drag either margin to set the reading width. |
 | Ctrl+Alt+Shift+Right, Left | move the tab to a pane at the right, at the left (or drag its tab) |
 
-Drop files on the window to open them. `plume file:12:5` opens a file at line 12, column 5 (docs/desktop.md).
+Drop a folder on the window to show its tree in the sidebar. Drop files to open them in tabs.
+You can drop a folder and files together. From a terminal, run [`plume .`](desktop.md#from-a-terminal) to open the current folder.
 
 ## Terminals and recipes
 

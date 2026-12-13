@@ -18,3 +18,5 @@
   made Lazy; the shown one is read first, the others after the first frame. A tab with unsaved text reads it instead of
   its file. When the file's time is not the one kept, another program wrote it since: the bar asks, and a save does not
   write over it unless the person says so (features/file-watch.md).
+- A folder-only launch still restores the tabs. The explicit folder takes precedence over the saved folder.
+  Instance messages and drops wait for an in-progress restore so they open alongside the restored tabs.

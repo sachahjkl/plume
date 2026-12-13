@@ -8,6 +8,12 @@ git's letter at each changed file's right (M, A, U, D, R; their colours the tool
   the bottom: src/md/features/find-in-files.md)
   (`BODY_SPACE`: between the title bar and the status bar, so both bars go across the whole window). It is not a
   document: the dock holds only documents, and a lone side view has no tab strip.
+- A folder from the command line, an instance message or a system drop sets the root and opens Files, even if the
+  folder is already selected. These requests keep the tabs as they are. In a batch, files open in order and the last
+  folder sets the root. One application of the root avoids reads and watches for the intermediate folders.
+- A drop copies the paths before it releases the system's data. A file worker checks them in order and follows links
+  to directories. The main window receives the result even if the source window closes. Incoming batches wait for
+  earlier drops so a slow lookup cannot move the root back after a newer request.
 - Right, not left: the text starts at the window's left edge, where the eye starts, and opening the tree does not move
   it. Inside the body, not beside the title bar's window buttons: the title bar keeps the whole width. A panel that the
   person dragged elsewhere stays there (the views' memory).

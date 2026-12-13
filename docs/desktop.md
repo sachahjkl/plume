@@ -15,10 +15,14 @@
 | Command | |
 |---|---|
 | `plume` | the last session: its tabs, their unsaved text |
+| `plume .` | Show the current folder in the sidebar. |
+| `plume "my project"` | Open a folder whose name contains a space. |
+| `plume . src/main.fm:12` | Show the current folder and open the file at line 12. |
 | `plume a.txt b.md` | the files in tabs; a name with no file opens empty, and the save makes the file |
 | `plume main.odin:120:5` | the file, the caret at line 120, column 5 (a terminal's link to a compiler's message) |
 | `plume +120 main.odin` | the file at line 120 |
 | `plume --probe-start file` | the opening's times, with no window of the system |
 
-One Plume runs per person: a second `plume file` opens the file as a tab of the window there, at once, and gives the
-prompt back.
+If Plume is running, these commands use its window and keep the open tabs.
+Relative paths start in the folder where you run the command.
+If you specify several folders, the sidebar shows the last one.

@@ -46,7 +46,8 @@ One small native program, written in [Formula](https://github.com/sachahjkl/form
   from the status bar. A file you cannot write opens read-only.
 - **Your way**: colour schemes dark and light, wrap, rulers, guides, spaces shown, relative numbers, folding, minimap,
   the caret's shape, autosave, trim on save: in the settings (Ctrl+,), every key in the palette (Ctrl+K).
-- **Open at a line**: `plume file:120:5` from a terminal; a second start opens its files in the running window.
+- **Open a folder**: run `plume .` or drop a folder on the window to show its files in the sidebar.
+- **Open at a line**: run `plume file:120:5` to open a file at line 120, column 5.
 - No account, no tips, no telemetry.
 
 What comes next is in [ROADMAP.md](ROADMAP.md).

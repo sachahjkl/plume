@@ -277,6 +277,7 @@ document_windows_step :: proc(app: ^App) {
 		}
 		if w.win != nil { continue }
 		w.win = st.window
+		if !app.headless { platform.drop_target_enable(w.win, true) }
 		ui.set_logo(st, {ICON_PNGS[0].png, ICON_PNGS[1].png, ICON_PNGS[2].png})
 		if at, ok := w.at.?; ok { platform.move_window(w.win, at.x, at.y) }
 		ui.dock_close(&app.dock, d.id)

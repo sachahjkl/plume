@@ -9,8 +9,8 @@
 //   plume --status      what is installed, and whether plume runs (no window)
 //   plume --setup       the window, the install's dialog open
 //
-// One plume runs per person: a second start hands its files to the first (app_message), which opens them in tabs at
-// once. The second process ends there: no window, no font, no settings of its own.
+// One plume runs per person: a second start hands its paths to the first (app_message). The second process ends
+// there: no window, no font, no settings of its own.
 
 #import "std:collections"
 fmt :: #import "std:format"
@@ -121,7 +121,7 @@ install_follow :: proc(app: ^App) {
 // The single instance (trame:instance)
 
 // What a second start hands the first: its launcher's activation token on a line of its own, a line asking the
-// install's dialog, then a line per file: its path, a tab, its line and column.
+// install's dialog, then a line per path with its caret position and folder flag.
 APP_MESSAGE_TOKEN :: "\x01"
 APP_MESSAGE_SETUP :: "\x02"
 
@@ -137,7 +137,7 @@ app_message_make :: proc(token: string, paths: []Open_Request, setup_asked: bool
 	if token != "" { strings.builder_write_string(&b, APP_MESSAGE_TOKEN); strings.builder_write_string(&b, token); strings.builder_write_byte(&b, '\n') }
 	if setup_asked { strings.builder_write_string(&b, APP_MESSAGE_SETUP); strings.builder_write_byte(&b, '\n') }
 	for p in paths {
-		fmt.write(&b, "{}\t{}\t{}\n", p.path, p.line, p.col)
+		fmt.write(&b, "{}\t{}\t{}\t{}\n", p.path, p.line, p.col, p.directory ? 1 : 0)
 	}
 	return strings.to_string(&b)
 }
@@ -152,9 +152,10 @@ app_message_read :: proc(text: string, allocator: Allocator = context.temp_alloc
 		case line != "":
 			parts, _ := strings.split(line, "\t", context.temp_allocator)
 			r := Open_Request{path = parts[0]}
-			if len(parts) == 3 {
+			if len(parts) == 4 {
 				r.line, _ = strconv.parse_int(parts[1])
 				r.col, _ = strconv.parse_int(parts[2])
+				r.directory = parts[3] == "1"
 			}
 			collections.append(&out, r)
 		}
@@ -162,7 +163,7 @@ app_message_read :: proc(text: string, allocator: Allocator = context.temp_alloc
 	return token, collections.to_slice(&out), setup_asked
 }
 
-// A second start's files, or the toolkit's messages (--status, --quit), on the instance's thread: what acts is handed
+// A second start's paths, or the toolkit's messages (--status, --quit), on the instance's thread: what acts is handed
 // to the interface's.
 app_message :: proc(user: rawptr, message: []byte) {
 	app := (^App)(user)
@@ -192,14 +193,14 @@ app_message_free :: proc(m: ^App_Message) {
 	memory.free(m, heap)
 }
 
-// The files of a second start open here in tabs; the window comes to the front.
+// Receive the paths of a second start and bring the window to the front.
 @(private = "file")
 app_message_open :: proc(data: rawptr, _: u64) {
 	m := (^App_Message)(data)
 	defer app_message_free(m)
 	app := m.app
 	token, paths, setup_asked := app_message_read(m.text)
-	for p in paths { open_request(app, p) }
+	open_external(app, paths)
 	if setup_asked { prefs_page.install_open(&app.install) }
 	platform.raise_window_token(app.main.win, token)
 	host.host_settle(&app.main)

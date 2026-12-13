@@ -28,7 +28,7 @@ main :: proc() {
 
 USAGE :: `plume: text editor
 
-  plume [file ...]       the files in tabs; a running plume opens them in its own window
+  plume [path ...]       files in tabs, the last folder in Files; a running plume opens them in its window
   plume file:12          the file, the caret on line 12; file:12:5 on its column 5
   plume +12 file         the same, as other editors write it
   plume --setup          the window, the install's dialog open: install plume for you, repair or upgrade the
@@ -80,7 +80,7 @@ run :: proc(given: []string) -> cli.Exit {
 			return .Usage
 		}
 		r := parse_place(a)
-		if next_line > 0 && r.line == 0 { r.line = next_line }
+		if !r.directory && next_line > 0 && r.line == 0 { r.line = next_line }
 		next_line = 0
 		collections.append(&paths, r)
 	}
@@ -89,7 +89,7 @@ run :: proc(given: []string) -> cli.Exit {
 	if probe == "--probe-start" { return probe_start(path_slice, pref_slice) }
 	if probe == "--probe-scroll" { return probe_scroll(path_slice, pref_slice) }
 
-	// One window per person: a second start hands its files to the first, which opens them, and ends.
+	// A second start hands its paths to the running instance and ends.
 	message := app_message_make(platform.activation_token_from_env(context.temp_allocator), path_slice, setup_asked)
 	outcome, owner := instance.acquire({name = app_instance_name()}, transmute([]u8)message)
 	if outcome == .Forwarded { return .Done }
@@ -121,11 +121,12 @@ run :: proc(given: []string) -> cli.Exit {
 	return .Done
 }
 
-// "file:12:5", "file:12" or "file": a file and a place in it. A name that exists as it is written is taken whole (a
-// file named "a:1" is that file). The path is made absolute: a second start hands it to the first, which runs elsewhere.
+// Take an existing path whole before trying a caret suffix. Resolve the name here because the receiving instance
+// can run in another directory.
 parse_place :: proc(a: string) -> Open_Request {
 	r := Open_Request{path = a}
-	if !os.exists(a) {
+	kind := open_path_kind(a)
+	if kind == .Absent {
 		rest := a
 		nums: [2]int
 		count := 0
@@ -142,7 +143,10 @@ parse_place :: proc(a: string) -> Open_Request {
 		case 1: r.path, r.line = rest, nums[0]
 		case 2: r.path, r.line, r.col = rest, nums[1], nums[0]
 		}
+		if count > 0 { kind = open_path_kind(r.path) }
 	}
+	r.directory = kind == .Directory
+	if r.directory { r.line, r.col = 0, 0 }
 	if abs, err := os.absolute_path(r.path, context.temp_allocator); err == .None { r.path = abs }
 	r.path = path_clean(r.path, context.allocator)
 	return r
@@ -154,7 +158,7 @@ parse_place :: proc(a: string) -> Open_Request {
 probe_start :: proc(paths: []Open_Request, prefs: []string) -> cli.Exit {
 	app := app_open({paths = paths, pref_args = prefs, headless = true, size = {1100, 800}})
 	if app == nil { _ = os.write_standard_error("plume: no window could be opened\n"); return .Failed }
-	want_text := len(paths) > 0
+	want_text := app.docs.count > 0
 	deadline := time.monotonic_now()
 	for (want_text ? app.first_text_frame == 0 : app.phases[.First_Frame] == 0) && time.monotonic_since(deadline) < 10 * time.Second {
 		app_step(app)

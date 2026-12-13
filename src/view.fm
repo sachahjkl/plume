@@ -261,7 +261,7 @@ empty_view :: proc(app: ^App) {
 		ui.label(fmt.temp("{}###empty_title", ui.text_shown(tr("Plume"))))
 		if ui.tags("weak") {
 			ui.next({width = ui.px(em * ui.EMPTY_STATE_NOTE_EM, 0), text_align = .Center})
-			ui.paragraph(fmt.temp("{}###empty_note", ui.text_shown(tr("Drop files here, or open one."))))
+			ui.paragraph(fmt.temp("{}###empty_note", ui.text_shown(tr("Drop a folder or files here."))))
 		}
 		ui.spacer(ui.px(em * 1.0))
 		ui.next({width = ui.children_sum(), height = ui.px(ui.dense(em * 2.2))})

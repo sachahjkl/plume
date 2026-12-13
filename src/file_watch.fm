@@ -190,10 +190,11 @@ workspace_watch_start :: proc(app: ^App) {
 
 workspace_watch_stop :: proc(app: ^App) {
 	w := &app.workspace_watch
-	if w.thread == nil { return }
-	w.stop_flag.store(true, .Release)
-	thread.join(w.thread)
-	thread.destroy(w.thread)
+	if w.thread != nil {
+		w.stop_flag.store(true, .Release)
+		thread.join(w.thread)
+		thread.destroy(w.thread)
+	}
 	memory.free(w.folder, os.heap_allocator())
 	w^ = {}
 }

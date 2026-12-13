@@ -13,10 +13,12 @@ to the first frame that drew the file's text, for a file of a usual length and a
   text plain; the colours fill in when their worker answers.
 - **The file is read while the window opens.** `app_open` starts the workers and asks for the files before the window:
   the read runs beside the window's start. A worker waits for the window (`App.ready`) before it posts.
+  An explicit folder is applied after the Files view and the folder watcher are ready.
+  If the window fails to open, the workers release their results and stop before the app is freed.
 - **The graphics driver loads on a thread** (`host.program_start` calls `render.preload_device` after DLL search
   restriction) from the moment plume knows it is the first start, while the settings and the files are read.
-- **A second start costs no window.** It hands its files to the first (trame:instance) and ends: no settings, no font, no
-  driver. The first opens them in tabs.
+- **A second start costs no window.** It hands its paths to the first (trame:instance) and ends: no settings, no font, no
+  driver. The first opens files in tabs and folders in Files.
 - **A large file shows its start.** Past `PARTIAL_FROM` the worker reads `PARTIAL_BYTES` first and posts them (the document
   is Partial: shown, not edited), then reads the rest.
 - **No search for fonts.** The editor's face is the toolkit's compiled-in monospace one; a family the person chose is

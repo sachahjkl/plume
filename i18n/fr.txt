@@ -997,8 +997,8 @@ fr Ses octets ne sont pas de l'UTF-16 complet : réécrits, ils changeraient.
 en It is not a file: a folder, a pipe or a device.
 fr Ce n'est pas un fichier : un dossier, un tube ou un périphérique.
 
-en Drop files here, or open one.
-fr Déposez des fichiers ici, ou ouvrez-en un.
+en Drop a folder or files here.
+fr Déposez un dossier ou des fichiers ici.
 
 en Reading {}…
 fr Lecture de {}…

@@ -9,7 +9,7 @@ time :: #import "std:temporal"
 #import "trame:ui"
 
 probe_scroll :: proc(paths: []Open_Request, prefs: []string) -> cli.Exit {
-	if len(paths) != 1 { fmt.eprintln("Pass one long source file to --probe-scroll."); return .Usage }
+	if len(paths) != 1 || paths[0].directory { fmt.eprintln("Pass one long source file to --probe-scroll."); return .Usage }
 	app := app_open({paths = paths, pref_args = prefs, headless = true, headless_gpu = true, size = {3840, 2160}})
 	if app == nil { return .Failed }
 	defer app_close(app)

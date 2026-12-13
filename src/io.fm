@@ -175,8 +175,7 @@ can_write :: proc(l: ^Load) -> bool { return l.app.writable != nil ? l.app.writa
 @(private = "file")
 post_load :: proc(l: ^Load) {
 	_ = trame_base.start_mark("plume: file read")
-	ready_wait(&l.app.ready)
-	if !ui.post(&l.app.main.state, load_done, l) { load_free(l) }
+	if !ready_wait(&l.app.ready) || !ui.post(&l.app.main.state, load_done, l) { load_free(l) }
 }
 
 // On the interface's thread: the text given to its document (a document closed since lets it go).

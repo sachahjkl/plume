@@ -9,6 +9,7 @@
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:math"
+filepath :: #import "std:path"
 #import "std:strings"
 #import "trame:draw"
 #import "trame:font"
@@ -184,6 +185,10 @@ lpf_hover_build :: proc(app: ^App, d: ^Doc, c: ^ui.Box, e: ^Editor_Draw) {
 	pop_box := ui.box_from_key(ui.key_from_string(ui.current_state().root.key, LPF_HOVER_POPOVER_ID))
 	pointer_in_pop := pop_box != nil && point_in_rect(m, pop_box.rect, 10)
 	pointer_on_anchor := hv.open && hv.doc_id == d.id && point_in_rect(m, hv.anchor, 8)
+	if hv.pending_doc == d.id && !pointer_in_pop && !point_in_rect(m, hv.pending_at, 0) {
+		hv.pending_doc = 0
+		hv.asked_doc = 0
+	}
 
 	if ui.hot_within(c.key) && !pointer_in_pop && !app.lpf.comp.open && !app.lpf.symbols.open && !app.lpf.refs.open {
 		local := m - c.rect.min
@@ -223,8 +228,6 @@ lpf_hover_build :: proc(app: ^App, d: ^Doc, c: ^ui.Box, e: ^Editor_Draw) {
 	side := hv.anchor.min.y > em * 14 ? ui.Popover_Side.Above : ui.Popover_Side.Below
 
 	do_goto := false
-	goto_doc := u32(0)
-	goto_pos := text.Pos{}
 
 	if ui.popover(LPF_HOVER_POPOVER_ID, hv.anchor, w, side, align_right = false) {
 		icon, kind_word := symbol_kind_meta(hv.symbol_kind)
@@ -247,7 +250,11 @@ lpf_hover_build :: proc(app: ^App, d: ^Doc, c: ^ui.Box, e: ^Editor_Draw) {
 					if ui.tags("bright") { ui.label(fmt.temp("{}###hov_name", hv.name)) }
 					ui.spacer(ui.fill())
 					if hv.has_def {
-						where_s := fmt.temp("{}:{}", d.title, hv.def_pos.line + 1)
+						where_s := filepath.base_name(hv.def_path)
+						if hv.def_doc_id == d.id {
+							pos := text.byte_to_pos(d.version, int(hv.def_start))
+							where_s = fmt.temp("{}:{}", d.title, pos.line + 1)
+						}
 						ui.next({text_pad = 0, font_size = math.round(em * 0.85)})
 						if ui.tags("weak") { ui.label(fmt.temp("{}###hov_where", where_s)) }
 					}
@@ -292,8 +299,6 @@ lpf_hover_build :: proc(app: ^App, d: ^Doc, c: ^ui.Box, e: ^Editor_Draw) {
 							)
 							if def_sig.clicked {
 								do_goto = true
-								goto_doc = hv.def_doc_id
-								goto_pos = hv.def_pos
 							}
 							ui.space(ui.SPACE_1)
 						}
@@ -321,9 +326,7 @@ lpf_hover_build :: proc(app: ^App, d: ^Doc, c: ^ui.Box, e: ^Editor_Draw) {
 	}
 
 	if do_goto {
-		if target := doc_by_id(app, goto_doc); target != nil {
-			lpf_jump_to(app, target, goto_pos)
-		}
+		lpf_open_definition(app, hv.def_doc_id, hv.def_path, hv.def_start)
 	}
 }
 

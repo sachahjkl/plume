@@ -59,9 +59,16 @@ Do not count time spent on a hidden tab as rendering time.
 
 ## Byte offsets
 
+F12 and the hover card share one destination: a document ID or an external path, plus a byte offset.
+An external location has no open document ID. Convert its offset only when the full target text is ready.
+Use the installed Formula on PATH unless an explicit provider or a bundled provider takes precedence.
+An unrelated development checkout can contain an older compiler with a different library.
+
 `plume_text.Version` keeps `first_byte: []int` alongside `first_line: []int` (`src/text/version.fm`). `text.pos_to_byte` and `text.byte_to_pos` convert between Plume's `(line, col)` places and LPF's UTF-8 byte offsets in O(log blocks).
 
 ## UI surfaces
+
+A pointer hover belongs to one visit to a word. Leaving it resets the dwell timer and permits a new request at the same position.
 
 - **Diagnostics:** LPF diagnostics map into `Doc.hints` with `recipe = "LPF"` so they reuse Plume's existing wavy underlines, margin dots, inline messages, and tooltips without clobbering recipe-run hints.
 - **Rich hover card:** hovering a word (or running `Show_Hover`) opens an interactive `ui.popover` with symbol kind, syntax-highlighted signature in `Paper Mono`, full multi-line doc comments, and clickable **Go to definition** and **Copy signature** buttons.

@@ -122,7 +122,7 @@ Lpf_Hover_State :: struct {
 	doc:         string, // heap owned
 	has_def:     bool,
 	def_doc_id:  u32,
-	def_pos:     text.Pos,
+	def_start:   u32,
 	def_path:    string, // heap owned
 	// Pending hover debounce on the UI thread
 	pending_doc: u32,
@@ -819,12 +819,7 @@ lpf_on_hover :: proc(raw: rawptr, _: u64) {
 	hv.has_def = m.has_def
 	hv.def_doc_id = m.def_doc_id
 	hv.def_path, _ = strings.clone(m.def_path, heap)
-	if m.has_def {
-		target_d := doc_by_id(app, m.def_doc_id)
-		if target_d != nil && target_d.version != nil {
-			hv.def_pos = text.byte_to_pos(target_d.version, int(m.def_start))
-		}
-	}
+	hv.def_start = m.def_start
 	host.host_settle(&app.main)
 }
 
@@ -843,17 +838,27 @@ lpf_on_definition :: proc(raw: rawptr, _: u64) {
 		if m.path != "" { memory.free(m.path, os.heap_allocator()) }
 		memory.free(m, os.heap_allocator())
 	}
-	app := m.app
-	if d := doc_by_id(app, m.doc_id); d != nil && d.version != nil {
-		pos := text.byte_to_pos(d.version, int(m.start))
-		lpf_jump_to(app, d, pos)
-	} else if m.path != "" {
-		open_request(app, {path = m.path})
+	lpf_open_definition(m.app, m.doc_id, m.path, m.start)
+}
+
+lpf_open_definition :: proc(app: ^App, id: u32, path: string, offset: u32) {
+	d := doc_by_id(app, id)
+	if d == nil {
+		if path == "" { return }
+		open_request(app, {path = path})
+		d = doc_by_path(app, path)
+		if d == nil { return }
 	}
+	if d.state != .Ready {
+		d.definition_byte = offset
+		return
+	}
+	lpf_jump_to(app, d, text.byte_to_pos(d.version, int(offset)))
 }
 
 lpf_jump_to :: proc(app: ^App, d: ^Doc, pos: text.Pos) {
 	if d == nil || d.version == nil { return }
+	if app.current != d.id { ui.dock_activate(&app.dock, d.id) }
 	doc_caret(d, pos)
 	d.go_to = pos
 	d.center = true
@@ -1294,20 +1299,6 @@ worker_resolve_provider :: proc(client: ^Lpf_Client, alloc: Allocator) -> string
 		if os.exists(cand) { return cand }
 		memory.free(cand, alloc)
 	}
-	// Sibling monorepo checkouts during local development (prefer real Formula compiler LPF provider)
-	candidates := [5]string{
-		"../formula/build/selfhost/stage3_release",
-		"/home/sacha/Projects/formula/build/selfhost/stage3_release",
-		"../lpf/build/lpf_provider",
-		"/home/sacha/Projects/lpf/build/lpf_provider",
-		"build/lpf_provider",
-	}
-	for c in candidates {
-		if os.exists(c) {
-			s, _ := strings.clone(c, alloc)
-			return s
-		}
-	}
 	return worker_find_on_path("formula", alloc)
 }
 
@@ -1557,7 +1548,7 @@ worker_drain_channel :: proc(w: ^Lpf_Worker, sup: ^lpf_tr.Supervisor, primary: b
 				if rtt < 1 { rtt = 1 }
 				w.stats.last_hover_us = rtt
 				m, _ := memory.new(Lpf_Hover_Post, heap)
-				def_plume := d.plume_id
+				def_plume := u32(0)
 				if hov.has_def {
 					if td := worker_find_doc_by_lpf(w, hov.def_doc_id); td != nil { def_plume = td.plume_id }
 				}

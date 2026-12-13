@@ -84,6 +84,7 @@ Doc :: struct {
 	scroll:         [2]f32,       // the view's offset as last built, kept in the session
 	go_to:          Maybe(text.Pos),   // a place to bring into view at the next build (an open at line:col, a find)
 	center:         bool,         // go_to comes to the view's middle
+	definition_byte: Maybe(u32),
 	folds:          collections.Array(Fold),
 	marks:          Git_Marks,    // the lines changed since the last commit
 	find:           Find_Result,  // the matches of the find bar

@@ -224,6 +224,82 @@ main :: proc() {
 }
 
 @(test)
+lpf_formula_import_definition :: proc(t: ^testing.T) {
+	if os.get_env("PLUME_LPF_PROVIDER", context.temp_allocator) == "" { return }
+	source := "#module demo\ns :: #import \"std:strings\"\ncheck :: proc() -> bool { return s.contains(\"abc\", \"a\") }\n"
+	path := write_file(t, "demo.fm", transmute([]u8)source)
+	s, app := start(t, []Open_Request{{path = path}})
+	session.wait_until(s, app, doc_ready, "demo.fm loaded")
+	d := current_doc(app)
+	lpf_start(app)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return app.lpf.stats.state == .Ready && app.lpf.stats.provider_pid != 0
+	}, "Formula LPF connected")
+	doc_caret(d, {2, strings.index(text.line(d.version, 2), "contains") + 2})
+	lpf_show_hover_at_caret(app, d)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return app.lpf.hover.open && app.lpf.hover.has_def
+	}, "imported function has a definition")
+	hv := &app.lpf.hover
+	testing.expect(t, hv.def_doc_id == 0 && hv.def_path != "" && hv.def_start > 0, "external hover target")
+	action_run(app, .Go_To_Definition)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return doc_ready(s, app) && app.lpf.def_flash_doc == current_doc(app).id
+	}, "F12 reached the imported declaration")
+	target := current_doc(app)
+	pos := doc_primary(target).head
+	testing.expect(t, target != d && pos.line > 0 && strings.has_prefix(text.line(target.version, pos.line), "contains ::"), "caret on strings.contains")
+	doc_caret(target, {0, 0})
+	open_request(app, {path = path})
+	lpf_open_definition(app, 0, target.path, u32(text.pos_to_byte(target.version, pos)))
+	testing.expect(t, current_doc(app) == target && doc_primary(target).head == pos, "reuse the loaded tab")
+}
+
+@(test)
+lpf_formula_variable_hover :: proc(t: ^testing.T) {
+	if os.get_env("PLUME_LPF_PROVIDER", context.temp_allocator) == "" { return }
+	source := "#module demo\nvalue :: 123\ncheck :: proc(arg: string) -> string {\n    value := arg\n    return value\n}\n"
+	path := write_file(t, "demo.fm", transmute([]u8)source)
+	s, app := start(t, []Open_Request{{path = path}})
+	session.wait_until(s, app, doc_ready, "demo.fm loaded")
+	d := current_doc(app)
+	lpf_start(app)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return app.lpf.stats.state == .Ready && app.lpf.stats.provider_pid != 0
+	}, "Formula LPF connected")
+	for pos, i in ([]text.Pos{{2, 15}, {3, 14}, {3, 5}}) {
+		lpf_hover_clear(&app.lpf)
+		doc_caret(d, pos)
+		lpf_show_hover_at_caret(app, d)
+		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+			return app.lpf.hover.open
+		}, "variable hover opens")
+		testing.expect_value(t, app.lpf.hover.signature, i < 2 ? "arg: string" : "value: string")
+	}
+	lpf_hover_clear(&app.lpf)
+	doc_caret(d, {4, 12})
+	session.frames(s, 2)
+	box := ui.box_from_key(app.editor_key)
+	row, x := caret_place(d, doc_primary(d).head)
+	point := box.rect.min + [2]f32{x, d.view.pad + (f32(row) + 0.5) * d.view.line_h}
+	for _ in 0 ..< 2 {
+		session.move(s, point)
+		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+			return app.lpf.hover.open
+		}, "pointer hover opens on the same variable again")
+		testing.expect_value(t, app.lpf.hover.signature, "value: string")
+		session.move(s, {1, 1})
+		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+			return !app.lpf.hover.open
+		}, "leaving the word closes the hover")
+	}
+	action_run(app, .Go_To_Definition)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return doc_primary(current_doc(app)).head == text.Pos{3, 4}
+	}, "F12 selects the shadowing local")
+}
+
+@(test)
 lpf_formula_diagnostic_after_edit :: proc(t: ^testing.T) {
 	if os.get_env("PLUME_LPF_PROVIDER", context.temp_allocator) == "" { return }
 	path := write_file(t, "demo.fm", transmute([]u8)string("#module demo\nanswer :: proc() -> u32 {\n\treturn 64\n}\n"))

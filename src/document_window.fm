@@ -111,10 +111,17 @@ document_tab :: proc(user: rawptr, tab: ui.Dock_Tab) {
 
 document_add_button :: proc(user: rawptr, dock: ^ui.Dock, leaf: i32, grab: ^ui.Box) {
 	if leaf != dock.main { return }
+	app := (^App)(user)
 	grab.layout_axis, grab.cross = .X, .Center
 	if ui.parent(grab) {
+		// The add button follows the last tab, including a tab shifted by an earlier insertion.
+		shift := ui.tab_out_shift(&app.tab_out, app.main.win, u64(leaf), ui.dock_tab_count(dock, leaf))
+		if shift > 0 {
+			if shift + grab.size.y > grab.size.x { return }
+			ui.spacer(ui.px(shift), exact = true)
+		}
 		if ui.button("add_tab", icon = lucide.PLUS, o = {face = .Ghost, icon_font = ui.lucide_icons(), tip = ui.command_tip(ACTIONS[.New])}).clicked {
-			action_run((^App)(user), .New)
+			action_run(app, .New)
 		}
 	}
 }
@@ -123,8 +130,7 @@ document_tab_face :: proc(app: ^App, id: u32, r: ui.Rect, active, ghost: bool) {
 	pos := r.min - ui.parent_box().rect.min
 	ui.next({fixed_x = pos.x, fixed_y = pos.y, fixed_w = r.max.x - r.min.x, fixed_h = r.max.y - r.min.y})
 	b := ui.build_box({}, ghost ? "###tab_out_marker" : fmt.temp("###shifted_tab_{}", id))
-	ui.tab_face(b, active, ghost ? ui.color("accent") : ui.Color{})
-	if ghost { b.transparency = 0.25 }
+	ui.tab_face(b, active, preview = ghost)
 	if ui.parent(b) { if ui.tab_body() {
 		document_tab(app, {panel = id, active = active, box = b})
 	} }

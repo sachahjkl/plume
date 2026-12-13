@@ -22,8 +22,10 @@ shape. The plan is [ROADMAP.md](../../ROADMAP.md); the developer's how-to is [do
 - The editor is plume's own: the toolkit's `text_edit` lays out the whole text at each frame (features/editor.md).
   The editor sits in a scroll box of the toolkit (its wheel, its glide, its bar) around one box drawn by plume.
 - The tabs and the panes are the toolkit's dock: a document is a panel; a drag splits, joins and floats them. The side
-  panel (the tree) is a toolkit view at the body's right edge, the Terminal a view along its bottom, not documents; find
+  panel (the tree) occupies the whole right edge. The terminal sits below the documents. Find
   in files is a bar above the status bar, its answer a document.
+  An insertion preview uses the same opaque face as the selected tab. Only the source fades.
+  A translucent preview exposes the add button behind the icon. A second accent stripe suggests a different state.
 - The window's frame: a title bar with the menus (File … Help, each command with its words and its key), the file's name
   and folder centred on the window, the window's buttons; a dense status bar whose every item is a button that runs its
   command (branch, place, indentation, encoding, ending, language).

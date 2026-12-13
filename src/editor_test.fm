@@ -28,6 +28,51 @@ open_text :: proc(t: ^testing.T, body: string, name := "t.txt") -> (^session.Ses
 }
 
 @(test)
+document_window_append_preview :: proc(t: ^testing.T) {
+	s, app, d := open_text(t, "#module format\n", "format_os.fm")
+	d.read_only = true
+	app.tab_out.transport_set = .Window
+	session.frames(s, 2)
+	tab := session.get(s, "dock_tab_100")
+	session.drag(s, tab.rect.min + [2]f32{12, 12}, {100, -90})
+	session.frames(s, 6)
+	if !testing.expect(t, d.window != nil, "the read-only tab detaches") { return }
+	child := session.view_window(s, &d.window.views, DOCUMENT_VIEW)
+	if child == nil { testing.expect(t, false, "detached window"); return }
+	doc_untitled(app)
+	session.frames(s, 3)
+	platform.move_window(child.win, 980, 100)
+	source := session.get(child, "document_tab").rect
+	dest := session.get(s, "dock_tab_101").rect
+	at := [2]f32{dest.max.x - 2, dest.min.y + 10} - [2]f32{980, 100}
+	session.press(child, (source.min + source.max) * 0.5)
+	session.move(child, at)
+	m := &app.tab_out
+	m.program.frame(m.program.user)
+	m.program.frame(m.program.user)
+	marker := session.get(s, "tab_out_marker")
+	session.save_png(s, "append-preview.png")
+	testing.expect_value(t, marker.transparency, f32(0))
+	testing.expect_value(t, marker.rect.min.x, dest.max.x)
+	testing.expect(t, session.get(s, "add_tab").rect.min.x >= marker.rect.max.x, "the add button follows the preview")
+	room := session.get(s, "add_tab").parent.size.x
+	width := m.tab_rect.max.x
+	m.tab_rect.max.x = m.tab_rect.min.x + room - 5
+	m.program.frame(m.program.user)
+	m.program.frame(m.program.user)
+	m.program.frame(m.program.user)
+	session.save_png(s, "append-narrow.png")
+	testing.expect(t, session.find(s, "add_tab") == nil, "hide the add button when only part of it fits")
+	m.tab_rect.max.x = width
+	m.program.frame(m.program.user)
+	m.program.frame(m.program.user)
+	session.release(child, at)
+	session.frames(s, 2)
+	testing.expect(t, d.window == nil && ui.dock_shown(&app.dock, d.id), "the preview becomes the selected tab")
+	session.save_png(s, "append-result.png")
+}
+
+@(test)
 document_window_round_trip :: proc(t: ^testing.T) {
 	b := strings.builder_make(0, context.temp_allocator)
 	for i in 0 ..< 200 { fmt.write(&b, "line {}\n", i) }
@@ -82,6 +127,7 @@ document_window_round_trip :: proc(t: ^testing.T) {
 	testing.expect(t, marker.custom != nil && .Clickable not_in marker.flags, "the slot paints a non-interactive tab")
 	testing.expect_value(t, marker.rect.min.x, dest.min.x)
 	testing.expect_value(t, marker.rect.max.x, shifted.rect.min.x)
+	testing.expect(t, session.get(s, "add_tab").rect.min.x >= shifted.rect.max.x, "the shifted tab clears the add button")
 	testing.expect_value(t, original.rect, dest)
 	testing.expect_value(t, original.transparency, 1)
 	testing.expect_value(t, session.get(child, "document_tab").transparency, DOCUMENT_TAB_FADE)

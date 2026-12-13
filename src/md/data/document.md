@@ -1,5 +1,12 @@
 # A document
 
+The document tab is the window's visible title. The system still receives a text title for the task switcher.
+An unsplit dock puts its strip between the application menu and the window controls. A split keeps a strip per pane.
+Detached windows put the same tab in the view header. Leave unused caption space for moving the window.
+The tab's label, its lock and its unsaved mark must also identify a dragged document.
+Plume's blue quill replaces the file icon while the document has unsaved edits. Both take the same space.
+Saving or undoing an edit must not move the close target or the next tab. Give screen readers the state in words.
+
 `Doc` (src/doc.fm) is a file as plume edits it: its path, its version (held), the version its file holds (`saved`,
 held), its encoding and ending, its selections, its undo and redo steps, its view's caches, its folds, its margin's
 changes and its find's matches. It is the interface's thread's alone.
@@ -10,6 +17,11 @@ Inside the main window the dock handles splits and reordering. Outside it, Tab_O
 On return the destination is a stack and a gap. Closing the window restores the original gap if its stack still exists.
 Each window has its own input and scroll boxes. Seed the new box from the document, even when an old box still exists.
 Retire a window between frames so its last build can finish before Trame frees its state.
+
+The system drag owns the event loop. Its frame callback repaints the source and main windows without running another
+transfer. Capture the full tab for the drag card before fading its source. Keep the dock's real tabs in place:
+moving their hit targets under a stationary pointer makes the insertion gap oscillate. Paint the returning tab
+and shifted neighbours as non-interactive faces until release or cancellation.
 
 - **Edited** is `version != saved` (a pointer compare) or a format switched (`format_changed`). An undo back to the
   saved version is not edited: the pointer is the same.

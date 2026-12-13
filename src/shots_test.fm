@@ -9,6 +9,7 @@ fmt :: #import "std:format"
 #import "std:os"
 #import "std:testing"
 process :: #import "trame:process"
+host :: #import "trame:host"
 #import "trame:testkit"
 session :: #import "trame:testkit/session"
 #import "trame:ui"
@@ -22,6 +23,11 @@ SHOT_SIZE := [2]int{#config(PLUME_SHOT_W, 1280), #config(PLUME_SHOT_H, 800)}
 @(private = "file")
 save :: proc(s: ^session.Session, name: string) {
 	session.frames(s, 6)
+	save_frame(s, name)
+}
+
+@(private = "file")
+save_frame :: proc(s: ^session.Session, name: string) {
 	session.save_png(s, name)
 	data, ok := test_read_file(session.out_path(s, name), context.temp_allocator)
 	if ok { _ = os.write_entire_file(fmt.temp("{}/{}", SHOTS, name), data) }
@@ -160,6 +166,34 @@ shots :: proc(t: ^testing.T) {
 		session.wait_until(s, app, coloured, "the text is coloured, light")
 		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return app.files.file_rows.count > 2 }, "the folder is read")
 		save(s, "light.png")
+		for name in ([]string{"README.md", "notes.txt", "src/words.py"}) {
+			open_request(app, {path = fmt.temp("{}/{}", dir, name)})
+			session.wait_until(s, app, doc_ready, "the next tab is ready")
+			if name == "notes.txt" { session.type_text(s, "Draft: ") }
+		}
+		session.wait_until(s, app, coloured, "the Python file is coloured")
+		session.type_text(s, "# Word frequency")
+		session.key(s, .Return)
+		save(s, "tabs.png")
+		app.tab_out.transport_set = .Window
+		d := current_doc(app)
+		tab := session.get(s, fmt.temp("dock_tab_{}", d.id))
+		session.drag(s, tab.rect.min + [2]f32{12, 12}, {100, -90})
+		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+			if app.document_windows.count != 1 { return false }
+			child := session.view_window(s, &app.document_windows.data[0].views, DOCUMENT_VIEW)
+			return session.window_shown(child) && child.win.active && ui.logo_ready(child.state) && session.find(child, "document_tab") != nil
+		}, "the detached tab has a header")
+		// Headless windows share one render target. Draw the child last for this capture.
+		for h := app.shared.hosts; h != nil; h = h.next {
+			if h.win != d.window.win { continue }
+			h.no_picture = false
+			host.host_settle(h)
+			host.host_frame(h)
+			h.no_picture = true
+			testing.expect_value(t, s.renderer.size.x, h.win.size.x)
+			save_frame(s, "detached.png")
+		}
 	}
 	{
 		s, _ := start(t, nil, SHOT_SIZE)

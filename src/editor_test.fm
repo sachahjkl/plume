@@ -40,6 +40,8 @@ document_window_round_trip :: proc(t: ^testing.T) {
 	sb.view_off.y, sb.view_target.y = 400, 400
 	session.frames(s, 2)
 	tab := session.get(s, "dock_tab_100")
+	title := session.get(s, "titlebar").rect
+	testing.expect(t, tab.rect.min.y >= title.min.y && tab.rect.max.y <= title.max.y, "the tab fits inside the window caption")
 	session.drag(s, tab.rect.min + [2]f32{12, 12}, {100, -90})
 	session.frames(s, 6)
 	if !testing.expect(t, d.window != nil && !ui.dock_has(&app.dock, d.id), "dragging the last tab opens its window") { return }
@@ -64,8 +66,26 @@ document_window_round_trip :: proc(t: ^testing.T) {
 	session.frames(s, 2)
 	platform.move_window(child.win, 980, 100)
 	source := session.get(child, "document_tab").rect
+	testing.expect_value(t, source.max.y - source.min.y, title.max.y - title.min.y)
 	dest := session.get(s, "dock_tab_102").rect
-	session.drag(child, (source.min + source.max) * 0.5, dest.min + [2]f32{2, 10} - [2]f32{980, 100})
+	at := dest.min + [2]f32{2, 10} - [2]f32{980, 100}
+	session.press(child, (source.min + source.max) * 0.5)
+	session.move(child, at)
+	m := &app.tab_out
+	if !testing.expect(t, m.program.frame != nil, "the system drag can repaint both windows") { return }
+	m.program.frame(m.program.user)
+	m.program.frame(m.program.user)
+	marker := session.get(s, "tab_out_marker")
+	testing.expect(t, m.preview_drawn, "the native drag card gives way to the preview")
+	shifted := session.get(s, "shifted_tab_102")
+	original := session.get(s, "dock_tab_102")
+	testing.expect(t, marker.custom != nil && .Clickable not_in marker.flags, "the slot paints a non-interactive tab")
+	testing.expect_value(t, marker.rect.min.x, dest.min.x)
+	testing.expect_value(t, marker.rect.max.x, shifted.rect.min.x)
+	testing.expect_value(t, original.rect, dest)
+	testing.expect_value(t, original.transparency, 1)
+	testing.expect_value(t, session.get(child, "document_tab").transparency, DOCUMENT_TAB_FADE)
+	session.release(child, at)
 	session.frames(s, 2)
 	tabs := ui.dock_tabs(&app.dock, leaf)
 	if !testing.expect_value(t, len(tabs), 3) { return }
@@ -74,6 +94,23 @@ document_window_round_trip :: proc(t: ^testing.T) {
 	testing.expect_value(t, d.scroll.y, f32(620))
 	testing.expect_value(t, doc_primary(d), sel)
 	testing.expect_value(t, app.closed.count, 0)
+}
+
+@(test)
+document_caption_commands :: proc(t: ^testing.T) {
+	s, app, first := open_text(t, "body")
+	before := session.get(s, "dock_tab_100").rect
+	session.type_text(s, "ink")
+	session.wait_box(s, "unsaved_quill")
+	testing.expect_value(t, session.get(s, "dock_tab_100").rect, before)
+	session.key(s, .Z, {.Ctrl})
+	session.frames(s, 2)
+	testing.expect(t, session.find(s, "unsaved_quill") == nil, "undo restores the file icon")
+	session.click(s, "main_menu")
+	session.wait_text(s, "File")
+	session.key(s, .Escape)
+	session.click(s, "add_tab")
+	testing.expect(t, app.docs.count == 2 && current_doc(app) != first, "the plus button opens a new document")
 }
 
 @(test)
@@ -86,8 +123,10 @@ document_window_cancel_refusal_and_close :: proc(t: ^testing.T) {
 	session.press(s, tab.rect.min + [2]f32{12, 12})
 	session.move(s, {40, -80})
 	testing.expect(t, app.tab_out.phase == .Lifted, "the tab is lifted")
+	testing.expect_value(t, session.get(s, "dock_tab_100").transparency, DOCUMENT_TAB_FADE)
 	session.key(s, .Escape)
 	session.release(s, {40, -80})
+	testing.expect_value(t, session.get(s, "dock_tab_100").transparency, 0)
 	testing.expect(t, d.window == nil && ui.dock_shown(&app.dock, d.id), "Escape cancels the transfer")
 	e := ui.Tab_Out_End{kind = .New_Window, tab = u64(d.id), from = {window = app.main.win, bar = u64(app.dock.main)}}
 	windows := app.views.windows
@@ -103,8 +142,10 @@ document_window_cancel_refusal_and_close :: proc(t: ^testing.T) {
 	source := session.get(child, "document_tab").rect
 	session.press(child, (source.min + source.max) * 0.5)
 	session.move(child, {100, 230})
+	testing.expect_value(t, session.get(child, "document_tab").transparency, DOCUMENT_TAB_FADE)
 	session.key(child, .Escape)
 	session.release(child, {100, 230})
+	testing.expect_value(t, session.get(child, "document_tab").transparency, 0)
 	if !testing.expect(t, d.window != nil && app.tab_out.phase == .Idle, "Escape keeps the child window") { return }
 	ui.view_window_close_asked(ui.view_window_state(&d.window.views, DOCUMENT_VIEW))
 	session.frames(s, 3)

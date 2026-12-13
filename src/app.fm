@@ -271,7 +271,7 @@ app_open :: proc(o: App_Options) -> ^App {
 	ui.set_views(&h.state, &app.views)
 	ui.views_set_windows(&app.views, host.view_windows(h.shared))
 	app.tab_out.renderer = &app.shared.r
-	app.tab_out.program = {user = app, ended = document_drop}
+	app.tab_out.program = {user = app, frame = document_drag_frame, ended = document_drop}
 	side_views_register(app)
 	ui.keymap_known(&app.keymap, slice.enumerated_array(&ACTIONS))
 	ui.keymap_use(&h.state, &app.keymap)

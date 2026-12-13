@@ -7,8 +7,6 @@
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:math"
-#import "std:os"
-filepath :: #import "std:path"
 time :: #import "std:temporal"
 crash_bar :: #import "trame:crash_bar"
 host :: #import "trame:host"
@@ -17,9 +15,8 @@ prefs_page :: #import "trame:prefs_page"
 #import "trame:ui"
 text :: #import "text"
 
-TOOL_EM      :: 2.1
+DOCUMENT_BAR_EM :: 2.5
 STATUS_EM    :: 1.9
-HALO_ROOM_PX :: 2
 
 view_build :: proc(h: ^host.Host, size: host.Vec2) {
 	app := (^App)(h.user)
@@ -83,14 +80,13 @@ autosave_follow :: proc(app: ^App) {
 
 @(private = "file")
 build_page :: proc(app: ^App, em: f32) {
-	build_title(app, em)
-	ui.hline(ui.fill())
+	slot := build_title(app, em)
 	crash_bar.bar(&app.crash_bar, {name = APP_TITLE, version = APP_VERSION, repository = "sachahjkl/plume"})
 	// (the side panels' space: its centre the documents; settings opens in a modal over it so changes show live behind)
 	ui.next({width = ui.fill(), height = ui.fill()})
 	if ui.views_dock(&app.views, BODY_SPACE, {content = true}) {
 		ui.next({width = ui.fill(), height = ui.fill()})
-		if ui.row(id = "###body") { dock_build(app, em) }
+		if ui.row(id = "###body") { dock_build(app, em, slot) }
 	}
 	search_bar_build(app, em)
 	if app.lpf.show_timeline { lpf_timeline_build(app, em) }
@@ -98,7 +94,6 @@ build_page :: proc(app: ^App, em: f32) {
 	build_status(app, em)
 }
 
-@(private = "file")
 glyph :: proc(g: string, width: f32, fg: Maybe(ui.Color) = nil, size: f32 = 0) {
 	ui.next({width = ui.px(width), height = ui.pct(1), font = ui.lucide_icons(), font_size = size > 0 ? size : ui.font_size(), text_align = .Center, fg = fg})
 	ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###g{}", g, ui.parent_box().child_count))
@@ -114,43 +109,24 @@ title_tool :: proc(app: ^App, a: Action, em: f32) {
 	if sig.clicked { action_run(app, a) }
 }
 
-// The title bar: the mark, the menus (every command with its words and its keys, as other editors have them: nothing
-// is a glyph without words), the file's name and folder at the middle, the window's buttons. Its free part moves the
-// window.
 @(private = "file")
-build_title :: proc(app: ^App, em: f32) {
-	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * TOOL_EM) + 2 * (ui.MACHINED_OVERFLOW_PX + HALO_ROOM_PX) * ui.scale())})
+build_title :: proc(app: ^App, em: f32) -> ui.Key {
+	slot: ui.Key
+	ui.next({width = ui.fill(), height = ui.px(math.round(em * DOCUMENT_BAR_EM))})
 	if ui.title_bar("###titlebar") {
-		ui.space(ui.SPACE_2)
-		ui.logo("###logo", math.round(em * 1.3))
+		document_bar(app, ui.parent_box())
 		ui.space(ui.SPACE_1)
 		menus_bar(app, em)
-		// the title, at the middle of the bar: the file's name, then its folder, weak
 		d := current_doc(app)
-		bar := ui.parent_box().rect
-		// (no document: the empty page says the program's name; the bar says nothing)
-		name, folder := "", ""
-		if d != nil {
-			name = d.title
-			if doc_edited(d) { name = fmt.temp("{} ●", d.title) }
-			if d.path != "" { folder = filepath.base_name(filepath.parent(d.path)) }
-		}
-		ui.next({width = ui.fill(), height = ui.pct(1)})
-		if ui.row(.Center, id = "###title_row") {
-			// (centred on the window, not on the room the menus leave: the side with less beside it gets the
-			// difference, measured on the last frame's layout)
-			r := ui.parent_box().rect
-			lean := (r.min.x - bar.min.x) - (bar.max.x - r.max.x)
-			if lean < 0 { ui.spacer(ui.px(-lean), exact = true) }
+		if ui.dock_is_leaf(&app.dock, app.dock.main) && ui.dock_tab_count(&app.dock, app.dock.main) > 0 {
+			ui.next({width = ui.fill(), height = ui.pct(1), axis = .X})
+			slot = ui.build_box({.Fits_Width}, "###document_slot").key
+		} else if app.document_windows.count > 0 && ui.dock_is_leaf(&app.dock, app.dock.main) {
+			if ui.tabs_over(.Folder, document_surface(app, 0)) { document_empty_strip(app) }
+		} else {
 			ui.spacer(ui.fill())
-			ui.label(fmt.temp("{}###title", name))
-			if folder != "" {
-				ui.space(ui.SPACE_1)
-				if ui.tags("weak") { ui.label(fmt.temp("— {}###title_folder", folder)) }
-			}
-			ui.spacer(ui.fill())
-			if lean > 0 { ui.spacer(ui.px(lean), exact = true) }
 		}
+		ui.spacer(ui.px(em * 2))
 		if d != nil && d.version != nil && doc_is_markdown(d) {
 			title_tool(app, .Markdown_Preview, em)
 			ui.space(ui.SPACE_1)
@@ -164,23 +140,28 @@ build_title :: proc(app: ^App, em: f32) {
 			ui.window_buttons()
 		}
 	}
+	return slot
 }
 
 // The dock: the documents and the panels, each in its stack of tabs.
 @(private = "file")
-dock_build :: proc(app: ^App, em: f32) {
+dock_build :: proc(app: ^App, em: f32, slot: ui.Key) {
 	document_drag_out(app)
 	if app.docs.count == 0 || (app.document_windows.count > 0 && app.dock.floats.count == 0 &&
 	    ui.dock_is_leaf(&app.dock, app.dock.main) && ui.dock_tab_count(&app.dock, app.dock.main) == 0) {
 		ui.next({width = ui.fill(), height = ui.fill()})
 		if ui.column() {
-			if app.docs.count != 0 { document_empty_strip(app, em) }
 			empty_view(app)
 		}
 		return
 	}
 	ui.next({width = ui.fill(), height = ui.fill()})
-	ui.dock_begin(&app.dock, "###dock", {title = dock_title, user = app, close_buttons = true, strip_end = document_strip, on_save = proc(user: rawptr, d: ^ui.Dock) { session_dirty((^App)(user)) }})
+	ui.dock_begin(&app.dock, "###dock", {
+		title = dock_title, user = app, close_buttons = true, tab = document_tab, surface = document_surface,
+		main_strip = slot, tab_height = math.round(em * DOCUMENT_BAR_EM), tab_style = .Folder,
+		strip_end = document_strip, strip_space = document_add_button,
+		on_save = proc(user: rawptr, d: ^ui.Dock) { session_dirty((^App)(user)) },
+	})
 	for d in collections.to_slice(&app.docs) {
 		if ui.dock_panel(&app.dock, d.id) { doc_build(app, d, em) }
 	}
@@ -212,10 +193,9 @@ dock_build :: proc(app: ^App, em: f32) {
 
 dock_title :: proc(user: rawptr, panel: u32) -> string {
 	app := (^App)(user)
-	// (a dot after the name while it holds edits; a lock when it cannot be written)
 	if d := doc_by_id(app, panel); d != nil {
 		switch {
-		case doc_edited(d): return fmt.temp("{} ●", d.title)
+		case doc_edited(d): return fmt.temp(tr("{} (unsaved)"), d.title)
 		case d.read_only && !d.results: return fmt.temp("{} 🔒", d.title)
 		}
 		return d.title

@@ -625,6 +625,9 @@ fr Convertir l'indentation en espaces
 en Convert indentation to tabs
 fr Convertir l'indentation en tabulations
 
+en Menu
+fr Menu
+
 en Go
 fr Aller
 
@@ -960,6 +963,9 @@ fr Relire le dossier
 
 en Close every folder
 fr Replier tous les dossiers
+
+en {} (unsaved)
+fr {} (non enregistré)
 
 en {} cannot be opened
 fr {} ne peut pas être ouvert

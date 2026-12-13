@@ -1,9 +1,12 @@
 #module plume
 
 #import "std:collections"
+fmt :: #import "std:format"
+#import "std:math"
 #import "std:memory"
 #import "std:os"
 #import "trame:host"
+lucide :: #import "trame:lucide"
 #import "trame:platform"
 #import "trame:ui"
 
@@ -48,12 +51,99 @@ document_drag_out :: proc(app: ^App) {
 
 // A lost capture clears the button too. Only a release on the original key commits the drop.
 document_check_press :: proc(m: ^ui.Tab_Out, key: ui.Key) {
+	// The system owns the press until its drag loop returns.
+	if m.started && m.transport != .Window { return }
 	if ui.active_key() != key && ui.current_state().released_key[.Left] != key { ui.tab_out_cancel(m) }
+}
+
+document_drag_frame :: proc(user: rawptr) {
+	app := (^App)(user)
+	for h := app.shared.hosts; h != nil; h = h.next {
+		if h == &app.main || h.win == app.tab_out.from.window { host.host_frame(h, inner = true) }
+	}
+}
+
+DOCUMENT_TAB_FADE :: 0.55
+
+document_fade_source :: proc(m: ^ui.Tab_Out, b: ^ui.Box) {
+	// The drag card reads back the lift frame, before the source fades.
+	if !m.picture_asked || m.picture_waited > 0 { b.transparency = DOCUMENT_TAB_FADE }
+}
+
+document_surface :: proc(user: rawptr, _: u32) -> ui.Tab_Surface {
+	app := (^App)(user)
+	return {ground = palette_of(app.settings.editor.scheme, app.theme_shown.light).background, flush = true}
+}
+
+document_bar :: proc(app: ^App, bar: ^ui.Box) {
+	if ui.tabs_over(.Folder, document_surface(app, 0)) {
+		bar.custom, bar.custom_user = ui.tab_strip_draw, ui.tab_strip_look(bar.bg)
+		bar.flags += {.Custom_Ground, .Draw_Background}
+	}
+}
+
+document_tab :: proc(user: rawptr, tab: ui.Dock_Tab) {
+	app := (^App)(user)
+	d := doc_by_id(app, tab.panel)
+	if d == nil { return }
+	em := ui.font_size()
+	if !tab.active { ui.push_tags("weak") }
+	defer { if !tab.active { ui.pop_tags() } }
+	ui.spacer(ui.px(math.round(em * ui.DOCK_TAB_PAD_EM)))
+	side := math.round(em * 1.35)
+	if doc_edited(d) {
+		ui.logo("###unsaved_quill", side)
+	} else {
+		icon := lucide.FILE_TEXT
+		switch {
+		case d.read_only && !d.results: icon = lucide.LOCK
+		case doc_is_markdown(d): icon = lucide.BOOK_OPEN
+		case d.has_language: icon = lucide.FILE_CODE
+		}
+		glyph(icon, side, ui.color("text"), math.round(em))
+	}
+	ui.spacer(ui.px(math.round(em * 0.45)))
+	words := fmt.temp("{}###dock_title", d.title)
+	ui.next({width = ui.tab_title_width(words, 0, 0), height = ui.pct(1), text_pad = 0})
+	ui.build_box({.Draw_Text}, words)
+	ui.spacer(ui.px(math.round(em * 0.5)))
+}
+
+document_add_button :: proc(user: rawptr, dock: ^ui.Dock, leaf: i32, grab: ^ui.Box) {
+	if leaf != dock.main { return }
+	grab.layout_axis, grab.cross = .X, .Center
+	if ui.parent(grab) {
+		if ui.button("add_tab", icon = lucide.PLUS, o = {face = .Ghost, icon_font = ui.lucide_icons(), tip = ui.command_tip(ACTIONS[.New])}).clicked {
+			action_run((^App)(user), .New)
+		}
+	}
+}
+
+document_tab_face :: proc(app: ^App, id: u32, r: ui.Rect, active, ghost: bool) {
+	pos := r.min - ui.parent_box().rect.min
+	ui.next({fixed_x = pos.x, fixed_y = pos.y, fixed_w = r.max.x - r.min.x, fixed_h = r.max.y - r.min.y})
+	b := ui.build_box({}, ghost ? "###tab_out_marker" : fmt.temp("###shifted_tab_{}", id))
+	ui.tab_face(b, active, ghost ? ui.color("accent") : ui.Color{})
+	if ghost { b.transparency = 0.25 }
+	if ui.parent(b) { if ui.tab_body() {
+		document_tab(app, {panel = id, active = active, box = b})
+	} }
+}
+
+document_marker :: proc(app: ^App, win: ^platform.Window, bar: u64) {
+	if r, ok := ui.tab_out_marker_rect(&app.tab_out, win, bar); ok {
+		document_tab_face(app, u32(app.tab_out.tab), r, true, true)
+		app.tab_out.preview_drawn = true
+	}
 }
 
 document_strip :: proc(user: rawptr, dock: ^ui.Dock, leaf: i32) {
 	app := (^App)(user)
-	if app.document_windows.count == 0 && app.tab_out.phase == .Idle { return }
+	if dock.drag.state == .Dragging && dock.drag.panel != 0 && ui.dock_leaf_of(dock, dock.drag.panel) == leaf {
+		if b := ui.box_from_key(dock.drag.key); b != nil { b.transparency = DOCUMENT_TAB_FADE }
+	}
+	m := &app.tab_out
+	if app.document_windows.count == 0 && m.phase == .Idle { return }
 	tabs := ui.dock_tabs(dock, leaf)
 	edges := memory.make_slice(f32, len(tabs) + 1, context.temp_allocator) or_else nil
 	for id, i in tabs {
@@ -61,18 +151,34 @@ document_strip :: proc(user: rawptr, dock: ^ui.Dock, leaf: i32) {
 		if b == nil { return }
 		edges[i], edges[i + 1] = b.rect.min.x, b.rect.max.x
 	}
-	ui.tab_out_bar(&app.tab_out, app.main.win, u64(leaf), ui.parent_box().rect, edges)
-	ui.tab_out_marker(&app.tab_out, app.main.win, u64(leaf))
+	win, bar := app.main.win, u64(leaf)
+	ui.tab_out_bar(m, win, bar, ui.parent_box().rect, edges)
+	if m.phase != .Lifted { return }
+	for id, i in tabs {
+		b := ui.box_from_key(ui.dock_tab_key(dock, leaf, id))
+		if ui.tab_out_lifted(m, win, bar, i) {
+			document_fade_source(m, b)
+		} else if m.place.window == win && m.place.bar == bar {
+			shift := ui.tab_out_shift(m, win, bar, i)
+			if shift == 0 { continue }
+			b.transparency = 1
+			r := b.rect
+			r.min.x += shift
+			r.max.x += shift
+			document_tab_face(app, id, r, ui.dock_shown(dock, id), false)
+		}
+	}
+	document_marker(app, win, bar)
 }
 
 // With the last tab outside, keep a landing strip above the empty page.
-document_empty_strip :: proc(app: ^App, em: f32) {
-	ui.next({width = ui.fill(), height = ui.px(ui.DOCK_TAB_EM * em)})
+document_empty_strip :: proc(app: ^App) {
+	ui.next({width = ui.fill(), height = ui.pct(1)})
 	if ui.row(id = "###empty_strip") {
 		bar := ui.parent_box()
 		id := u64(app.dock.main)
 		ui.tab_out_bar(&app.tab_out, app.main.win, id, bar.rect, []f32{bar.rect.min.x})
-		ui.tab_out_marker(&app.tab_out, app.main.win, id)
+		document_marker(app, app.main.win, id)
 	}
 }
 
@@ -92,6 +198,7 @@ document_drop :: proc(user: rawptr, e: ui.Tab_Out_End) {
 		ui.views_init(&w.views, {}, os.heap_allocator())
 		ui.views_set_windows(&w.views, app.views.windows)
 		ui.view_register(&w.views, DOCUMENT_VIEW, document_window_build, {
+			external_strip_em = DOCUMENT_BAR_EM,
 			title = APP_TITLE, home = .Dialog, first = .External, dialog = {width_em = 60, height_em = 40},
 		})
 		ui.view_open(&w.views, DOCUMENT_VIEW, w, owner = &app.main.state)
@@ -147,6 +254,7 @@ document_windows_step :: proc(app: ^App) {
 		}
 		if w.win != nil { continue }
 		w.win = st.window
+		ui.set_logo(st, {ICON_PNGS[0].png, ICON_PNGS[1].png, ICON_PNGS[2].png})
 		if at, ok := w.at.?; ok { platform.move_window(w.win, at.x, at.y) }
 		ui.dock_close(&app.dock, d.id)
 		d.restore_scroll = true
@@ -170,13 +278,28 @@ document_window_build :: proc(v: ^ui.View, w: ^Document_Window) {
 	ui.view_title(v, title)
 	if w.win == nil { return }
 	em := ui.font_size()
-	ui.next({width = ui.fill(), height = ui.px(ui.DOCK_TAB_EM * em)})
-	if ui.row(id = "###document_strip") {
-		sig := ui.button("document_tab", title, o = {face = .Ghost, lit = true})
-		ui.tab_out_signal(&app.tab_out, w.win, 0, 0, u64(d.id), sig)
-		if app.tab_out.from.window == w.win { document_check_press(&app.tab_out, sig.box.key) }
-		r := sig.box.rect
-		ui.tab_out_bar(&app.tab_out, w.win, 0, ui.parent_box().rect, []f32{r.min.x, r.max.x})
+	if ui.view_header_tools(v) {
+		bar := ui.parent_box()
+		document_bar(app, bar.parent)
+		if ui.tabs_over(.Folder, document_surface(app, d.id)) {
+			ui.spacer(ui.px(math.round(em * 0.5)))
+			ui.next({width = ui.children_sum(0), height = ui.pct(1)})
+			tab := ui.build_box({.Clickable, .Focusable, .Hot_Within}, "###document_tab")
+			ui.tab_face(tab, true)
+			sig := ui.signal(tab)
+			ui.a11y_set(tab, {role = .Tab, name = title})
+			if ui.parent(tab) { if ui.tab_body() {
+				document_tab(app, {panel = d.id, active = true, box = tab})
+				if ui.dock_tab_close(ui.command_tip(ACTIONS[.Close_Tab])) || sig.middle_clicked {
+					close_tab(app, d)
+				}
+			} }
+			ui.tab_out_signal(&app.tab_out, w.win, 0, 0, u64(d.id), sig)
+			if app.tab_out.from.window == w.win { document_check_press(&app.tab_out, tab.key) }
+			ui.tab_out_bar(&app.tab_out, w.win, 0, bar.rect, []f32{tab.rect.min.x, tab.rect.max.x})
+			if ui.tab_out_lifted(&app.tab_out, w.win, 0, 0) { document_fade_source(&app.tab_out, tab) }
+			document_marker(app, w.win, 0)
+		}
 	}
 
 	// Commands read the current document. Scope it and the keyboard state to this build, even during hidden layouts.

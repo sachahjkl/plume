@@ -63,6 +63,8 @@ Scrolling moves rendered text vertically. Keep only the letters of visible rows 
 The caret, selections, marks and guides change independently. Draw them live in their original order.
 Bound storage across all documents. A slot already used in this frame cannot change until the renderer submits it.
 Keep fractional transforms on the direct path so replay never changes the pixel grid.
+For atlas-sized text, the first draw can use temporary outlines while a worker prepares the glyphs.
+Record those rows again on the next draw. Otherwise the cache preserves the outlines after the atlas is ready.
 
 - An edit creates new blocks for the lines it touches. Before the old version is released, `view_carry_spans` copies
   the previous version's cached spans onto the new blocks (exact matches for untouched and swapped lines, clamped spans

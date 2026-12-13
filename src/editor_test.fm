@@ -134,6 +134,7 @@ row_pictures_match_direct_text_after_edits :: proc(t: ^testing.T) {
 	s, app, d := open_text(t, "alpha\nbeta\n\télève → λ\ndelta\n")
 	app.main.partial_redraw = false
 	app.settings.editor.cursor_blink = false
+	pref_set_string(app, "appearance.text.subpixel", "rgb")
 	marks := collections.array_make(draw.Text_Mark, 0, os.heap_allocator())
 	defer collections.destroy(&marks)
 	for pass in 0 ..< 2 {
@@ -141,8 +142,15 @@ row_pictures_match_direct_text_after_edits :: proc(t: ^testing.T) {
 			testing.expect(t, doc_apply(d, []text.Edit{{from = {1, 0}, to = {1, 4}, text = "edited"}}, .Other))
 			doc_caret(d, {0, 0})
 		}
-		session.frames(s, 2)
-		testing.expect(t, len(app.row_pictures) > 0, "rows were recorded")
+		session.frame(s)
+		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+			if len(app.row_pictures) < 4 { return false }
+			for row in app.row_pictures[:4] {
+				if row.picture.slug_runs.count != 0 { return false }
+			}
+			return true
+		}, "the row cache replaces temporary outlines with atlas glyphs")
+		session.frame(s)
 		cached := session.capture(s)
 		// Text marks request the immediate glyph path, including every syntax span.
 		app.shared.dc.text_marks = &marks

@@ -6,21 +6,27 @@
 #import "std:os"
 filepath :: #import "std:path"
 store :: #import "trame:store"
+#import "trame:ui"
 
 RECENT_KEPT :: 50
 
 Memory :: struct {
 	files:   store.Store,
+	zoom_file: store.Store,
+	zoom: ui.Zoom_Memory,
 	recent:  store.Recent,
 	version: u64,
 }
 
-memory_open :: proc(app: ^App) {
+memory_open :: proc(app: ^App, zoom_path: string) {
 	c := context
 	c.allocator = os.heap_allocator()
 	push_context c {
 		store.open(&app.memory.files, app.headless ? "" : state_path("recent.txt"))
 		store.recent_load(&app.memory.recent, &app.memory.files, RECENT_KEPT)
+		store.open(&app.memory.zoom_file, zoom_path)
+		ui.zoom_memory_load(&app.memory.zoom, &app.memory.zoom_file)
+		app.zone.memory = &app.memory.zoom
 	}
 	app.memory.version += 1
 }
@@ -30,6 +36,9 @@ memory_close :: proc(app: ^App) {
 	c.allocator = os.heap_allocator()
 	push_context c {
 		store.recent_destroy(&app.memory.recent)
+		ui.zoom_zone_destroy(&app.zone)
+		ui.zoom_memory_destroy(&app.memory.zoom)
+		store.close(&app.memory.zoom_file)
 		store.close(&app.memory.files)
 	}
 }

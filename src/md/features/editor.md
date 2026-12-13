@@ -35,6 +35,9 @@ its autohide. The margin and the minimap read the scroll box's offset when they 
 
 ## Cells
 
+The editor and Markdown preview share one zoom. Save it separately from the base font size so Ctrl+0 always
+returns to the configured size. Use Trame's zoom memory so closing immediately after a wheel step flushes it.
+
 The grid is monospace: a place in a line and a point on the screen convert by counting cells (`text.cells_at`,
 `col_at_cells`). A tab goes to its stop; a wide character takes two cells. Paper Mono uses its strict grid feature set
 (`PAPER_MONO_GRID_FEATURES`, with duospace `ss02` and narrow space `ss03` off) so every printable ASCII glyph advances

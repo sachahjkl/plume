@@ -89,7 +89,7 @@ editor_mono_face :: proc(fonts: ^font.State, state: ^ui.State, fallback: font.Fo
 // The editor of "d", filling its parent. Returns its text's box (the keyboard's).
 editor_build :: proc(app: ^App, d: ^Doc) {
 	es := &app.settings.editor
-	zoom := ui.zoom_zone(&app.zone, "")
+	zoom := ui.zoom_zone(&app.zone, "editor")
 	fonts := &app.shared.fonts
 	mono := editor_mono_face(fonts, &app.main.state, app.shared.font)
 	size := math.round(es.font_size * zoom * ui.scale()) / ui.scale()

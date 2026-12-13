@@ -228,7 +228,7 @@ markdown_preview_pane :: proc(app: ^App, d: ^Doc) {
 	es := &app.settings.editor
 	pal := palette_of(es.scheme, app.theme_shown.light)
 	em := ui.font_size()
-	zoom := ui.zoom_zone(&app.zone, "")
+	zoom := ui.zoom_zone(&app.zone, "editor")
 	prose_size := math.round(em * zoom * ui.scale()) / ui.scale()
 	mono := ui.text_face(.Mono)
 	if mono == 0 { mono = app.shared.font }

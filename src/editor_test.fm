@@ -97,6 +97,39 @@ document_window_round_trip :: proc(t: ^testing.T) {
 }
 
 @(test)
+editor_zoom_survives_immediate_close :: proc(t: ^testing.T) {
+	path := write_file(t, "zoom.txt", nil)
+	file := write_file(t, "sample.txt", transmute([]u8)string("one\ntwo"))
+	base, value: f32
+	for pass in 0 ..< 3 {
+		app := app_open({headless = true, paths = []Open_Request{{path = file}}, zoom_path = path})
+		if !testing.expect(t, app != nil, "the editor opens") { return }
+		defer app_close(app)
+		for _ in 0 ..< 1000 {
+			app_step(app)
+			if app.first_text_frame != 0 { break }
+		}
+		if !testing.expect(t, app.first_text_frame != 0, "the editor draws the file") { return }
+		height := current_doc(app).view.line_h
+		key := pass == 0 ? platform.Key.Equal : platform.Key.N0
+		if pass < 2 {
+			platform.inject_event(app.main.win, {kind = .Key_Press, key = key, mods = {.Ctrl}})
+			platform.inject_event(app.main.win, {kind = .Key_Release, key = key, mods = {.Ctrl}})
+			app_step(app)
+		}
+		switch pass {
+		case 0:
+			base = height
+			value = ui.zoom_zone_value(&app.zone)
+		case 1:
+			testing.expect(t, value > 1 && height > base, "the reopened editor draws larger text")
+		case 2:
+			testing.expect_value(t, height, base)
+		}
+	}
+}
+
+@(test)
 row_pictures_match_direct_text_after_edits :: proc(t: ^testing.T) {
 	s, app, d := open_text(t, "alpha\nbeta\n\télève → λ\ndelta\n")
 	app.main.partial_redraw = false

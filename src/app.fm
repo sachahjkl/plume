@@ -206,6 +206,7 @@ App_Options :: struct {
 	headless_gpu: bool,
 	size:       [2]int,
 	pref_args:  []string,
+	zoom_path:  string,
 	last_crash: string,
 }
 
@@ -252,7 +253,7 @@ app_open :: proc(o: App_Options) -> ^App {
 	}
 	prefs_page.themes_file_init(&app.themes_file, o.headless ? "" : themes_file(), themes())
 	prefs_page.install_init(&app.install, &app.prefs, setup_options(), &app.announcer)
-	memory_open(app)
+	memory_open(app, o.headless ? o.zoom_path : state_path("zoom.txt"))
 	if !o.headless { platform.set_app_id(APP_NAME) }
 	size := o.size != {} ? o.size : app.settings.size
 	if !host.host_open(&app.main, &app.shared, {
@@ -438,7 +439,6 @@ app_free :: proc(app: ^App) {
 	collections.destroy(&app.opened)
 	memory_close(app)
 	ui.status_destroy(&app.status)
-	ui.zoom_zone_destroy(&app.zone)
 	palette_sources_destroy(&app.palette_state.sources)
 	ui.palette_destroy(&app.palette)
 	palette_files_destroy(&app.palette_state.sources)

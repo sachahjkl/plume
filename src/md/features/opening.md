@@ -5,6 +5,9 @@ to the first frame that drew the file's text, for a file of a usual length and a
 
 ## The rules
 
+- **Use the saved zoom for the first frame.** Load it with the preferences before the window opens. Changing it
+  after layout moves the caret and changes line wrapping while the reader starts reading.
+
 - **Nothing optional before the first frame.** The colours, git's comparison, the folder's tree, the session's other
   tabs, the update check: each starts after it, or runs on a worker whose answer comes later. The first frame draws the
   text plain; the colours fill in when their worker answers.

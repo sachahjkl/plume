@@ -3,6 +3,22 @@
 All notable changes to plume are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.13.0] - 2026-12-13 11:36
+
+### Added
+- **Complete an expression after a dot.** Preview the call and its import before accepting. Use Tab and Shift+Tab to move between arguments. One undo removes the call and import.
+- **Language providers.** In Settings → Languages, set the executable and language ID for each file extension. Plume discovers installed LPF providers, shows their status and lets you disable or restart them.
+
+### Changed
+- **Faster scrolling in code.** Plume reuses the text of visible rows as they move. Selections, carets and search highlights stay live.
+- **A blue quill marks unsaved edits.** It replaces the file icon until you save or undo your changes. The tabs stay in place.
+- **Document tabs in the title bar.** Main and detached windows use the same compact tabs. Open the menu at the left or use + to create a document. Split panes keep their own tabs.
+
+### Fixed
+- **Rounded first tab.** The first tab keeps its rounded top corner beside the menu button.
+- **Editor zoom survives a restart.** Plume remembers the zoom for text and Markdown previews. Ctrl+0 restores the configured size.
+- **Document tab drags.** The source tab fades during a drag. When you drag a detached document back, the tabs move aside to show where it will land.
+
 ## [0.12.0] - 2026-12-13 08:39
 
 ### Added
@@ -184,6 +200,7 @@ and the versions follow [semantic versioning](https://semver.org/).
 ### Added
 - **Plume, a text editor for code and prose.** A file opens with its text in the first frame, a large one shows its start while the rest is read. Tabs and panes, colour schemes dark and light, several carets and a column, find and replace with patterns and inside the selection, find in the folder's files, the folder's tree, the lines changed since the last commit with their preview, folding, wrap, minimap, rulers and guides. The session keeps the tabs and their unsaved text; a file changed on the disk is read again or you choose. Encodings and line endings are kept and switched from the status bar. plume file:12:5 opens a file at a line, in the running window, and a name with no file opens empty for the save to make it. A save never leaves a file half written, keeps its mode and its links, never writes over what another program wrote since, and never writes a character its encoding cannot hold.
 
+[0.13.0]: https://github.com/sachahjkl/plume/releases/tag/v0.13.0
 [0.12.0]: https://github.com/sachahjkl/plume/releases/tag/v0.12.0
 [0.11.2]: https://github.com/sachahjkl/plume/releases/tag/v0.11.2
 [0.11.1]: https://github.com/sachahjkl/plume/releases/tag/v0.11.1

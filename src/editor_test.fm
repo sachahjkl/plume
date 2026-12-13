@@ -99,7 +99,7 @@ document_window_round_trip :: proc(t: ^testing.T) {
 @(test)
 editor_zoom_survives_immediate_close :: proc(t: ^testing.T) {
 	path := write_file(t, "zoom.txt", nil)
-	file := write_file(t, "sample.txt", transmute([]u8)string("one\ntwo"))
+	file := write_file(t, "sample.md", transmute([]u8)string("one\n\ntwo"))
 	base, value: f32
 	for pass in 0 ..< 3 {
 		app := app_open({headless = true, paths = []Open_Request{{path = file}}, zoom_path = path})
@@ -111,6 +111,22 @@ editor_zoom_survives_immediate_close :: proc(t: ^testing.T) {
 		}
 		if !testing.expect(t, app.first_text_frame != 0, "the editor draws the file") { return }
 		height := current_doc(app).view.line_h
+		if pass == 0 { ui.zoom_zone_set(&app.zone, EDITOR_ZOOM_MAX - 1) }
+		if pass == 1 {
+			testing.expect_value(t, ui.zoom_zone_value(&app.zone), f32(EDITOR_ZOOM_MAX))
+			d := current_doc(app)
+			markdown_preview_set_mode(app, d, .Preview)
+			scrolls := false
+			for _ in 0 ..< 1000 {
+				app_step(app)
+				if d.preview.doc == nil { continue }
+				if box := ui.box_from_key(ui.Key(d.preview.scroll_key)); box != nil && ui.view_limit(box, .Y) > 0 {
+					scrolls = true
+					break
+				}
+			}
+			testing.expect(t, scrolls, "the reopened preview uses the enlarged text")
+		}
 		key := pass == 0 ? platform.Key.Equal : platform.Key.N0
 		if pass < 2 {
 			platform.inject_event(app.main.win, {kind = .Key_Press, key = key, mods = {.Ctrl}})
@@ -122,11 +138,102 @@ editor_zoom_survives_immediate_close :: proc(t: ^testing.T) {
 			base = height
 			value = ui.zoom_zone_value(&app.zone)
 		case 1:
-			testing.expect(t, value > 1 && height > base, "the reopened editor draws larger text")
+			testing.expect(t, value == EDITOR_ZOOM_MAX && height > base * 30, "the reopened editor restores maximum zoom")
 		case 2:
 			testing.expect_value(t, height, base)
 		}
 	}
+}
+
+@(test)
+editor_zoom_large_grid :: proc(t: ^testing.T) {
+	s, app, d := open_text(t, "First\nSecond\nBefore\n0123456789ABC\nAfter\nLast\n")
+	app.settings.editor.cursor_blink = false
+	doc_caret(d, {3, 5})
+	session.frame(s)
+	sb := session.get(s, "text100")
+	base := d.view.line_h
+	session.wheel(s, draw.rect_center(sb.rect), {0, -100}, {.Ctrl})
+	session.wait_idle(s)
+	testing.expect_value(t, ui.zoom_zone_value(&app.zone), f32(EDITOR_ZOOM_MAX))
+	v := &d.view
+	testing.expect(t, v.line_h > 30 * base && v.cell > 200 && v.gutter_w < 200, "the grid grows without covering the text")
+	session.save_png(s, "zoom-max.png")
+	session.key(s, .Right, {.Shift})
+	session.wait_idle(s)
+	sel := doc_primary(d)
+	testing.expect(t, sel.anchor == text.Pos{3, 5} && sel.head == text.Pos{3, 6}, "one selected cell")
+	sb = session.get(s, "text100")
+	row, x := caret_place(d, sel.head)
+	cy := v.pad + (f32(row) + 0.5) * v.line_h - sb.view_off.y
+	testing.expect(t, cy > 0 && cy < sb.size.y && x - sb.view_off.x >= v.cell && x - sb.view_off.x < sb.size.x, "selection and caret visible")
+	session.save_png(s, "zoom-selection.png")
+	before := sb.view_off
+	session.wheel(s, draw.rect_center(sb.rect), {0, 1})
+	session.wait_idle(s)
+	testing.expect(t, session.get(s, "text100").view_off.y > before.y, "the wheel scrolls the enlarged text")
+	session.key(s, .Down)
+	session.wait_idle(s)
+	testing.expect(t, session.get(s, "text100").view_off.y > before.y, "follow the next line")
+	session.key(s, .Minus, {.Ctrl})
+	testing.expect(t, ui.zoom_zone_value(&app.zone) < EDITOR_ZOOM_MAX, "zoom out with Ctrl+-")
+	session.key(s, .Equal, {.Ctrl})
+	testing.expect(t, ui.zoom_zone_value(&app.zone) > 31, "zoom in with Ctrl+=")
+	session.key(s, .End)
+	session.wait_idle(s)
+	sb = session.get(s, "text100")
+	_, end_x := caret_place(d, doc_primary(d).head)
+	testing.expect(t, end_x >= sb.view_off.x && end_x < sb.view_off.x + sb.size.x, "the end of the line stays visible")
+	session.key(s, .N0, {.Ctrl})
+	session.wait_idle(s)
+	testing.expect_value(t, ui.zoom_zone_value(&app.zone), f32(1))
+	testing.expect_value(t, v.line_h, base)
+	testing.expect_value(t, session.get(s, "text100").view_off, [2]f32{})
+}
+
+@(test)
+editor_zoom_wrap :: proc(t: ^testing.T) {
+	s, app, d := open_text(t, "1234567890\nabcdefghij\n0123456789\n")
+	doc_caret(d, {2, 7})
+	pref_set_string(app, "editor.wrap", "window")
+	session.wait_idle(s)
+	ui.zoom_zone_set(&app.zone, EDITOR_ZOOM_MAX)
+	session.wait_idle(s)
+	sb := session.get(s, "text100")
+	row, x := caret_place(d, doc_primary(d).head)
+	y := d.view.pad + (f32(row) + 0.5) * d.view.line_h - sb.view_off.y
+	testing.expectf(t, x < sb.size.x && y > 0 && y < sb.size.y, "the wrapped caret stays in view at {}, {}", x, y)
+	pref_set_string(app, "editor.wrap", "column")
+	session.key(s, .Right)
+	session.wait_idle(s)
+	sb = session.get(s, "text100")
+	_, x = caret_place(d, doc_primary(d).head)
+	testing.expect(t, x > sb.view_off.x && x < sb.view_off.x + sb.size.x, "a wide column scrolls horizontally")
+}
+
+@(test)
+editor_zoom_markdown :: proc(t: ^testing.T) {
+	s, app, d := open_text(t, "AB\n\nCD\n", "demo.md")
+	session.key(s, .V, {.Ctrl, .Shift})
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return current_doc(app).preview.doc != nil
+	}, "Markdown preview ready")
+	session.wait_idle(s)
+	sb := session.get(s, "md_preview100")
+	session.wheel(s, draw.rect_center(sb.rect), {0, -100}, {.Ctrl})
+	session.wait_idle(s)
+	testing.expect_value(t, ui.zoom_zone_value(&app.zone), f32(EDITOR_ZOOM_MAX))
+	session.save_png(s, "zoom-preview.png")
+	testing.expect(t, ui.view_limit(session.get(s, "md_preview100"), .Y) > 0, "the enlarged preview scrolls")
+	session.key(s, .Minus, {.Ctrl})
+	testing.expect(t, ui.zoom_zone_value(&app.zone) < EDITOR_ZOOM_MAX, "preview receives Ctrl+-")
+	session.key(s, .Equal, {.Ctrl})
+	testing.expect(t, ui.zoom_zone_value(&app.zone) > 31, "preview receives Ctrl+=")
+	session.key(s, .N0, {.Ctrl})
+	session.wait_idle(s)
+	testing.expect_value(t, ui.zoom_zone_value(&app.zone), f32(1))
+	testing.expect_value(t, ui.view_limit(session.get(s, "md_preview100"), .Y), f32(0))
+	testing.expect_value(t, d.preview.mode, Preview_Mode.Preview)
 }
 
 @(test)

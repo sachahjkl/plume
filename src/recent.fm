@@ -9,6 +9,7 @@ store :: #import "trame:store"
 #import "trame:ui"
 
 RECENT_KEPT :: 50
+EDITOR_ZOOM_MAX :: 32
 
 Memory :: struct {
 	files:   store.Store,
@@ -25,6 +26,8 @@ memory_open :: proc(app: ^App, zoom_path: string) {
 		store.open(&app.memory.files, app.headless ? "" : state_path("recent.txt"))
 		store.recent_load(&app.memory.recent, &app.memory.files, RECENT_KEPT)
 		store.open(&app.memory.zoom_file, zoom_path)
+		app.memory.zoom.min = ui.ZOOM_ZONE_MIN
+		app.memory.zoom.max = EDITOR_ZOOM_MAX
 		ui.zoom_memory_load(&app.memory.zoom, &app.memory.zoom_file)
 		app.zone.memory = &app.memory.zoom
 	}

@@ -11,7 +11,7 @@ monospace font of the editor is the toolkit's `appearance.text.mono_font`. plume
 |---|---|---|
 | `languages.providers` | (automatic) | Set a language ID and executable per extension, or disable an association. |
 | `general.restore_session` | true | With no file given, the tabs of the last session come back, their unsaved text kept |
-| `editor.font_size` | 14 | Base text size. Plume remembers the editor and Markdown zoom across restarts. Use Ctrl+wheel or Ctrl+= to zoom. Ctrl+0 restores the base size. |
+| `editor.font_size` | 14 | Base text size. The editor and Markdown preview share a zoom from 25% to 3200%. Plume remembers it across restarts. Use Ctrl+wheel, Ctrl+= or Ctrl+−. Ctrl+0 restores 100%. |
 | `editor.line_height` | 1.45 | A line's height, as a multiple of the text's size |
 | `editor.scheme` | plume | The colours of the code: theme, plume, ink, harbour, orchard, ember, contrast; each has a dark and a light version |
 | `editor.tab_width` | 4 | The columns of a tab, and an indentation step |

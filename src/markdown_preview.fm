@@ -82,7 +82,7 @@ markdown_preview_set_mode :: proc(app: ^App, d: ^Doc, mode: Preview_Mode) {
 			markdown_preview_dispatch(app, d)
 		}
 	}
-	if mode == .Off || mode == .Side_By_Side { focus_editor(app) }
+	focus_editor(app)
 	host.host_settle(&app.main)
 }
 
@@ -235,6 +235,7 @@ markdown_preview_pane :: proc(app: ^App, d: ^Doc) {
 
 	ui.next({width = ui.fill(), height = ui.fill(), bg = pal.background})
 	flags := ui.Box_Flags{.Clip, .View_Scroll_Y, .View_Clamp_Y, .Allow_Overflow_Y, .Scrollbar_Reserve, .Draw_Background}
+	if p.mode == .Preview { flags += {.Focusable} }
 	sb := ui.build_box(flags, fmt.temp("###md_preview{}", d.id))
 	p.scroll_key = u64(sb.key)
 	_ = ui.signal(sb)

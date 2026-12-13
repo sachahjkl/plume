@@ -37,6 +37,10 @@ its autohide. The margin and the minimap read the scroll box's offset when they 
 
 The editor and Markdown preview share one zoom. Save it separately from the base font size so Ctrl+0 always
 returns to the configured size. Use Trame's zoom memory so closing immediately after a wheel step flushes it.
+Use the same 25–3200% range when loading and changing zoom. The window scale has a narrower range.
+At high zoom, cap the gutter and padding relative to the interface. Otherwise the line numbers can cover the text.
+Keep the caret in view as the grid changes. Reduce scroll margins to the space left around one cell.
+If a row exceeds the viewport height, center it vertically.
 
 The grid is monospace: a place in a line and a point on the screen convert by counting cells (`text.cells_at`,
 `col_at_cells`). A tab goes to its stop; a wide character takes two cells. Paper Mono uses its strict grid feature set

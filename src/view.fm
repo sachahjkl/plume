@@ -215,11 +215,12 @@ doc_build :: proc(app: ^App, d: ^Doc, em: f32) {
 		switch {
 		case d.version != nil:
 			markdown_doc_build(app, d)
+			focus_key := d.preview.mode == .Preview ? ui.Key(d.preview.scroll_key) : app.editor_key
 			if app.focus_editor && app.current == d.id {
-				ui.set_focus(app.editor_key)
+				ui.set_focus(focus_key)
 				app.focus_editor = false
 			}
-			if ui.focus_key() == app.editor_key && app.editor_key != 0 { app.current = d.id }
+			if ui.focus_key() == focus_key && focus_key != 0 { app.current = d.id }
 		case d.state == .Failed:
 			ui.next({width = ui.fill(), height = ui.fill()})
 			if ui.empty_state(fmt.temp("###failed{}", d.id), {icon = lucide.FILE_X, title = fmt.temp(tr("{} cannot be opened"), d.title), note = failure_text(d.failure)}) == 0 {}

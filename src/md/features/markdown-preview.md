@@ -4,6 +4,9 @@ Markdown documents (`.md`, `.markdown`, `.mdown`, `.mkd`, or a document whose la
 viewed rendered with `trame:markdown`, either in place of the editor (Ctrl+Shift+V) or side by side with live updates
 (Ctrl+Alt+V).
 
+The full preview takes keyboard focus when it replaces the editor. Zoom keys then reach the shared zoom zone.
+In split mode, keep focus on the editable text.
+
 ## Off the interface thread
 
 The interface thread never parses Markdown and never flattens the document's blocks:

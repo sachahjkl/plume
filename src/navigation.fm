@@ -1,0 +1,106 @@
+#module plume
+
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "trame:ui"
+text :: #import "text"
+
+Navigation_Point :: struct {
+	doc_id: u32,
+	path: string,
+	sel: Sel,
+}
+
+Navigation_Stack :: struct {
+	points: [128]Navigation_Point,
+	count: int,
+}
+
+Navigation :: struct {
+	back, forward: Navigation_Stack,
+	active: u32,
+	step_until: f64,
+}
+
+navigation_clear :: proc(stack: ^Navigation_Stack) {
+	for p in stack.points[:stack.count] { memory.free(p.path, os.heap_allocator()) }
+	stack.count = 0
+}
+
+@(private = "file")
+navigation_push :: proc(stack: ^Navigation_Stack, d: ^Doc, sel: Sel) {
+	if d == nil || d.version == nil { return }
+	if stack.count > 0 {
+		last := stack.points[stack.count - 1]
+		if last.doc_id == d.id && last.sel.head == sel.head && last.sel.anchor == sel.anchor { return }
+	}
+	if stack.count == len(stack.points) {
+		memory.free(stack.points[0].path, os.heap_allocator())
+		stack.count -= 1
+		copy(stack.points[:stack.count], stack.points[1:])
+	}
+	path, _ := strings.clone(d.path, os.heap_allocator())
+	stack.points[stack.count] = {d.id, path, sel}
+	stack.count += 1
+}
+
+navigation_leave :: proc(app: ^App, d: ^Doc, sel: Sel, step := false) {
+	n := &app.navigation
+	now := ui.now_ms()
+	if !step || n.active != d.id || now >= n.step_until {
+		navigation_push(&n.back, d, sel)
+		navigation_clear(&n.forward)
+	}
+	n.step_until = step ? now + 500 : 0
+}
+
+// Tab clicks, keyboard shortcuts and asynchronous opens all converge on the active document.
+navigation_follow :: proc(app: ^App) {
+	n := &app.navigation
+	if n.active == app.current { return }
+	if old := doc_by_id(app, n.active); old != nil && app.current != 0 {
+		navigation_leave(app, old, doc_primary(old))
+	}
+	n.active = app.current
+	n.step_until = 0
+}
+
+navigation_travel :: proc(app: ^App, forward: bool) {
+	n := &app.navigation
+	from, to := &n.back, &n.forward
+	if forward { from, to = to, from }
+	current := current_doc(app)
+	for from.count > 0 {
+		from.count -= 1
+		p := from.points[from.count]
+		defer memory.free(p.path, os.heap_allocator())
+		d := doc_by_id(app, p.doc_id)
+		if d == nil && p.path != "" { d = doc_by_path(app, p.path) }
+		if d == nil && p.path == "" { continue }
+		if d != nil && d == current && doc_primary(d).head == p.sel.head && doc_primary(d).anchor == p.sel.anchor { continue }
+		if current != nil { navigation_push(to, current, doc_primary(current)) }
+		if d == nil || d.state == .Lazy {
+			open_request(app, {path = p.path})
+			d = current_doc(app)
+		} else {
+			ui.dock_activate(&app.dock, d.id)
+			app.current = d.id
+		}
+		n.active, n.step_until = d.id, 0
+		d.definition_byte = nil
+		pending_caret(d, p.sel.head.line, p.sel.head.col)
+		d.sels.data[0].anchor = d.version == nil ? p.sel.anchor : text.clamp_pos(d.version, p.sel.anchor)
+		d.go_to = doc_primary(d).head
+		d.center = true
+		d.parameters.count = 0
+		doc_break_group(d)
+		lpf_hover_clear(&app.lpf)
+		lpf_comp_clear(&app.lpf)
+		lpf_sig_clear(&app.lpf)
+		lpf_symbols_clear(&app.lpf)
+		lpf_refs_clear(&app.lpf)
+		focus_editor(app)
+		return
+	}
+}

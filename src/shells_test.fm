@@ -108,11 +108,37 @@ a_run_s_error_is_a_hint_in_its_file :: proc(t: ^testing.T) {
 	testing.expect_value(t, d.hints.count, 0)
 }
 
-// Smart Ctrl+` terminal toggle and explicit Focus Editor (Ctrl+1) / Focus Terminal (Ctrl+Shift+`) / Toggle Terminal:
-// - closed + Ctrl+` -> opens and focuses terminal;
-// - open + focused + Ctrl+1 -> keeps terminal open and focuses editor (immediate typing goes to editor);
-// - open + editor focused + Ctrl+` -> keeps terminal open and focuses terminal (does NOT close);
-// - open + terminal focused + Ctrl+` -> closes terminal and returns focus to editor.
+@(test)
+terminal_below_editor :: proc(t: ^testing.T) {
+	path := write_file(t, "terminal.fm", transmute([]u8)string("main :: proc() {}\n"))
+	s, app := start(t, []Open_Request{{path = path}})
+	session.wait_until(s, app, doc_ready, "editor ready")
+	d := current_doc(app)
+	files_show(app)
+	ui.zoom_zone_set(&app.zone, 2.5)
+	session.frames(s, 3)
+	session.event(s, {kind = .Key_Press, char = 'ù', mods = {.Ctrl}})
+	session.frames(s, 5)
+	if !terminal_is_open(app) { testing.expect(t, false, "Ctrl+ù opens the terminal"); return }
+	files := session.get(s, "files")
+	grid := session.get(s, "term_box")
+	editor := session.get(s, "text100")
+	testing.expect(t, files.rect.max.y >= grid.rect.max.y && files.rect.min.x >= grid.rect.max.x, "the terminal leaves the file tree full height")
+	testing.expect(t, editor.rect.max.y <= grid.rect.min.y, "terminal below the editor")
+	v := terminal.view(app.shells.list.data[0].t)
+	testing.expect_value(t, v.metrics.font_size, app.settings.editor.font_size * 2.5)
+	session.save_png(s, "terminal-layout.png")
+	session.key(s, .N0, {.Ctrl})
+	session.frames(s, 2)
+	testing.expect_value(t, v.metrics.font_size, app.settings.editor.font_size)
+	testing.expect_value(t, ui.zoom_zone_value(&app.zone), f32(2.5))
+	testing.expect(t, current_doc(app) == d, "the editor stays open")
+	session.event(s, {kind = .Key_Press, char = 'ù', mods = {.Ctrl}})
+	session.frames(s, 3)
+	testing.expect(t, !terminal_is_open(app), "Ctrl+ù closes the focused terminal")
+}
+
+// The same shortcut must focus a visible terminal before it can close it.
 @(test)
 terminal_shortcut_opens_focuses_and_closes_by_focus_state :: proc(t: ^testing.T) {
 	path := write_file(t, "term_ux.c", transmute([]u8)string("hello\n"))

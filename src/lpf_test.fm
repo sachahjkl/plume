@@ -387,17 +387,48 @@ lpf_formula_import_definition :: proc(t: ^testing.T) {
 	}, "imported function has a definition")
 	hv := &app.lpf.hover
 	testing.expect(t, hv.def_doc_id == 0 && hv.def_path != "" && hv.def_start > 0, "external hover target")
-	action_run(app, .Go_To_Definition)
+	caller := doc_primary(d).head
+	session.key(s, .F12)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
 		return doc_ready(s, app) && app.lpf.def_flash_doc == current_doc(app).id
 	}, "F12 reached the imported declaration")
 	target := current_doc(app)
 	pos := doc_primary(target).head
 	testing.expect(t, target != d && pos.line > 0 && strings.has_prefix(text.line(target.version, pos.line), "contains ::"), "caret on strings.contains")
+	session.key(s, .Left, {.Alt})
+	testing.expect(t, current_doc(app) == d && doc_primary(d).head == caller, "Alt+Left restores the caller")
+	session.key(s, .Right, {.Alt})
+	testing.expect(t, current_doc(app) == target && doc_primary(target).head == pos, "Alt+Right restores the definition")
 	doc_caret(target, {0, 0})
 	open_request(app, {path = path})
 	lpf_open_definition(app, 0, target.path, u32(text.pos_to_byte(target.version, pos)))
 	testing.expect(t, current_doc(app) == target && doc_primary(target).head == pos, "reuse the loaded tab")
+}
+
+@(test)
+lpf_formula_module_hover :: proc(t: ^testing.T) {
+	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" { return }
+	source := "#module demo\nFormer :: #import \"std:format\"\nshow :: proc() { Former.print(\"ok\") }\n"
+	path := write_file(t, "demo.fm", transmute([]u8)source)
+	s, app := start(t, []Open_Request{{path = path}})
+	session.wait_until(s, app, doc_ready, "demo.fm loaded")
+	d := current_doc(app)
+	lpf_start(app)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return lpf_current_stats(app).state == .Ready
+	}, "Formula connected")
+	box := ui.box_from_key(app.editor_key)
+	row, x := caret_place(d, {2, 19})
+	session.move(s, box.rect.min + [2]f32{x, d.view.pad + (f32(row) + 0.5) * d.view.line_h})
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return app.lpf.hover.open
+	}, "module hover opens")
+	h := &app.lpf.hover
+	testing.expect(t, h.symbol_kind == .Module && h.name == "Former" && h.has_def, "module identity and definition")
+	testing.expect_value(t, h.signature, text.line(d.version, 1))
+	testing.expect(t, strings.contains(h.doc, "Freestanding, type-directed"), "module documentation")
+	session.wait_idle(s)
+	session.save_png(s, "module-hover.png")
 }
 
 @(test)

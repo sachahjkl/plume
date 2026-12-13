@@ -54,6 +54,7 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 		if app.current == app.lpf.complete_after_build { lpf_maybe_trigger_comp(app, current_doc(app)) }
 		app.lpf.complete_after_build = 0
 	}
+	navigation_follow(app)
 	first_frames(app)
 }
 
@@ -84,7 +85,7 @@ build_page :: proc(app: ^App, em: f32) {
 	crash_bar.bar(&app.crash_bar, {name = APP_TITLE, version = APP_VERSION, repository = "sachahjkl/plume"})
 	// (the side panels' space: its centre the documents; settings opens in a modal over it so changes show live behind)
 	ui.next({width = ui.fill(), height = ui.fill()})
-	if ui.views_dock(&app.views, BODY_SPACE, {content = true}) {
+	if ui.views_dock(&app.views, BODY_SPACE, {content = true, bottom_span = .Content}) {
 		ui.next({width = ui.fill(), height = ui.fill()})
 		if ui.row(id = "###body") { dock_build(app, em, slot) }
 	}

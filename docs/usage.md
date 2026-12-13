@@ -13,6 +13,7 @@
 | Ctrl+Shift+T | reopen the tab closed last, its caret where it was |
 | Ctrl+Shift+R, Ctrl+Shift+B | run a recipe of the project (`.plume/recipes`, justfile, Makefile, package.json, the Formula tool); run the last one again |
 | F8, Shift+F8 | the next and the previous error of the last recipe's run; Ctrl and a click on `file:line:col` in a terminal opens it |
+| Ctrl+ù or Ctrl+&#96; | open or focus the terminal below the editor. Press again to close it. A new terminal starts at the editor zoom, limited to 50–300%. Ctrl+0 resets the focused terminal. |
 
 After a recipe's run, its errors, warnings and notes show in their files: a mark in the margin, a wavy line under the
 word, the message at the line's end, and the whole message with the compiler's own lines when the pointer rests on
@@ -59,6 +60,8 @@ Drop files on the window to open them. `plume file:12:5` opens a file at line 12
 | Alt+C, Alt+W, Alt+R, Alt+L | match the case, whole words, a pattern, inside the selection |
 | Ctrl+Shift+F | find in the folder's files |
 | Ctrl+G | go to a line: `120`, or a line and a column: `120:5` |
+| F12, Ctrl+click | go to the definition of a symbol |
+| Alt+Left, Alt+Right | go back or forward through cursor positions, even across files |
 
 A pattern's replacement takes its groups: `$1` to `$9`, `$0` the whole match, `$$` a dollar.
 

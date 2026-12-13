@@ -1,11 +1,16 @@
 # Recipes
 
 A recipe is a command of the project that plume runs: build, test, run. The palette lists them (Ctrl+Shift+R), each
-runs in a terminal of the toolkit (trame's local-terminal.md) in the Terminal panel along the body's bottom edge
+runs in a terminal of the toolkit (trame's local-terminal.md) in the Terminal panel below the documents
 (Ctrl+` opens or focuses the terminal, and closes it when it already has focus; Ctrl+Shift+` focuses it without closing;
 Ctrl+1 returns focus to the editor), and a place a compiler names in its output
 (`src/main.odin(12:5)`, `main.c:12:5:`) opens with Ctrl and a click. Ctrl+Shift+B runs the last one again. It is light
 project management: the commands a person types every day, one key away, and the errors one click away.
+
+Keep the file tree full height. Only the document area gives up space to the terminal.
+Start each terminal at the editor zoom within the grid's 50–300% range. Further zoom changes belong to that grid.
+On AZERTY, Ctrl+ù is the terminal shortcut. The platform supplies an unnamed key as a character press only.
+Route it through the default terminal chord before the shell handles input. Respect a custom binding.
 
 ## Where recipes come from
 

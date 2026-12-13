@@ -106,6 +106,9 @@ pointer_input :: proc(app: ^App, d: ^Doc, c: ^ui.Box, sb: ^ui.Box, sig: ui.Signa
 		ui.set_focus(c.key)
 		v.blink_from = ui.now_ms()
 		p, _ := place_at(d, sig.mouse)
+		if sig.mods == {} && doc_primary(d).head != p && app.navigation.active == d.id {
+			navigation_leave(app, d, doc_primary(d))
+		}
 		now := ui.now_ms()
 		clicks := 1
 		if now - app.click_ms < CLICK_MS && abs(app.click_at.x - sig.mouse.x) < 6 && abs(app.click_at.y - sig.mouse.y) < 6 { clicks = app.clicks + 1 }
@@ -895,6 +898,7 @@ keys_moves :: proc(app: ^App, d: ^Doc, sb: ^ui.Box) {
 		case ui.key_press(.End, cmods):       mv = .Doc_End
 		}
 		if mv == .None { continue }
+		origin := doc_primary(d)
 		doc_break_group(d)
 		sels := collections.to_slice(&d.sels)
 		for i in 0 ..< len(sels) {
@@ -931,6 +935,10 @@ keys_moves :: proc(app: ^App, d: ^Doc, sb: ^ui.Box) {
 			sb.view_target.y = max(sb.view_target.y + dy, 0)
 		}
 		sels_normalize(d)
+		if !extend && origin.head != doc_primary(d).head {
+			step := mv == .Left || mv == .Right || mv == .Up || mv == .Down
+			navigation_leave(app, d, origin, step)
+		}
 	}
 	// carets added above and below (Ctrl+Alt+Up, Ctrl+Alt+Down)
 	for dir in ([2]int{-1, 1}) {

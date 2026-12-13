@@ -146,6 +146,46 @@ editor_zoom_survives_immediate_close :: proc(t: ^testing.T) {
 }
 
 @(test)
+navigation_closed_file :: proc(t: ^testing.T) {
+	first := write_file(t, "first.txt", transmute([]u8)string("first\ncaller\n"))
+	second := write_file(t, "second.txt", transmute([]u8)string("destination\n"))
+	s, app := start(t, []Open_Request{{path = first}})
+	session.wait_until(s, app, doc_ready, "first file loaded")
+	caller := current_doc(app)
+	doc_caret(caller, {1, 3})
+	open_request(app, {path = second})
+	session.wait_until(s, app, doc_ready, "second file loaded")
+	target := current_doc(app)
+	doc_remove(app, caller)
+	session.frames(s, 2)
+	session.key(s, .Left, {.Alt})
+	session.wait_until(s, app, doc_ready, "caller reopened")
+	testing.expect_value(t, current_doc(app).path, first)
+	testing.expect_value(t, doc_primary(current_doc(app)).head, text.Pos{1, 3})
+	session.key(s, .Right, {.Alt})
+	testing.expect(t, current_doc(app) == target, "forward returns to the destination")
+}
+
+@(test)
+navigation_positions :: proc(t: ^testing.T) {
+	s, app, d := open_text(t, "abcdef\nghijkl\n")
+	session.key(s, .Right)
+	session.key(s, .Right)
+	session.key(s, .Left, {.Alt})
+	testing.expect_value(t, doc_primary(d).head, text.Pos{})
+	session.key(s, .Right, {.Alt})
+	testing.expect_value(t, doc_primary(d).head, text.Pos{0, 2})
+	session.key(s, .Right, {.Shift})
+	lpf_jump_to(app, d, {1, 4})
+	session.key(s, .Left, {.Alt})
+	testing.expect_value(t, doc_primary(d).anchor, text.Pos{0, 2})
+	testing.expect_value(t, doc_primary(d).head, text.Pos{0, 3})
+	session.key(s, .End)
+	testing.expect(t, !action_enabled(app, .Go_Forward), "a new jump replaces the forward branch")
+	testing.expect_value(t, d.undo.count, 0)
+}
+
+@(test)
 editor_zoom_large_grid :: proc(t: ^testing.T) {
 	s, app, d := open_text(t, "First\nSecond\nBefore\n0123456789ABC\nAfter\nLast\n")
 	app.settings.editor.cursor_blink = false

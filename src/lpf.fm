@@ -18,6 +18,7 @@ time :: #import "std:temporal"
 host :: #import "trame:host"
 config :: #import "trame:config"
 #import "trame:ui"
+markdown :: #import "trame:markdown"
 wire :: #import "std:devenv/lpf/wire"
 lpf_tr :: #import "std:devenv/lpf/transport"
 text :: #import "text"
@@ -66,6 +67,8 @@ Lpf_Cmd :: struct {
 }
 
 Lpf_Hover_State :: struct {
+	rendered: ^markdown.Doc,
+	content_height: f32,
 	open:        bool,
 	doc_id:      u32,
 	rev:         u64,
@@ -267,7 +270,9 @@ lpf_hover_clear :: proc(l: ^Lpf_Client) {
 	hv := &l.hover
 	if hv.name != "" { memory.free(hv.name, heap); hv.name = "" }
 	if hv.signature != "" { memory.free(hv.signature, heap); hv.signature = "" }
-	if hv.doc != "" { memory.free(hv.doc, heap); hv.doc = "" }
+	preview_free(hv.rendered, hv.doc)
+	hv.rendered, hv.doc = nil, ""
+	hv.content_height = 0
 	if hv.def_path != "" { memory.free(hv.def_path, heap); hv.def_path = "" }
 	hv.open = false
 	hv.has_def = false
@@ -716,6 +721,7 @@ lpf_on_diagnostics :: proc(raw: rawptr, _: u64) {
 
 @(private = "file")
 Lpf_Hover_Post :: struct {
+	rendered: ^markdown.Doc,
 	generation: u64,
 	app:         ^App,
 	doc_id:      u32,
@@ -738,7 +744,7 @@ lpf_hover_post_free :: proc(m: ^Lpf_Hover_Post) {
 	heap := os.heap_allocator()
 	if m.name != "" { memory.free(m.name, heap) }
 	if m.signature != "" { memory.free(m.signature, heap) }
-	if m.doc != "" { memory.free(m.doc, heap) }
+	preview_free(m.rendered, m.doc)
 	if m.def_path != "" { memory.free(m.def_path, heap) }
 	memory.free(m, heap)
 }
@@ -766,7 +772,8 @@ lpf_on_hover :: proc(raw: rawptr, _: u64) {
 	hv.symbol_kind = m.symbol_kind
 	hv.name, _ = strings.clone(m.name, heap)
 	hv.signature, _ = strings.clone(m.signature, heap)
-	hv.doc, _ = strings.clone(m.doc, heap)
+	hv.rendered, hv.doc = m.rendered, m.doc
+	m.rendered, m.doc = nil, ""
 	hv.has_def = m.has_def
 	hv.def_doc_id = m.def_doc_id
 	hv.def_path, _ = strings.clone(m.def_path, heap)
@@ -776,6 +783,8 @@ lpf_on_hover :: proc(raw: rawptr, _: u64) {
 
 @(private = "file")
 Lpf_Def_Post :: struct {
+	source, offset: u32,
+	revision: u64,
 	generation: u64,
 	app:    ^App,
 	doc_id: u32,
@@ -791,11 +800,15 @@ lpf_on_definition :: proc(raw: rawptr, _: u64) {
 		memory.free(m, os.heap_allocator())
 	}
 	if m.generation != m.app.lpf.generation { return }
+	source := current_doc(m.app)
+	if source == nil || source.id != m.source || source.revision != m.revision || source.version == nil { return }
+	if text.pos_to_byte(source.version, doc_primary(source).head) != int(m.offset) { return }
 	lpf_open_definition(m.app, m.doc_id, m.path, m.start)
 }
 
 lpf_open_definition :: proc(app: ^App, id: u32, path: string, offset: u32) {
 	d := doc_by_id(app, id)
+	if d == nil && path != "" { d = doc_by_path(app, path) }
 	if d == nil {
 		if path == "" { return }
 		open_request(app, {path = path})
@@ -803,6 +816,7 @@ lpf_open_definition :: proc(app: ^App, id: u32, path: string, offset: u32) {
 		if d == nil { return }
 	}
 	if d.state != .Ready {
+		if d.state == .Lazy || app.current != d.id { open_request(app, {path = d.path}) }
 		d.definition_byte = offset
 		return
 	}
@@ -811,6 +825,11 @@ lpf_open_definition :: proc(app: ^App, id: u32, path: string, offset: u32) {
 
 lpf_jump_to :: proc(app: ^App, d: ^Doc, pos: text.Pos) {
 	if d == nil || d.version == nil { return }
+	if d.id == app.current && doc_primary(d).head != pos { navigation_leave(app, d, doc_primary(d)) }
+	lpf_arrive(app, d, pos)
+}
+
+lpf_arrive :: proc(app: ^App, d: ^Doc, pos: text.Pos) {
 	if app.current != d.id { ui.dock_activate(&app.dock, d.id) }
 	doc_caret(d, pos)
 	d.go_to = pos
@@ -820,6 +839,7 @@ lpf_jump_to :: proc(app: ^App, d: ^Doc, pos: text.Pos) {
 	app.lpf.def_flash_doc = d.id
 	app.lpf.def_flash_line = pos.line
 	app.lpf.def_flash_until = ui.now_ms() + 900.0
+	focus_editor(app)
 	lpf_hover_clear(&app.lpf)
 	lpf_comp_clear(&app.lpf)
 	lpf_sig_clear(&app.lpf)
@@ -1110,6 +1130,8 @@ Lpf_Worker :: struct {
 	hover_anchor:   ui.Rect,
 	hover_t0:       time.Monotonic_Instant,
 	def_req_id:     u64,
+	def_source, def_offset: u32,
+	def_revision: u64,
 	def_t0:         time.Monotonic_Instant,
 	comp_req_id:    u64,
 	comp_offset:    u32,
@@ -1355,6 +1377,10 @@ worker_drain_ring_b :: proc(w: ^Lpf_Worker) {
 					def_start   = hov.def_start,
 					def_path    = path_c,
 				}
+				if doc_c != "" {
+					m.rendered, _ = memory.new(markdown.Doc, heap)
+					markdown.viewport_prepare(m.rendered, doc_c)
+				}
 				if !ui.post(&w.client.app.main.state, lpf_on_hover, m) { lpf_hover_post_free(m) }
 				if hov.has_hover {
 					buf: [96]u8
@@ -1375,7 +1401,8 @@ worker_drain_ring_b :: proc(w: ^Lpf_Worker) {
 				path, _ := wire.str_resolve(locs.pool, r.path)
 				path_c, _ := strings.clone(path, heap)
 				m, _ := memory.new(Lpf_Def_Post, heap)
-				m^ = {app = w.client.app, generation = w.client.generation, doc_id = target_id, start = r.start, path = path_c}
+				m^ = {app = w.client.app, generation = w.client.generation, doc_id = target_id, start = r.start, path = path_c,
+					source = w.def_source, offset = w.def_offset, revision = w.def_revision}
 				if !ui.post(&w.client.app.main.state, lpf_on_definition, m) {
 					if m.path != "" { memory.free(m.path, heap) }
 					memory.free(m, heap)
@@ -1586,6 +1613,7 @@ worker_process_cmd :: proc(w: ^Lpf_Worker, cmd: Lpf_Cmd) -> bool {
 		if d == nil || sup == nil || sup.channel.ctrl == nil { return true }
 		w.req_id += 1
 		w.def_req_id = w.req_id
+		w.def_source, w.def_offset, w.def_revision = cmd.doc_id, cmd.byte_offset, cmd.rev
 		w.def_t0 = time.monotonic_now()
 		wire.query_publish(sup.channel.ctrl, .Definition, w.req_id)
 		qp, ok := wire.encode_query_pos(w.tx_buf, cmd.byte_offset)

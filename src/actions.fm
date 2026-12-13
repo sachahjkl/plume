@@ -17,7 +17,7 @@ text :: #import "text"
 
 Action :: enum u8 {
 	New, Open, Open_Folder, Recent, Save, Save_As, Save_All, Reload, Close_Tab,
-	Go_To_File,
+	Go_To_File, Go_Back, Go_Forward,
 	Run_Recipe, Rerun_Recipe, Terminal, Focus_Terminal, Focus_Editor, Toggle_Terminal, Next_Place, Previous_Place, Reopen_Tab,
 	Undo, Redo, Find, Replace, Find_Next, Find_Previous, Find_In_Files, Go_To_Line,
 	Go_To_Definition, Trigger_Suggest, Show_Hover, Show_Signature, Document_Symbols, Find_References, Format_Document, Open_Lpf_Debug,
@@ -60,6 +60,8 @@ ACTIONS := [Action]ui.Command{
 	.Previous_Place = {id = "previous_place", label = i18n.later("Previous error"), group = i18n.later("Terminal"), keys = {{.F8, {.Shift}}}, icon = lucide.ALERT_TRIANGLE, tags = {"problem", "warning", "compiler"}, scope = .Window},
 	.Reopen_Tab     = {id = "reopen_tab", label = i18n.later("Reopen the closed tab"), group = i18n.later("File"), keys = {{.T, {.Ctrl, .Shift}}}, icon = lucide.HISTORY, tags = {"undo close", "restore", "last"}, scope = .Window},
 	.Go_To_File     = {id = "go_to_file", label = i18n.later("Go to a file…"), group = i18n.later("File"), keys = {{.P, {.Ctrl}}}, icon = lucide.FILE_SEARCH_2, tags = {"quick open", "find file", "name"}, scope = .Window},
+	.Go_Back        = {id = "go_back", label = i18n.later("Go back"), group = i18n.later("Go"), keys = {{.Left, {.Alt}}}, icon = lucide.ARROW_LEFT, tags = {"history", "navigation", "previous"}},
+	.Go_Forward     = {id = "go_forward", label = i18n.later("Go forward"), group = i18n.later("Go"), keys = {{.Right, {.Alt}}}, icon = lucide.ARROW_RIGHT, tags = {"history", "navigation", "next"}},
 	.Go_To_Line     = {id = "go_to_line", label = i18n.later("Go to a line…"), group = i18n.later("Find"), keys = {{.G, {.Ctrl}}}, icon = lucide.HASH, tags = {"line number", "column", "jump"}},
 	.Go_To_Definition = {id = "go_to_definition", label = i18n.later("Go to definition"), group = i18n.later("Code"), keys = {{.F12, {}}}, icon = lucide.ARROW_UP_RIGHT, tags = {"symbol", "declaration", "jump", "lpf"}},
 	.Trigger_Suggest  = {id = "trigger_suggest", label = i18n.later("Show completions"), group = i18n.later("Code"), keys = {{.Space, {.Ctrl}}}, icon = lucide.CODE, tags = {"autocomplete", "suggest", "lpf"}},
@@ -143,6 +145,8 @@ action_enabled :: proc(app: ^App, a: Action) -> bool {
 	named := d != nil && d.path != ""
 	#partial switch a {
 	case .Undo:            return edit && d.undo.count > 0
+	case .Go_Back:         return !app.settings_open && app.navigation.back.count > 0
+	case .Go_Forward:      return !app.settings_open && app.navigation.forward.count > 0
 	case .Redo:            return edit && d.redo.count > 0
 	case .Save, .Save_As:  return doc && d.state == .Ready
 	case .Save_All:        return app.docs.count > 0
@@ -218,6 +222,8 @@ action_run :: proc(app: ^App, a: Action) {
 	case .Find_Previous:  find_step(app, -1)
 	case .Find_In_Files:  search_open(app)
 	case .Go_To_Line:     palette_open_on(app, .Go_To)
+	case .Go_Back:        navigation_travel(app, false)
+	case .Go_Forward:     navigation_travel(app, true)
 	case .Go_To_Definition: lpf_query_definition(app, d, doc_primary(d).head)
 	case .Trigger_Suggest:  lpf_query_completion(app, d, doc_primary(d).head)
 	case .Show_Hover:       lpf_show_hover_at_caret(app, d)

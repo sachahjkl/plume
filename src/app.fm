@@ -122,6 +122,7 @@ App :: struct {
 	// the documents and the panels
 	docs:          collections.Array(^Doc),
 	closed:        collections.Array(Open_Request),   // the files of the tabs closed, the last at the end (Ctrl+Shift+T; paths owned)
+	navigation:    Navigation,
 	docs_gone:     collections.Array(^Doc),   // removed this frame, freed at the next step: the frame's draw still reads them
 	next_id:       u32,
 	current:       u32,          // the document the keys and the find act on (0: none)
@@ -427,6 +428,8 @@ app_free :: proc(app: ^App) {
 	collections.destroy(&app.document_windows)
 	for r in collections.to_slice(&app.closed) { memory.free(r.path, heap) }
 	collections.destroy(&app.closed)
+	navigation_clear(&app.navigation.back)
+	navigation_clear(&app.navigation.forward)
 	ui.dock_destroy(&app.dock)
 	side_destroy(app)
 	search_destroy(&app.search)
@@ -666,6 +669,7 @@ doc_changed :: proc(app: ^App, d: ^Doc) {
 }
 
 doc_changed_local :: proc(app: ^App, d: ^Doc) {
+	app.navigation.step_until = 0
 	if app.git_preview.open && app.git_preview.doc == d.id { git_preview_close(app) }
 	session_dirty(app)
 	git_diff_ask(app, d)
@@ -740,6 +744,15 @@ app_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
 	kept := collections.array_make(platform.Event, len(events), context.temp_allocator)
 	for e in events {
 		#partial switch e.kind {
+		case .Key_Press:
+			if e.char == 'ù' && e.mods == {.Ctrl} && !e.super && !e.repeat {
+				if _, bound := collections.get(&app.keymap.bindings, ACTIONS[.Terminal].id); !bound {
+					// Layout characters have no release event. Complete the chord here.
+					collections.append(&kept, platform.Event{kind = .Key_Press, key = .Grave, mods = e.mods})
+					collections.append(&kept, platform.Event{kind = .Key_Release, key = .Grave, mods = e.mods})
+					continue
+				}
+			}
 		case .Drop_Enter, .Drop_Over, .Drop_Leave, .Drop:
 			d := platform.drop_data(h.win)
 			effect: Maybe(platform.Drop_Effect) = .Copy

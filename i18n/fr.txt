@@ -88,6 +88,15 @@ fr Rouvrir l'onglet fermé
 en Go to a file…
 fr Aller à un fichier…
 
+en Go back
+fr Revenir en arrière
+
+en Go
+fr Aller
+
+en Go forward
+fr Aller en avant
+
 en Go to a line…
 fr Aller à une ligne…
 
@@ -627,9 +636,6 @@ fr Convertir l'indentation en tabulations
 
 en Menu
 fr Menu
-
-en Go
-fr Aller
 
 en Help
 fr Aide

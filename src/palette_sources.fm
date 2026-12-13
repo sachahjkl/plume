@@ -191,6 +191,7 @@ go_to_act :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, c: ui.Palette
 	peek.committed = true
 	peek.active = false
 	peek.peek_line = -1
+	if doc_primary(d).head != (text.Pos{line - 1, max(col - 1, 0)}) { navigation_leave(app, d, doc_primary(d)) }
 	doc_caret(d, {line - 1, max(col - 1, 0)})
 	d.go_to = text.Pos{line - 1, max(col - 1, 0)}
 	d.center = true

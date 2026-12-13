@@ -227,7 +227,7 @@ load_done :: proc(data: rawptr, _: u64) {
 		if d.definition_byte != nil {
 			offset := d.definition_byte.?
 			d.definition_byte = nil
-			if current_doc(app) == d { lpf_jump_to(app, d, text.byte_to_pos(d.version, int(offset))) }
+			if current_doc(app) == d { lpf_arrive(app, d, text.byte_to_pos(d.version, int(offset))) }
 		}
 	}
 	if app.shown_first == 0 { app.shown_first = ui.now_ms() }

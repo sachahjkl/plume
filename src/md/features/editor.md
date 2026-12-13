@@ -85,6 +85,12 @@ Trame marks those pictures stale on the next frame. Plume records the row again 
 
 ## Selections and carets
 
+Navigation history belongs to the window, not to the undo stack. Keep the primary selection on both sides of
+a jump. Repeated arrow keys form one move. Typing, scrolling and live previews do not create destinations.
+Going back saves the current location for forward travel. A new jump replaces that forward branch.
+Use document IDs for live tabs and owned paths for closed files. Restore through the normal asynchronous opener.
+Clamp the saved positions to the current text. Keep no text versions alive for navigation.
+
 Several selections, each an anchor and a head. Typing, deleting and every command act on each one and are one undo step.
 Alt+click adds a caret; Ctrl+D the next same text; Ctrl+Alt+Up/Down a caret above or below; Alt+Shift+drag a column;
 Escape keeps the primary. Up and Down keep the column in cells. The caret is a line, a block or an underline, blinking

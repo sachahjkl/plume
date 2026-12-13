@@ -82,6 +82,12 @@ An external location has no open document ID. Convert its offset only when the f
 
 ## UI surfaces
 
+Definitions and references use the editor's navigation history. Remember the caller before opening a file,
+not the temporary caret at the start of the loading tab. A delayed definition must not move a different document.
+Module documentation uses the same hover fields as other symbols. The provider owns lookup and extracts the comments.
+Prepare Markdown on the provider worker. Keep the source with the parsed blocks because runs borrow its bytes.
+Scroll the documentation independently so long examples leave the definition action accessible.
+
 Use the normal control height for hover actions. Keep F12 beside the definition action and the copy icon at the other end.
 
 A pointer hover belongs to one visit to a word. Leaving it resets the dwell timer and permits a new request at the same position.

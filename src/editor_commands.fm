@@ -295,6 +295,7 @@ open_line :: proc(app: ^App, d: ^Doc, above: bool) {
 go_to_bracket :: proc(app: ^App, d: ^Doc) {
 	_, pair, ok := doc_bracket(d)
 	if !ok { return }
+	navigation_leave(app, d, doc_primary(d))
 	doc_caret(d, pair)
 	app.follow_caret = true
 }

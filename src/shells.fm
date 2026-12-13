@@ -1,7 +1,7 @@
 #module plume
 
 // The Terminal panel and the project's recipes (src/md/features/recipes.md): shells and recipes run in the toolkit's
-// local terminals (trame:terminal), each a view along the body's bottom edge. A place a compiler names in a row opens with
+// local terminals (trame:terminal), each a view below the documents. A place a compiler names in a row opens with
 // Ctrl and a click; the places of a recipe's run are a list that F8 and Shift+F8 walk.
 
 #import "base:target"
@@ -241,6 +241,7 @@ shell_open :: proc(app: ^App, name, title: string, command: []string, dir: strin
 	sh.t = terminal.start(&app.main.state, {command = command, dir = dir, env = env, user = sh, colours = sh.colours,
 		on_exit = proc(user: rawptr, code: int) { shell_exited((^Shell)(user), code) },
 		on_fail = proc(user: rawptr, why: string) { say((^Shell)(user).app, "{}", why) }})
+	ui.zoom_zone_set(&terminal.view(sh.t).zone, ui.zoom_zone_value(&app.zone))
 	terminal.group_add(&app.shells.group, sh.t)
 	collections.append(&app.shells.list, sh)
 	ui.view_open(&app.views, VIEW_TERMINAL, sh, instance = sh.name)

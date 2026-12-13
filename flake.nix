@@ -13,9 +13,9 @@
     # as a flake lets us reuse its prebuilt `formula` and `native` (libtrame_native.a, libghostty-vt.a)
     # derivations directly from https://cache.froment.software.
     trame = {
-      url = "github:sachahjkl/trame/fcc20d5a1ba5beab9ed70ad3e9ef41e14cbd4af0";
+      url = "github:sachahjkl/trame/9ae4d19a24936d20dfbffc47d0f93a108dc72cb0";
       inputs.nixpkgs.follows = "nixpkgs";
-      inputs.formula.url = "github:sachahjkl/formula/b9df90324291f6bb74ecd22b070caddf87bd26d1";
+      inputs.formula.url = "github:sachahjkl/formula/3a45548475a2ff0eaedee88ed428e8ecce18f7b5";
     };
     nixpkgs.url = "https://flakehub.com/f/NixOS/nixpkgs/0.2611";
     git-hooks = {

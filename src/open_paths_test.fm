@@ -1,5 +1,6 @@
 #module plume
 
+#import "base:target"
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:memory"
@@ -118,14 +119,24 @@ folder_open_from_drop :: proc(t: ^testing.T) {
 		return files_shown(app) && app.docs.count == 3 && doc_ready(s, app)
 	}, "files in tabs and the last folder in Files")
 	testing.expect_value(t, app.folder, path_clean(b))
-	testing.expect(t, paths_same(app.docs.data[1].path, second), "the second file opened first")
-	testing.expect(t, paths_same(app.docs.data[2].path, third), "the third file opened last")
+	testing.expect_value(t, app.docs.data[1].path, path_clean(second))
+	testing.expect_value(t, app.docs.data[2].path, path_clean(third))
 	testing.expect(t, d.version == version && doc_edited(d), "the first tab keeps its unsaved text")
 	testing.expect_value(t, platform.drop_data(app.main.win).files.count, 0)
+
+	clean := path_clean(first)
+	alternate: string
+	#if target.OS == .Windows {
+		alternate, _ = strings.replace_all(clean, "\\", "/", context.temp_allocator)
+	} else {
+		alternate, _ = strings.replace_all(clean, "/", "/./", context.temp_allocator)
+	}
+	testing.expect(t, clean != alternate, "the same file has two path spellings")
 	ui.view_close(&app.views, VIEW_FILES)
-	inject_path_drop(t, app.main.win, {b})
+	inject_path_drop(t, app.main.win, {clean, alternate, b})
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return files_shown(app) }, "the same folder shows again")
 	testing.expect_value(t, app.docs.count, 3)
+	testing.expect(t, current_doc(app) == d && d.version == version, "both paths reuse the existing unsaved tab")
 	testing.expect_value(t, trame_base.blocking_count_here(), before)
 }
 

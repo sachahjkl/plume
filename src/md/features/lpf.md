@@ -1,9 +1,11 @@
 # LPF: language intelligence
 
-Plume integrates LPF (`../lpf/src`, collection `lpf`) for live diagnostics, completions, rich clickable hover cards, and go-to-definition (`src/lpf.fm`, `src/lpf_ui.fm`, `src/debug_panel.fm`).
-
-Formula and Lex expose LPF as a CLI subcommand. Pass the shared memory descriptor and size with
-`lpf --descriptor N --size N`. Standalone providers accept their own flags directly.
+Plume uses the LPF discovery contract and the standard library transport. The editor knows no provider names.
+Discovery reads installed manifests off the interface thread. An explicit association wins, even when its executable is missing.
+No match means no disclosure of document text. Cache the route at open and resync, never search the filesystem on an edit.
+The status bar caches both matches and misses by catalog generation. Invalidate the cache when the document path changes.
+One worker owns one executable, queue, supervisor and document mirror. A slow handshake must not delay another language.
+Keep settings, status and restart bound to the same executable. Use the same command for the first launch and recovery.
 
 ## Threading and opening budget
 
@@ -31,9 +33,11 @@ Only a matching document and revision can replace hints. An empty batch removes 
 
 The queue and the provider must wake the same wait. Otherwise an edit can spend the full 8 ms provider timeout in the queue.
 The worker reads the doorbell sequence before it checks the queue. It publishes the channel under the queue lock only while it waits.
-The first command in a batch schedules a wake on the launch pool. This keeps the shared-memory wake off the UI thread.
+The router owns the route from document ID to endpoint. Only an open or full sync needs the extension.
+Save As closes the old route and advances the revision even if the bytes stay identical. Otherwise a late diagnostic can follow the old path.
 The worker clears the channel under the same lock before recovery or shutdown can unmap it.
-The timeout still covers the secondary provider and a busy launch pool.
+The router wakes only the selected endpoint. Reload retires all queues before the new registry takes ownership.
+Tag replies with the settings generation. A document revision alone cannot distinguish two providers for the same text.
 
 ## Edit timeline
 
@@ -61,9 +65,6 @@ Do not count time spent on a hidden tab as rendering time.
 
 F12 and the hover card share one destination: a document ID or an external path, plus a byte offset.
 An external location has no open document ID. Convert its offset only when the full target text is ready.
-Use the installed Formula on PATH unless an explicit provider or a bundled provider takes precedence.
-An unrelated development checkout can contain an older compiler with a different library.
-The LPF worker starts without a temporary allocator. Use its heap for PATH lookup and release the search data before launching the provider.
 
 `plume_text.Version` keeps `first_byte: []int` alongside `first_line: []int` (`src/text/version.fm`). `text.pos_to_byte` and `text.byte_to_pos` convert between Plume's `(line, col)` places and LPF's UTF-8 byte offsets in O(log blocks).
 

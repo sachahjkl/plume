@@ -320,12 +320,13 @@ build_status :: proc(app: ^App, em: f32) {
 			}
 			if app.lpf.started {
 				lpf_label := "LPF"
-				switch app.lpf.stats.state {
+				stats := lpf_current_stats(app)
+				switch stats.state {
 				case .Ready:
-					if app.lpf.stats.diag_count > 0 {
-						lpf_label = fmt.temp("LPF · {} err", app.lpf.stats.diag_count)
+					if stats.diag_count > 0 {
+						lpf_label = fmt.temp("LPF · {} err", stats.diag_count)
 					} else {
-						lpf_label = fmt.temp("LPF · PID {}", app.lpf.stats.provider_pid)
+						lpf_label = fmt.temp("LPF · PID {}", stats.provider_pid)
 					}
 				case .Crashed:    lpf_label = "LPF · crashed"
 				case .Recovering: lpf_label = "LPF · recovering"

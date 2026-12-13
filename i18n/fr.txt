@@ -505,6 +505,63 @@ fr {} ne peut pas être affiché dans son dossier
 en No window could be started
 fr Aucune fenêtre n'a pu être lancée
 
+en Invalid extension
+fr Extension invalide
+
+en Use extension=language:executable or extension=off
+fr Utilisez extension=langage:exécutable ou extension=off
+
+en Executable not found
+fr Exécutable introuvable
+
+en Disabled
+fr Désactivé
+
+en Idle
+fr Inactif
+
+en Starting
+fr Démarrage
+
+en Connected
+fr Connecté
+
+en Stopping
+fr Arrêt en cours
+
+en Failed
+fr Échec
+
+en Restarting
+fr Redémarrage
+
+en Reset
+fr Réinitialiser
+
+en Disable
+fr Désactiver
+
+en Restart
+fr Redémarrer
+
+en Extension without dot
+fr Extension sans point
+
+en Language ID
+fr Identifiant du langage
+
+en Absolute path or executable on PATH
+fr Chemin absolu ou exécutable dans le PATH
+
+en Save association
+fr Enregistrer l’association
+
+en Enter an extension, a language ID and an executable.
+fr Indiquez une extension, un identifiant de langage et un exécutable.
+
+en Rescan providers
+fr Rechercher les fournisseurs
+
 en Copy signature
 fr Copier la signature
 
@@ -670,6 +727,12 @@ fr Arrêter
 en The session cannot be written: if plume stops now, the unsaved text is lost
 fr La session ne peut pas être écrite : si plume s'arrête maintenant, le texte non enregistré est perdu
 
+en Language providers
+fr Fournisseurs de services de langage
+
+en Choose which program handles each file extension. Installed LPF providers are detected automatically.
+fr Choisissez le programme associé à chaque extension. Plume détecte automatiquement les fournisseurs LPF installés.
+
 en Restore the last session
 fr Rétablir la dernière session
 
@@ -831,6 +894,9 @@ fr Général
 
 en Editor
 fr Éditeur
+
+en Languages
+fr Langages
 
 en Files
 fr Fichiers

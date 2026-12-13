@@ -369,6 +369,9 @@ save_done :: proc(data: rawptr, _: u64) {
 	}
 	first_name := !paths_same(d.path, s.path)
 	if first_name {
+		lpf_doc_close(app, d)
+		lpf_remove_hints(d)
+		d.revision += 1
 		heap := os.heap_allocator()
 		memory.free(d.path, heap)
 		d.path, _ = strings.clone(s.path, heap)
@@ -381,12 +384,15 @@ save_done :: proc(data: rawptr, _: u64) {
 		recent_add(app, d.path)
 	}
 	// the version written is what the file holds; the document goes on from it when nothing was typed since
-	if s.written != s.version && d.version == s.version {
+	normalized := s.written != s.version && d.version == s.version
+	if normalized {
 		text.release(d.version)
 		d.version = text.retain(s.written)
 		d.revision += 1
 		for &x in collections.to_slice(&d.sels) { x.anchor = text.clamp_pos(d.version, x.anchor); x.head = text.clamp_pos(d.version, x.head) }
 	}
+	if first_name { lpf_doc_open(app, d) }
+	else if normalized { lpf_doc_sync(app, d) }
 	text.release(d.saved)
 	d.saved = text.retain(s.written)
 	d.stamp = s.stamp

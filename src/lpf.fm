@@ -6,18 +6,16 @@
 // corrupts shared memory, the worker detects death immediately, respawns a fresh provider,
 // and resyncs every open document from its retained immutable text.Version snapshots.
 
-#import "base:target"
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
-filepath :: #import "std:path"
 #import "std:strings"
 #import "std:sync"
 time :: #import "std:temporal"
 #import "std:threads"
 host :: #import "trame:host"
-tasks :: #import "trame:tasks"
+config :: #import "trame:config"
 #import "trame:ui"
 wire :: #import "std:devenv/lpf/wire"
 lpf_tr :: #import "std:devenv/lpf/transport"
@@ -27,52 +25,8 @@ LPF_RECIPE_TAG :: "LPF"
 LPF_RING_CAP   :: u32(512 * 1024)
 LPF_LOG_MAX    :: 16
 
-Lpf_Provider_Kind :: enum u8 {
-	Formula,
-	Lex,
-}
-
-// Detects the LPF language identifier from a document path (recognizing `.lex` and `.fm`),
-// falling back to `fallback` (or `"text"` when empty).
-lpf_lang_for_path :: proc(path: string, fallback: string = "text") -> string {
-	if has_suffix_ascii_fold(path, ".lex") { return "lex" }
-	if has_suffix_ascii_fold(path, ".fm") { return "formula" }
-	return fallback != "" ? fallback : "text"
-}
-
-// Selects which LPF provider binary serves a document.
-lpf_provider_kind_for_doc :: proc(path: string, lang: string = "") -> Lpf_Provider_Kind {
-	resolved := lpf_lang_for_path(path, lang)
-	if resolved == "lex" || resolved == "Lex" { return .Lex }
-	return .Formula
-}
-
-// Builds the argv slice for launching an LPF provider over shared memory.
-lpf_provider_argv :: proc(kind: Lpf_Provider_Kind, binary, fd_str, size_str: string, buf: ^[6]string) -> []string {
-	base := filepath.base_name(binary)
-	if kind == .Lex || base == "formula" || base == "formula.exe" {
-		buf^ = {binary, "lpf", "--descriptor", fd_str, "--size", size_str}
-		return buf[:6]
-	}
-	buf^ = {binary, "--lpf-fd", fd_str, "--lpf-size", size_str, ""}
-	return buf[:5]
-}
-
-@(private = "file")
-has_suffix_ascii_fold :: proc(s, suffix: string) -> bool {
-	if len(s) < len(suffix) { return false }
-	tail := s[len(s) - len(suffix):]
-	for i in 0 ..< len(suffix) {
-		a := tail[i]
-		b := suffix[i]
-		if a >= 'A' && a <= 'Z' { a += 32 }
-		if b >= 'A' && b <= 'Z' { b += 32 }
-		if a != b { return false }
-	}
-	return true
-}
-
 Lpf_Cmd_Kind :: enum u8 {
+	Configure,
 	Open_Doc,
 	Edit_Doc,
 	Sync_Doc,
@@ -232,7 +186,6 @@ Lpf_Worker_Doc :: struct {
 	active:   bool,
 	plume_id: u32,
 	lpf_id:   u32,
-	provider: Lpf_Provider_Kind,
 	rev:      u64,
 	version:  ^text.Version, // retained
 	path:     string,        // heap owned
@@ -248,14 +201,14 @@ Lpf_Client :: struct {
 	show_timeline: bool,
 	app:           ^App,
 	started:       bool,
-	provider_hint: string, // optional explicit path from PLUME_LPF_PROVIDER or tests (heap owned)
+	generation:    u64,
+	catalog:       ^Lpf_Catalog,
+	controls:      Lpf_Controls,
 
 	// Command queue (UI thread pushes, LPF worker pops)
 	mu:            sync.Mutex,
 	cond:          sync.Cond,
-	waiting:       ^lpf_tr.Channel,
 	cmds:          collections.Array(Lpf_Cmd),
-	stop_flag:     Atomic(u32),
 	worker:        threads.Thread,
 	worker_alive:  bool,
 
@@ -302,7 +255,8 @@ lpf_destroy :: proc(app: ^App) {
 	collections.destroy(&l.refs.items)
 	for cmd in collections.to_slice(&l.cmds) { lpf_cmd_free(cmd) }
 	collections.destroy(&l.cmds)
-	if l.provider_hint != "" { memory.free(l.provider_hint, heap); l.provider_hint = "" }
+	lpf_catalog_release(l.catalog)
+	lpf_controls_destroy(&l.controls)
 	if l.stats.provider_path != "" { memory.free(l.stats.provider_path, heap); l.stats.provider_path = "" }
 	for i in 0 ..< l.log_count {
 		if l.log_entries[i].text != "" { memory.free(l.log_entries[i].text, heap) }
@@ -361,7 +315,6 @@ lpf_refs_clear :: proc(l: ^Lpf_Client) {
 	l.refs.open = false
 }
 
-@(private = "file")
 lpf_cmd_free :: proc(c: Lpf_Cmd) {
 	heap := os.heap_allocator()
 	if c.version != nil { text.release(c.version) }
@@ -376,7 +329,6 @@ lpf_cmd_free :: proc(c: Lpf_Cmd) {
 	}
 }
 
-@(private = "file")
 lpf_enqueue :: proc(app: ^App, cmd: Lpf_Cmd) {
 	l := &app.lpf
 	if !l.started {
@@ -385,20 +337,11 @@ lpf_enqueue :: proc(app: ^App, cmd: Lpf_Cmd) {
 	}
 	sync.mutex_lock(&l.mu)
 	collections.append(&l.cmds, cmd)
-	wake := l.waiting != nil && l.cmds.count == 1
-	if l.waiting == nil { sync.cond_signal(&l.cond) }
-	sync.mutex_unlock(&l.mu)
-	if wake { _ = tasks.add(&app.pool, lpf_wake_worker, l, {urgent = true}) }
-}
-
-lpf_wake_worker :: proc(data: rawptr) {
-	l := (^Lpf_Client)(data)
-	sync.mutex_lock(&l.mu)
-	if l.waiting != nil { lpf_tr.provider_wake_host(l.waiting) }
+	sync.cond_signal(&l.cond)
 	sync.mutex_unlock(&l.mu)
 }
 
-lpf_wait_for_work :: proc(client: ^Lpf_Client, ch: ^lpf_tr.Channel) {
+lpf_wait_for_work :: proc(client: ^Lpf_Endpoint, ch: ^lpf_tr.Channel) {
 	// Arm the provider before checking both sources. A concurrent wake changes seq.
 	ctrl := ch.ctrl
 	seq := ctrl.host_doorbell.load(.Acquire)
@@ -422,27 +365,37 @@ lpf_wait_for_work :: proc(client: ^Lpf_Client, ch: ^lpf_tr.Channel) {
 }
 
 // Starts the background LPF worker lazily (never called before the first frame).
-lpf_start :: proc(app: ^App, provider_override: string = "") {
+lpf_start :: proc(app: ^App) {
 	l := &app.lpf
 	if l.started { return }
 	heap := os.heap_allocator()
-	if provider_override != "" {
-		if l.provider_hint != "" { memory.free(l.provider_hint, heap) }
-		l.provider_hint, _ = strings.clone(provider_override, heap)
-	}
-	l.stop_flag.store(0, .Release)
 	if l.diagnostics.slots == nil {
 		ui.post_queue_init(&l.diagnostics, 64, .Fail, on_drop = lpf_drop_diagnostics, allocator = heap)
 	}
-	t, ok := threads.thread_spawn(lpf_worker_entry, l)
+	t, ok := threads.thread_spawn(lpf_router_entry, l)
 	if !ok { return }
 	l.worker = t
 	l.worker_alive = true
 	l.started = true
+	lpf_configure(app)
+}
 
-	// Sync any documents that are already open and Ready.
+lpf_configure :: proc(app: ^App) {
+	l := &app.lpf
+	if !l.started { return }
+	l.generation += 1
+	lpf_hover_clear(l)
+	lpf_comp_clear(l)
+	lpf_sig_clear(l)
+	lpf_symbols_clear(l)
+	lpf_refs_clear(l)
+	if l.stats.provider_path != "" { memory.free(l.stats.provider_path, os.heap_allocator()) }
+	l.stats = {}
+	prefs, _ := strings.clone(config.string_of(&app.prefs, LPF_PREF), os.heap_allocator())
+	lpf_enqueue(app, {kind = .Configure, rev = l.generation, query = prefs})
 	for d in collections.to_slice(&app.docs) {
 		if d.state == .Ready && d.version != nil && !d.results {
+			lpf_remove_hints(d)
 			lpf_doc_open(app, d)
 		}
 	}
@@ -451,7 +404,6 @@ lpf_start :: proc(app: ^App, provider_override: string = "") {
 lpf_stop :: proc(app: ^App) {
 	l := &app.lpf
 	if !l.started { return }
-	l.stop_flag.store(1, .Seq_Cst)
 	lpf_enqueue(app, Lpf_Cmd{kind = .Shutdown})
 	if l.worker_alive {
 		_ = threads.thread_join(&l.worker)
@@ -470,29 +422,22 @@ lpf_doc_open :: proc(app: ^App, d: ^Doc) {
 		if !app.lpf.started { return }
 	}
 	heap := os.heap_allocator()
-	fallback := d.has_language ? d.language.label : "text"
 	raw_path := d.path != "" ? d.path : d.title
-	lang := lpf_lang_for_path(raw_path, fallback)
 	path_c, _ := strings.clone(raw_path, heap)
-	lang_c, _ := strings.clone(lang, heap)
 	lpf_enqueue(app, Lpf_Cmd{
 		kind    = .Open_Doc,
 		doc_id  = d.id,
 		rev     = d.revision,
 		version = text.retain(d.version),
 		path    = path_c,
-		lang    = lang_c,
 	})
 }
 
 lpf_doc_sync :: proc(app: ^App, d: ^Doc) {
 	if d == nil || d.version == nil || d.results || !app.lpf.started { return }
 	heap := os.heap_allocator()
-	fallback := d.has_language ? d.language.label : "text"
 	raw_path := d.path != "" ? d.path : d.title
-	lang := lpf_lang_for_path(raw_path, fallback)
 	path_c, _ := strings.clone(raw_path, heap)
-	lang_c, _ := strings.clone(lang, heap)
 	lpf_timing_begin(app, d)
 	lpf_enqueue(app, Lpf_Cmd{
 		kind    = .Sync_Doc,
@@ -500,7 +445,6 @@ lpf_doc_sync :: proc(app: ^App, d: ^Doc) {
 		rev     = d.revision,
 		version = text.retain(d.version),
 		path    = path_c,
-		lang    = lang_c,
 	})
 }
 
@@ -535,6 +479,8 @@ lpf_doc_edit :: proc(app: ^App, d: ^Doc, old_version: ^text.Version, old_rev: u6
 
 lpf_doc_close :: proc(app: ^App, d: ^Doc) {
 	if d == nil || !app.lpf.started { return }
+	d.lpf_generation = 0
+	d.lpf_association = nil
 	if app.lpf.hover.doc_id == d.id { lpf_hover_clear(&app.lpf) }
 	if app.lpf.comp.doc_id == d.id { lpf_comp_clear(&app.lpf) }
 	if app.lpf.sig.doc_id == d.id { lpf_sig_clear(&app.lpf) }
@@ -613,15 +559,15 @@ lpf_query_references :: proc(app: ^App, d: ^Doc, pos: text.Pos, include_decl: bo
 }
 
 lpf_kill_provider :: proc(app: ^App) {
-	lpf_enqueue(app, Lpf_Cmd{kind = .Kill_Provider})
+	if d := current_doc(app); d != nil { lpf_enqueue(app, {kind = .Kill_Provider, doc_id = d.id}) }
 }
 
 lpf_restart_provider :: proc(app: ^App) {
-	lpf_enqueue(app, Lpf_Cmd{kind = .Restart_Provider})
+	if d := current_doc(app); d != nil { lpf_enqueue(app, {kind = .Restart_Provider, doc_id = d.id}) }
 }
 
 lpf_refresh_diagnostics :: proc(app: ^App) {
-	lpf_enqueue(app, Lpf_Cmd{kind = .Refresh_Diagnostics})
+	if d := current_doc(app); d != nil { lpf_enqueue(app, {kind = .Refresh_Diagnostics, doc_id = d.id}) }
 }
 
 // ---- UI-thread post handlers ----
@@ -638,6 +584,7 @@ Lpf_Diag_Item_Post :: struct {
 
 @(private)
 Lpf_Diag_Post :: struct {
+	generation: u64,
 	sent, received: time.Monotonic_Instant,
 	app:    ^App,
 	doc_id: u32,
@@ -708,16 +655,8 @@ lpf_before_paint :: proc(app: ^App, d: ^Doc) {
 	}
 }
 
-@(private = "file")
-lpf_on_diagnostics :: proc(raw: rawptr, _: u64) {
-	m := (^Lpf_Diag_Post)(raw)
-	defer lpf_diag_post_free(m)
-	app := m.app
-	d := doc_by_id(app, m.doc_id)
-	app.lpf.diagnostic_stale = d == nil || d.version == nil || m.rev != d.revision
-	if app.lpf.diagnostic_stale { return }
-	lpf_timing_reply(app, d, m.rev, m.sent, m.received)
-
+lpf_remove_hints :: proc(d: ^Doc) {
+	d.lpf_count = 0
 	heap := os.heap_allocator()
 	// Remove previous LPF hints while keeping recipe hints intact.
 	hs := collections.to_slice(&d.hints)
@@ -733,6 +672,21 @@ lpf_on_diagnostics :: proc(raw: rawptr, _: u64) {
 		kept += 1
 	}
 	collections.resize(&d.hints, kept)
+}
+
+lpf_on_diagnostics :: proc(raw: rawptr, _: u64) {
+	m := (^Lpf_Diag_Post)(raw)
+	defer lpf_diag_post_free(m)
+	app := m.app
+	if m.generation != app.lpf.generation { return }
+	d := doc_by_id(app, m.doc_id)
+	app.lpf.diagnostic_stale = d == nil || d.version == nil || m.rev != d.revision
+	if app.lpf.diagnostic_stale { return }
+	lpf_timing_reply(app, d, m.rev, m.sent, m.received)
+
+	heap := os.heap_allocator()
+	lpf_remove_hints(d)
+
 
 	for it in m.items {
 		pos := text.byte_to_pos(d.version, int(it.start))
@@ -755,18 +709,20 @@ lpf_on_diagnostics :: proc(raw: rawptr, _: u64) {
 		})
 	}
 	// Keep hints sorted by line for binary-search lookup in hint_at().
-	hs = collections.to_slice(&d.hints)
+	hs := collections.to_slice(&d.hints)
 	for i in 1 ..< len(hs) {
 		for j := i; j > 0 && hs[j].line < hs[j - 1].line; j -= 1 {
 			hs[j], hs[j - 1] = hs[j - 1], hs[j]
 		}
 	}
 	app.lpf.stats.diag_count = len(m.items)
+	d.lpf_count = len(m.items)
 	host.host_settle(&app.main)
 }
 
 @(private = "file")
 Lpf_Hover_Post :: struct {
+	generation: u64,
 	app:         ^App,
 	doc_id:      u32,
 	rev:         u64,
@@ -798,6 +754,7 @@ lpf_on_hover :: proc(raw: rawptr, _: u64) {
 	m := (^Lpf_Hover_Post)(raw)
 	defer lpf_hover_post_free(m)
 	app := m.app
+	if m.generation != app.lpf.generation { return }
 	d := doc_by_id(app, m.doc_id)
 	if d == nil || d.version == nil || m.rev < d.revision { return }
 	lpf_hover_clear(&app.lpf)
@@ -825,6 +782,7 @@ lpf_on_hover :: proc(raw: rawptr, _: u64) {
 
 @(private = "file")
 Lpf_Def_Post :: struct {
+	generation: u64,
 	app:    ^App,
 	doc_id: u32,
 	start:  u32,
@@ -838,6 +796,7 @@ lpf_on_definition :: proc(raw: rawptr, _: u64) {
 		if m.path != "" { memory.free(m.path, os.heap_allocator()) }
 		memory.free(m, os.heap_allocator())
 	}
+	if m.generation != m.app.lpf.generation { return }
 	lpf_open_definition(m.app, m.doc_id, m.path, m.start)
 }
 
@@ -877,6 +836,7 @@ lpf_jump_to :: proc(app: ^App, d: ^Doc, pos: text.Pos) {
 
 @(private = "file")
 Lpf_Comp_Post :: struct {
+	generation: u64,
 	app:           ^App,
 	doc_id:        u32,
 	rev:           u64,
@@ -902,6 +862,7 @@ lpf_on_completions :: proc(raw: rawptr, _: u64) {
 	m := (^Lpf_Comp_Post)(raw)
 	defer lpf_comp_post_free(m)
 	app := m.app
+	if m.generation != app.lpf.generation { return }
 	d := doc_by_id(app, m.doc_id)
 	if d == nil || d.version == nil || m.rev < d.revision { return }
 	lpf_comp_clear(&app.lpf)
@@ -934,6 +895,7 @@ lpf_on_completions :: proc(raw: rawptr, _: u64) {
 
 @(private = "file")
 Lpf_Sig_Post :: struct {
+	generation: u64,
 	app:          ^App,
 	doc_id:       u32,
 	rev:          u64,
@@ -957,6 +919,7 @@ lpf_on_signature :: proc(raw: rawptr, _: u64) {
 	m := (^Lpf_Sig_Post)(raw)
 	defer lpf_sig_post_free(m)
 	app := m.app
+	if m.generation != app.lpf.generation { return }
 	d := doc_by_id(app, m.doc_id)
 	if d == nil || d.version == nil || m.rev < d.revision { return }
 	lpf_sig_clear(&app.lpf)
@@ -987,6 +950,7 @@ Lpf_Symbol_Post_Item :: struct {
 
 @(private = "file")
 Lpf_Symbols_Post :: struct {
+	generation: u64,
 	app:    ^App,
 	doc_id: u32,
 	rev:    u64,
@@ -1009,6 +973,7 @@ lpf_on_symbols :: proc(raw: rawptr, _: u64) {
 	m := (^Lpf_Symbols_Post)(raw)
 	defer lpf_symbols_post_free(m)
 	app := m.app
+	if m.generation != app.lpf.generation { return }
 	d := doc_by_id(app, m.doc_id)
 	if d == nil || d.version == nil || m.rev < d.revision { return }
 	lpf_symbols_clear(&app.lpf)
@@ -1047,6 +1012,7 @@ Lpf_Ref_Post_Item :: struct {
 
 @(private = "file")
 Lpf_Refs_Post :: struct {
+	generation: u64,
 	app:    ^App,
 	doc_id: u32,
 	rev:    u64,
@@ -1068,6 +1034,7 @@ lpf_on_references :: proc(raw: rawptr, _: u64) {
 	m := (^Lpf_Refs_Post)(raw)
 	defer lpf_refs_post_free(m)
 	app := m.app
+	if m.generation != app.lpf.generation { return }
 	d := doc_by_id(app, m.doc_id)
 	if d == nil || d.version == nil || m.rev < d.revision { return }
 	lpf_refs_clear(&app.lpf)
@@ -1101,6 +1068,7 @@ lpf_on_references :: proc(raw: rawptr, _: u64) {
 
 @(private = "file")
 Lpf_Telemetry_Post :: struct {
+	generation: u64,
 	app:         ^App,
 	stats:       Lpf_Telemetry,
 	push_rtt:    bool,
@@ -1123,7 +1091,9 @@ lpf_on_telemetry :: proc(raw: rawptr, _: u64) {
 		memory.free(m, heap)
 	}
 	app := m.app
+	if m.generation != app.lpf.generation { return }
 	l := &app.lpf
+	lpf_update_status(l, m.stats)
 	old_path := l.stats.provider_path
 	old_diags := l.stats.diag_count
 	l.stats = m.stats
@@ -1137,7 +1107,7 @@ lpf_on_telemetry :: proc(raw: rawptr, _: u64) {
 	if m.push_rtt { ui.value_history_push(&l.rtt_plot, m.rtt_us) }
 	if m.push_submit { ui.value_history_push(&l.submit_plot, m.submit_us) }
 	if m.has_log && m.log_text != "" {
-		entry_s, _ := strings.clone(m.log_text, heap)
+		entry_s := fmt.to_string("{}: {}", m.stats.provider_path, m.log_text, allocator = heap)
 		if l.log_count < LPF_LOG_MAX {
 			l.log_entries[l.log_count] = {is_tx = m.log_tx, is_err = m.log_err, text = entry_s}
 			l.log_count += 1
@@ -1154,12 +1124,9 @@ lpf_on_telemetry :: proc(raw: rawptr, _: u64) {
 
 @(private = "file")
 Lpf_Worker :: struct {
-	client:       ^Lpf_Client,
+	client:       ^Lpf_Endpoint,
 	sup:          lpf_tr.Supervisor,
 	provider_bin: string,
-	lex_sup:      lpf_tr.Supervisor,
-	lex_bin:      string,
-	lex_checked:  bool,
 	docs:         [64]Lpf_Worker_Doc,
 	next_gen:     u16,
 	req_id:       u64,
@@ -1188,153 +1155,6 @@ Lpf_Worker :: struct {
 }
 
 @(private = "file")
-worker_find_on_path :: proc(name: string, alloc: Allocator) -> string {
-	path_env := os.get_env("PATH", alloc)
-	if path_env == "" { return "" }
-	defer memory.free(path_env, alloc)
-	#if target.OS == .Windows {
-		sep := ";"
-		exe_name := fmt.to_string("{}.exe", name, allocator = alloc)
-		defer memory.free(exe_name, alloc)
-	} else {
-		sep := ":"
-		exe_name := name
-	}
-	parts, _ := strings.split(path_env, sep, alloc)
-	defer memory.free(parts, alloc)
-	for dir in parts {
-		if dir == "" { continue }
-		cand := fmt.to_string("{}/{}", dir, exe_name, allocator = alloc)
-		if os.exists(cand) { return cand }
-		memory.free(cand, alloc)
-	}
-	return ""
-}
-
-@(private = "file")
-worker_resolve_lex_provider :: proc(alloc: Allocator) -> string {
-	if env := os.get_env("PLUME_LEX_LPF_PROVIDER", alloc); env != "" {
-		if os.exists(env) { return env }
-		memory.free(env, alloc)
-	}
-	return worker_find_on_path("lex", alloc)
-}
-
-@(private = "file")
-lpf_monitor_entry :: proc "contextless" (raw: rawptr) {
-	mon := (^lpf_tr.Child_Monitor)(raw)
-	if mon == nil { return }
-	context = Context{allocator = os.heap_allocator()}
-	state, _ := os.process_wait(&mon.proc_handle, os.TIMEOUT_INFINITE)
-	mon.exit_code.store(i32(state.exit_code), .Release)
-	mon.exited.store(1, .Release)
-	if mon.ctrl != nil {
-		if mon.expected.load(.Acquire) == 0 {
-			mon.ctrl.provider_state.store(u32(wire.Provider_State.Crashed), .Seq_Cst)
-		} else {
-			mon.ctrl.provider_state.store(u32(wire.Provider_State.Closed), .Seq_Cst)
-		}
-		_ = mon.ctrl.host_doorbell.add(1, .Release)
-		lpf_tr.doorbell_wake(&mon.ctrl.host_doorbell)
-	}
-}
-
-@(private = "file")
-lpf_supervisor_start_kind :: proc(sup: ^lpf_tr.Supervisor, kind: Lpf_Provider_Kind) -> bool {
-	if sup == nil || len(sup.binary_path) == 0 { return false }
-	sup.state = .Starting
-	ch, ch_ok := lpf_tr.channel_create_shm(sup.ed_cap, sup.prov_cap)
-	if !ch_ok {
-		sup.state = .Failed
-		return false
-	}
-	sup.channel = ch
-
-	fd_buf: [32]u8
-	size_buf: [32]u8
-	fd_str, _ := fmt.to_buffer(fd_buf[:], "{}", sup.channel.shm.fd)
-	size_str, _ := fmt.to_buffer(size_buf[:], "{}", sup.channel.geom.total_size)
-
-	argv_buf: [6]string
-	argv := lpf_provider_argv(kind, sup.binary_path, fd_str, size_str, &argv_buf)
-	proc_handle, err := os.process_start(os.Process_Desc{command = argv})
-	lpf_tr.shm_close_fd(&sup.channel.shm)
-	if err != .None {
-		lpf_tr.channel_destroy(&sup.channel)
-		sup.state = .Crashed
-		return false
-	}
-
-	sup.monitor = lpf_tr.Child_Monitor{
-		proc_handle = proc_handle,
-		ctrl        = sup.channel.ctrl,
-	}
-	sup.monitor.exited.store(0, .Release)
-	sup.monitor.expected.store(0, .Release)
-
-	t, t_ok := threads.thread_spawn(lpf_monitor_entry, &sup.monitor)
-	if !t_ok {
-		_ = os.process_kill(&sup.monitor.proc_handle)
-		_, _ = os.process_wait(&sup.monitor.proc_handle, time.from_milliseconds(500))
-		_ = os.process_close(&sup.monitor.proc_handle)
-		lpf_tr.channel_destroy(&sup.channel)
-		sup.state = .Failed
-		return false
-	}
-	sup.waiter_thread = t
-	sup.waiter_active = true
-	sup.state = .Handshaking
-	return true
-}
-
-@(private = "file")
-worker_resolve_provider :: proc(client: ^Lpf_Client, alloc: Allocator) -> string {
-	if client.provider_hint != "" && os.exists(client.provider_hint) {
-		s, _ := strings.clone(client.provider_hint, alloc)
-		return s
-	}
-	if env := os.get_env("PLUME_LPF_PROVIDER", alloc); env != "" {
-		if os.exists(env) { return env }
-		memory.free(env, alloc)
-	}
-	if client.app.exe != "" {
-		cand := fmt.to_string("{}/lpf_provider", filepath.parent(client.app.exe), allocator = alloc)
-		if os.exists(cand) { return cand }
-		memory.free(cand, alloc)
-	}
-	return worker_find_on_path("formula", alloc)
-}
-
-@(private = "file")
-worker_sup_for_doc :: proc(w: ^Lpf_Worker, d: ^Lpf_Worker_Doc) -> ^lpf_tr.Supervisor {
-	if d != nil && d.provider == .Lex { return &w.lex_sup }
-	return &w.sup
-}
-
-@(private = "file")
-worker_ensure_lex :: proc(w: ^Lpf_Worker) {
-	if w.lex_checked { return }
-	w.lex_checked = true
-	heap := os.heap_allocator()
-	w.lex_bin = worker_resolve_lex_provider(heap)
-	if w.lex_bin == "" {
-		worker_post_telemetry(w, has_log = true, log_msg = "lex binary not found on PATH")
-		return
-	}
-	lpf_tr.supervisor_init(&w.lex_sup, w.lex_bin, LPF_RING_CAP, LPF_RING_CAP)
-	if !lpf_supervisor_start_kind(&w.lex_sup, .Lex) || !lpf_tr.supervisor_wait_ready(&w.lex_sup, 2000) {
-		lpf_tr.supervisor_stop(&w.lex_sup, graceful = false)
-		worker_post_telemetry(w, has_log = true, log_err = true, log_msg = "failed to spawn lex lpf")
-		return
-	}
-	pid := w.lex_sup.channel.ctrl.provider_pid.load(.Acquire)
-	buf: [96]u8
-	s0, _ := fmt.to_buffer(buf[:], "SPAWNED lex lpf PID {} (memfd)", pid)
-	worker_post_telemetry(w, has_log = true, log_tx = true, log_msg = s0)
-	worker_send_hello_to(w, &w.lex_sup)
-}
-
-@(private = "file")
 worker_post_telemetry :: proc(w: ^Lpf_Worker, push_rtt: bool = false, rtt_us: f32 = 0, push_sub: bool = false, sub_us: f32 = 0, has_log: bool = false, log_tx: bool = false, log_err: bool = false, log_msg: string = "") {
 	heap := os.heap_allocator()
 	w.stats.state = w.sup.state
@@ -1344,6 +1164,7 @@ worker_post_telemetry :: proc(w: ^Lpf_Worker, push_rtt: bool = false, rtt_us: f3
 	active := 0
 	for d in w.docs { if d.active { active += 1 } }
 	w.stats.active_docs = active
+	w.stats.provider_pid = 0
 	if w.sup.channel.ctrl != nil {
 		w.stats.provider_pid = w.sup.channel.ctrl.provider_pid.load(.Acquire)
 		w.stats.shm_bytes = w.sup.channel.geom.total_size
@@ -1356,7 +1177,7 @@ worker_post_telemetry :: proc(w: ^Lpf_Worker, push_rtt: bool = false, rtt_us: f3
 	}
 	m, _ := memory.new(Lpf_Telemetry_Post, heap)
 	m^ = Lpf_Telemetry_Post{
-		app         = w.client.app,
+		app         = w.client.app, generation = w.client.generation,
 		stats       = w.stats,
 		push_rtt    = push_rtt,
 		rtt_us      = rtt_us,
@@ -1428,7 +1249,7 @@ worker_send_hello :: proc(w: ^Lpf_Worker) {
 
 @(private = "file")
 worker_send_doc_full :: proc(w: ^Lpf_Worker, d: ^Lpf_Worker_Doc, kind: wire.Msg_Kind) {
-	sup := worker_sup_for_doc(w, d)
+	sup := &w.sup
 	if sup == nil || sup.channel.ctrl == nil || d == nil || d.version == nil { return }
 	heap := os.heap_allocator()
 	bytes := text.whole_text(d.version, "\n", heap)
@@ -1481,27 +1302,16 @@ worker_handle_crash :: proc(w: ^Lpf_Worker, t_fault: time.Monotonic_Instant) {
 
 @(private = "file")
 worker_drain_ring_b :: proc(w: ^Lpf_Worker) {
-	worker_drain_channel(w, &w.sup, true)
-	if w.lex_sup.channel.ctrl != nil {
-		worker_drain_channel(w, &w.lex_sup, false)
-	}
-}
-
-@(private = "file")
-worker_drain_channel :: proc(w: ^Lpf_Worker, sup: ^lpf_tr.Supervisor, primary: bool) {
+	sup := &w.sup
 	if sup == nil || sup.channel.ctrl == nil { return }
 	heap := os.heap_allocator()
 	for {
 		hdr, payload, err := lpf_tr.host_pop(&sup.channel, w.rx_buf)
 		if err == .Empty { break }
 		if err == .Corrupt_Cursor || err == .Corrupt_Frame {
-			if primary {
-				t_fault := time.monotonic_now()
-				lpf_tr.supervisor_kill_child(sup)
-				worker_handle_crash(w, t_fault)
-			} else {
-				lpf_tr.supervisor_stop(sup, graceful = false)
-			}
+			t_fault := time.monotonic_now()
+			lpf_tr.supervisor_kill_child(sup)
+			worker_handle_crash(w, t_fault)
 			return
 		}
 		if err != .None { break }
@@ -1535,7 +1345,7 @@ worker_drain_channel :: proc(w: ^Lpf_Worker, sup: ^lpf_tr.Supervisor, primary: b
 					d_c, _ := strings.clone(det, heap)
 					items[i] = {start = r.start, len = r.len, severity = r.severity, code = c_c, message = m_c, detail = d_c}
 				}
-				m^ = {app = w.client.app, doc_id = d.plume_id, rev = hdr.rev, items = items, sent = d.sent, received = received}
+				m^ = {app = w.client.app, generation = w.client.generation, doc_id = d.plume_id, rev = hdr.rev, items = items, sent = d.sent, received = received}
 				lpf_post_diagnostics(m)
 
 				buf: [96]u8
@@ -1560,7 +1370,7 @@ worker_drain_channel :: proc(w: ^Lpf_Worker, sup: ^lpf_tr.Supervisor, primary: b
 				doc_c, _ := strings.clone(hov.doc, heap)
 				path_c, _ := strings.clone(hov.def_path, heap)
 				m^ = {
-					app         = w.client.app,
+					app         = w.client.app, generation = w.client.generation,
 					doc_id      = d.plume_id,
 					rev         = hdr.rev,
 					anchor      = w.hover_anchor,
@@ -1595,7 +1405,7 @@ worker_drain_channel :: proc(w: ^Lpf_Worker, sup: ^lpf_tr.Supervisor, primary: b
 				path, _ := wire.str_resolve(locs.pool, r.path)
 				path_c, _ := strings.clone(path, heap)
 				m, _ := memory.new(Lpf_Def_Post, heap)
-				m^ = {app = w.client.app, doc_id = target_id, start = r.start, path = path_c}
+				m^ = {app = w.client.app, generation = w.client.generation, doc_id = target_id, start = r.start, path = path_c}
 				if !ui.post(&w.client.app.main.state, lpf_on_definition, m) {
 					if m.path != "" { memory.free(m.path, heap) }
 					memory.free(m, heap)
@@ -1618,7 +1428,7 @@ worker_drain_channel :: proc(w: ^Lpf_Worker, sup: ^lpf_tr.Supervisor, primary: b
 					path_c, _ := strings.clone(path, heap)
 					items[i] = {doc_id = target_id, path = path_c, start = r.start, len = r.len}
 				}
-				m^ = {app = w.client.app, doc_id = req_doc_id, rev = req_rev, items = items}
+				m^ = {app = w.client.app, generation = w.client.generation, doc_id = req_doc_id, rev = req_rev, items = items}
 				if !ui.post(&w.client.app.main.state, lpf_on_references, m) { lpf_refs_post_free(m) }
 				buf: [96]u8
 				s, _ := fmt.to_buffer(buf[:], "RX References ({} locs, {} us)", len(locs.records), rtt)
@@ -1635,7 +1445,7 @@ worker_drain_channel :: proc(w: ^Lpf_Worker, sup: ^lpf_tr.Supervisor, primary: b
 				lbl_c, _ := strings.clone(sig.label, heap)
 				doc_c, _ := strings.clone(sig.doc, heap)
 				m^ = {
-					app          = w.client.app,
+					app          = w.client.app, generation = w.client.generation,
 					doc_id       = d.plume_id,
 					rev          = hdr.rev,
 					has_sig      = sig.has_sig,
@@ -1669,7 +1479,7 @@ worker_drain_channel :: proc(w: ^Lpf_Worker, sup: ^lpf_tr.Supervisor, primary: b
 					ln := r.sel_len > 0 ? r.sel_len : r.len
 					items[i] = {name = n_c, detail = d_c, kind = r.kind, start = st, len = ln}
 				}
-				m^ = {app = w.client.app, doc_id = d.plume_id, rev = hdr.rev, items = items}
+				m^ = {app = w.client.app, generation = w.client.generation, doc_id = d.plume_id, rev = hdr.rev, items = items}
 				if !ui.post(&w.client.app.main.state, lpf_on_symbols, m) { lpf_symbols_post_free(m) }
 				buf: [96]u8
 				s, _ := fmt.to_buffer(buf[:], "RX Symbols ({} items, {} us)", len(syms.records), rtt)
@@ -1695,7 +1505,7 @@ worker_drain_channel :: proc(w: ^Lpf_Worker, sup: ^lpf_tr.Supervisor, primary: b
 					items[i] = {kind = r.kind, score = r.score, label = l_c, detail = d_c, insert_text = i_c}
 				}
 				m^ = {
-					app           = w.client.app,
+					app           = w.client.app, generation = w.client.generation,
 					doc_id        = d.plume_id,
 					rev           = hdr.rev,
 					replace_start = comps.replace_start,
@@ -1722,7 +1532,7 @@ worker_process_cmd :: proc(w: ^Lpf_Worker, cmd: Lpf_Cmd) -> bool {
 	defer lpf_cmd_free(cmd)
 
 	switch cmd.kind {
-	case .Shutdown:
+	case .Shutdown, .Configure:
 		return false
 
 	case .Open_Doc, .Sync_Doc:
@@ -1735,8 +1545,6 @@ worker_process_cmd :: proc(w: ^Lpf_Worker, cmd: Lpf_Cmd) -> bool {
 		d.rev = cmd.rev
 		d.path, _ = strings.clone(cmd.path, heap)
 		d.lang, _ = strings.clone(cmd.lang, heap)
-		d.provider = lpf_provider_kind_for_doc(d.path, d.lang)
-		if d.provider == .Lex { worker_ensure_lex(w) }
 		kind := cmd.kind == .Open_Doc ? wire.Msg_Kind.Doc_Open : wire.Msg_Kind.Doc_Sync
 		worker_send_doc_full(w, d, kind)
 
@@ -1747,7 +1555,7 @@ worker_process_cmd :: proc(w: ^Lpf_Worker, cmd: Lpf_Cmd) -> bool {
 		if d.version != nil { text.release(d.version) }
 		d.version = text.retain(cmd.version)
 		d.rev = cmd.rev
-		sup := worker_sup_for_doc(w, d)
+		sup := &w.sup
 		if sup == nil || sup.channel.ctrl == nil { return true }
 
 		// If base_rev matches the provider's revision, send tiny incremental UTF-8 byte diff!
@@ -1776,7 +1584,7 @@ worker_process_cmd :: proc(w: ^Lpf_Worker, cmd: Lpf_Cmd) -> bool {
 	case .Close_Doc:
 		d := worker_find_doc_by_plume(w, cmd.doc_id)
 		if d != nil {
-			sup := worker_sup_for_doc(w, d)
+			sup := &w.sup
 			if sup != nil && sup.channel.ctrl != nil {
 				_ = lpf_tr.host_push(&sup.channel, wire.Msg_Header{kind = .Doc_Close, doc_id = d.lpf_id}, nil)
 				w.tx_frames += 1
@@ -1790,7 +1598,7 @@ worker_process_cmd :: proc(w: ^Lpf_Worker, cmd: Lpf_Cmd) -> bool {
 
 	case .Query_Hover:
 		d := worker_find_doc_by_plume(w, cmd.doc_id)
-		sup := worker_sup_for_doc(w, d)
+		sup := &w.sup
 		if d == nil || sup == nil || sup.channel.ctrl == nil { return true }
 		w.req_id += 1
 		w.hover_req_id = w.req_id
@@ -1804,7 +1612,7 @@ worker_process_cmd :: proc(w: ^Lpf_Worker, cmd: Lpf_Cmd) -> bool {
 
 	case .Query_Definition:
 		d := worker_find_doc_by_plume(w, cmd.doc_id)
-		sup := worker_sup_for_doc(w, d)
+		sup := &w.sup
 		if d == nil || sup == nil || sup.channel.ctrl == nil { return true }
 		w.req_id += 1
 		w.def_req_id = w.req_id
@@ -1817,7 +1625,7 @@ worker_process_cmd :: proc(w: ^Lpf_Worker, cmd: Lpf_Cmd) -> bool {
 
 	case .Query_Completion:
 		d := worker_find_doc_by_plume(w, cmd.doc_id)
-		sup := worker_sup_for_doc(w, d)
+		sup := &w.sup
 		if d == nil || sup == nil || sup.channel.ctrl == nil { return true }
 		w.req_id += 1
 		w.comp_req_id = w.req_id
@@ -1830,7 +1638,7 @@ worker_process_cmd :: proc(w: ^Lpf_Worker, cmd: Lpf_Cmd) -> bool {
 
 	case .Query_Signature:
 		d := worker_find_doc_by_plume(w, cmd.doc_id)
-		sup := worker_sup_for_doc(w, d)
+		sup := &w.sup
 		if d == nil || sup == nil || sup.channel.ctrl == nil { return true }
 		w.req_id += 1
 		w.sig_req_id = w.req_id
@@ -1843,7 +1651,7 @@ worker_process_cmd :: proc(w: ^Lpf_Worker, cmd: Lpf_Cmd) -> bool {
 
 	case .Query_Symbols:
 		d := worker_find_doc_by_plume(w, cmd.doc_id)
-		sup := worker_sup_for_doc(w, d)
+		sup := &w.sup
 		if d == nil || sup == nil || sup.channel.ctrl == nil { return true }
 		w.req_id += 1
 		w.symbols_req_id = w.req_id
@@ -1856,7 +1664,7 @@ worker_process_cmd :: proc(w: ^Lpf_Worker, cmd: Lpf_Cmd) -> bool {
 
 	case .Query_References:
 		d := worker_find_doc_by_plume(w, cmd.doc_id)
-		sup := worker_sup_for_doc(w, d)
+		sup := &w.sup
 		if d == nil || sup == nil || sup.channel.ctrl == nil { return true }
 		w.req_id += 1
 		w.refs_req_id = w.req_id
@@ -1889,6 +1697,10 @@ worker_process_cmd :: proc(w: ^Lpf_Worker, cmd: Lpf_Cmd) -> bool {
 			buf: [96]u8
 			s, _ := fmt.to_buffer(buf[:], "RESTARTED PID {} ({} us)", w.sup.channel.ctrl.provider_pid.load(.Acquire), w.stats.last_recover_us)
 			worker_post_telemetry(w, has_log = true, log_msg = s)
+		} else {
+			lpf_tr.supervisor_stop(&w.sup, graceful = false)
+			w.sup.state = .Failed
+			worker_post_telemetry(w, has_log = true, log_err = true, log_msg = "Provider restart failed")
 		}
 
 	case .Refresh_Diagnostics:
@@ -1897,9 +1709,8 @@ worker_process_cmd :: proc(w: ^Lpf_Worker, cmd: Lpf_Cmd) -> bool {
 	return true
 }
 
-@(private = "file")
 lpf_worker_entry :: proc "contextless" (raw: rawptr) {
-	client := (^Lpf_Client)(raw)
+	client := (^Lpf_Endpoint)(raw)
 	if client == nil { return }
 	context = Context{allocator = os.heap_allocator()}
 	heap := os.heap_allocator()
@@ -1910,7 +1721,6 @@ lpf_worker_entry :: proc "contextless" (raw: rawptr) {
 	w.rx_buf, _ = memory.make_slice(u8, 256 * 1024, heap)
 	defer {
 		lpf_tr.supervisor_stop(&w.sup, graceful = true)
-		lpf_tr.supervisor_stop(&w.lex_sup, graceful = true)
 		for i in 0 ..< len(w.docs) {
 			if w.docs[i].active {
 				if w.docs[i].version != nil { text.release(w.docs[i].version) }
@@ -1918,28 +1728,22 @@ lpf_worker_entry :: proc "contextless" (raw: rawptr) {
 				if w.docs[i].lang != "" { memory.free(w.docs[i].lang, heap) }
 			}
 		}
-		if w.provider_bin != "" { memory.free(w.provider_bin, heap) }
-		if w.lex_bin != "" { memory.free(w.lex_bin, heap) }
 		memory.free(w.tx_buf, heap)
 		memory.free(w.rx_buf, heap)
 	}
 
-	w.provider_bin = worker_resolve_provider(client, heap)
-	if w.provider_bin != "" {
-		lpf_tr.supervisor_init(&w.sup, w.provider_bin, LPF_RING_CAP, LPF_RING_CAP)
-		if lpf_supervisor_start_kind(&w.sup, .Formula) && lpf_tr.supervisor_wait_ready(&w.sup, 2000) {
-			pid := w.sup.channel.ctrl.provider_pid.load(.Acquire)
-			buf: [96]u8
-			s0, _ := fmt.to_buffer(buf[:], "SPAWNED lpf_provider PID {} (memfd)", pid)
-			worker_post_telemetry(&w, has_log = true, log_tx = true, log_msg = s0)
-			worker_send_hello(&w)
-		} else {
-			lpf_tr.supervisor_stop(&w.sup, graceful = false)
-			worker_post_telemetry(&w, has_log = true, log_err = true, log_msg = "failed to spawn lpf_provider")
-		}
+	w.provider_bin = client.binary
+	lpf_tr.supervisor_init(&w.sup, w.provider_bin, LPF_RING_CAP, LPF_RING_CAP)
+	if lpf_tr.supervisor_start(&w.sup) && lpf_tr.supervisor_wait_ready(&w.sup, 2000) {
+		pid := w.sup.channel.ctrl.provider_pid.load(.Acquire)
+		buf: [96]u8
+		s0, _ := fmt.to_buffer(buf[:], "SPAWNED PID {} (memfd)", pid)
+		worker_post_telemetry(&w, has_log = true, log_tx = true, log_msg = s0)
+		worker_send_hello(&w)
 	} else {
-		w.sup.state = .Stopped
-		worker_post_telemetry(&w, has_log = true, log_msg = "lpf_provider binary not found")
+		lpf_tr.supervisor_stop(&w.sup, graceful = false)
+		w.sup.state = .Failed
+		worker_post_telemetry(&w, has_log = true, log_err = true, log_msg = "Provider failed to start")
 	}
 
 	pending := collections.array_make(Lpf_Cmd, 16, heap)
@@ -1948,8 +1752,8 @@ lpf_worker_entry :: proc "contextless" (raw: rawptr) {
 	for client.stop_flag.load(.Acquire) == 0 {
 		// 1. Drain all queued UI commands without holding the mutex while touching SHM.
 		sync.mutex_lock(&client.mu)
-		if client.cmds.count == 0 && w.sup.channel.ctrl == nil {
-			_ = sync.cond_wait_with_timeout(&client.cond, &client.mu, time.from_milliseconds(20))
+		for client.cmds.count == 0 && w.sup.channel.ctrl == nil && client.stop_flag.load(.Acquire) == 0 {
+			sync.cond_wait(&client.cond, &client.mu)
 		}
 		for c in collections.to_slice(&client.cmds) { collections.append(&pending, c) }
 		collections.clear(&client.cmds)

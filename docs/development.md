@@ -49,10 +49,8 @@ submodule moves the pin too: set the input's url to `github:sachahjkl/trame/<the
 
 ## Measure LPF diagnostics
 
-To test provider discovery and pointer hover, put Formula 0.19.3 or later on PATH.
-Run `env -u PLUME_LPF_PROVIDER PLUME_LPF_TEST_PATH=1 ./build/plumetool test plume.lpf_formula_variable_hover`.
-
-Set `PLUME_LPF_PROVIDER` to the absolute path of the Formula executable.
+Put Formula and Lex packages with LPF manifests on PATH.
+Run `PLUME_LPF_TEST=1 ./build/plumetool test` for discovery, hover, recovery and multi-provider routing.
 Run `PLUME_LPF_FRAMES=1 ./build/plumetool test plume.lpf_edit_frames` in the development shell.
 The test replaces one digit twelve times and checks that a type error appears and clears in turn.
 Each output line gives the frame gap and the three [timeline intervals](usage.md#the-status-bar).

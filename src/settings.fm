@@ -42,7 +42,8 @@ standard_defaults :: proc() -> prefs_page.Standard_Defaults {
 }
 
 // Registered in English before the language is known: the settings page translates them where it shows them.
-PREF_DEFS := [29]config.Def{
+PREF_DEFS := [30]config.Def{
+	{name = LPF_PREF, title = i18n.later("Language providers"), description = i18n.later("Choose which program handles each file extension. Installed LPF providers are detected automatically."), kind = .String, default = {s = ""}, tags = {"LPF", "completion", "language", "diagnostics", "provider"}},
 	{name = RESTORE_PREF, title = i18n.later("Restore the last session"), description = i18n.later("With no file given, Plume opens the tabs of the last session again, their unsaved text kept, the shown tab first."), kind = .Bool, default = {b = true}, tags = {"tabs", "start", "reopen", "session", "unsaved"}},
 	{name = FONT_SIZE_PREF, title = i18n.later("Text size"), description = i18n.later("The size of the text in the editor. Ctrl+wheel and Ctrl+= zoom one window's editors on top of it."), kind = .Float, default = {f = 14}, min = 6, max = 72, bounded = true, tags = {"font", "zoom", "bigger", "smaller"}},
 	{name = "editor.line_height", title = i18n.later("Line height"), description = i18n.later("The height of a line, as a multiple of the text's size."), kind = .Float, default = {f = 1.45}, min = 1, max = 3, bounded = true, value_kind = .Factor, unit = .Times, tags = {"spacing", "leading"}},

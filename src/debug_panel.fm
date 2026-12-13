@@ -290,7 +290,8 @@ ring_bar_draw :: proc(box: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 @(private = "file")
 panel_lpf :: proc(app: ^App) {
 	l := &app.lpf
-	st := &l.stats
+	st := lpf_current_stats(app)
+	watch_val("executable", st.provider_path)
 	if debug.toggle("Edit timeline", &l.show_timeline) {
 		if d := current_doc(app); d != nil {
 			d.lpf_timing = {}
@@ -306,7 +307,7 @@ panel_lpf :: proc(app: ^App) {
 	watch_val("memfd SHM (KiB)", st.shm_bytes / 1024)
 	if !l.started {
 		if debug.act("Start provider") { lpf_start(app) }
-		debug.note("LPF starts lazily after the first frame or when PLUME_LPF_PROVIDER is set.")
+		debug.note("Configure language providers in Settings > Languages.")
 		return
 	}
 	if debug.act("Kill provider (SIGKILL)") { lpf_kill_provider(app) }

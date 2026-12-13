@@ -68,9 +68,10 @@ settings_dialog_view :: proc(v: ^ui.View, app: ^App) {
 // The pages, their order and their icons: each a group of the registry (a name's first segment). The toolkit adds its
 // own: the licence, the installation, What's new, the diagnostics.
 @(private = "file")
-SETTINGS_PAGES := [11]prefs_page.Page_Info{
+SETTINGS_PAGES := [12]prefs_page.Page_Info{
 	{category = "general",    title = i18n.later("General"),          icon = lucide.SETTINGS},
 	{category = "editor",     title = i18n.later("Editor"),           icon = lucide.FILE_CODE},
+	{category = "languages",  title = i18n.later("Languages"),        icon = lucide.FILE_CODE},
 	{category = "files",      title = i18n.later("Files"),            icon = lucide.SAVE},
 	{category = "appearance", title = i18n.later("Appearance"),       icon = lucide.PALETTE},
 	{category = "window",     title = i18n.later("Window"),           icon = lucide.APP_WINDOW},
@@ -82,12 +83,12 @@ SETTINGS_PAGES := [11]prefs_page.Page_Info{
 	{category = "rendering",  title = i18n.later("Rendering"),        icon = lucide.MONITOR},
 }
 
+CUSTOM_PREFS := [2]string{RULERS_PREF, LPF_PREF}
+
 // The page, as large as the body.
 settings_build :: proc(app: ^App) {
 	ui.next({width = ui.fill(), height = ui.fill()})
 	o := settings_options(app)
-	o.custom_names = []string{RULERS_PREF}
-	o.custom = ruler_control
 	prefs_page.build(&app.settings_page, &app.prefs, o)
 }
 
@@ -95,6 +96,7 @@ settings_build :: proc(app: ^App) {
 settings_options :: proc(app: ^App) -> prefs_page.Page_Options {
 	return {
 		user = app, changed = settings_changed,
+		custom_names = CUSTOM_PREFS[:], custom = settings_control,
 		updater = app.updates.updater, restart = proc(user: rawptr) { app_restart((^App)(user)) },
 		pages = SETTINGS_PAGES[:], icon_font = ui.lucide_icons(), search_icon = lucide.SEARCH, reset_icon = lucide.ROTATE_CCW,
 		file = app.prefs_path,
@@ -110,6 +112,7 @@ settings_options :: proc(app: ^App) -> prefs_page.Page_Options {
 settings_changed :: proc(user: rawptr, name: string) {
 	app := (^App)(user)
 	settings_reread(app)
+	if name == LPF_PREF { lpf_configure(app) }
 }
 
 // plume's values read again from the registry, and what follows them.

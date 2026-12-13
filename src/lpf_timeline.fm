@@ -101,7 +101,7 @@ lpf_timeline_build :: proc(app: ^App, em: f32) {
 	d := current_doc(app)
 	if d == nil || d.results { return }
 	if d.lpf_timing.revision != d.revision { d.lpf_timing = {} }
-	if app.lpf.stats.state != .Ready {
+	if lpf_current_stats(app).state != .Ready {
 		d.lpf_timing = {}
 		d.lpf_display = {}
 	}

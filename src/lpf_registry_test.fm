@@ -1,0 +1,113 @@
+#module plume
+
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+config :: #import "trame:config"
+prefs_page :: #import "trame:prefs_page"
+session :: #import "trame:testkit/session"
+
+@(test)
+lpf_manifest_validation :: proc(t: ^testing.T) {
+	body := "format=1\r\nname=New Tool\r\nlanguage=demo++\nversion=2\nextensions=abc, xyz\nexecutable=other-tool\n"
+	row, ok := lpf_manifest(body)
+	testing.expect(t, ok, "independent provider with two extensions")
+	testing.expect_value(t, row.language, "demo++")
+	invalid_lines := []string{"name=duplicate", "other=x", "executable=../tool", "\x00"}
+	for invalid in invalid_lines {
+		bad := strings.join([]string{body, invalid}, "", context.temp_allocator) or { return }
+		_, valid := lpf_manifest(bad)
+		testing.expect(t, !valid, "reject malformed manifest")
+	}
+	testing.expect(t, !lpf_command_valid("../tool"), "reject relative executables")
+	testing.expect(t, lpf_command_valid("other-tool"), "allow a name on PATH")
+}
+
+@(test)
+lpf_precedence :: proc(t: ^testing.T) {
+	c: Lpf_Catalog
+	c.arena = memory.growing_arena_make(os.heap_allocator())
+	defer memory.growing_arena_destroy(&c.arena)
+	lpf_discover(&c, "ABC=off;abc=other:ignored;xyz=custom:missing;bad=custom:../tool", "", ".")
+	testing.expect_value(t, c.rows.count, 3)
+	testing.expect_value(t, c.issues.count, 1)
+	testing.expect(t, lpf_lookup(&c, "abc").disabled, "the first explicit rule wins")
+	testing.expect(t, lpf_lookup(&c, "XYZ").error != "", "missing explicit provider blocks discovery")
+	testing.expect(t, lpf_lookup(&c, "bad").error != "", "invalid path blocks discovery")
+	testing.expect(t, lpf_lookup(&c, "txt") == nil, "no default provider for unknown files")
+}
+
+@(test)
+lpf_edit_association :: proc(t: ^testing.T) {
+	s, app := start(t, nil, {1200, 800})
+	session.key(s, .Comma, {.Ctrl})
+	session.wait_box(s, "prefs_query")
+	session.type_text(s, "languages.providers")
+	session.wait_box(s, "extension")
+	session.click(s, "extension")
+	session.type_text(s, "src")
+	session.click(s, "language")
+	session.type_text(s, "sample")
+	session.click(s, "binary")
+	session.type_text(s, "sample-tool")
+	session.click(s, "save")
+	testing.expect_value(t, config.string_of(&app.prefs, LPF_PREF), "src=sample:sample-tool")
+}
+
+@(test)
+lpf_independent_providers :: proc(t: ^testing.T) {
+	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" { return }
+	fm := write_file(t, "one.fm", transmute([]u8)string("#module one\nvalue :: 123\n"))
+	lex := write_file(t, "two.lex", transmute([]u8)string("123\n"))
+	other := write_file(t, "three.unknown", transmute([]u8)string("not code"))
+	s, app := start(t, []Open_Request{{path = fm}, {path = lex}, {path = other}}, {1240, 850})
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		for d in collections.to_slice(&app.docs) { if d.state != .Ready { return false } }
+		return app.docs.count == 3
+	}, "three files open")
+	lpf_start(app)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		a := lpf_lookup(app.lpf.catalog, "fm")
+		b := lpf_lookup(app.lpf.catalog, "lex")
+		return a != nil && b != nil && a.stats.active_docs == 1 && b.stats.active_docs == 1 && a.stats.provider_pid != 0 && b.stats.provider_pid != 0
+	}, "one document on each channel")
+	a := lpf_lookup(app.lpf.catalog, "fm")
+	b := lpf_lookup(app.lpf.catalog, "lex")
+	first, second := a.stats.provider_pid, b.stats.provider_pid
+	testing.expect(t, first != second, "different processes")
+	testing.expect_value(t, lpf_current_stats(app).provider_pid, u32(0))
+	path, _ := strings.clone(b.binary, os.heap_allocator())
+	lpf_enqueue(app, {kind = .Restart_Provider, path = path})
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		row := lpf_lookup(app.lpf.catalog, "lex")
+		return row.stats.restarts == 1 && row.stats.state == .Ready && row.stats.active_docs == 1
+	}, "restart only Lex")
+	testing.expect_value(t, a.stats.provider_pid, first)
+	testing.expect(t, b.stats.provider_pid != second, "Lex restarted")
+	session.key(s, .Comma, {.Ctrl})
+	session.wait_box(s, "prefs_query")
+	prefs_page.show(&app.settings_page, &app.prefs, settings_options(app), "languages")
+	session.wait_box(s, "extension")
+	session.frames(s, 2)
+	session.save_png(s, "providers.png")
+	lpf_save_rule(app, "fm", "fm=off")
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		c := app.lpf.catalog
+		return c != nil && c.generation == app.lpf.generation && lpf_lookup(c, "fm").disabled && lpf_lookup(c, "lex").stats.active_docs == 1
+	}, "the disabled provider stays off after rescan")
+	lpf_save_rule(app, "unknown", "unknown=formula:formula")
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		c := app.lpf.catalog
+		row := lpf_lookup(c, "unknown")
+		return row != nil && c.generation == app.lpf.generation && row.stats.active_docs == 1 && row.stats.provider_pid != 0
+	}, "manual association opens the formerly unmatched file")
+	testing.expect(t, lpf_current_stats(app).provider_pid != 0, "the current file now has a provider")
+	lpf_save_rule(app, "unknown", "unknown=formula:missing-tool")
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		row := lpf_lookup(app.lpf.catalog, "unknown")
+		return row != nil && row.error != "" && row.stats.provider_pid == 0
+	}, "an invalid override stops the old process")
+	testing.expect_value(t, lpf_current_stats(app).provider_pid, u32(0))
+}

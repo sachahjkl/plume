@@ -9,6 +9,7 @@ monospace font of the editor is the toolkit's `appearance.text.mono_font`. plume
 
 | Name | Default | What it does |
 |---|---|---|
+| `languages.providers` | (automatic) | Set a language ID and executable per extension, or disable an association. |
 | `general.restore_session` | true | With no file given, the tabs of the last session come back, their unsaved text kept |
 | `editor.font_size` | 14 | The text's size in the editor; Ctrl+wheel and Ctrl+= zoom one window's editors on top of it |
 | `editor.line_height` | 1.45 | A line's height, as a multiple of the text's size |
@@ -42,6 +43,22 @@ monospace font of the editor is the toolkit's `appearance.text.mono_font`. plume
 The state plume keeps (not settings): the session (`session/session.txt` and the unsaved texts in
 `session/unsaved/`), the recent files, the palette's memory, the dialogs' places, in the state folder
 (`$XDG_STATE_HOME/FromentSoftware/Plume`, `%LOCALAPPDATA%\FromentSoftware\Plume`).
+
+## Language providers
+
+Open **Settings → Languages**. Select **Edit** beside a file extension, or fill in the three fields for a new extension.
+Enter the extension without a dot, the provider's language ID and the executable. Select **Save association**.
+Use **Disable** to keep files of that type local. **Reset** restores automatic discovery for that extension.
+Saving reloads the provider list and sends open documents to the selected providers. **Restart** restarts one running provider.
+Click LPF in the status bar to see the process and its log.
+
+For example, set `languages.providers=fm=formula:/opt/My Tools/bin/formula;lex=off`.
+Separate rules with semicolons. Use absolute paths or names on PATH. Do not add quotes, arguments or the `lpf` subcommand.
+The first rule for an extension wins. A missing executable blocks that association. Unmatched files stay local.
+
+Plume reads installed `share/lpf/providers/*.lpf` manifests from prefixes on PATH.
+To search additional directories first, set `LPF_PROVIDER_PATH` with the platform's PATH separator.
+If a package has no manifest, add the association manually. After installing a package, select **Rescan providers**.
 
 ## Rulers
 

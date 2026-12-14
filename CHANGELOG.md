@@ -3,6 +3,14 @@
 All notable changes to plume are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.17.0] - 2026-12-14 01:45
+
+### Added
+- **Preview files while dragging.** On Wayland, a preview follows the pointer from the sidebar into another window. It shows the file icon, name and number of selected items.
+
+### Fixed
+- **Drag files and folders on Wayland.** Plume accepts drops without another pointer movement. In the file tree, hover over a folder to open it. Hold Ctrl to copy or press Escape to cancel.
+
 ## [0.16.1] - 2026-12-13 19:01
 
 ### Fixed
@@ -246,6 +254,7 @@ and the versions follow [semantic versioning](https://semver.org/).
 ### Added
 - **Plume, a text editor for code and prose.** A file opens with its text in the first frame, a large one shows its start while the rest is read. Tabs and panes, colour schemes dark and light, several carets and a column, find and replace with patterns and inside the selection, find in the folder's files, the folder's tree, the lines changed since the last commit with their preview, folding, wrap, minimap, rulers and guides. The session keeps the tabs and their unsaved text; a file changed on the disk is read again or you choose. Encodings and line endings are kept and switched from the status bar. plume file:12:5 opens a file at a line, in the running window, and a name with no file opens empty for the save to make it. A save never leaves a file half written, keeps its mode and its links, never writes over what another program wrote since, and never writes a character its encoding cannot hold.
 
+[0.17.0]: https://github.com/sachahjkl/plume/releases/tag/v0.17.0
 [0.16.1]: https://github.com/sachahjkl/plume/releases/tag/v0.16.1
 [0.16.0]: https://github.com/sachahjkl/plume/releases/tag/v0.16.0
 [0.15.0]: https://github.com/sachahjkl/plume/releases/tag/v0.15.0

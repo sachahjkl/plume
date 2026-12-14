@@ -8,6 +8,8 @@ git's letter at each changed file's right (M, A, U, D, R; their colours the tool
   the bottom: src/md/features/find-in-files.md)
   (`BODY_SPACE`: between the title bar and the status bar, so both bars go across the whole window). It is not a
   document: the dock holds only documents, and a lone side view has no tab strip.
+- Plume handles incoming paths across the window. Trame owns a drag that starts in Files, including a return
+  to the tree. This lets a folder open under a stationary pointer without treating the move as a request to open a tab.
 - A folder from the command line, an instance message or a system drop sets the root and opens Files, even if the
   folder is already selected. These requests keep the tabs as they are. In a batch, files open in order and the last
   folder sets the root. One application of the root avoids reads and watches for the intermediate folders.

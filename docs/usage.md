@@ -19,6 +19,10 @@
 Drop a folder on the window to show its tree in the sidebar. Drop files to open them in tabs.
 You can drop a folder and files together. From a terminal, run [`plume .`](desktop.md#from-a-terminal) to open the current folder.
 
+On Wayland, drag a file from the sidebar to another window. The preview follows the pointer.
+To open a closed folder in the sidebar, hold the pointer over it during the drag.
+Drop the file in a folder to move it. Hold Ctrl to copy it instead. Press Escape to cancel.
+
 ## Terminals and recipes
 
 | Key or gesture | |

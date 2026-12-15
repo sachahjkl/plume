@@ -1,0 +1,161 @@
+#module plume
+
+wire :: #import "std:devenv/lpf/wire"
+lpf_tr :: #import "std:devenv/lpf/transport"
+#import "std:memory"
+#import "std:os"
+
+// Only the provider worker owns these slots. A preview retains the file, never the slot.
+Lpf_Action_Targets :: struct {
+	count: int,
+	bindings: [wire.MAX_ACTION_DOCUMENTS]wire.Action_Target_Document,
+	files: [wire.MAX_ACTION_DOCUMENTS]^Lpf_Action_File,
+}
+
+// Re-resolve on Apply: the checked graph can change on disk while the preview is visible.
+// Compare bytes on this worker, never in the editor frame.
+lpf_action_same_plan :: proc(review, current: ^Lpf_Action_Reply) -> bool {
+	if len(review.previews) == 0 || len(review.previews) != len(current.previews) { return false }
+	for item, i in review.previews {
+		fresh := current.previews[i]
+		a, b := item.input, fresh.input
+		if a.file != nil {
+			if b.file == nil || a.file.path != b.file.path || a.file.identity != b.file.identity ||
+				a.file.parent != b.file.parent || a.file.stamp != b.file.stamp ||
+			string(a.file.before) != string(b.file.before) || string(a.file.after) != string(b.file.after) { return false }
+		} else if b.file != nil || a.doc_id != b.doc_id || a.source != b.source || a.revision != b.revision {
+			return false
+		}
+		if len(item.ops) != len(fresh.ops) { return false }
+		for op, j in item.ops {
+			if op != fresh.ops[j] { return false }
+		}
+	}
+	return true
+}
+
+worker_action_targets_clear :: proc(w: ^Lpf_Worker) {
+	t := &w.action_targets
+	for file, i in t.files[:t.count] {
+		if file == nil { continue }
+		d := worker_find_doc_by_lpf(w, t.bindings[i].doc_id)
+		if d != nil && d.plume_id == 0 {
+			if w.sup.channel.ctrl != nil {
+				if lpf_tr.host_push(&w.sup.channel, {kind = .Doc_Close, doc_id = d.lpf_id}, nil) == .None {
+					w.tx_frames += 1
+				} else {
+					// A leaked overlay can shadow a newer disk version on the next query.
+					lpf_tr.supervisor_kill_child(&w.sup)
+				}
+			}
+			memory.free(d.path, os.heap_allocator())
+			d^ = {}
+		}
+		lpf_action_file_release(file)
+	}
+	t^ = {}
+}
+
+// An open can fail when all wire slots are in use. Routing alone cannot prove
+// that the provider received every buffer, even after a slot becomes free.
+worker_action_mirrors_complete :: proc(w: ^Lpf_Worker, expected: int) -> bool {
+	if expected == 0 { return true }
+	count := 0
+	for d in w.docs {
+		if d.active && d.plume_id != 0 { count += 1 }
+	}
+	return count == expected
+}
+
+worker_action_entry :: proc(w: ^Lpf_Worker) -> ^Lpf_Worker_Doc {
+	if w.entry_blocked || w.client == nil || w.client.entry_id == 0 ||
+	!wire.action_targets_enabled(w.action_caps) { return nil }
+	for d in w.docs {
+		if d.active && !d.action_synced { return nil }
+	}
+	return worker_find_doc_by_plume(w, w.client.entry_id)
+}
+
+worker_action_discover :: proc(w: ^Lpf_Worker, d: ^Lpf_Worker_Doc, input: ^Lpf_Action_Input, buf: []u8) {
+	entry := worker_action_entry(w)
+	if entry == nil || input.scope != .Occurrence {
+		lpf_action_post_failure(w.client.app, w.action_ticket, .Target)
+		return
+	}
+	payload, ok := wire.encode_discover_action_targets(buf, entry.lpf_id, entry.rev,
+		input.handle, input.owner, input.id, input.scope, input.values)
+	if !ok { lpf_action_post_failure(w.client.app, w.action_ticket, .Invalid); return }
+	worker_action_send(w, .Discover_Action_Targets, .Resolve_Action, d, payload)
+}
+
+// Reserve ID zero for documents that never enter the editor or the session.
+worker_action_bind :: proc(w: ^Lpf_Worker, origin: ^Lpf_Worker_Doc, relative: string, remaining: ^int) -> Lpf_Action_Failure {
+	root := w.client.analysis_root
+	path := lpf_action_file_path(root, relative)
+	if path == "" { return .Target }
+	identity := lpf_action_file_identity(path)
+	if !identity.valid { return .Target }
+	t := &w.action_targets
+	d: ^Lpf_Worker_Doc
+	for &existing in w.docs {
+		if !existing.active || existing.path == "" { continue }
+		if paths_same(path_clean(existing.path), path) {
+			if d != nil || existing.plume_id == 0 || existing.lpf_id == origin.lpf_id { return .Invalid }
+			d = &existing
+		} else if lpf_action_file_identity(existing.path) == identity { return .Target }
+	}
+	if d != nil {
+		capture := lpf_action_find_source(w.action_ticket, d.plume_id)
+		if !d.action_synced || capture.source != d.version || capture.revision != d.rev { return .Stale }
+		for binding in t.bindings[:t.count] { if binding.doc_id == d.lpf_id { return .Invalid } }
+	} else {
+		file, err := lpf_action_file_load(root, relative, remaining^)
+		if err != .None { return .Target }
+		if file.identity != identity { lpf_action_file_release(file); return .Stale }
+		canonical := lpf_project_canonical(file.path, os.heap_allocator())
+		if canonical == "" || !paths_same(path_clean(canonical), file.path) {
+			memory.free(canonical, os.heap_allocator())
+			lpf_action_file_release(file)
+			return .Stale
+		}
+		d = worker_alloc_doc(w, 0)
+		if d == nil {
+			memory.free(canonical, os.heap_allocator())
+			lpf_action_file_release(file)
+			return .Preview_Limit
+		}
+		remaining^ -= len(file.before)
+		t.files[t.count] = file
+		d.rev, d.version, d.path, d.lang = 1, file.source, canonical, origin.lang
+		worker_send_doc_full(w, d, .Doc_Open)
+	}
+	t.bindings[t.count] = {doc_id = d.lpf_id, rev = d.rev}
+	t.count += 1
+	if !d.action_synced { return .Provider }
+	return .None
+}
+
+worker_action_bind_targets :: proc(w: ^Lpf_Worker, request: wire.Msg_Header, payload: []u8) -> Lpf_Action_Failure {
+	result, ok := wire.decode_action_targets_result(payload)
+	if !ok || result.target_count >= wire.MAX_ACTION_DOCUMENTS { return .Invalid }
+	d := worker_find_doc_by_lpf(w, request.doc_id)
+	if d == nil || worker_action_entry(w) == nil { return .Stale }
+	scratch := memory.growing_arena_make(os.heap_allocator())
+	defer memory.growing_arena_destroy(&scratch)
+	c := context
+	c.temp_allocator = memory.growing_arena_allocator(&scratch)
+	push_context c {
+		remaining := 64 * 1024 * 1024
+		for i in 0..<result.target_count {
+			if w.action_ticket.invalid.load(.Acquire) { return .Stale }
+			relative, valid := wire.action_target(result, i)
+			if !valid { return .Invalid }
+			if failure := worker_action_bind(w, d, relative, &remaining); failure != .None { return failure }
+		}
+	}
+	t := &w.action_targets
+	bindings, encoded := wire.encode_resolve_targeted_action(w.tx_buf, request.req_id, t.bindings[:t.count])
+	if !encoded || w.action_ticket.invalid.load(.Acquire) { return .Stale }
+	worker_action_send(w, .Resolve_Targeted_Action, .Resolve_Action, d, bindings)
+	return .None
+}

@@ -166,6 +166,8 @@ App :: struct {
 	git_preview:   Git_Preview,
 	hint_hover:    Hint_Hover, // the pointer on a hint
 	lpf:    Lpf_Client, // LPF language provider client, worker, hover/completion, telemetry
+	lpf_action_transaction: ^Lpf_Action_Transaction,
+	lpf_action_disk_versions: Lpf_Action_Disk_Versions,
 	shells: Shells, // the Terminal panel and the project's recipes
 	focus_editor:   bool, // the next build gives the current document's text the keyboard
 	autosave_at:    f64, // when the save by itself is due (ui clock; 0: none)
@@ -404,12 +406,15 @@ app_close :: proc(app: ^App) {
 	push_context c {
 		if !app.headless && app.main.win != nil { prefs_page.placement_keep(&app.placement, &app.prefs, app.main.win) }
 		session_write_now(app)
+		lpf_action_transaction_cancel(app)
 		ui.post_close(&app.main.state)
 		lpf_destroy(app)
 		doc_watch_stop(app)
 		workspace_watch_stop(app)
 		tasks.stop(&app.io)
+		lpf_action_transaction_close_restore(app)
 		tasks.stop(&app.bg)
+		lpf_action_transaction_close_finish(app)
 		tasks.stop(&app.pool)
 		prefs_page.updates_stop(&app.updates)
 		devtools.stop(app.devtools)
@@ -450,6 +455,7 @@ app_free :: proc(app: ^App) {
 	collections.destroy(&app.docs)
 	docs_gone_free(app)
 	collections.destroy(&app.docs_gone)
+	collections.map_destroy(&app.lpf_action_disk_versions)
 	collections.destroy(&app.document_windows)
 
 	for b in collections.to_slice(&app.open_batches) { open_batch_free(b) }
@@ -613,6 +619,7 @@ doc_new :: proc(app: ^App, path: string) -> ^Doc {
 	d.id         = app.next_id
 	app.next_id += 1
 	d.path       = path_clean(path, heap)
+	lpf_action_file_opened(app, d.path)
 	d.sels       = collections.array_make(Sel, 0, heap)
 	d.undo       = collections.array_make(Step, 0, heap)
 	d.redo       = collections.array_make(Step, 0, heap)
@@ -715,6 +722,10 @@ doc_changed :: proc(app: ^App, d: ^Doc) {
 }
 
 doc_changed_local :: proc(app: ^App, d: ^Doc) {
+	// A new unsaved caller can invalidate a checked rename outside its list of edits.
+	if pending := app.lpf_action_transaction; pending != nil && pending.reply != nil {
+		lpf_action_transaction_cancel(app)
+	}
 	lpf_actions_invalidate(app)
 	app.navigation.step_until = 0
 	if app.git_preview.open && app.git_preview.doc == d.id { git_preview_close(app) }
@@ -728,6 +739,7 @@ doc_changed_local :: proc(app: ^App, d: ^Doc) {
 // Removes a document (its tab is closed): nothing is asked here (close_tab asks first).
 doc_remove :: proc(app: ^App, d: ^Doc) {
 	heap := os.heap_allocator()
+	lpf_action_transaction_doc_closed(app, d.id)
 	if app.git_preview.open && app.git_preview.doc == d.id { git_preview_close(app) }
 	lpf_doc_close(app, d)
 	ui.dock_close(&app.dock, d.id)

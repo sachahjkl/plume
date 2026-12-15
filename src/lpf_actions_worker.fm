@@ -17,7 +17,15 @@ text :: #import "text"
 LPF_ACTION_DIFF_BYTES :: 1024 * 1024
 LPF_ACTION_DIFF_ROWS :: 32_768
 
+worker_action_caps :: proc(w: ^Lpf_Worker) -> u32 {
+	if w.client != nil && w.client.analysis_root != "" { return LPF_ACTION_CAPS | wire.CAP_ACTION_TARGETS }
+	return LPF_ACTION_CAPS
+}
+
 worker_actions_reset :: proc(w: ^Lpf_Worker) {
+	lpf_action_drop_reply(w.action_review, 0)
+	w.action_review = nil
+	worker_action_targets_clear(w)
 	if w.action_ticket != nil {
 		w.action_ticket.invalid.store(true, .Release)
 		lpf_action_ticket_release(w.action_ticket)
@@ -37,7 +45,7 @@ worker_action_cancel_request :: proc(w: ^Lpf_Worker, request: wire.Msg_Header, s
 }
 
 worker_actions_cancel :: proc(w: ^Lpf_Worker) {
-	if w.action_pending.kind == .Resolve_Action { worker_action_cancel_request(w, w.action_pending, .Resolve_Action) }
+	if w.action_pending.kind != .Query_Actions { worker_action_cancel_request(w, w.action_pending, .Resolve_Action) }
 	worker_action_cancel_request(w, w.action_list, .Actions)
 	worker_actions_reset(w)
 }
@@ -109,13 +117,17 @@ worker_action_resolve :: proc(w: ^Lpf_Worker, input: ^Lpf_Action_Input) {
 		return
 	}
 	buf         := w.tx_buf[:min(len(w.tx_buf), int(wire.ring_max_payload(w.sup.channel.ed_ring)))]
+	w.action_scope = input.scope
+	if input.requires_targets {
+		worker_action_discover(w, d, input, buf)
+		return
+	}
 	payload, ok := wire.encode_resolve_action(buf, input.handle, input.owner, input.id, input.scope, input.values)
 	if !ok {
 		lpf_action_post_failure(w.client.app, ticket, .Invalid)
 		return
 	}
 	worker_action_send(w, .Resolve_Action, .Resolve_Action, d, payload)
-	w.action_scope = input.scope
 }
 
 LPF_INLINE_ACTION_OWNER :: "plume"
@@ -158,7 +170,8 @@ lpf_action_reply_matches :: proc(request, reply: wire.Msg_Header) -> bool {
 	request.rev != reply.rev || reply.flags != wire.FLAG_FINAL {return false}
 	return reply.kind == .Error_Response ||
 	(request.kind == .Query_Actions && reply.kind == .Actions_Result) ||
-	(request.kind == .Resolve_Action && reply.kind == .Action_Result)
+	(request.kind == .Discover_Action_Targets && (reply.kind == .Action_Targets_Result || reply.kind == .Action_Result)) ||
+	((request.kind == .Resolve_Action || request.kind == .Resolve_Targeted_Action) && reply.kind == .Action_Result)
 }
 
 worker_action_receive :: proc(w: ^Lpf_Worker, header: wire.Msg_Header, payload: []u8) {
@@ -166,6 +179,9 @@ worker_action_receive :: proc(w: ^Lpf_Worker, header: wire.Msg_Header, payload: 
 	ticket  := w.action_ticket
 	if ticket == nil || ticket.invalid.load(.Acquire) || !lpf_action_reply_matches(request, header) { return }
 	w.action_pending = {}
+	defer {
+		if request.kind == .Resolve_Targeted_Action { worker_action_targets_clear(w) }
+	}
 	reply := lpf_action_reply_new(w.client.app, ticket)
 	if len(payload) > int(wire.ring_max_payload(w.sup.channel.prov_ring)) {
 		reply.failure = .Invalid
@@ -173,25 +189,43 @@ worker_action_receive :: proc(w: ^Lpf_Worker, header: wire.Msg_Header, payload: 
 		error, ok    := wire.decode_error(payload)
 		reply.failure = !ok ? .Invalid: error.status == .Stale ? .Stale: .Provider
 	} else if header.kind == .Actions_Result {
-		if !lpf_action_copy_list(reply, payload) {
+		if !lpf_action_copy_list(reply, payload, w.action_caps, worker_action_entry(w) != nil) {
 			reply.failure = .Invalid
 		} else if len(reply.items) == 0 {
 			lpf_action_list_inline(reply)
 		}
+	} else if header.kind == .Action_Targets_Result {
+		reply.failure = worker_action_bind_targets(w, request, payload)
+		if reply.failure == .None && w.action_pending.req_id != 0 {
+			lpf_action_drop_reply(reply, 0)
+			return
+		}
+		worker_action_cancel_request(w, request, .Resolve_Action)
+		worker_action_targets_clear(w)
+		if reply.failure == .None { lpf_action_drop_reply(reply, 0); return }
 	} else {
 		reply.failure = lpf_action_prepare_preview(reply, request, payload, w)
+		if w.action_review != nil && reply.failure == .None {
+			reply.verified = lpf_action_same_plan(w.action_review, reply)
+			if !reply.verified { reply.failure = .Stale }
+		}
 	}
 	if ticket.invalid.load(.Acquire) { lpf_action_drop_reply(reply, 0); return }
 	lpf_action_post_reply(reply)
 }
 
-lpf_action_copy_list :: proc(reply: ^Lpf_Action_Reply, payload: []u8) -> bool {
-	decoded, ok := wire.decode_actions_result(payload)
+lpf_action_copy_list :: proc(reply: ^Lpf_Action_Reply, payload: []u8, caps: u32 = 0, has_entry := false) -> bool {
+	decoded, ok := wire.decode_actions_result(payload, caps)
 	if !ok { return false }
 	al := memory.growing_arena_allocator(&reply.arena)
 	list, copied := wire.materialize_actions(decoded, al)
 	if !copied { return false }
-	reply.items = list.items
+	reply.items = list.items[:0]
+	for item in list.items {
+		if item.requires_targets && !has_entry { continue }
+		list.items[len(reply.items)] = item
+		reply.items = list.items[:len(reply.items) + 1]
+	}
 	reply.listed = true
 	return true
 }
@@ -200,7 +234,11 @@ lpf_action_prepare_preview :: proc(reply: ^Lpf_Action_Reply, request: wire.Msg_H
 	local: bool = false) -> Lpf_Action_Failure {
 	decoded, ok := wire.decode_action_result(payload)
 	caps := local ? wire.CAP_ACTIONS : worker.action_caps
-	if !ok || !wire.action_result_matches_request(decoded, request, caps) { return .Invalid }
+	if !ok { return .Invalid }
+	if request.kind == .Resolve_Targeted_Action {
+		t := &worker.action_targets
+		if !wire.targeted_action_result_matches_request(decoded, request, t.bindings[:t.count], caps) { return .Invalid }
+	} else if !wire.action_result_matches_request(decoded, request, caps, worker.action_scope) { return .Invalid }
 	al := memory.growing_arena_allocator(&reply.arena)
 	if decoded.error_count > 0 {
 		problems, copied := wire.materialize_action_errors(decoded, al)
@@ -243,23 +281,40 @@ lpf_action_prepare_documents :: proc(reply: ^Lpf_Action_Reply, request: wire.Msg
 		mirror := worker_find_doc_by_lpf(worker, document.doc_id)
 		if mirror == nil || !mirror.action_synced || document.base_rev != mirror.rev { return .Stale }
 		captured := lpf_action_find_source(reply.ticket, mirror.plume_id)
+		if mirror.plume_id == 0 && request.kind == .Resolve_Targeted_Action {
+			t := &worker.action_targets
+			for binding, i in t.bindings[:t.count] {
+				if binding.doc_id != mirror.lpf_id || t.files[i] == nil { continue }
+				captured = {file = t.files[i], source = mirror.version, revision = mirror.rev,
+					language = reply.ticket.language, tab = reply.ticket.tab}
+				break
+			}
+		}
 		if captured.source == nil || captured.source != mirror.version || captured.revision != mirror.rev { return .Stale }
 		if decoded.document_count > 1 {
 			identity: Lpf_Action_File_Identity
 			if mirror.path != "" { identity = lpf_action_file_identity(mirror.path) }
 			for i in 0..<index {
-				if document_ids[i] == captured.doc_id ||
+				if document_ids[i] == mirror.lpf_id ||
 				(mirror.path != "" && paths_same(paths[i], mirror.path)) ||
 				(identity.valid && identities[i] == identity) { return .Invalid }
 			}
-			paths[index], identities[index], document_ids[index] = mirror.path, identity, captured.doc_id
+			paths[index], identities[index], document_ids[index] = mirror.path, identity, mirror.lpf_id
 		}
 		preview := &previews[prepared]
 		preview.input = captured
+		if captured.file != nil { _ = lpf_action_file_retain(captured.file) }
 		if failure := lpf_action_prepare_document(reply.ticket, preview, decoded, document, &budget, allocator); failure != .None {
 			return failure
 		}
-		if preview.candidate == nil { continue }
+		if preview.candidate == nil {
+			if request.kind == .Resolve_Targeted_Action { return .Invalid }
+			continue
+		}
+		if captured.file != nil {
+			if lpf_action_file_prepare(captured.file, preview.candidate) != .None { return .Target }
+			reply.writes_files = true
+		}
 		prepared += 1
 		reply.changes += len(preview.changes)
 	}

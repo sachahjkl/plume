@@ -23,7 +23,7 @@ Lpf_Action_Phase :: enum u8 { Idle, Listing, Listed, Input, Resolving, Preview, 
 Lpf_Action_Ticket :: struct {
 	refs:    Atomic(u32),
 	invalid: Atomic(bool),
-	serial, generation: u64,
+	serial, generation, entry_serial: u64,
 	using origin: Lpf_Action_Source,
 	range:        Sel,
 	inline_edit:  Maybe(Lpf_Edit_Op),
@@ -31,6 +31,7 @@ Lpf_Action_Ticket :: struct {
 }
 
 Lpf_Action_Source :: struct {
+	file:      ^Lpf_Action_File,
 	doc_id:    u32,
 	revision:  u64,
 	selection: Sel,
@@ -61,6 +62,7 @@ Lpf_Actions_State :: struct {
 	started:     time.Monotonic_Instant,
 	selected:    int,
 	focus_form:                         bool,
+	rechecking: bool,
 	cancel_key, unified_key, split_key: ui.Key,
 	document_key: ui.Key,
 	previous_key, next_key: ui.Key,
@@ -73,6 +75,7 @@ Lpf_Actions_State :: struct {
 }
 
 Lpf_Action_Input :: struct {
+	requires_targets: bool,
 	arena:     memory.Growing_Arena,
 	handle:    u64,
 	owner, id: string,
@@ -100,7 +103,7 @@ Lpf_Action_Preview :: struct {
 	changes:    []Lpf_Action_Change,
 }
 
-Lpf_Action_Failure :: enum u8 { None, Unavailable, Unsupported, Stale, Invalid, Preview_Limit, Provider }
+Lpf_Action_Failure :: enum u8 { None, Unavailable, Unsupported, Stale, Invalid, Preview_Limit, Provider, Target }
 
 Lpf_Action_Reply :: struct {
 	refs:    Atomic(u32),
@@ -113,6 +116,8 @@ Lpf_Action_Reply :: struct {
 	previews: []Lpf_Action_Preview,
 	changes:  int,
 	document_labels: []string,
+	writes_files: bool,
+	verified: bool,
 	failure: Lpf_Action_Failure,
 }
 
@@ -139,7 +144,10 @@ lpf_action_input_free :: proc(input: ^Lpf_Action_Input) {
 lpf_action_drop_reply :: proc(raw: rawptr, _: u64) {
 	reply := (^Lpf_Action_Reply)(raw)
 	if reply == nil || reply.refs.sub(1, .Acq_Rel) > 1 { return }
-	for preview in reply.previews { text.release(preview.candidate) }
+	for preview in reply.previews {
+		text.release(preview.candidate)
+		if preview.input.file != nil { lpf_action_file_release(preview.input.file) }
+	}
 	lpf_action_ticket_release(reply.ticket)
 	memory.growing_arena_destroy(&reply.arena)
 	memory.free(reply, os.heap_allocator())
@@ -225,13 +233,13 @@ lpf_action_fields_collect :: proc(l: ^Lpf_Client) {
 
 lpf_actions_cancel :: proc(app: ^App) {
 	s := &app.lpf.actions
-	if s.phase == .Preview {
+	if s.phase == .Preview || s.rechecking {
 		if d := doc_by_id(app, s.doc_id); d != nil { d.restore_scroll = true }
 	}
 	if ticket := s.ticket; ticket != nil {
 		ticket.invalid.store(true, .Release)
 		preview: ^Lpf_Action_Reply
-		if s.phase == .Preview { preview, s.reply = s.reply, nil }
+		if s.phase == .Preview || s.rechecking { preview, s.reply = s.reply, nil }
 		lpf_enqueue(app, {kind = .Cancel_Action, doc_id = ticket.doc_id,
 				action = lpf_action_ticket_retain(ticket), action_reply = preview})
 	}
@@ -320,6 +328,7 @@ lpf_action_ticket_new :: proc(app: ^App, d: ^Doc) -> ^Lpf_Action_Ticket {
 	ticket, _       := memory.new(Lpf_Action_Ticket, heap)
 	ticket.refs.store(1, .Relaxed)
 	ticket.serial, ticket.generation = l.action_serial, l.generation
+	ticket.entry_serial = l.entry.serial
 	ticket.origin = lpf_action_capture(app, d)
 	ticket.range = ticket.selection
 	ticket.documents = collections.array_make(Lpf_Action_Source, 0, heap)
@@ -411,8 +420,10 @@ lpf_action_submit :: proc(app: ^App) -> bool {
 
 	for &field in s.fields { field.problem = "" }
 
-	lpf_action_drop_reply(s.reply, 0)
-	s.reply = nil
+	if !s.rechecking {
+		lpf_action_drop_reply(s.reply, 0)
+		s.reply = nil
+	}
 	item   := s.items[s.index]
 	values: [actions.MAX_PARAMETERS]actions.Argument
 	args    := lpf_action_arguments(s, values[:])
@@ -429,6 +440,7 @@ lpf_action_submit :: proc(app: ^App) -> bool {
 	input.arena = memory.growing_arena_make(heap)
 	al         := memory.growing_arena_allocator(&input.arena)
 	input.handle, input.scope = item.handle, s.scope
+	input.requires_targets = item.requires_targets && s.scope == .Occurrence
 	input.owner     = strings.clone(item.owner, al) or_else ""
 	input.id        = strings.clone(item.id, al) or_else ""
 	input.values, _ = memory.make_slice(actions.Argument, len(args), al)
@@ -439,7 +451,12 @@ lpf_action_submit :: proc(app: ^App) -> bool {
 
 	s.phase, s.started = .Resolving, time.monotonic_now()
 	ticket := s.ticket
-	lpf_enqueue(app, {kind = .Resolve_Action, doc_id = ticket.doc_id, action = lpf_action_ticket_retain(ticket), action_input = input})
+	review: ^Lpf_Action_Reply
+	if s.rechecking {
+		review = s.reply
+		_ = review.refs.add(1, .Relaxed)
+	}
+	lpf_enqueue(app, {kind = .Resolve_Action, doc_id = ticket.doc_id, action = lpf_action_ticket_retain(ticket), action_input = input, action_reply = review})
 	ui.wake_within(&app.main.state, LPF_ACTION_WAIT_MS + 1)
 	return true
 }
@@ -464,9 +481,27 @@ lpf_action_on_reply :: proc(raw: rawptr, _: u64) {
 		case .Invalid: message = tr("The language provider returned an invalid action.")
 		case .Preview_Limit: message = tr("The action exceeds the preview size limit.")
 		case .Provider: message = tr("The language provider could not complete the action.")
+		case .Target: message = tr("The project entry or a required file is unavailable.")
 		}
 		lpf_action_drop_reply(reply, 0)
 		lpf_action_fail(app, message)
+	} else if s.rechecking {
+		defer lpf_action_drop_reply(reply, 0)
+		if s.phase == .Listing && reply.listed {
+			// A temporary Doc_Open invalidates the first list. Only the handle is new.
+			item := &s.items[s.index]
+			for fresh in reply.items {
+				if fresh.owner != item.owner || fresh.id != item.id || !fresh.requires_targets { continue }
+				item.handle = fresh.handle
+				s.phase = .Input
+				if lpf_action_submit(app) { return }
+				break
+			}
+		} else if s.phase == .Resolving && reply.verified && lpf_action_targets_current(app, s.reply) {
+			s.phase = .Preview
+			if lpf_action_commit(app, s.reply) { return }
+		}
+		lpf_actions_invalidate(app)
 	} else if s.phase == .Listing && reply.listed {
 		s.phase, s.list, s.items = .Listed, reply, reply.items
 	} else if s.phase == .Resolving && !reply.listed {
@@ -494,7 +529,7 @@ lpf_action_on_reply :: proc(raw: rawptr, _: u64) {
 				lpf_actions_invalidate(app)
 				return
 			}
-			if len(reply.previews) > 1 { lpf_action_label_documents(app, reply) }
+			if len(reply.previews) > 1 || reply.writes_files { lpf_action_label_documents(app, reply) }
 			s.phase, s.reply, s.preview = .Preview, reply, &reply.previews[0]
 			s.reveal_change = true
 		}
@@ -508,8 +543,14 @@ lpf_action_label_documents :: proc(app: ^App, reply: ^Lpf_Action_Reply) {
 	allocator := memory.growing_arena_allocator(&reply.arena)
 	reply.document_labels, _ = memory.make_slice(string, len(reply.previews), allocator)
 	for &label, index in reply.document_labels {
-		d := doc_by_id(app, reply.previews[index].input.doc_id)
-		name := lpf_action_visible(d.title, allocator)
+		input := reply.previews[index].input
+		name: string
+		if input.file != nil {
+			relative := strings.trim_left(input.file.path[input.file.root_len:], "/\\")
+			name = fmt.to_string(tr("{} · On disk"), lpf_action_visible(relative, allocator), allocator = allocator)
+		} else {
+			name = lpf_action_visible(doc_by_id(app, input.doc_id).title, allocator)
+		}
 		label = fmt.to_string(tr("{} · Document {} / {}"), name, index + 1, len(reply.previews), allocator = allocator)
 	}
 }
@@ -518,6 +559,13 @@ lpf_action_apply :: proc(app: ^App) -> bool {
 	s := &app.lpf.actions
 	if s.phase != .Preview { return false }
 	if lpf_action_require_current(app) == nil { return false }
+	if len(s.items) > s.index && s.items[s.index].requires_targets && s.scope == .Occurrence {
+		if !lpf_action_targets_current(app, s.reply) { lpf_actions_invalidate(app); return false }
+		s.rechecking, s.phase, s.started = true, .Listing, time.monotonic_now()
+		lpf_enqueue(app, {kind = .Query_Actions, doc_id = s.doc_id, action = lpf_action_ticket_retain(s.ticket)})
+		ui.wake_within(&app.main.state, LPF_ACTION_WAIT_MS + 1)
+		return true
+	}
 	if lpf_action_commit(app, s.reply) { return true }
 	lpf_actions_invalidate(app)
 	return false

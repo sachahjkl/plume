@@ -104,19 +104,51 @@ Show the checked diff before accepting a deferred action. Formula verifies seman
 identity, writability and every revision again at commit. A stale preview must be recomputed.
 Apply one document as one undo step and send LPF the same edit set. No file writes during resolution.
 
-## Groups of open documents
+## Project actions
 
-Keep workspace negotiation off until preview, commit, undo and redo work together. Accept only documents
-already open in the same provider connection. A wire slot includes its generation. Resolve it on that
-worker and retain its exact version. Never open a path from a response. Reject aliases, unknown slots,
+The user picks a compilation entry from an open document in the current folder. Its checked dependency
+graph defines the scope. A directory walk cannot tell a reference from a homonym or find every build
+configuration. The analysis root in Hello grants no permission to run project code.
+
+Synchronize the entry and the latest in-memory versions before discovery. Only an occurrence marked
+as requiring targets uses discovery. Keep local fixes and Fix All in Document independent of the entry.
+The provider names required secondary files relative to the canonical root. Paths are proposals, not
+edit destinations. Resolve each to a known buffer or a temporary document on the same connection.
+Refuse escapes, aliases, non-regular files, lossy conversions and read-only targets as a group.
+Never replace unsaved text with a disk copy. Opening temporary documents is the only permitted change
+to the snapshot between discovery and resolution. A new request, cancellation, project switch, edit
+or restart invalidates the discovery. Close temporary slots after use. Do not add tabs, recents or
+session entries. Resolve once against ordered document IDs and revisions. Reject unexpected targets.
+
+The preview cannot prove that the graph is still complete. A new caller can appear in a file that
+the first plan never touched. On Apply, list the action again and repeat discovery and resolution.
+Temporary opens invalidate the old handle. Compare the new plan with the reviewed versions, disk
+identities, bytes and edits on the worker. Any difference requires a new review.
+
+## Groups of synchronized documents
+
+Accept edits only for documents synchronized on the same provider connection. A wire slot includes
+its generation. Resolve it on that worker and retain its exact version. Reject aliases, unknown slots,
 revisions that no longer match, and targets that cannot be edited. Limit the entire preview, not each file.
 
 Show every target before applying the group. Recheck all document IDs, versions, revisions and writability
 before changing any buffer. Prepare every new version and history entry before publishing any. Publish the
-entire group together, then notify providers and refresh views. Saving remains a separate operation.
+entire group together, then notify providers and refresh views. Open buffers keep their normal save
+policy. The preview identifies files without tabs that Apply will write immediately.
+
+Retain the original bytes and the encoded replacement for each closed file. Preserve its encoding and
+line endings. A worker checks identity and exact contents before each transition, including undo and redo.
+Prepare the whole batch before replacing files. If a replacement fails, restore earlier writes only when
+they still match our output. Report any unresolved conflict. Multiple filesystem renames cannot provide
+crash atomicity. Never claim success on partial failure. If a target opens during review, invalidate the
+preview. Do not let a later undo overwrite an open buffer or an unrelated external edit.
 
 Each group has one identity shared by its history entries. Store document IDs, never pointers to tabs
 that can close. Undo and redo from any member require the same group at every corresponding history head.
 A later local edit must be undone first. If a member closed, reloaded, became read-only or lost the
 matching entry, refuse the whole operation. Reopening its path cannot restore its identity. Never let a
 single-document history command split the group. Retire group storage with the last history reference.
+
+Two consecutive groups can share a disk version. Undoing the second group restores the bytes of that
+version with a new file identity. Share that identity between the groups only after our own successful
+transition. An external replacement with identical bytes must still break the chain.

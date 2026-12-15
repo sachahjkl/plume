@@ -48,6 +48,7 @@ Load :: struct {
 
 // The document's file asked of a worker.
 load_ask :: proc(app: ^App, d: ^Doc) {
+	if lpf_action_transaction_defer_load(app, d) { return }
 	heap         := os.heap_allocator()
 	d.state       = .Loading
 	d.opened_ms   = ui.now_ms()
@@ -380,6 +381,7 @@ save_done :: proc(data: rawptr, _: u64) {
 		heap       := os.heap_allocator()
 		memory.free(d.path, heap)
 		d.path, _ = strings.clone(s.path, heap)
+		lpf_action_file_opened(app, d.path)
 		doc_titles(app)
 		if lang, ok := syntax.language_of_file(filepath.base_name(d.path)); ok {
 			d.language, d.has_language = lang, true

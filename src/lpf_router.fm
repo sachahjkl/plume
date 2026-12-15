@@ -9,6 +9,7 @@ filepath :: #import "std:path"
 time :: #import "std:temporal"
 #import "std:threads"
 #import "trame:ui"
+text :: #import "text"
 lpf_tr :: #import "std:devenv/lpf/transport"
 
 Lpf_Endpoint :: struct {
@@ -16,6 +17,8 @@ Lpf_Endpoint :: struct {
 	generation: u64,
 	binary:     string,
 	project_root, project_fingerprint: string,
+	analysis_root: string,
+	entry_id: u32,
 	disconnected: Atomic(bool),
 	ready:      Atomic(bool),
 	mu:         sync.Mutex,
@@ -23,6 +26,7 @@ Lpf_Endpoint :: struct {
 	waiting:    ^lpf_tr.Channel,
 	cmds:       collections.Array(Lpf_Cmd),
 	stop_flag:  Atomic(u32),
+	finished:   Atomic(bool),
 	worker:     threads.Thread,
 }
 
@@ -30,6 +34,10 @@ Lpf_Route :: struct {
 	id:       u32,
 	endpoint: ^Lpf_Endpoint,
 	spelled, canonical: string,
+	row: ^Lpf_Association,
+	version: ^text.Version,
+	revision: u64,
+	dirty: bool,
 }
 
 Lpf_Router :: struct {
@@ -38,6 +46,8 @@ Lpf_Router :: struct {
 	routes:    collections.Array(Lpf_Route),
 	project:   Lpf_Project,
 	project_lost: bool,
+	entry: Lpf_Entry_Route,
+	retiring: bool,
 }
 
 lpf_catalog_release :: proc(c: ^Lpf_Catalog) {
@@ -71,6 +81,7 @@ lpf_route_free :: proc(route: Lpf_Route) {
 	heap := os.heap_allocator()
 	memory.free(route.spelled, heap)
 	memory.free(route.canonical, heap)
+	if route.version != nil { text.release(route.version) }
 }
 
 lpf_endpoint_join :: proc(ep: ^Lpf_Endpoint) {
@@ -79,16 +90,40 @@ lpf_endpoint_join :: proc(ep: ^Lpf_Endpoint) {
 	collections.destroy(&ep.cmds)
 }
 
+lpf_endpoint_free :: proc(ep: ^Lpf_Endpoint) {
+	lpf_endpoint_join(ep)
+	memory.free(ep.analysis_root, os.heap_allocator())
+	memory.free(ep, os.heap_allocator())
+}
+
+lpf_endpoint_run :: proc "contextless" (raw: rawptr) {
+	ep := (^Lpf_Endpoint)(raw)
+	lpf_worker_entry(raw)
+	ep.finished.store(true, .Release)
+}
+
+lpf_router_reap :: proc(r: ^Lpf_Router) {
+	if !r.retiring { return }
+	r.retiring = false
+	for i := r.endpoints.count - 1; i >= 0; i -= 1 {
+		ep := r.endpoints.data[i]
+		if ep.stop_flag.load(.Acquire) == 0 { continue }
+		if !ep.finished.load(.Acquire) { r.retiring = true; continue }
+		_ = collections.unordered_remove(&r.endpoints, i)
+		lpf_endpoint_free(ep)
+	}
+}
+
 lpf_router_reset :: proc(r: ^Lpf_Router) {
 	for ep in collections.to_slice(&r.endpoints) { lpf_endpoint_stop(ep) }
-	for ep in collections.to_slice(&r.endpoints) {
-		lpf_endpoint_join(ep)
-		memory.free(ep, os.heap_allocator())
-	}
+	for ep in collections.to_slice(&r.endpoints) { lpf_endpoint_free(ep) }
 
 	collections.clear(&r.endpoints)
+	r.retiring = false
 	for route in collections.to_slice(&r.routes) { lpf_route_free(route) }
 	collections.clear(&r.routes)
+	memory.free(r.entry.folder, os.heap_allocator())
+	r.entry = {}
 	memory.growing_arena_destroy(&r.project.arena)
 	r.project = {}
 	r.project_lost = false
@@ -115,19 +150,24 @@ lpf_router_load :: proc(r: ^Lpf_Router, app: ^App, cmd: Lpf_Cmd) {
 	}
 }
 
-lpf_endpoint :: proc(r: ^Lpf_Router, binary: string, root: string = "", fingerprint: string = "") -> ^Lpf_Endpoint {
+lpf_endpoint :: proc(r: ^Lpf_Router, binary: string, root: string = "", fingerprint: string = "",
+	analysis_root: string = "", entry_id: u32 = 0) -> ^Lpf_Endpoint {
 	for ep in collections.to_slice(&r.endpoints) {
-		if ep.binary == binary && ep.project_root == root { return ep }
+		if ep.stop_flag.load(.Acquire) == 0 && ep.binary == binary &&
+			ep.project_root == root && ep.analysis_root == analysis_root { return ep }
 	}
 
 	heap  := os.heap_allocator()
 	ep, _ := memory.new(Lpf_Endpoint, heap)
 	ep.app, ep.generation, ep.binary = r.catalog.app, r.catalog.generation, binary
 	ep.project_root, ep.project_fingerprint = root, fingerprint
+	ep.analysis_root, _ = strings.clone(analysis_root, heap)
+	ep.entry_id = entry_id
 	ep.cmds = collections.array_make(Lpf_Cmd, 16, heap)
-	t, ok  := threads.thread_spawn(lpf_worker_entry, ep)
+	t, ok  := threads.thread_spawn(lpf_endpoint_run, ep)
 	if !ok {
 		collections.destroy(&ep.cmds)
+		memory.free(ep.analysis_root, heap)
 		memory.free(ep, heap)
 		return nil
 	}
@@ -146,77 +186,123 @@ lpf_dispatch :: proc(ep: ^Lpf_Endpoint, cmd: Lpf_Cmd) {
 	sync.mutex_unlock(&ep.mu)
 }
 
+lpf_route_index :: proc(r: ^Lpf_Router, id: u32) -> int {
+	for route, i in collections.to_slice(&r.routes) {
+		if route.id == id { return i }
+	}
+	return -1
+}
+
+lpf_route_destination :: proc(r: ^Lpf_Router, route: ^Lpf_Route) -> (^Lpf_Endpoint, string) {
+	row := route.row
+	if row == nil { return nil, "" }
+	p := &r.project
+	if p.endpoint != nil && row.language == "formula" && lpf_project_canonical(row.binary) == p.binary {
+		if path := lpf_project_document(p.inspection.root, route.spelled); path != "" { return p.endpoint, path }
+	}
+	e := &r.entry
+	if e.endpoint != nil && e.endpoint.project_root == "" && lpf_entry_same_tool(e, row) {
+		if path := lpf_entry_document(e.endpoint.analysis_root, route.spelled); path != "" { return e.endpoint, path }
+	}
+	return lpf_endpoint(r, row.binary), ""
+}
+
+lpf_route_full :: proc(route: ^Lpf_Route, kind: Lpf_Cmd_Kind) {
+	if route.endpoint == nil { return }
+	heap := os.heap_allocator()
+	path, _ := strings.clone(route.canonical if route.canonical != "" else route.spelled, heap)
+	lang, _ := strings.clone(route.row.language, heap)
+	lpf_dispatch(route.endpoint, {kind = kind, doc_id = route.id, rev = route.revision,
+		path = path, lang = lang, version = text.retain(route.version)})
+}
+
+lpf_route_reassign :: proc(r: ^Lpf_Router, route: ^Lpf_Route) -> bool {
+	next, canonical := lpf_route_destination(r, route)
+	if next == route.endpoint && canonical == route.canonical { return false }
+	if route.endpoint != nil { lpf_dispatch(route.endpoint, {kind = .Close_Doc, doc_id = route.id}) }
+	heap := os.heap_allocator()
+	memory.free(route.canonical, heap)
+	route.canonical, _ = strings.clone(canonical, heap)
+	route.endpoint = next
+	lpf_route_full(route, .Open_Doc)
+	return true
+}
+
 lpf_route :: proc(r: ^Lpf_Router, request: Lpf_Cmd) {
 	cmd := request
 	if r.project_lost { lpf_cmd_free(cmd); return }
 	if cmd.doc_id == 0 && cmd.kind == .Restart_Provider {
 		for ep in collections.to_slice(&r.endpoints) {
-			if ep.binary == cmd.path && ep.project_root == "" { lpf_dispatch(ep, cmd); return }
+			if ep.stop_flag.load(.Acquire) == 0 && ep.binary == cmd.path && ep.project_root == "" {
+				lpf_dispatch(ep, {kind = .Restart_Provider})
+			}
 		}
-
 		lpf_cmd_free(cmd)
 		return
 	}
-	old: ^Lpf_Endpoint
-	index := -1
 
-	for route, i in collections.to_slice(&r.routes) {
-		if route.id == cmd.doc_id { old, index = route.endpoint, i; break }
-	}
-
-	if cmd.kind != .Open_Doc && cmd.kind != .Sync_Doc {
-		if old == nil && cmd.kind == .Query_Actions && r.catalog != nil {
-			lpf_action_post_failure(r.catalog.app, cmd.action, .Unavailable)
+	index := lpf_route_index(r, cmd.doc_id)
+	if cmd.kind == .Open_Doc || cmd.kind == .Sync_Doc {
+		if index < 0 {
+			index = r.routes.count
+			collections.append(&r.routes, {id = cmd.doc_id})
 		}
-		if index >= 0 {
-			route := r.routes.data[index]
-			if cmd.kind == .Close_Doc {
-				lpf_route_free(route)
-				_ = collections.unordered_remove(&r.routes, index)
-			} else if old.project_root != "" && lpf_project_document(old.project_root, route.spelled) != route.canonical {
-				lpf_cmd_free(cmd)
-				lpf_project_lost(r)
-				return
-			}
+		route := &r.routes.data[index]
+		heap := os.heap_allocator()
+		if route.version != nil { text.release(route.version) }
+		memory.free(route.spelled, heap)
+		route.version, route.revision, route.spelled = cmd.version, cmd.rev, cmd.path
+		route.dirty = cmd.entry_dirty
+		cmd.version, cmd.path = nil, ""
+		route.row = nil
+		ext := filepath.extension(route.spelled)
+		if len(ext) > 1 {
+			if row := lpf_lookup(r.catalog, ext[1:]); row != nil && !row.disabled && row.error == "" { route.row = row }
 		}
-		lpf_dispatch(old, cmd)
+		if !lpf_route_reassign(r, route) { lpf_route_full(route, cmd.kind) }
+		lpf_cmd_free(cmd)
 		return
 	}
-	ext := filepath.extension(cmd.path)
-	row: ^Lpf_Association
-	if len(ext) > 1 { row = lpf_lookup(r.catalog, ext[1:]) }
-	next: ^Lpf_Endpoint
-	canonical := ""
-	p := &r.project
-	if row != nil && !row.disabled && row.error == "" {
-		if p.endpoint != nil && row.language == "formula" && lpf_project_canonical(row.binary) == p.binary {
-			canonical = lpf_project_document(p.inspection.root, cmd.path)
-		}
-		next = p.endpoint if canonical != "" else lpf_endpoint(r, row.binary)
+
+	if index < 0 {
+		if cmd.kind == .Query_Actions && r.catalog != nil { lpf_action_post_failure(r.catalog.app, cmd.action, .Unavailable) }
+		lpf_cmd_free(cmd)
+		return
 	}
-	if old != next || (canonical != "" && canonical != r.routes.data[index].canonical) {
-		if old != nil {
-			lpf_dispatch(old, {kind = .Close_Doc, doc_id = cmd.doc_id})
-			lpf_route_free(r.routes.data[index])
-			_ = collections.unordered_remove(&r.routes, index)
+	route := &r.routes.data[index]
+	ep := route.endpoint
+	if cmd.kind == .Close_Doc {
+		lpf_route_free(route^)
+		_ = collections.unordered_remove(&r.routes, index)
+		lpf_dispatch(ep, cmd)
+		if r.entry.id == cmd.doc_id { lpf_entry_reset(r) }
+		return
+	}
+	if ep != nil && ep.project_root != "" && lpf_project_document(ep.project_root, route.spelled) != route.canonical {
+		lpf_cmd_free(cmd)
+		lpf_project_lost(r)
+		return
+	}
+	if cmd.kind == .Edit_Doc {
+		if route.version != nil { text.release(route.version) }
+		route.version, route.revision, route.dirty = text.retain(cmd.version), cmd.rev, true
+		if r.entry.endpoint != nil && lpf_entry_same_tool(&r.entry, route.row) && lpf_route_reassign(r, route) {
+			lpf_cmd_free(cmd)
+			return
 		}
-		if next != nil {
-			route := Lpf_Route {id = cmd.doc_id, endpoint = next}
-			if canonical != "" {
-				route.spelled, _ = strings.clone(cmd.path, os.heap_allocator())
-				route.canonical, _ = strings.clone(canonical, os.heap_allocator())
+	}
+	if cmd.kind == .Query_Actions || cmd.kind == .Resolve_Action {
+		if ep == nil && cmd.kind == .Query_Actions && r.catalog != nil {
+			lpf_action_post_failure(r.catalog.app, cmd.action, .Unavailable)
+		}
+		if ep != nil && ep == r.entry.endpoint {
+			cmd.entry_blocked = !lpf_entry_complete(r)
+			for member in collections.to_slice(&r.routes) {
+				if member.endpoint == ep { cmd.entry_documents += 1 }
 			}
-			collections.append(&r.routes, route)
-			cmd.kind = .Open_Doc
 		}
 	}
-	if next == nil { lpf_cmd_free(cmd); return }
-	if canonical != "" {
-		memory.free(cmd.path, os.heap_allocator())
-		cmd.path, _ = strings.clone(canonical, os.heap_allocator())
-	}
-	cmd.lang, _ = strings.clone(row.language, os.heap_allocator())
-	lpf_dispatch(next, cmd)
+	lpf_dispatch(ep, cmd)
 }
 
 lpf_router_entry :: proc "contextless" (raw: rawptr) {
@@ -241,7 +327,7 @@ lpf_router_entry :: proc "contextless" (raw: rawptr) {
 		sync.mutex_lock(&l.mu)
 
 		for l.cmds.count == 0 {
-			if r.project.endpoint != nil && !r.project_lost {
+			if r.retiring || (r.project.endpoint != nil && !r.project_lost) {
 				_ = sync.cond_wait_with_timeout(&l.cond, &l.mu, time.from_milliseconds(100))
 				break
 			}
@@ -256,13 +342,15 @@ lpf_router_entry :: proc "contextless" (raw: rawptr) {
 				for later in collections.to_slice(&pending)[i + 1:] { lpf_cmd_free(later) }
 				return
 			}
-			if cmd.kind == .Configure { lpf_router_load(&r, l.app, cmd); continue }
+			if cmd.kind == .Configure && !cmd.entry_change { lpf_router_load(&r, l.app, cmd); continue }
 			lpf_project_poll(&r)
-			lpf_route(&r, cmd)
+			if cmd.kind == .Configure { lpf_entry_configure(&r, cmd) }
+			else { lpf_route(&r, cmd) }
 		}
 
 		collections.clear(&pending)
 		lpf_project_poll(&r)
+		lpf_router_reap(&r)
 		memory.free_all(context.temp_allocator)
 	}
 }

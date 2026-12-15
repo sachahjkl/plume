@@ -127,6 +127,12 @@ fr Rechercher les références
 en Language actions
 fr Actions du langage
 
+en Use Current File as Project Entry
+fr Utiliser le fichier actif comme point d’entrée du projet
+
+en Clear Project Entry
+fr Retirer le point d’entrée du projet
+
 en Format document
 fr Mettre en forme le document
 
@@ -547,6 +553,18 @@ fr {} ne peut pas être affiché dans son dossier
 en No window could be started
 fr Aucune fenêtre n'a pu être lancée
 
+en The workspace change expired. The files without tabs were restored.
+fr La modification du projet a expiré. Plume a restauré les fichiers sans onglet.
+
+en The workspace change expired.
+fr La modification du projet a expiré.
+
+en The workspace change failed. Some files could not be restored. Check {}.
+fr La modification du projet a échoué. Plume n’a pas pu restaurer certains fichiers. Vérifiez {}.
+
+en The workspace change was refused. Check {}.
+fr Plume a refusé la modification du projet. Vérifiez {}.
+
 en The action expired. List language actions again.
 fr L’action a expiré. Rouvrez la liste des actions du langage.
 
@@ -565,8 +583,14 @@ fr Les modifications dépassent la taille maximale de l’aperçu.
 en The language provider could not complete the action.
 fr Le fournisseur LPF n’a pas pu terminer l’action.
 
+en The project entry or a required file is unavailable.
+fr Le point d’entrée du projet ou un fichier nécessaire est indisponible.
+
 en The language provider returned an invalid action field.
 fr Le fournisseur LPF a renvoyé un champ non valide pour cette action.
+
+en {} · On disk
+fr {} · Sur disque
 
 en {} · Document {} / {}
 fr {} · Document {} sur {}
@@ -580,8 +604,17 @@ fr Documents
 en Fix All in Document: {}
 fr Tout corriger dans le document : {}
 
+en Apply and save closed files
+fr Appliquer et enregistrer les fichiers fermés
+
 en Apply changes
 fr Appliquer les modifications
+
+en Wait for the workspace change to finish.
+fr Attendez la fin de la modification du projet.
+
+en Close the files opened since the workspace change before moving its history.
+fr Fermez les fichiers ouverts depuis la modification du projet pour pouvoir l’annuler ou la rétablir.
 
 en The workspace change cannot move until every document has the same history entry.
 fr Impossible d’annuler ou de rétablir le groupe. Les historiques des documents ne correspondent plus.
@@ -642,6 +675,12 @@ fr La valeur dépasse 4 096 octets.
 
 en Enter a single line.
 fr Saisissez une seule ligne.
+
+en Project entry: {}
+fr Point d’entrée du projet : {}
+
+en Choose an open file with a language provider in the current folder.
+fr Choisissez un fichier ouvert du dossier courant avec un fournisseur de langage.
 
 en Native packs stopped. Plume is using built-in checks.
 fr Plume a arrêté les packs natifs et utilise les contrôles intégrés.

@@ -21,6 +21,7 @@ Action :: enum u8 {
 	Run_Recipe, Rerun_Recipe, Toggle_Terminal, Focus_Terminal, Focus_Editor, New_Terminal, Next_Place, Previous_Place, Reopen_Tab,
 	Undo, Redo, Find, Replace, Find_Next, Find_Previous, Find_In_Files, Go_To_Line,
 	Go_To_Definition, Trigger_Suggest, Show_Hover, Show_Signature, Document_Symbols, Find_References, Format_Document, Open_Lpf_Debug, Language_Actions,
+	Use_Project_Entry, Clear_Project_Entry,
 	Select_Next, Select_All_Matches, Split_Lines, Select_Line, Delete_Line, Duplicate_Line, Move_Line_Up, Move_Line_Down,
 	Toggle_Comment, Join_Lines, Line_Below, Line_Above, Go_To_Bracket, Upper_Case, Lower_Case, Sort_Lines,
 	Fold, Unfold, Fold_All, Unfold_All, Next_Change, Previous_Change, Show_Change,
@@ -70,6 +71,8 @@ ACTIONS := [Action]ui.Command {
 	.Document_Symbols = {id = "document_symbols", label = i18n.later("Document symbols"), group = i18n.later("Code"), icon = lucide.LIST, tags = {"outline", "symbols", "functions", "lpf"}},
 	.Find_References = {id = "find_references", label = i18n.later("Find references"), group = i18n.later("Code"), keys = {{.F12, {.Shift}}}, icon = lucide.SEARCH, tags = {"references", "usages", "callers", "lpf"}},
 	.Language_Actions = {id = "language_actions", label = i18n.later("Language actions"), group = i18n.later("Code"), keys = {{.Period, {.Ctrl}}}, icon = lucide.LIGHTBULB, tags = {"quick fix", "refactor", "lpf"}},
+	.Use_Project_Entry = {id = "use_project_entry", label = i18n.later("Use Current File as Project Entry"), group = i18n.later("Code"), icon = lucide.FILE_CODE, tags = {"analysis", "project", "lpf"}, scope = .Window},
+	.Clear_Project_Entry = {id = "clear_project_entry", label = i18n.later("Clear Project Entry"), group = i18n.later("Code"), icon = lucide.X, tags = {"analysis", "project", "lpf"}, scope = .Window},
 	.Format_Document = {id = "format_document", label = i18n.later("Format document"), group = i18n.later("Code"), keys = {{.F, {.Alt, .Shift}}}, icon = lucide.CODE, tags = {"format", "fmt", "formula", "indent", "pretty"}},
 	.Open_Lpf_Debug = {id = "open_lpf_debug", label = i18n.later("LPF inspector"), group = i18n.later("View"), icon = lucide.CPU, tags = {"lpf", "debug", "ring", "shm", "provider"}, scope = .Window},
 	.Select_Next = {id = "select_next", label = i18n.later("Select the next one too"), group = i18n.later("Selection"), keys = {{.D, {.Ctrl}}}, icon = lucide.TEXT_CURSOR_INPUT, tags = {"multiple cursors", "occurrence", "word"}},
@@ -165,6 +168,8 @@ action_enabled :: proc(app: ^App, a: Action) -> bool {
 		return edit && doc_is_formula(d)
 	case .Language_Actions:
 		return edit && !d.results && app.lpf.started
+	case .Use_Project_Entry: return doc && lpf_entry_available(app, d)
+	case .Clear_Project_Entry: return app.lpf.entry.requested != 0
 	case .Next_Change, .Previous_Change, .Show_Change:
 		return doc && d.marks.runs.count > 0
 	case .Markdown_Preview, .Markdown_Side_By_Side:
@@ -234,6 +239,8 @@ action_run :: proc(app: ^App, a: Action) {
 	case .Document_Symbols: lpf_query_symbols(app, d)
 	case .Find_References: lpf_query_references(app, d, doc_primary(d).head)
 	case .Language_Actions: lpf_actions_open(app)
+	case .Use_Project_Entry: lpf_entry_choose(app, d)
+	case .Clear_Project_Entry: lpf_entry_clear(app)
 	case .Format_Document: transform_ask(app, d, .Format_Formula)
 	case .Open_Lpf_Debug: debug_open_lpf(app)
 	case .Select_Next: select_next(app, d)

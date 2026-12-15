@@ -7,9 +7,103 @@ wire :: #import "std:devenv/lpf/wire"
 text :: #import "text"
 
 Workspace_History_Move :: struct {
-	doc: ^Doc,
-	from, to: ^collections.Array(Step),
+	revision: u64,
 	reverse: Step,
+}
+
+Lpf_Action_Commit :: struct {
+	steps: [wire.MAX_ACTION_DOCUMENTS]Step,
+}
+
+// Only history owns versions. The index borrows the current version and its path.
+Lpf_Action_Disk_Versions :: collections.Map(string, ^Lpf_Action_Disk_Version)
+
+@(private = "file")
+lpf_action_disk_version_new :: proc(app: ^App, file: ^Lpf_Action_File, before: bool) -> ^Lpf_Action_Disk_Version {
+	index := &app.lpf_action_disk_versions
+	if before {
+		current, _ := collections.map_get(index, file.path)
+		if current != nil && current.identity == file.identity && current.stamp == file.stamp &&
+			current.file.parent == file.parent {
+			current.refs += 1
+			return current
+		}
+	}
+	version, _ := memory.new(Lpf_Action_Disk_Version, os.heap_allocator())
+	if version == nil { return nil }
+	version^ = {refs = 1, index = index, file = lpf_action_file_retain(file), contents = before ? file.before : file.after}
+	if before { version.identity, version.stamp = file.identity, file.stamp }
+	return version
+}
+
+@(private = "file")
+lpf_action_disk_version_release :: proc(version: ^Lpf_Action_Disk_Version) {
+	if version == nil { return }
+	version.refs -= 1
+	if version.refs != 0 { return }
+	path := version.file.path
+	current, _ := collections.map_get(version.index, path)
+	if current == version { _ = collections.map_remove(version.index, path) }
+	lpf_action_file_release(version.file)
+	memory.free(version, os.heap_allocator())
+}
+
+workspace_history_retain :: proc(group: ^Workspace_History) -> ^Workspace_History {
+	group.refs += 1
+	return group
+}
+
+workspace_history_release :: proc(group: ^Workspace_History) {
+	if group == nil { return }
+	group.refs -= 1
+	if group.refs != 0 { return }
+	heap := os.heap_allocator()
+	for versions in group.disk_versions {
+		lpf_action_disk_version_release(versions.before)
+		lpf_action_disk_version_release(versions.after)
+	}
+	memory.free_slice(group.disk_versions, heap)
+	for file in group.files { lpf_action_file_release(file) }
+	memory.free_slice(group.files, heap)
+	memory.free_slice(group.members, heap)
+	memory.free(group, heap)
+}
+
+workspace_history_new :: proc(app: ^App, reply: ^Lpf_Action_Reply, files: int) -> ^Workspace_History {
+	heap := os.heap_allocator()
+	group, _ := memory.new(Workspace_History, heap)
+	if group == nil { return nil }
+	group.refs = 1
+	open := len(reply.previews) - files
+	members, err := memory.make_slice(u32, max(open, 1), heap)
+	if err != .None { workspace_history_release(group); return nil }
+	group.members = members
+	closed, file_err := memory.make_slice(^Lpf_Action_File, files, heap)
+	if file_err != .None { workspace_history_release(group); return nil }
+	group.files = closed
+	versions, version_err := memory.make_slice(Lpf_Action_File_Versions, files, heap)
+	if version_err != .None { workspace_history_release(group); return nil }
+	group.disk_versions = versions
+	if open == 0 {
+		group.anchor = reply.ticket.doc_id
+		group.members[0] = group.anchor
+	}
+	doc_index, file_index := 0, 0
+	for target in reply.previews {
+		if target.input.file == nil {
+			group.members[doc_index] = target.input.doc_id
+			doc_index += 1
+		} else {
+			file := target.input.file
+			group.files[file_index] = lpf_action_file_retain(file)
+			versions := &group.disk_versions[file_index]
+			versions.before = lpf_action_disk_version_new(app, file, before = true)
+			versions.after = lpf_action_disk_version_new(app, file, before = false)
+			if versions.before == nil || versions.after == nil { workspace_history_release(group); return nil }
+			file_index += 1
+		}
+	}
+	return group
 }
 
 doc_history_command :: proc(app: ^App, d: ^Doc, redo: bool) {
@@ -20,47 +114,92 @@ doc_history_command :: proc(app: ^App, d: ^Doc, redo: bool) {
 		if redo ? doc_redo(d) : doc_undo(d) { after_command(app, d) }
 		return
 	}
+	if len(group.files) != 0 {
+		if app.lpf_action_transaction != nil {
+			say(app, tr("Wait for the workspace change to finish."))
+			return
+		}
+		if !lpf_action_files_closed(app, group.files) {
+			say(app, tr("Close the files opened since the workspace change before moving its history."))
+			return
+		}
+	}
 	if !workspace_history_move(app, group, redo) {
 		say(app, tr("The workspace change cannot move until every document has the same history entry."))
 	}
 }
 
 workspace_history_move :: proc(app: ^App, group: ^Workspace_History, redo: bool) -> bool {
+	if len(group.files) != 0 && (app.lpf_action_transaction != nil || !lpf_action_files_closed(app, group.files)) {
+		return false
+	}
 	moves: [wire.MAX_ACTION_DOCUMENTS]Workspace_History_Move
 	pending := moves[:len(group.members)]
+	defer {
+		for move in pending { step_free(move.reverse) }
+	}
 	for &move, index in pending {
 		d := doc_by_id(app, group.members[index])
 		if d == nil || !doc_writable(d) { return false }
-		move.doc = d
-		move.from, move.to = redo ? &d.redo : &d.undo, redo ? &d.undo : &d.redo
-		if move.from.count == 0 { return false }
-		head := move.from.data[move.from.count - 1]
+		from, to := redo ? &d.redo : &d.undo, redo ? &d.undo : &d.redo
+		if from.count == 0 { return false }
+		head := from.data[from.count - 1]
 		if head.workspace != group || head.expected != d.version { return false }
+		move.revision = d.revision
+		if d.id != group.anchor {
+			step, ok := history_capture(d, os.heap_allocator())
+			if !ok { return false }
+			move.reverse = step
+			if collections.array_reserve(&d.sels, len(head.sels)) != .None { return false }
+		}
+		if collections.array_reserve(to, to.count + 1) != .None { return false }
 	}
-	prepared := 0
-	defer {
-		for move in pending[:prepared] { step_free(move.reverse) }
+	if len(group.files) != 0 {
+		transaction := lpf_action_transaction_new(app, group, redo)
+		if transaction == nil { return false }
+		transaction.moves = moves
+		moves = {}
+		if !lpf_action_transaction_start(transaction) {
+			lpf_action_transaction_free(transaction)
+			return false
+		}
+		return true
 	}
-	for &move in pending {
-		d := move.doc
-		step, ok := history_capture(d, os.heap_allocator())
-		if !ok { return false }
-		move.reverse = step
-		prepared += 1
-		head := move.from.data[move.from.count - 1]
-		if collections.array_reserve(move.to, move.to.count + 1) != .None ||
-		collections.array_reserve(&d.sels, len(head.sels)) != .None { return false }
-	}
-	for &move in pending {
-		move.reverse.workspace = group
-		move.reverse.expected = text.retain(move.from.data[move.from.count - 1].version)
-		history_move_prepared(move.doc, move.from, move.to, move.reverse)
-		collections.clear(&move.doc.folds)
-		move.doc.parameters.count = 0
-	}
-	prepared = 0
-	for move in pending { after_command(app, move.doc) }
+	workspace_history_publish(app, group, redo, pending)
 	return true
+}
+
+workspace_history_moves_current :: proc(app: ^App, group: ^Workspace_History, redo: bool, moves: []Workspace_History_Move) -> bool {
+	for move, index in moves {
+		d := doc_by_id(app, group.members[index])
+		if d == nil || !doc_writable(d) || move.revision != d.revision { return false }
+		from := redo ? &d.redo : &d.undo
+		if from.count == 0 { return false }
+		head := from.data[from.count - 1]
+		if head.workspace != group || head.expected != d.version { return false }
+		if d.id != group.anchor && !history_selection_current(d, move.reverse) { return false }
+	}
+	return true
+}
+
+workspace_history_publish :: proc(app: ^App, group: ^Workspace_History, redo: bool, moves: []Workspace_History_Move) {
+	for &move, index in moves {
+		d := doc_by_id(app, group.members[index])
+		from, to := redo ? &d.redo : &d.undo, redo ? &d.undo : &d.redo
+		if d.id == group.anchor {
+			step, _ := collections.pop(from)
+			collections.append(to, step)
+			doc_break_group(d)
+			continue
+		}
+		move.reverse.workspace = group
+		move.reverse.expected = text.retain(from.data[from.count - 1].version)
+		history_move_prepared(d, from, to, move.reverse)
+		move.reverse = {}
+		collections.clear(&d.folds)
+		d.parameters.count = 0
+	}
+	for id in group.members { if id != group.anchor { after_command(app, doc_by_id(app, id)) } }
 }
 
 lpf_action_target :: proc(app: ^App, captured: Lpf_Action_Source) -> ^Doc {
@@ -75,55 +214,113 @@ lpf_action_target :: proc(app: ^App, captured: Lpf_Action_Source) -> ^Doc {
 
 lpf_action_targets_current :: proc(app: ^App, reply: ^Lpf_Action_Reply) -> bool {
 	for target in reply.previews {
-		if lpf_action_target(app, target.input) == nil { return false }
+		if file := target.input.file; file != nil {
+			if doc_by_path(app, file.path) != nil { return false }
+		} else if lpf_action_target(app, target.input) == nil {
+			return false
+		}
 	}
 	return true
 }
 
 lpf_action_commit :: proc(app: ^App, reply: ^Lpf_Action_Reply) -> bool {
-	docs: [wire.MAX_ACTION_DOCUMENTS]^Doc
-	steps: [wire.MAX_ACTION_DOCUMENTS]Step
-	prepared := 0
-	defer {
-		for step in steps[:prepared] { step_free(step) }
+	if app.lpf_action_transaction != nil {
+		say(app, tr("Wait for the workspace change to finish."))
+		return false
 	}
-	for target, i in reply.previews {
-		d := lpf_action_target(app, target.input)
-		if d == nil { return false }
-		docs[i] = d
-		step, ok := history_capture(d, os.heap_allocator())
-		if !ok { return false }
-		steps[i] = step
-		prepared += 1
-		if collections.array_reserve(&d.undo, d.undo.count + 1) != .None { return false }
-	}
+	if !lpf_action_targets_current(app, reply) { return false }
+	files := 0
+	for target in reply.previews { if target.input.file != nil { files += 1 } }
 	group: ^Workspace_History
-	if len(reply.previews) > 1 {
-		heap := os.heap_allocator()
-		group, _ = memory.new(Workspace_History, heap)
+	if len(reply.previews) > 1 || files != 0 {
+		group = workspace_history_new(app, reply, files)
 		if group == nil { return false }
-		members, err := memory.make_slice(u32, len(reply.previews), heap)
-		if err != .None { memory.free(group, heap); return false }
-		group^ = {refs = len(members), members = members}
-		for &member, i in members {
-			member = docs[i].id
-			steps[i].workspace = group
-			steps[i].expected = text.retain(reply.previews[i].candidate)
-		}
 	}
+	defer workspace_history_release(group)
+	commit: Lpf_Action_Commit
+	defer {
+		for step in commit.steps { step_free(step) }
+	}
+	if !lpf_action_commit_prepare(app, reply, group, &commit) { return false }
 	// Claim all prepared versions before the worker can invalidate the connection.
 	if _, claimed := reply.ticket.invalid.compare_exchange(false, true, .Acq_Rel, .Acquire); !claimed { return false }
 	if !lpf_generation_current(app, reply.ticket.generation) { return false }
+	if files != 0 {
+		transaction := lpf_action_transaction_new(app, group, true)
+		if transaction == nil { return false }
+		transaction.reply = reply
+		_ = reply.refs.add(1, .Relaxed)
+		transaction.commit = commit
+		commit = {}
+		if !lpf_action_transaction_start(transaction) {
+			lpf_action_transaction_free(transaction)
+			return false
+		}
+		lpf_actions_dismiss(app)
+		return true
+	}
 	_ = reply.refs.add(1, .Relaxed)
 	defer lpf_action_drop_reply(reply, 0)
 	lpf_actions_dismiss(app)
-	for target, i in reply.previews {
-		d := docs[i]
-		history_publish_action(d, steps[i], target)
+	lpf_action_commit_publish(app, reply, group, &commit)
+	return true
+}
+
+lpf_action_commit_prepare :: proc(app: ^App, reply: ^Lpf_Action_Reply, group: ^Workspace_History, commit: ^Lpf_Action_Commit) -> bool {
+	if group != nil && group.anchor != 0 {
+		d := lpf_action_target(app, reply.ticket.origin)
+		if d == nil || collections.array_reserve(&d.undo, d.undo.count + 1) != .None { return false }
+		commit.steps[0] = {workspace = workspace_history_retain(group), expected = text.retain(d.version)}
+		return true
 	}
-	prepared = 0
 	for target, i in reply.previews {
-		d := docs[i]
+		if target.input.file != nil { continue }
+		d := lpf_action_target(app, target.input)
+		if d == nil { return false }
+		step, ok := history_capture(d, os.heap_allocator())
+		if !ok { return false }
+		if group != nil {
+			step.workspace = workspace_history_retain(group)
+			step.expected = text.retain(target.candidate)
+		}
+		commit.steps[i] = step
+		if collections.array_reserve(&d.undo, d.undo.count + 1) != .None { return false }
+	}
+	return true
+}
+
+lpf_action_commit_current :: proc(app: ^App, reply: ^Lpf_Action_Reply, commit: ^Lpf_Action_Commit) -> bool {
+	if reply.ticket.entry_serial != app.lpf.entry.serial ||
+	!lpf_generation_current(app, reply.ticket.generation) || lpf_action_target(app, reply.ticket.origin) == nil {
+		return false
+	}
+	for target, i in reply.previews {
+		if target.input.file != nil { continue }
+		d := lpf_action_target(app, target.input)
+		if d == nil || !history_selection_current(d, commit.steps[i]) { return false }
+	}
+	return true
+}
+
+lpf_action_commit_publish :: proc(app: ^App, reply: ^Lpf_Action_Reply, group: ^Workspace_History, commit: ^Lpf_Action_Commit) {
+	if group != nil && group.anchor != 0 {
+		d := doc_by_id(app, group.anchor)
+		for step in collections.to_slice(&d.redo) { step_free(step) }
+		collections.clear(&d.redo)
+		history_add_undo(d, commit.steps[0])
+		commit.steps[0] = {}
+		doc_break_group(d)
+		return
+	}
+	for target, i in reply.previews {
+		if target.input.file != nil { continue }
+		d := doc_by_id(app, target.input.doc_id)
+		history_publish_action(d, commit.steps[i], target)
+		commit.steps[i] = {}
+	}
+	for target in reply.previews {
+		if target.input.file != nil { continue }
+		d := doc_by_id(app, target.input.doc_id)
 		lpf_remove_hints(d)
 		lpf_timing_begin(app, d)
 		_ = reply.refs.add(1, .Relaxed)
@@ -132,5 +329,4 @@ lpf_action_commit :: proc(app: ^App, reply: ^Lpf_Action_Reply) -> bool {
 		doc_changed_local(app, d)
 	}
 	app.follow_caret = true
-	return true
 }

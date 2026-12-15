@@ -42,7 +42,7 @@ lpf_action_documents_build :: proc(s: ^Lpf_Actions_State, em: f32) {
 		id := fmt.temp("{}###action_document", tr("Documents"))
 		s.document_key = ui.key_from_string(ui.parent_box().key, id)
 		index := s.target_index
-		ui.next({width = ui.px(em * 22), height = ui.px(em * 1.8)})
+		ui.next({width = ui.px(em * 34, 0), height = ui.px(em * 1.8)})
 		if ui.dropdown(id, s.reply.document_labels, &index) {
 			s.target_index, s.change_index, s.change_number = index, 0, 0
 			s.preview = &s.reply.previews[index]
@@ -79,7 +79,9 @@ lpf_actions_diff_build :: proc(app: ^App, d: ^Doc, em: f32) {
 	s     := &app.lpf.actions
 	title := lpf_action_title(s.items[s.index])
 	if s.scope == .Document { title = fmt.temp(tr("Fix All in Document: {}"), title) }
-	if lpf_action_header(app, title, tr("Apply changes"), em) {
+	if s.reply.writes_files && len(s.reply.previews) == 1 { title = s.reply.document_labels[0] }
+	apply := s.reply.writes_files ? tr("Apply and save closed files") : tr("Apply changes")
+	if lpf_action_header(app, title, apply, em) {
 		_ = lpf_action_apply(app)
 		return
 	}

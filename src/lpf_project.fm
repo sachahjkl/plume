@@ -314,7 +314,7 @@ lpf_project_configure :: proc(r: ^Lpf_Router, cmd: Lpf_Cmd) {
 		lpf_project_publish(r, .Failed)
 		return
 	}
-	p.endpoint = lpf_endpoint(r, p.binary, root, inspection.fingerprint)
+	p.endpoint = lpf_endpoint(r, p.binary, root, inspection.fingerprint, analysis_root = root)
 	if p.endpoint == nil {
 		_ = lpf_project_forget(p.store)
 		lpf_project_publish(r, .Failed)
@@ -349,6 +349,11 @@ lpf_project_lost :: proc(r: ^Lpf_Router) {
 		lpf_route_free(r.routes.data[i])
 		_ = collections.unordered_remove(&r.routes, i)
 	}
+	if r.entry.endpoint == ep {
+		memory.free(r.entry.folder, os.heap_allocator())
+		r.entry = {}
+	}
+	memory.free(ep.analysis_root, os.heap_allocator())
 	memory.free(ep, os.heap_allocator())
 	forgot := lpf_project_forget(p.store)
 	_ = ui.post(&app.main.state, forgot ?lpf_project_stopped: lpf_project_stop_unsaved, app, r.catalog.generation)

@@ -1,0 +1,181 @@
+#module plume
+
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:strings"
+#import "std:vendor"
+host :: #import "trame:host"
+lucide :: #import "trame:lucide"
+#import "trame:ui"
+
+Lpf_Entry :: struct {
+	requested, active: u32,
+	serial: u64,
+}
+
+Lpf_Entry_Post :: struct {
+	app: ^App,
+	generation, serial: u64,
+	id: u32,
+	rejected: bool,
+}
+
+Lpf_Entry_Route :: struct {
+	id: u32,
+	serial: u64,
+	folder: string,
+	row: ^Lpf_Association,
+	endpoint: ^Lpf_Endpoint,
+}
+
+lpf_entry_available :: proc(app: ^App, d: ^Doc) -> bool {
+	return app.lpf.started && app.folder != "" && d != nil && d.state == .Ready &&
+		d.version != nil && !d.results && d.path != "" && app.lpf.entry.requested != d.id
+}
+
+lpf_entry_send :: proc(app: ^App) {
+	entry := app.lpf.entry
+	folder, _ := strings.clone(app.folder, os.heap_allocator())
+	lpf_enqueue(app, {kind = .Configure, rev = app.lpf.generation, doc_id = entry.requested, path = folder,
+		entry_change = true, entry_serial = entry.serial})
+}
+
+lpf_entry_choose :: proc(app: ^App, d: ^Doc) {
+	if !lpf_entry_available(app, d) { return }
+	lpf_actions_cancel(app)
+	app.lpf.entry.requested = d.id
+	app.lpf.entry.serial += 1
+	lpf_entry_send(app)
+}
+
+lpf_entry_clear :: proc(app: ^App) {
+	entry := &app.lpf.entry
+	if entry.requested == 0 && entry.active == 0 { return }
+	lpf_actions_cancel(app)
+	entry.requested, entry.active = 0, 0
+	entry.serial += 1
+	if app.lpf.started { lpf_entry_send(app) }
+}
+
+lpf_entry_status :: proc(app: ^App, height: f32) {
+	if app.lpf.entry.active == 0 { return }
+	d := doc_by_id(app, app.lpf.entry.active)
+	if d == nil { return }
+	tip := fmt.to_string(tr("Project entry: {}"), d.path, allocator = context.temp_allocator)
+	if ui.button("project_entry_status", filepath.base_name(d.path), lucide.FILE_CODE, {
+		face = .Ghost, height = height, icon_font = ui.lucide_icons(), tip = tip,
+	}).clicked { lpf_entry_clear(app) }
+}
+
+lpf_entry_ready :: proc(raw: rawptr, _: u64) {
+	m := (^Lpf_Entry_Post)(raw)
+	defer memory.free(m, os.heap_allocator())
+	app := m.app
+	entry := &app.lpf.entry
+	if m.serial != entry.serial || !lpf_generation_current(app, m.generation) { return }
+	entry.requested, entry.active = m.id, m.id
+	if m.rejected { say(app, tr("Choose an open file with a language provider in the current folder.")) }
+	host.host_settle(&app.main)
+}
+
+lpf_entry_publish :: proc(r: ^Lpf_Router, rejected: bool = false) {
+	c := r.catalog
+	m, err := memory.new(Lpf_Entry_Post, os.heap_allocator())
+	if err != .None { return }
+	m^ = {app = c.app, generation = c.generation, serial = r.entry.serial, id = r.entry.id, rejected = rejected}
+	if !ui.post(&c.app.main.state, lpf_entry_ready, m) { memory.free(m, os.heap_allocator()) }
+}
+
+lpf_entry_document :: proc(root, path: string) -> string {
+	canonical := lpf_project_canonical(path)
+	if canonical == "" || canonical == root || !vendor.analyzer_inside(canonical, root) || !os.is_file(canonical) { return "" }
+	return canonical
+}
+
+lpf_entry_spelled_inside :: proc(path, folder: string) -> bool {
+	if folder == "" || len(path) <= len(folder) || !paths_same(path[:len(folder)], folder) { return false }
+	return folder[len(folder) - 1] == os.Path_Separator || path[len(folder)] == os.Path_Separator
+}
+
+lpf_entry_same_tool :: proc(entry: ^Lpf_Entry_Route, row: ^Lpf_Association) -> bool {
+	return entry.row != nil && row != nil && row.binary == entry.row.binary && row.language == entry.row.language
+}
+
+lpf_entry_replace :: proc(r: ^Lpf_Router, next: Lpf_Entry_Route) {
+	old := r.entry
+	r.entry = next
+	if old.endpoint != nil && old.endpoint != next.endpoint && old.endpoint.project_root != "" {
+		lpf_dispatch(old.endpoint, {kind = .Configure})
+	}
+	if next.endpoint != nil { lpf_dispatch(next.endpoint, {kind = .Configure, doc_id = next.id}) }
+	for &route in collections.to_slice(&r.routes) {
+		if lpf_entry_same_tool(&old, route.row) || lpf_entry_same_tool(&r.entry, route.row) {
+			_ = lpf_route_reassign(r, &route)
+		}
+	}
+	heap := os.heap_allocator()
+	memory.free(old.folder, heap)
+	ep := old.endpoint
+	if ep == nil || ep == next.endpoint || ep.project_root != "" { return }
+	lpf_endpoint_stop(ep)
+	r.retiring = true
+}
+
+lpf_entry_reset :: proc(r: ^Lpf_Router) {
+	lpf_entry_replace(r, {serial = r.entry.serial})
+	lpf_entry_publish(r)
+}
+
+lpf_entry_configure :: proc(r: ^Lpf_Router, cmd: Lpf_Cmd) {
+	defer lpf_cmd_free(cmd)
+	if r.catalog == nil || r.project_lost || cmd.rev != r.catalog.generation { return }
+	r.entry.serial = cmd.entry_serial
+	if cmd.doc_id == 0 { lpf_entry_reset(r); return }
+	index := lpf_route_index(r, cmd.doc_id)
+	root := lpf_project_canonical(cmd.path)
+	if index < 0 || root == "" { lpf_entry_publish(r, true); return }
+	route := &r.routes.data[index]
+	if route.row == nil || lpf_entry_document(root, route.spelled) == "" { lpf_entry_publish(r, true); return }
+	ep := route.endpoint
+	// Only the existing pack perimeter can use the approved connection.
+	if ep == nil || ep.project_root != root {
+		ep = lpf_endpoint(r, route.row.binary, analysis_root = root, entry_id = route.id)
+	}
+	if ep == nil { lpf_entry_publish(r, true); return }
+	folder, _ := strings.clone(cmd.path, os.heap_allocator())
+	lpf_entry_replace(r, {id = route.id, serial = cmd.entry_serial, folder = folder, row = route.row, endpoint = ep})
+	lpf_entry_publish(r)
+}
+
+lpf_entry_complete :: proc(r: ^Lpf_Router) -> bool {
+	entry := &r.entry
+	root := entry.endpoint.analysis_root
+	if root == "" || lpf_project_canonical(entry.folder) != root { return false }
+	spelled_root := path_clean(root)
+	spelled_folder := path_clean(entry.folder)
+	seen := collections.map_make(string, bool, r.routes.count, context.temp_allocator)
+	found := false
+	for route in collections.to_slice(&r.routes) {
+		if !lpf_entry_same_tool(entry, route.row) { continue }
+		path := lpf_entry_document(root, route.spelled)
+		synced := path != "" && route.endpoint == entry.endpoint && route.canonical == path
+		if route.endpoint == entry.endpoint && !synced { return false }
+		if route.id == entry.id {
+			if !synced { return false }
+			found = true
+		}
+		if path != "" {
+			if collections.map_has(&seen, path) || collections.map_set(&seen, path, true) != .None { return false }
+		}
+		if synced { continue }
+		if !route.dirty { continue }
+		spelled := path_clean(route.spelled)
+		if path != "" || lpf_entry_spelled_inside(spelled, spelled_folder) ||
+			lpf_entry_spelled_inside(spelled, spelled_root) ||
+			vendor.analyzer_inside(lpf_project_canonical(filepath.parent(route.spelled)), root) { return false }
+	}
+	return found
+}

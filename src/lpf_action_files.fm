@@ -1,0 +1,293 @@
+#module plume
+
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+time :: #import "std:temporal"
+#import "std:text/utf8"
+trame_base :: #import "trame:base"
+fsx :: #import "trame:fsx"
+text :: #import "text"
+
+Lpf_Action_File_Error :: enum u8 {
+	None, Invalid_Path, Alias, Read_Only, Too_Large, Not_Text, Conflict, Bad_State, IO,
+}
+
+Lpf_Action_File_Result :: struct {
+	error: Lpf_Action_File_Error,
+	index: int, // The first unresolved restoration or transition failure, or -1 on success.
+	restore_failed: bool,
+}
+
+Lpf_Action_File_Stamp :: struct {
+	created_or_changed, modified: time.Instant,
+}
+
+// Each adjacent history entry holds a reference to the same disk version.
+// The retained file owns contents and the path borrowed by the UI index.
+Lpf_Action_Disk_Version :: struct {
+	refs: int,
+	index: ^Lpf_Action_Disk_Versions,
+	file: ^Lpf_Action_File,
+	contents: []u8,
+	identity: Lpf_Action_File_Identity,
+	stamp: Lpf_Action_File_Stamp,
+}
+
+Lpf_Action_File_Versions :: struct {
+	before, after: ^Lpf_Action_Disk_Version,
+}
+
+// The last owner releases the heap data and source. Only one worker can prepare or
+// transition a file at a time. Readers must not inspect mutable fields during a transition.
+Lpf_Action_File :: struct {
+	refs: Atomic(u32),
+	path: string,
+	source: ^text.Version,
+	identity: Lpf_Action_File_Identity,
+	stamp: Lpf_Action_File_Stamp,
+	parent: Lpf_Action_File_Identity,
+	before, after: []u8,
+	encoding: text.Encoding,
+	ending: text.Ending,
+	max_bytes, root_len: int,
+	prepared, applied, broken: bool,
+}
+
+lpf_action_file_retain :: proc(file: ^Lpf_Action_File) -> ^Lpf_Action_File {
+	if file != nil { _ = file.refs.add(1, .Relaxed) }
+	return file
+}
+
+lpf_action_file_release :: proc(file: ^Lpf_Action_File) {
+	if file == nil || file.refs.sub(1, .Acq_Rel) > 1 { return }
+	a := os.heap_allocator()
+	text.release(file.source)
+	memory.free(file.path, a)
+	memory.free(file.before, a)
+	memory.free(file.after, a)
+	memory.free(file, a)
+}
+
+@(private = "file")
+lpf_action_file_stamp :: proc(path: string, identity: Lpf_Action_File_Identity) -> (Lpf_Action_File_Stamp, bool) {
+	// Match file metadata as well as the file ID: a filesystem can reuse a retired ID.
+	info, err := os.stat(path, context.temp_allocator)
+	if err != .None || lpf_action_file_identity(path) != identity { return {}, false }
+	return {info.creation_time, info.modification_time}, true
+}
+
+@(private = "file")
+lpf_action_file_name :: proc(root, relative: string) -> string {
+	if !lpf_project_path(root) || relative == "" || !utf8.is_valid_string(relative) ||
+		strings.index_byte(relative, 0) >= 0 { return "" }
+	// Split before joining because a path cleaner can hide an escape or an alias.
+	start := 0
+	for end in 0..=len(relative) {
+		if end < len(relative) && relative[end] != '/' &&
+			(os.Path_Separator != '\\' || relative[end] != '\\') { continue }
+		name := relative[start:end]
+		if name == "" || name == "." || name == ".." || !lpf_action_disk_component(name) { return "" }
+		start = end + 1
+	}
+	if lpf_project_canonical(root) != root { return "" }
+	normalized := relative
+	if os.Path_Separator == '\\' {
+		normalized = strings.replace_all(relative, "\\", "/", context.temp_allocator) or_else ""
+	}
+	if normalized == "" { return "" }
+	return fsx.path_join(root, normalized, '/')
+}
+
+// Synchronous worker only. The caller owns the returned path in `allocator`.
+lpf_action_file_path :: proc(root, relative: string, allocator: Allocator = context.temp_allocator) -> string {
+	trame_base.blocking("lpf_action_file_path", #location())
+	path := lpf_action_file_name(root, relative)
+	if path == "" { return "" }
+	disk, err := lpf_action_disk_open(path, len(root))
+	if err != .None { return "" }
+	defer lpf_action_disk_close(&disk)
+	return path_clean(path, allocator)
+}
+
+// Synchronous worker only. The caller receives one reference on success.
+lpf_action_file_load :: proc(root, relative: string, max_bytes: int) -> (^Lpf_Action_File, Lpf_Action_File_Error) {
+	trame_base.blocking("lpf_action_file_load", #location())
+	if max_bytes < 0 { return nil, .Too_Large }
+	path := lpf_action_file_name(root, relative)
+	if path == "" { return nil, .Invalid_Path }
+	disk, err := lpf_action_disk_open(path, len(root))
+	if err != .None { return nil, err }
+	defer lpf_action_disk_close(&disk)
+	heap := os.heap_allocator()
+	bytes, read_err := lpf_action_disk_read(&disk, max_bytes, heap)
+	if read_err != .None { return nil, read_err }
+	kept := false
+	defer if !kept { memory.free(bytes, heap) }
+	stamp, stamped := lpf_action_file_stamp(path, disk.identity)
+	if !stamped { return nil, .Conflict }
+
+	a := context.temp_allocator
+	mixed: bool
+	decoded, encoding, ending, decode_err := text.decode(bytes, a, &mixed)
+	if decode_err != .None || mixed || !utf8.is_valid_string(decoded) ||
+		strings.index_byte(decoded, 0) >= 0 { return nil, .Not_Text }
+	source := text.from_text(decoded)
+	defer if !kept { text.release(source) }
+	joined := text.whole_text(source, text.ending_text(ending), a)
+	encoded, exact := text.encode(joined, encoding, a)
+	if !exact || string(encoded) != string(bytes) { return nil, .Not_Text }
+
+	file, alloc_err := memory.new(Lpf_Action_File, heap)
+	if alloc_err != .None { return nil, .IO }
+	path_copy := path_clean(path, heap)
+	if path_copy == "" { memory.free(file, heap); return nil, .IO }
+	file^ = {path = path_copy, source = source, identity = disk.identity, stamp = stamp, parent = disk.parent,
+		before = bytes, encoding = encoding, ending = ending, max_bytes = max_bytes, root_len = len(root)}
+	file.refs.store(1, .Relaxed)
+	kept = true
+	return file, .None
+}
+
+// Worker only. The candidate is borrowed; the file keeps only its encoded bytes.
+lpf_action_file_prepare :: proc(file: ^Lpf_Action_File, candidate: ^text.Version) -> Lpf_Action_File_Error {
+	trame_base.blocking("lpf_action_file_prepare", #location())
+	if file == nil || candidate == nil || file.prepared { return .Bad_State }
+	if candidate.bytes / 2 > file.max_bytes { return .Too_Large }
+	a := context.temp_allocator
+	lf := text.whole_text(candidate, "\n", a)
+	if !utf8.is_valid_string(string(lf)) || strings.index_byte(string(lf), 0) >= 0 { return .Not_Text }
+	joined := lf
+	if file.ending != .Lf { joined = text.whole_text(candidate, text.ending_text(file.ending), a) }
+	encoded, exact := text.encode(joined, file.encoding, a)
+	if !exact { return .Not_Text }
+	if len(encoded) > file.max_bytes { return .Too_Large }
+	decoded, _, _, err := text.decode(encoded, a)
+	if err != .None || decoded != string(lf) { return .Not_Text }
+	bytes, alloc_err := memory.make_slice(u8, len(encoded), os.heap_allocator())
+	if alloc_err != .None { return .IO }
+	copy(bytes, encoded)
+	file.after, file.prepared = bytes, true
+	return .None
+}
+
+@(private = "file")
+Lpf_Action_File_Step :: struct {
+	disk: Lpf_Action_File_Disk,
+	expected, output: []u8,
+	from, to: ^Lpf_Action_Disk_Version,
+	stamp: Lpf_Action_File_Stamp,
+	opened, published: bool,
+}
+
+// Synchronous worker only. Apply and redo go forward; undo goes backward.
+// The caller owns the batch and must keep it exclusive until this call returns.
+lpf_action_files_transition :: proc(files: []^Lpf_Action_File, forward: bool,
+	versions: []Lpf_Action_File_Versions = nil) -> Lpf_Action_File_Result {
+	trame_base.blocking("lpf_action_files_transition", #location())
+	if len(versions) != 0 && len(versions) != len(files) { return {.Bad_State, -1, false} }
+	steps, alloc_err := memory.make_slice(Lpf_Action_File_Step, len(files), context.temp_allocator)
+	if alloc_err != .None { return {.IO, -1, false} }
+	defer {
+		for &step in steps { if step.opened { lpf_action_disk_close(&step.disk) } }
+	}
+
+	for file, index in files {
+		if file == nil || !file.prepared || file.broken || file.applied == forward {
+			return {.Bad_State, index, false}
+		}
+		step := &steps[index]
+		step.expected, step.output = file.before, file.after
+		if !forward { step.expected, step.output = file.after, file.before }
+		identity, stamp := file.identity, file.stamp
+		if len(versions) != 0 {
+			ends := versions[index]
+			step.from, step.to = forward ? ends.before : ends.after, forward ? ends.after : ends.before
+			identity, stamp = step.from.identity, step.from.stamp
+			if string(step.expected) != string(step.from.contents) { return {.Conflict, index, false} }
+		}
+		for previous, i in files[:index] {
+			if identity == steps[i].disk.identity || paths_same(file.path, previous.path) {
+				return {.Alias, index, false}
+			}
+		}
+		disk, err := lpf_action_disk_open(file.path, file.root_len)
+		if err != .None { return {err, index, false} }
+		step.disk, step.opened = disk, true
+		current_stamp, stamped := lpf_action_file_stamp(file.path, identity)
+		if disk.identity != identity || disk.parent != file.parent || !stamped || current_stamp != stamp ||
+			!lpf_action_disk_matches(&step.disk, step.expected) { return {.Conflict, index, false} }
+		step.stamp = current_stamp
+	}
+	for &step, index in steps {
+		if string(step.expected) == string(step.output) { continue }
+		if !lpf_action_disk_stage(&step.disk, step.output) { return {.IO, index, false} }
+	}
+	for &step, index in steps {
+		if !lpf_action_disk_matches(&step.disk, step.expected) { return {.Conflict, index, false} }
+	}
+	for &step, index in steps {
+		if string(step.expected) == string(step.output) { continue }
+		err, published, restore_failed := lpf_action_disk_publish(&step.disk, step.expected, step.output)
+		step.published = published
+		if err == .None { continue }
+		if restore_failed { files[index].broken = true }
+		unrestored := lpf_action_files_rollback(files, steps[:index + 1])
+		if !restore_failed && unrestored >= 0 { return {err, unrestored, true} }
+		return {err, index, restore_failed}
+	}
+	for &step, index in steps {
+		valid := false
+		if step.published {
+			step.stamp, valid = lpf_action_file_stamp(files[index].path, step.disk.replacement)
+			valid = valid && lpf_action_disk_published(&step.disk, step.expected, step.output)
+		} else {
+			valid = lpf_action_disk_matches(&step.disk, step.expected)
+		}
+		if !valid {
+			unrestored := lpf_action_files_rollback(files, steps)
+			return {.Conflict, unrestored >= 0 ?unrestored: index, unrestored >= 0}
+		}
+	}
+	for &step, index in steps {
+		identity := step.published ? step.disk.replacement : step.disk.identity
+		file := files[index]
+		file.identity, file.stamp, file.applied = identity, step.stamp, forward
+		if step.to != nil { step.to.identity, step.to.stamp = identity, step.stamp }
+	}
+	return {.None, -1, false}
+}
+
+@(private = "file")
+lpf_action_files_rollback :: proc(files: []^Lpf_Action_File, steps: []Lpf_Action_File_Step) -> int {
+	first := -1
+	for i := len(steps) - 1; i >= 0; i -= 1 {
+		step := &steps[i]
+		if !step.published { continue }
+		restored := lpf_action_disk_restore(&step.disk, step.expected, step.output)
+		stamp, stamped := lpf_action_file_stamp(files[i].path, step.disk.identity)
+		if restored && stamped {
+			files[i].identity, files[i].stamp = step.disk.identity, stamp
+			if step.from != nil { step.from.stamp = stamp }
+		} else {
+			files[i].broken = true
+			if first < 0 { first = i }
+		}
+	}
+	return first
+}
+
+// Restore the disk after the caller cannot publish a successful transition to its buffers.
+// Each file has an independent recovery step so a conflict does not block the rest.
+lpf_action_files_restore :: proc(files: []^Lpf_Action_File, forward: bool,
+	versions: []Lpf_Action_File_Versions = nil) -> Lpf_Action_File_Result {
+	if len(versions) != 0 && len(versions) != len(files) { return {.Bad_State, -1, true} }
+	first := Lpf_Action_File_Result {index = -1}
+	for i := len(files) - 1; i >= 0; i -= 1 {
+		ends := versions
+		if len(versions) != 0 { ends = versions[i:i + 1] }
+		result := lpf_action_files_transition(files[i:i + 1], !forward, ends)
+		if result.error != .None && first.error == .None { first = {result.error, i, true} }
+	}
+	return first
+}

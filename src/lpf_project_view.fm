@@ -17,6 +17,7 @@ lpf_project_register :: proc(app: ^App) {
 }
 
 lpf_project_status :: proc(app: ^App, height: f32) {
+	lpf_entry_status(app, height)
 	p := app.lpf.project_view
 	if p == nil || !lpf_generation_current(app, p.generation) || (p.phase != .Active && p.phase != .Starting) { return }
 	if ui.button("project_status", icon = lucide.SHIELD, o = {

@@ -1,0 +1,271 @@
+#module plume
+
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:strings"
+win :: #import "std:sys/windows"
+#import "std:text/ascii"
+trame_base :: #import "trame:base"
+fsx :: #import "trame:fsx"
+
+@(private = "file") lpf_action_stage_serial: Atomic(u64)
+@(private = "file") LPF_ACTION_WIN_SHARE :: win.FILE_SHARE_READ | win.FILE_SHARE_DELETE
+@(private = "file") LPF_ACTION_DACL :: win.DWORD(4)
+
+@(private = "file") action_kernel :: #foreign "system:Kernel32.lib"
+@(private = "file", default_calling_convention = "system")
+#foreign action_kernel {
+	ReplaceFileW :: proc(target, replacement, backup: win.LPCWSTR, flags: win.DWORD, exclude, reserved: rawptr) -> win.BOOL ---
+}
+
+@(private = "file") action_advapi :: #foreign "system:Advapi32.lib"
+@(private = "file", default_calling_convention = "system")
+#foreign action_advapi {
+	GetKernelObjectSecurity :: proc(handle: win.HANDLE, kind: win.DWORD, descriptor: rawptr, size: win.DWORD, needed: ^win.DWORD) -> win.BOOL ---
+}
+
+Lpf_Action_File_Disk :: struct {
+	path, stage_dir, staged, backup: string,
+	target, stage_handle: win.HANDLE,
+	dirs: collections.Array(win.HANDLE),
+	identity, parent, replacement: Lpf_Action_File_Identity,
+	original: win.BY_HANDLE_FILE_INFORMATION,
+	keep_stage: bool,
+}
+
+lpf_action_disk_component :: proc(name: string) -> bool {
+	if len(name) > 1020 || name[len(name) - 1] == '.' || name[len(name) - 1] == ' ' { return false }
+	for b in transmute([]u8)name {
+		if b < 32 || strings.index_byte(`<>:"|?*`, b) >= 0 { return false }
+	}
+	base := name
+	if dot := strings.index_byte(base, '.'); dot >= 0 { base = base[:dot] }
+	base = strings.trim_right(base, " ")
+	for reserved in ([]string {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}) {
+		if ascii.equal_fold(base, reserved) { return false }
+	}
+	if len(base) >= 4 && (ascii.equal_fold(base[:3], "COM") || ascii.equal_fold(base[:3], "LPT")) {
+		for digit in ([]string {"1", "2", "3", "4", "5", "6", "7", "8", "9", "¹", "²", "³"}) {
+			if base[3:] == digit { return false }
+		}
+	}
+	return true
+}
+
+@(private = "file")
+lpf_action_wide :: proc(path: string) -> win.LPCWSTR {
+	return trame_base.utf8_to_wstring(path, context.temp_allocator)
+}
+
+@(private = "file")
+lpf_action_win_identity :: proc(info: win.BY_HANDLE_FILE_INFORMATION) -> Lpf_Action_File_Identity {
+	index := u64(info.nFileIndexHigh) << 32 | u64(info.nFileIndexLow)
+	return {u64(info.dwVolumeSerialNumber), index, index != 0}
+}
+
+@(private = "file")
+lpf_action_win_open :: proc(path: string, access, share, options: win.DWORD) -> win.HANDLE {
+	return win.CreateFileW(lpf_action_wide(path), access, share, nil, win.OPEN_EXISTING,
+		options | win.FILE_FLAG_OPEN_REPARSE_POINT, nil)
+}
+
+@(private = "file")
+lpf_action_win_info :: proc(handle: win.HANDLE, info: ^win.BY_HANDLE_FILE_INFORMATION) -> bool {
+	return win.GetFileType(handle) == win.FILE_TYPE_DISK && bool(win.GetFileInformationByHandle(handle, info)) &&
+		info.dwFileAttributes & win.FILE_ATTRIBUTE_REPARSE_POINT == 0
+}
+
+lpf_action_disk_open :: proc(name: string, _: int) -> (Lpf_Action_File_Disk, Lpf_Action_File_Error) {
+	path, path_err := strings.replace_all(name, "\\", "/", context.temp_allocator)
+	if path_err != .None { return {}, .IO }
+	disk := Lpf_Action_File_Disk {path = path, target = win.INVALID_HANDLE_VALUE, stage_handle = win.INVALID_HANDLE_VALUE}
+	keep := false
+	defer if !keep { lpf_action_disk_close(&disk) }
+	// Keep every ancestor open without delete sharing so replacing a path cannot cross a junction.
+	parent := filepath.parent(path)
+	first := 2
+	if strings.has_prefix(parent, "//") {
+		server := strings.index_byte(parent[2:], '/')
+		if server <= 0 { return {}, .Invalid_Path }
+		first = server + 3
+		share := strings.index_byte(parent[first:], '/')
+		first = share >= 0 ?first + share: len(parent)
+	}
+	disk.dirs = collections.array_make(win.HANDLE, 0, context.temp_allocator)
+	for end in first..=len(parent) {
+		if end < len(parent) && parent[end] != '/' { continue }
+		prefix := parent[:end]
+		if end == 2 { prefix = parent[:end + 1] }
+		dir := lpf_action_win_open(prefix, win.FILE_READ_ATTRIBUTES, win.FILE_SHARE_READ, win.FILE_FLAG_BACKUP_SEMANTICS)
+		if dir == win.INVALID_HANDLE_VALUE { return {}, .Invalid_Path }
+		collections.append(&disk.dirs, dir)
+		info: win.BY_HANDLE_FILE_INFORMATION
+		if !lpf_action_win_info(dir, &info) || info.dwFileAttributes & win.FILE_ATTRIBUTE_DIRECTORY == 0 {
+			return {}, .Invalid_Path
+		}
+		disk.parent = lpf_action_win_identity(info)
+		if end == 2 && len(parent) == 3 { break }
+	}
+	if !disk.parent.valid { return {}, .Invalid_Path }
+
+	write := lpf_action_win_open(path, win.GENERIC_WRITE, win.FILE_SHARE_READ | win.FILE_SHARE_WRITE | win.FILE_SHARE_DELETE, 0)
+	if write == win.INVALID_HANDLE_VALUE {
+		if win.GetLastError() == win.ERROR_ACCESS_DENIED { return {}, .Read_Only }
+		return {}, .Invalid_Path
+	}
+	writable: win.BY_HANDLE_FILE_INFORMATION
+	target_ok := lpf_action_win_info(write, &writable)
+	_ = win.CloseHandle(write)
+	if !target_ok { return {}, .Invalid_Path }
+	disk.target = lpf_action_win_open(path, win.GENERIC_READ, LPF_ACTION_WIN_SHARE, 0)
+	if disk.target == win.INVALID_HANDLE_VALUE { return {}, .IO }
+	if !lpf_action_win_info(disk.target, &disk.original) ||
+		disk.original.dwFileAttributes & win.FILE_ATTRIBUTE_DIRECTORY != 0 { return {}, .Invalid_Path }
+	if disk.original.dwFileAttributes & win.FILE_ATTRIBUTE_READONLY != 0 { return {}, .Read_Only }
+	disk.identity = lpf_action_win_identity(disk.original)
+	if !disk.identity.valid || disk.original.nNumberOfLinks != 1 || lpf_project_canonical(path) != path { return {}, .Alias }
+	if disk.identity != lpf_action_win_identity(writable) { return {}, .Conflict }
+	keep = true
+	return disk, .None
+}
+
+lpf_action_disk_close :: proc(disk: ^Lpf_Action_File_Disk) {
+	if disk.target != win.INVALID_HANDLE_VALUE { _ = win.CloseHandle(disk.target) }
+	if !disk.keep_stage && disk.stage_dir != "" {
+		if disk.staged != "" { _ = fsx.delete_file(disk.staged) }
+		if disk.backup != "" { _ = fsx.delete_file(disk.backup) }
+	}
+	if disk.stage_handle != win.INVALID_HANDLE_VALUE { _ = win.CloseHandle(disk.stage_handle) }
+	if !disk.keep_stage && disk.stage_dir != "" {
+		_ = win.RemoveDirectoryW(lpf_action_wide(disk.stage_dir))
+	}
+	for handle in collections.to_slice(&disk.dirs) { _ = win.CloseHandle(handle) }
+	collections.destroy(&disk.dirs)
+}
+
+@(private = "file")
+lpf_action_win_read :: proc(handle: win.HANDLE, info: win.BY_HANDLE_FILE_INFORMATION, limit: int, a: Allocator) -> ([]u8, Lpf_Action_File_Error) {
+	size := u64(info.nFileSizeHigh) << 32 | u64(info.nFileSizeLow)
+	if size > u64(limit) { return nil, .Too_Large }
+	buf, err := memory.make_slice(u8, int(size), a)
+	if err != .None { return nil, .IO }
+	read := 0
+	for read < len(buf) {
+		n, ok := win.read_bytes(handle, buf[read:min(len(buf), read + (1 << 30))])
+		if !ok || n == 0 { break }
+		read += int(n)
+	}
+	after: win.BY_HANDLE_FILE_INFORMATION
+	if read != len(buf) || !lpf_action_win_info(handle, &after) || after.ftLastWriteTime != info.ftLastWriteTime ||
+		after.nFileSizeHigh != info.nFileSizeHigh || after.nFileSizeLow != info.nFileSizeLow || after.nNumberOfLinks != 1 {
+		memory.free(buf, a)
+		return nil, .Conflict
+	}
+	return buf, .None
+}
+
+@(private = "file")
+lpf_action_win_matches :: proc(path: string, identity: Lpf_Action_File_Identity, expected: []u8) -> bool {
+	handle := lpf_action_win_open(path, win.GENERIC_READ, LPF_ACTION_WIN_SHARE, 0)
+	if handle == win.INVALID_HANDLE_VALUE { return false }
+	defer _ = win.CloseHandle(handle)
+	info: win.BY_HANDLE_FILE_INFORMATION
+	if !lpf_action_win_info(handle, &info) || lpf_action_win_identity(info) != identity ||
+		info.nNumberOfLinks != 1 || info.dwFileAttributes & (win.FILE_ATTRIBUTE_READONLY | win.FILE_ATTRIBUTE_DIRECTORY) != 0 {
+		return false
+	}
+	a := os.heap_allocator()
+	bytes, err := lpf_action_win_read(handle, info, len(expected), a)
+	defer memory.free(bytes, a)
+	return err == .None && string(bytes) == string(expected)
+}
+
+lpf_action_disk_read :: proc(disk: ^Lpf_Action_File_Disk, limit: int, a: Allocator) -> ([]u8, Lpf_Action_File_Error) {
+	bytes, err := lpf_action_win_read(disk.target, disk.original, limit, a)
+	if err != .None { return nil, err }
+	if !lpf_action_disk_matches(disk, bytes) { memory.free(bytes, a); return nil, .Conflict }
+	return bytes, .None
+}
+
+lpf_action_disk_matches :: proc(disk: ^Lpf_Action_File_Disk, expected: []u8) -> bool {
+	return lpf_action_win_matches(disk.path, disk.identity, expected)
+}
+
+lpf_action_disk_stage :: proc(disk: ^Lpf_Action_File_Disk, output: []u8) -> bool {
+	serial := lpf_action_stage_serial.add(1, .Relaxed)
+	name := fmt.to_string(".plume-action-{}-{}", os.pid(), serial, allocator = context.temp_allocator)
+	dir := fsx.path_join(filepath.parent(disk.path), name)
+	if !win.CreateDirectoryW(lpf_action_wide(dir), nil) { return false }
+	disk.stage_dir = dir
+	disk.stage_handle = lpf_action_win_open(dir, win.FILE_READ_ATTRIBUTES, win.FILE_SHARE_READ, win.FILE_FLAG_BACKUP_SEMANTICS)
+	info: win.BY_HANDLE_FILE_INFORMATION
+	if disk.stage_handle == win.INVALID_HANDLE_VALUE || !lpf_action_win_info(disk.stage_handle, &info) ||
+		info.dwFileAttributes & win.FILE_ATTRIBUTE_DIRECTORY == 0 { return false }
+	// Temporary contents must start with the source's DACL, which can be stricter than its folder's.
+	size: win.DWORD
+	_ = GetKernelObjectSecurity(disk.target, LPF_ACTION_DACL, nil, 0, &size)
+	if size == 0 { return false }
+	descriptor, alloc_err := memory.make_slice(u8, int(size), context.temp_allocator)
+	if alloc_err != .None ||
+		!GetKernelObjectSecurity(disk.target, LPF_ACTION_DACL, raw_data(descriptor), size, &size) { return false }
+	security := win.SECURITY_ATTRIBUTES {nLength = u32(size_of(win.SECURITY_ATTRIBUTES)), lpSecurityDescriptor = raw_data(descriptor)}
+	disk.staged = fsx.path_join(dir, "replacement")
+	disk.backup = fsx.path_join(dir, "original")
+	handle := win.CreateFileW(lpf_action_wide(disk.staged), win.GENERIC_WRITE, 0, &security, win.CREATE_NEW, win.FILE_ATTRIBUTE_NORMAL, nil)
+	if handle == win.INVALID_HANDLE_VALUE { return false }
+	defer _ = win.CloseHandle(handle)
+	written := 0
+	for written < len(output) {
+		n, ok := win.write_bytes(handle, output[written:min(len(output), written + (1 << 30))])
+		if !ok || n == 0 { return false }
+		written += int(n)
+	}
+	if !win.FlushFileBuffers(handle) || !lpf_action_win_info(handle, &info) { return false }
+	disk.replacement = lpf_action_win_identity(info)
+	return disk.replacement.valid
+}
+
+lpf_action_disk_publish :: proc(disk: ^Lpf_Action_File_Disk, expected, output: []u8) -> (Lpf_Action_File_Error, bool, bool) {
+	if !lpf_action_disk_matches(disk, expected) { return .Conflict, false, false }
+	// The backup proves what ReplaceFileW displaced. Do not ignore a permission merge failure.
+	ok := bool(ReplaceFileW(lpf_action_wide(disk.path), lpf_action_wide(disk.staged), lpf_action_wide(disk.backup), 0, nil, nil))
+	if !ok && lpf_action_disk_matches(disk, expected) && fsx.path_kind(disk.backup) == .Absent { return .IO, false, false }
+	backup := lpf_action_win_matches(disk.backup, disk.identity, expected)
+	if backup && lpf_action_win_matches(disk.path, disk.replacement, output) {
+		if ok { return .None, true, false }
+		return .IO, true, false
+	}
+	if backup && fsx.path_kind(disk.path) == .Absent &&
+		win.MoveFileExW(lpf_action_wide(disk.backup), lpf_action_wide(disk.path), win.MOVEFILE_WRITE_THROUGH) {
+		return .IO, false, false
+	}
+	disk.keep_stage = true
+	return .Conflict, false, true
+}
+
+lpf_action_disk_restore :: proc(disk: ^Lpf_Action_File_Disk, expected, output: []u8) -> bool {
+	// Release the backup's read handle: ReplaceFileW opens its replacement with write access.
+	_ = win.CloseHandle(disk.target)
+	disk.target = win.INVALID_HANDLE_VALUE
+	disk.keep_stage = true
+	if !lpf_action_disk_published(disk, expected, output) ||
+		!ReplaceFileW(lpf_action_wide(disk.path), lpf_action_wide(disk.backup), lpf_action_wide(disk.staged), 0, nil, nil) ||
+		!lpf_action_disk_matches(disk, expected) { return false }
+	if !lpf_action_win_matches(disk.staged, disk.replacement, output) {
+		// Keep the displaced entry if a concurrent replace prevented recovery.
+		if fsx.path_kind(disk.staged) == .File {
+			_ = ReplaceFileW(lpf_action_wide(disk.path), lpf_action_wide(disk.staged), lpf_action_wide(disk.backup), 0, nil, nil)
+		}
+		return false
+	}
+	disk.keep_stage = false
+	return true
+}
+
+lpf_action_disk_published :: proc(disk: ^Lpf_Action_File_Disk, expected, output: []u8) -> bool {
+	return lpf_action_win_matches(disk.backup, disk.identity, expected) &&
+		lpf_action_win_matches(disk.path, disk.replacement, output)
+}

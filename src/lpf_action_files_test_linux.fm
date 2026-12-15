@@ -1,0 +1,71 @@
+#+build linux
+#module plume
+
+#import "std:os"
+#import "std:strings"
+#import "std:sys/linux"
+#import "std:testing"
+fsx :: #import "trame:fsx"
+testkit :: #import "trame:testkit"
+
+@(private = "file") action_test_libc :: #foreign "system:c"
+@(private = "file", default_calling_convention = "c")
+#foreign action_test_libc {
+	link :: proc(from, to: cstring) -> i32 ---
+}
+
+@(test)
+lpf_action_files_refuses_links_and_replaced_inodes :: proc(t: ^testing.T) {
+	root := lpf_project_canonical(testkit.temp_folder(t, "lpf-action-alias"))
+	dir := fsx.path_join(root, "dir")
+	path := fsx.path_join(dir, "file")
+	if !testing.expect(t, fsx.make_dirs(dir), "create the real parent") ||
+		!testing.expect_value(t, os.write_entire_file(path, []u8 {1}), os.Error.None) { return }
+	symlink := fsx.path_join(root, "symlink")
+	hardlink := fsx.path_join(root, "hardlink")
+	path_c := strings.clone_to_cstring(path, context.temp_allocator) or_else nil
+	hard_c := strings.clone_to_cstring(hardlink, context.temp_allocator) or_else nil
+	sym_c := strings.clone_to_cstring(symlink, context.temp_allocator) or_else nil
+	if !testing.expect(t, linux.file_symlink(([^]u8)(cstring("dir")), ([^]u8)(sym_c)) == 0, "link a parent") { return }
+	testing.expect_value(t, lpf_action_file_path(root, "symlink/file"), "")
+	if !testing.expect_value(t, link(path_c, hard_c), i32(0)) { return }
+	file, alias := lpf_action_file_load(root, "dir/file", 32)
+	lpf_action_file_release(file)
+	testing.expect_value(t, alias, Lpf_Action_File_Error.Alias)
+	testing.expect_value(t, lpf_action_file_path(root, "hardlink"), "")
+	if !testing.expect(t, fsx.delete_file(hardlink), "remove the alias") { return }
+
+	disk, err := lpf_action_disk_open(path, len(root))
+	if !testing.expect_value(t, err, Lpf_Action_File_Error.None) { return }
+	defer lpf_action_disk_close(&disk)
+	before := []u8 {1}
+	after := []u8 {2}
+	if !testing.expect(t, lpf_action_disk_stage(&disk, after), "stage the change") { return }
+	publish, replaced, _ := lpf_action_disk_publish(&disk, before, after)
+	if !testing.expect_value(t, publish, Lpf_Action_File_Error.None) ||
+		!testing.expect(t, replaced, "publish the staged change") { return }
+	if !testing.expect(t, fsx.write_atomic(path, after), "replace the target with the same bytes and a different inode") { return }
+	testing.expect(t, !lpf_action_disk_restore(&disk, before, after), "do not restore over another inode")
+	bytes, ok := fsx.read_all(path, context.temp_allocator)
+	testing.expect(t, ok && string(bytes) == string(after), "preserve the external file")
+}
+
+@(test)
+lpf_action_files_restores_the_original_inode :: proc(t: ^testing.T) {
+	root := lpf_project_canonical(testkit.temp_folder(t, "lpf-action-rollback"))
+	path := fsx.path_join(root, "file")
+	before := []u8 {1}
+	after := []u8 {2}
+	if !testing.expect_value(t, os.write_entire_file(path, before), os.Error.None) { return }
+	disk, err := lpf_action_disk_open(path, len(root))
+	if !testing.expect_value(t, err, Lpf_Action_File_Error.None) { return }
+	defer lpf_action_disk_close(&disk)
+	if !testing.expect(t, lpf_action_disk_stage(&disk, after), "stage the change") { return }
+	publish, replaced, _ := lpf_action_disk_publish(&disk, before, after)
+	if !testing.expect_value(t, publish, Lpf_Action_File_Error.None) ||
+		!testing.expect(t, replaced, "publish the staged change") { return }
+	testing.expect(t, lpf_action_disk_restore(&disk, before, after), "restore the original")
+	testing.expect_value(t, lpf_action_file_identity(path), disk.identity)
+	bytes, ok := fsx.read_all(path, context.temp_allocator)
+	testing.expect(t, ok && string(bytes) == string(before), "restore the original bytes")
+}

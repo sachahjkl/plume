@@ -74,6 +74,11 @@ Lpf_Cmd :: struct {
 	project:     Lpf_Project_Decision,
 	project_root: string, // heap owned
 	project_compiler: string, // heap owned
+	entry_change: bool,
+	entry_serial: u64,
+	entry_dirty: bool,
+	entry_documents: int,
+	entry_blocked: bool,
 }
 
 Lpf_Hover_State :: struct {
@@ -220,6 +225,7 @@ Lpf_Client :: struct {
 	controls:   Lpf_Controls,
 	project_folder: string,
 	project_view: ^Lpf_Project_View,
+	entry: Lpf_Entry,
 	blocked_generation: Atomic(u64),
 	wanted_generation: Atomic(u64),
 
@@ -464,6 +470,7 @@ lpf_configure :: proc(app: ^App, project: Lpf_Project_Decision = .Review, finger
 			lpf_doc_open(app, d)
 		}
 	}
+	if l.entry.requested != 0 { lpf_entry_send(app) }
 }
 
 lpf_stop :: proc(app: ^App) {
@@ -495,6 +502,7 @@ lpf_doc_open :: proc(app: ^App, d: ^Doc) {
 			rev     = d.revision,
 			version = text.retain(d.version),
 			path    = path_c,
+			entry_dirty = doc_edited(d),
 		})
 }
 
@@ -510,6 +518,7 @@ lpf_doc_sync :: proc(app: ^App, d: ^Doc) {
 			rev     = d.revision,
 			version = text.retain(d.version),
 			path    = path_c,
+			entry_dirty = doc_edited(d),
 		})
 }
 
@@ -555,6 +564,7 @@ lpf_doc_close :: proc(app: ^App, d: ^Doc) {
 	if app.lpf.refs.doc_id == d.id { lpf_refs_clear(&app.lpf) }
 	if ticket := app.lpf.actions.ticket; ticket != nil && ticket.doc_id == d.id { lpf_actions_cancel(app) }
 	lpf_enqueue(app, Lpf_Cmd {kind = .Close_Doc, doc_id = d.id})
+	if app.lpf.entry.requested == d.id || app.lpf.entry.active == d.id { lpf_entry_clear(app) }
 }
 
 lpf_query_hover :: proc(app: ^App, d: ^Doc, pos: text.Pos, anchor: ui.Rect) {
@@ -1254,6 +1264,9 @@ Lpf_Worker :: struct {
 	action_ticket:  ^Lpf_Action_Ticket,
 	action_list:    wire.Msg_Header,
 	action_pending: wire.Msg_Header,
+	action_targets: Lpf_Action_Targets,
+	action_review: ^Lpf_Action_Reply,
+	entry_blocked: bool,
 }
 
 @(private = "file")
@@ -1316,9 +1329,10 @@ worker_find_doc_by_lpf :: proc(w: ^Lpf_Worker, lpf_id: u32) -> ^Lpf_Worker_Doc {
 	return nil
 }
 
-@(private = "file")
 worker_alloc_doc :: proc(w: ^Lpf_Worker, plume_id: u32) -> ^Lpf_Worker_Doc {
-	if existing := worker_find_doc_by_plume(w, plume_id); existing != nil { return existing }
+	if plume_id != 0 {
+		if existing := worker_find_doc_by_plume(w, plume_id); existing != nil { return existing }
+	}
 
 	for i in 0..<len(w.docs) {
 		if !w.docs[i].active {
@@ -1340,11 +1354,11 @@ worker_alloc_doc :: proc(w: ^Lpf_Worker, plume_id: u32) -> ^Lpf_Worker_Doc {
 worker_send_hello_to :: proc(w: ^Lpf_Worker, sup: ^lpf_tr.Supervisor) {
 	if sup == nil || sup.channel.ctrl == nil { return }
 	w.req_id += 1
-	caps     := wire.CAP_DIAGNOSTICS | wire.CAP_TOKENS | wire.CAP_HOVER | wire.CAP_DEFINITION | wire.CAP_COMPLETION | wire.CAP_SIGNATURE | wire.CAP_SYMBOLS | wire.CAP_REFERENCES | LPF_ACTION_CAPS
+	caps     := wire.CAP_DIAGNOSTICS | wire.CAP_TOKENS | wire.CAP_HOVER | wire.CAP_DEFINITION | wire.CAP_COMPLETION | wire.CAP_SIGNATURE | wire.CAP_SYMBOLS | wire.CAP_REFERENCES | worker_action_caps(w)
 	w.hello_req_id = w.req_id
 	w.hello_acked  = false
 	w.action_caps  = 0
-	hp, ok        := wire.encode_hello(w.tx_buf, caps, "plume", w.client.project_root)
+	hp, ok        := wire.encode_hello(w.tx_buf, caps, "plume", w.client.analysis_root)
 	if !ok { return }
 	if lpf_tr.host_push(&sup.channel, wire.Msg_Header { kind = .Hello, req_id = w.req_id }, hp) == .None {
 		w.tx_frames += 1
@@ -1356,7 +1370,6 @@ worker_send_hello :: proc(w: ^Lpf_Worker) {
 	worker_send_hello_to(w, &w.sup)
 }
 
-@(private = "file")
 worker_send_doc_full :: proc(w: ^Lpf_Worker, d: ^Lpf_Worker_Doc, kind: wire.Msg_Kind) {
 	sup := &w.sup
 	if sup == nil || sup.channel.ctrl == nil || d == nil || d.version == nil { return }
@@ -1449,7 +1462,7 @@ worker_drain_ring_b :: proc(w: ^Lpf_Worker) {
 			if ok {
 				if hdr.req_id == w.hello_req_id && !w.hello_acked && ack.proto_major == wire.PROTO_MAJOR {
 					w.hello_acked = true
-					w.action_caps = wire.negotiate_action_caps(LPF_ACTION_CAPS, ack.caps)
+					w.action_caps = wire.negotiate_action_caps(worker_action_caps(w), ack.caps)
 					if w.action_ticket != nil && w.action_list.req_id == 0 { worker_action_list(w) }
 				}
 				buf: [96]u8
@@ -1460,7 +1473,7 @@ worker_drain_ring_b :: proc(w: ^Lpf_Worker) {
 		case .Diagnostics:
 			diags, ok := wire.decode_diagnostics(payload)
 			d         := worker_find_doc_by_lpf(w, hdr.doc_id)
-			if ok && d != nil && hdr.rev == d.rev {
+			if ok && d != nil && d.plume_id != 0 && hdr.rev == d.rev {
 				received := time.monotonic_now()
 				rtt      := time.to_microseconds(time.monotonic_diff(d.sent, received))
 				if rtt < 1 { rtt = 1 }
@@ -1666,13 +1679,13 @@ worker_drain_ring_b :: proc(w: ^Lpf_Worker) {
 				worker_post_telemetry(w, push_rtt = true, rtt_us = f32(rtt), has_log = true, log_msg = s)
 			}
 
-		case .Actions_Result, .Action_Result, .Error_Response:
+		case .Actions_Result, .Action_Result, .Action_Targets_Result, .Error_Response:
 			worker_action_receive(w, hdr, payload)
 
 		case .Tokens_Result, .Pad, .Hello, .Shutdown, .Doc_Open, .Doc_Edit, .Doc_Sync, .Doc_Save,
 			.Doc_Close, .Cancel, .Query_Tokens, .Query_Hover, .Query_Definition, .Query_Completion,
 			.Query_Signature, .Query_Symbols, .Query_References, .Query_Actions, .Resolve_Action, .Shutdown_Ack,
-			.Progress:
+			.Discover_Action_Targets, .Resolve_Targeted_Action, .Progress:
 		}
 	}
 }
@@ -1683,8 +1696,11 @@ worker_process_cmd :: proc(w: ^Lpf_Worker, cmd: Lpf_Cmd) -> bool {
 	defer lpf_cmd_free(cmd)
 
 	switch cmd.kind {
-	case .Shutdown, .Configure:
+	case .Shutdown:
 		return false
+	case .Configure:
+		worker_actions_cancel(w)
+		w.client.entry_id = cmd.doc_id
 
 	case .Open_Doc, .Sync_Doc:
 		worker_actions_document_changed(w, cmd.doc_id)
@@ -1875,6 +1891,11 @@ worker_process_cmd :: proc(w: ^Lpf_Worker, cmd: Lpf_Cmd) -> bool {
 		worker_resync_all(w)
 
 	case .Query_Actions:
+		w.entry_blocked = cmd.entry_blocked || !worker_action_mirrors_complete(w, cmd.entry_documents)
+		if cmd.action != nil && cmd.action == w.action_ticket {
+			worker_action_list(w)
+			return true
+		}
 		worker_actions_cancel(w)
 		if !cmd.action.invalid.load(.Acquire) {
 			w.action_ticket = lpf_action_ticket_retain(cmd.action)
@@ -1882,7 +1903,14 @@ worker_process_cmd :: proc(w: ^Lpf_Worker, cmd: Lpf_Cmd) -> bool {
 		}
 
 	case .Resolve_Action:
-		if cmd.action == w.action_ticket && !cmd.action.invalid.load(.Acquire) { worker_action_resolve(w, cmd.action_input) }
+		w.entry_blocked = w.entry_blocked || cmd.entry_blocked || !worker_action_mirrors_complete(w, cmd.entry_documents)
+		if cmd.action == w.action_ticket && !cmd.action.invalid.load(.Acquire) {
+			if cmd.action_reply != nil {
+				_ = cmd.action_reply.refs.add(1, .Relaxed)
+				w.action_review = cmd.action_reply
+			}
+			worker_action_resolve(w, cmd.action_input)
+		}
 
 	case .Cancel_Action:
 		if cmd.action == w.action_ticket { worker_actions_cancel(w) }

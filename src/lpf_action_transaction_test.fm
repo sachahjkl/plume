@@ -1,0 +1,300 @@
+#module plume
+
+#import "std:memory"
+#import "std:os"
+path :: #import "std:path"
+time :: #import "std:temporal"
+#import "std:testing"
+session :: #import "trame:testkit/session"
+tasks :: #import "trame:tasks"
+#import "trame:ui"
+text :: #import "text"
+
+@(private = "file")
+Action_Transaction_Test_File :: struct {
+	refs: Atomic(u32),
+	path, replacement: string,
+	file: ^Lpf_Action_File,
+	candidate: ^text.Version,
+	error: Lpf_Action_File_Error,
+}
+
+@(private = "file")
+action_transaction_test_file_release :: proc(work: ^Action_Transaction_Test_File) {
+	if work.refs.sub(1, .Acq_Rel) > 1 { return }
+	lpf_action_file_release(work.file)
+	text.release(work.candidate)
+	memory.free(work, os.heap_allocator())
+}
+
+@(private = "file")
+action_transaction_test_prepare :: proc(t: ^testing.T, app: ^App, closed_path, replacement: string) -> (^Lpf_Action_File, ^text.Version) {
+	work, _ := memory.new(Action_Transaction_Test_File, os.heap_allocator())
+	if work == nil { return nil, nil }
+	work.path = closed_path
+	work.replacement = replacement
+	work.refs.store(2, .Relaxed)
+	defer action_transaction_test_file_release(work)
+	if !tasks.add(&app.io, proc(raw: rawptr) {
+		work := (^Action_Transaction_Test_File)(raw)
+		defer action_transaction_test_file_release(work)
+		root := lpf_project_canonical(path.parent(work.path))
+		work.file, work.error = lpf_action_file_load(root, path.base_name(work.path), 1024)
+		if work.error != .None { return }
+		work.candidate = text.from_text(work.replacement)
+		work.error = lpf_action_file_prepare(work.file, work.candidate)
+	}, work) {
+		action_transaction_test_file_release(work)
+		return nil, nil
+	}
+	if !testing.expect(t, tasks.wait_rest(&app.io, 5 * time.Second), "prepare the file without a tab") { return nil, nil }
+	if !testing.expect_value(t, work.error, .None) { return nil, nil }
+	file, candidate := work.file, work.candidate
+	work.file, work.candidate = nil, nil
+	return file, candidate
+}
+
+@(private = "file")
+action_transaction_test_reply :: proc(t: ^testing.T, app: ^App, closed_paths: []string, mixed: bool, replacement: string = "new\n") -> ^Lpf_Action_Reply {
+	d := current_doc(app)
+	ticket := lpf_action_ticket_new(app, d)
+	reply := lpf_action_reply_new(app, ticket)
+	lpf_action_ticket_release(ticket)
+	previews, _ := memory.make_slice(Lpf_Action_Preview, len(closed_paths) + (mixed ? 1 : 0), memory.growing_arena_allocator(&reply.arena))
+	reply.previews = previews
+	for closed_path, i in closed_paths {
+		file, candidate := action_transaction_test_prepare(t, app, closed_path, replacement)
+		if file == nil { lpf_action_drop_reply(reply, 0); return nil }
+		previews[i] = {input = {file = file, source = file.source}, candidate = candidate}
+	}
+	if mixed { previews[len(closed_paths)] = {input = ticket.origin, candidate = text.from_text(replacement), selection = doc_primary(d)} }
+	return reply
+}
+
+@(private = "file")
+action_transaction_test_wait :: proc(s: ^session.Session, app: ^App) {
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+		return app.lpf_action_transaction == nil
+	}, "the workspace transition finished")
+}
+
+@(private = "file")
+action_transaction_test_disk :: proc(t: ^testing.T, path, expected: string) {
+	bytes, ok := test_read_file(path)
+	if testing.expect(t, ok, "read the file without a tab") { testing.expect_value(t, string(bytes), expected) }
+}
+
+@(test)
+lpf_action_transaction_mixed_history :: proc(t: ^testing.T) {
+	open := write_file(t, "open.fm", transmute([]u8) string("old\n"))
+	closed := write_file(t, "closed.fm", transmute([]u8) string("old\r\n"))
+	s, app := start(t, {{path = open}})
+	session.wait_until(s, app, doc_ready, "the origin is ready")
+	d := current_doc(app)
+	reply := action_transaction_test_reply(t, app, {closed}, true)
+	if reply == nil { return }
+	defer lpf_action_drop_reply(reply, 0)
+	action_transaction_test_disk(t, closed, "old\r\n")
+	if !testing.expect(t, lpf_action_commit(app, reply), "start a mixed commit") { return }
+	testing.expect_value(t, whole(d), "old\n")
+	action_transaction_test_wait(s, app)
+	testing.expect_value(t, ui.focus_key(), app.editor_key)
+	testing.expect_value(t, whole(d), "new\n")
+	action_transaction_test_disk(t, open, "old\n")
+	action_transaction_test_disk(t, closed, "new\r\n")
+
+	session.key(s, .Z, {.Ctrl})
+	action_transaction_test_wait(s, app)
+	testing.expect_value(t, whole(d), "old\n")
+	action_transaction_test_disk(t, closed, "old\r\n")
+	session.key(s, .Z, {.Ctrl, .Shift})
+	action_transaction_test_wait(s, app)
+	testing.expect_value(t, whole(d), "new\n")
+	action_transaction_test_disk(t, closed, "new\r\n")
+
+	testing.expect_value(t, os.write_entire_file(closed, transmute([]u8) string("external\r\n")), .None)
+	session.key(s, .Z, {.Ctrl})
+	action_transaction_test_wait(s, app)
+	testing.expect_value(t, whole(d), "new\n")
+	action_transaction_test_disk(t, closed, "external\r\n")
+	testing.expect_value(t, d.undo.count, 1)
+	testing.expect_value(t, d.redo.count, 0)
+}
+
+@(test)
+lpf_action_transaction_restores_after_open_edit :: proc(t: ^testing.T) {
+	open := write_file(t, "open.fm", transmute([]u8) string("old\n"))
+	closed := write_file(t, "closed.fm", transmute([]u8) string("old\n"))
+	s, app := start(t, {{path = open}})
+	session.wait_until(s, app, doc_ready, "the origin is ready")
+	d := current_doc(app)
+	reply := action_transaction_test_reply(t, app, {closed}, true)
+	if reply == nil { return }
+	defer lpf_action_drop_reply(reply, 0)
+	if !testing.expect(t, lpf_action_commit(app, reply), "start the disk transition") { return }
+	if !testing.expect(t, tasks.wait_rest(&app.io, 5 * time.Second), "finish the disk write before handling the reply") { return }
+	action_transaction_test_disk(t, closed, "new\n")
+	testing.expect(t, doc_apply(d, {{from = {0, 0}, to = {0, 0}, text = "local "}}, .Other), "edit the open target before publication")
+	action_transaction_test_wait(s, app)
+	action_transaction_test_disk(t, closed, "old\n")
+	testing.expect_value(t, whole(d), "local old\n")
+	testing.expect_value(t, d.undo.count, 1)
+}
+
+@(test)
+lpf_action_transaction_entry_changed_before_publication :: proc(t: ^testing.T) {
+	open := write_file(t, "open.fm", transmute([]u8) string("old\n"))
+	closed := write_file(t, "closed.fm", transmute([]u8) string("old\n"))
+	s, app := start(t, {{path = open}})
+	session.wait_until(s, app, doc_ready, "the origin is ready")
+	d := current_doc(app)
+	app.lpf.entry.active, app.lpf.entry.requested = d.id, d.id
+	reply := action_transaction_test_reply(t, app, {closed}, true)
+	if reply == nil { return }
+	defer lpf_action_drop_reply(reply, 0)
+	if !testing.expect(t, lpf_action_commit(app, reply), "start the disk transition") { return }
+	if !testing.expect(t, tasks.wait_rest(&app.io, 5 * time.Second), "finish the disk write before clearing the entry") { return }
+	lpf_entry_clear(app)
+	action_transaction_test_wait(s, app)
+	action_transaction_test_disk(t, closed, "old\n")
+	testing.expect_value(t, whole(d), "old\n")
+	testing.expect_value(t, d.undo.count, 0)
+}
+
+@(test)
+lpf_action_transaction_opens_restored_file :: proc(t: ^testing.T) {
+	open := write_file(t, "open.fm", transmute([]u8) string("old\n"))
+	closed := write_file(t, "closed.fm", transmute([]u8) string("old\n"))
+	s, app := start(t, {{path = open}})
+	session.wait_until(s, app, doc_ready, "the origin is ready")
+	origin := current_doc(app)
+	reply := action_transaction_test_reply(t, app, {closed}, true)
+	if reply == nil { return }
+	defer lpf_action_drop_reply(reply, 0)
+	if !testing.expect(t, lpf_action_commit(app, reply), "start the disk transition") { return }
+	if !testing.expect(t, tasks.wait_rest(&app.io, 5 * time.Second), "finish the disk write before handling the reply") { return }
+	action_transaction_test_disk(t, closed, "new\n")
+	open_request(app, {path = closed})
+	action_transaction_test_wait(s, app)
+	session.wait_until(s, app, doc_ready, "the newly opened tab reads the restored file")
+	action_transaction_test_disk(t, closed, "old\n")
+	testing.expect_value(t, whole(current_doc(app)), "old\n")
+	testing.expect_value(t, whole(origin), "old\n")
+	testing.expect_value(t, origin.undo.count, 0)
+}
+
+@(test)
+lpf_action_transaction_closed_only_history :: proc(t: ^testing.T) {
+	open := write_file(t, "open.fm", transmute([]u8) string("origin\n"))
+	closed := write_file(t, "closed.fm", transmute([]u8) string("old\n"))
+	s, app := start(t, {{path = open}})
+	session.wait_until(s, app, doc_ready, "the origin is ready")
+	d := current_doc(app)
+	revision := d.revision
+	reply := action_transaction_test_reply(t, app, {closed}, false)
+	if reply == nil { return }
+	defer lpf_action_drop_reply(reply, 0)
+	if !testing.expect(t, lpf_action_commit(app, reply), "start a change with no open targets") { return }
+	action_transaction_test_wait(s, app)
+	testing.expect_value(t, d.undo.count, 1)
+	action_transaction_test_disk(t, closed, "new\n")
+	session.key(s, .Z, {.Ctrl})
+	action_transaction_test_wait(s, app)
+	action_transaction_test_disk(t, closed, "old\n")
+	session.key(s, .Z, {.Ctrl, .Shift})
+	action_transaction_test_wait(s, app)
+	action_transaction_test_disk(t, closed, "new\n")
+	testing.expect_value(t, whole(d), "origin\n")
+	testing.expect_value(t, d.revision, revision)
+
+	opened := doc_new(app, closed)
+	doc_history_command(app, d, false)
+	testing.expect(t, app.lpf_action_transaction == nil, "opening a closed target blocks grouped undo")
+	doc_remove(app, opened)
+	action_transaction_test_disk(t, closed, "new\n")
+}
+
+@(test)
+lpf_action_transaction_shutdown_restores_unpublished_files :: proc(t: ^testing.T) {
+	open := write_file(t, "open.fm", transmute([]u8) string("old\n"))
+	closed := write_file(t, "closed.fm", transmute([]u8) string("old\n"))
+	app := app_open({paths = {{path = open}}, headless = true, size = {900, 640}})
+	if !testing.expect(t, app != nil, "open headless Plume") { return }
+	defer if app != nil { app_close(app) }
+	if !testing.expect(t, tasks.wait_rest(&app.io, 5 * time.Second), "finish reading the origin") { return }
+	app_step(app)
+	if !testing.expect(t, doc_ready(nil, app), "publish the origin") { return }
+	reply := action_transaction_test_reply(t, app, {closed}, true)
+	if reply == nil { return }
+	defer lpf_action_drop_reply(reply, 0)
+	if !testing.expect(t, lpf_action_commit(app, reply), "start the disk transition") { return }
+	if !testing.expect(t, tasks.wait_rest(&app.io, 5 * time.Second), "finish the disk write before handling the reply") { return }
+	action_transaction_test_disk(t, closed, "new\n")
+	app_close(app)
+	app = nil
+	action_transaction_test_disk(t, closed, "old\n")
+}
+
+@(test)
+lpf_action_transaction_successive_history :: proc(t: ^testing.T) {
+	open := write_file(t, "open.fm", transmute([]u8) string("A\n"))
+	first := write_file(t, "first.fm", transmute([]u8) string("A\n"))
+	second := write_file(t, "second.fm", transmute([]u8) string("A\n"))
+	files := []string {first, second}
+	s, app := start(t, {{path = open}})
+	session.wait_until(s, app, doc_ready, "the origin is ready")
+	d := current_doc(app)
+	for replacement in ([]string {"B\n", "C\n"}) {
+		reply := action_transaction_test_reply(t, app, files, true, replacement)
+		if reply == nil { return }
+		ok := lpf_action_commit(app, reply)
+		lpf_action_drop_reply(reply, 0)
+		if !testing.expect(t, ok, "apply the next change to the same files") { return }
+		action_transaction_test_wait(s, app)
+		for file in files { action_transaction_test_disk(t, file, replacement) }
+	}
+	if !testing.expect_value(t, d.undo.count, 2) { return }
+	first_b := d.undo.data[d.undo.count - 2].workspace.disk_versions[0].after.identity
+	for expected, i in ([]string {"B\n", "A\n", "B\n", "C\n"}) {
+		session.key(s, .Z, i < 2 ? {.Ctrl} : {.Ctrl, .Shift})
+		action_transaction_test_wait(s, app)
+		testing.expect_value(t, whole(d), expected)
+		for file in files { action_transaction_test_disk(t, file, expected) }
+		if i == 0 { testing.expect(t, lpf_action_file_identity(first) != first_b, "restoring B creates a new file identity") }
+	}
+	doc_clear_history(d)
+	testing.expect_value(t, app.lpf_action_disk_versions.count, 0)
+}
+
+@(test)
+lpf_action_transaction_same_bytes_external_replacement :: proc(t: ^testing.T) {
+	open := write_file(t, "open.fm", transmute([]u8) string("A\n"))
+	closed := write_file(t, "closed.fm", transmute([]u8) string("A\n"))
+	external := write_file(t, "external.fm", transmute([]u8) string("B\n"))
+	s, app := start(t, {{path = open}})
+	session.wait_until(s, app, doc_ready, "the origin is ready")
+	d := current_doc(app)
+	for replacement, i in ([]string {"B\n", "C\n"}) {
+		reply := action_transaction_test_reply(t, app, {closed}, true, replacement)
+		if reply == nil { return }
+		ok := lpf_action_commit(app, reply)
+		lpf_action_drop_reply(reply, 0)
+		if !testing.expect(t, ok, "commit an action from a fresh disk snapshot") { return }
+		action_transaction_test_wait(s, app)
+		action_transaction_test_disk(t, closed, replacement)
+		if i == 0 {
+			identity := lpf_action_file_identity(closed)
+			if !testing.expect_value(t, os.rename(external, closed), .None) { return }
+			testing.expect(t, lpf_action_file_identity(closed) != identity, "the external replacement has a different identity")
+		}
+	}
+	session.key(s, .Z, {.Ctrl})
+	action_transaction_test_wait(s, app)
+	testing.expect_value(t, whole(d), "B\n")
+	action_transaction_test_disk(t, closed, "B\n")
+	session.key(s, .Z, {.Ctrl})
+	action_transaction_test_wait(s, app)
+	testing.expect_value(t, whole(d), "B\n")
+	action_transaction_test_disk(t, closed, "B\n")
+	testing.expect_value(t, d.undo.count, 1)
+}

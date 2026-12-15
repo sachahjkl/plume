@@ -98,16 +98,26 @@ The command palette also lists **Language actions**. **Fix All in Document** app
 If you reset an optional field, Plume omits it. Resetting a field with a default restores that value.
 An empty text value and an unchecked checkbox count as answers.
 
-An action can change several open documents on the same provider connection.
 Use **Documents** to jump to a file. Alt+F7 and Alt+Shift+F7 also move between files.
-If a document changes during review, request the action again. Plume applies the changes together. Save the files separately.
-
-To undo the group, press Ctrl+Z in any affected document. If you made later edits, undo those edits first.
-Redo also applies to the whole group. If you close or reload a member, Plume cannot undo or redo the group.
-
 The entire preview can contain up to 1 MiB of removed and inserted text and 32,768 rows.
 
-Use a provider that supports scoped LPF actions, such as Formula at revision `13e3991`.
+### Rename a Formula procedure across files
+
+1. Open the project folder. Open the file you compile, for example `main.fm`.
+2. In the command palette, select **Use Current File as Project Entry**.
+3. Put the caret on a module procedure's declaration or a call to it. Press `Ctrl+.`.
+4. Choose the rename action. Enter the new name and review all affected files.
+
+Formula follows imports from the selected entry. It uses unsaved text from open tabs.
+Only references to that procedure change. Comments, strings and unrelated names stay intact.
+To stop using the entry, select **Clear Project Entry**.
+
+When you apply the changes, Plume checks the preview again. If the changes differ, request a new preview.
+Plume saves files marked **On disk** without opening tabs. Save open documents as usual.
+
+To undo the group, press Ctrl+Z in any affected document. If you made later edits, undo those edits first.
+Redo also applies to the whole group. Keep the affected tabs open. If you reload one, Plume loses the group history.
+If you opened a file marked **On disk** after the rename, close it before undoing the group.
 
 ## Finding
 

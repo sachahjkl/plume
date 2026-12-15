@@ -54,6 +54,9 @@ Step :: struct {
 Workspace_History :: struct {
 	refs: int,
 	members: []u32,
+	files: []^Lpf_Action_File,
+	disk_versions: []Lpf_Action_File_Versions,
+	anchor: u32,
 }
 
 // Consecutive edits of one kind within EDIT_GROUP_MS form one undo step.
@@ -149,13 +152,7 @@ step_free :: proc(s: Step) {
 	text.release(s.version)
 	memory.free(s.sels, os.heap_allocator())
 	text.release(s.expected)
-	if group := s.workspace; group != nil {
-		group.refs -= 1
-		if group.refs == 0 {
-			memory.free_slice(group.members, os.heap_allocator())
-			memory.free(group, os.heap_allocator())
-		}
-	}
+	workspace_history_release(s.workspace)
 }
 
 // The text given to the document: a new version, the selections kept where they fit. "saved": it is what the file holds.
@@ -208,6 +205,12 @@ history_capture :: proc(d: ^Doc, allocator: Allocator) -> (Step, bool) {
 	sels, err := slice.clone(collections.to_slice(&d.sels), allocator)
 	if err != .None { return {}, false }
 	return {version = text.retain(d.version), sels = sels, primary = d.primary}, true
+}
+
+history_selection_current :: proc(d: ^Doc, step: Step) -> bool {
+	if len(step.sels) != d.sels.count || step.primary != d.primary { return false }
+	for sel, i in step.sels { if sel != d.sels.data[i] { return false } }
+	return true
 }
 
 history_add_undo :: proc(d: ^Doc, step: Step) {

@@ -1,0 +1,97 @@
+#module plume
+
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:testing"
+#import "trame:testkit"
+session :: #import "trame:testkit/session"
+
+@(test)
+lpf_entry_checks_canonical_scope_and_routes :: proc(t: ^testing.T) {
+	dir := lpf_project_canonical(testkit.temp_folder(t, "lpf-entry-routes"))
+	root := fmt.temp("{}/project", dir)
+	sibling := fmt.temp("{}/project-other", dir)
+	folders := [2]string {root, sibling}
+	for folder in folders {
+		if !testing.expect_value(t, os.make_directory_all(folder), os.Error.None) { return }
+	}
+	main := fmt.temp("{}/main.fm", root)
+	helper := fmt.temp("{}/helper.fm", root)
+	outside := fmt.temp("{}/main.fm", sibling)
+	paths := [3]string {main, helper, outside}
+	for path in paths {
+		if !testing.expect_value(t, os.write_entire_file(path, nil), os.Error.None) { return }
+	}
+	main, helper, outside = lpf_project_canonical(main), lpf_project_canonical(helper), lpf_project_canonical(outside)
+	root = lpf_project_canonical(root)
+	testing.expect_value(t, lpf_entry_document(root, main), main)
+	testing.expect_value(t, lpf_entry_document(root, outside), "")
+	testing.expect_value(t, lpf_entry_document(root, root), "")
+	row := Lpf_Association {language = "formula", binary = "formula"}
+	project := Lpf_Endpoint {binary = row.binary, analysis_root = root}
+	local := Lpf_Endpoint {binary = row.binary}
+	r := Lpf_Router {entry = {id = 1, folder = root, row = &row, endpoint = &project}}
+	r.endpoints = collections.array_make(^Lpf_Endpoint, 2, context.temp_allocator)
+	collections.append(&r.endpoints, &local)
+	collections.append(&r.endpoints, &project)
+	r.routes = collections.array_make(Lpf_Route, 3, context.temp_allocator)
+	collections.append(&r.routes, {id = 1, row = &row, endpoint = &project, spelled = main, canonical = main})
+	collections.append(&r.routes, {id = 2, row = &row, endpoint = &local, spelled = helper, dirty = true})
+	collections.append(&r.routes, {id = 3, row = &row, endpoint = &local, spelled = outside, dirty = true})
+	target, canonical := lpf_route_destination(&r, &r.routes.data[1])
+	testing.expect(t, target == &project && canonical == helper, "route a sibling to the entry connection")
+	target, canonical = lpf_route_destination(&r, &r.routes.data[2])
+	testing.expect(t, target == &local && canonical == "", "keep a sibling folder on the local connection")
+	testing.expect(t, !lpf_entry_complete(&r), "refuse discovery with a modified file on another connection")
+	r.routes.data[1].endpoint = &project
+	r.routes.data[1].canonical = helper
+	testing.expect(t, lpf_entry_complete(&r), "allow discovery with in-scope edits on the entry connection")
+	r.routes.data[2].spelled = fmt.temp("{}/missing.fm", root)
+	testing.expect(t, !lpf_entry_complete(&r), "refuse discovery when a modified in-scope file cannot be routed")
+	r.routes.data[2].spelled = helper
+	testing.expect(t, !lpf_entry_complete(&r), "refuse an ambiguous canonical path")
+}
+
+@(test)
+lpf_entry_selection_lifecycle :: proc(t: ^testing.T) {
+	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" { return }
+	folder := lpf_project_canonical(testkit.temp_folder(t, "lpf-entry-ui"))
+	path := fmt.temp("{}/main.fm", folder)
+	if !testing.expect_value(t, os.write_entire_file(path, transmute([]u8) "#module sample\nvalue :: 1\n"), os.Error.None) { return }
+	s, app := start(t, []Open_Request {{path = path}}, {1200, 680})
+	session.wait_until(s, app, doc_ready, "the entry document is loaded")
+	lpf_start(app)
+	d := current_doc(app)
+	if !testing.expect(t, !lpf_entry_available(app, d), "no current folder") { return }
+
+	folder_set(app, folder)
+	generation := app.lpf.generation
+	action_run(app, .Use_Project_Entry)
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+		return app.lpf.entry.active != 0
+	}, "the project entry is selected")
+	testing.expect_value(t, app.lpf.entry.active, d.id)
+	testing.expect_value(t, app.lpf.generation, generation)
+	session.wait_box(s, "project_entry_status")
+
+	action_run(app, .Clear_Project_Entry)
+	testing.expect_value(t, app.lpf.entry.active, u32(0))
+	action_run(app, .Use_Project_Entry)
+	session.wait_box(s, "project_entry_status")
+	folder_set(app, fmt.temp("{}/other", folder))
+	testing.expect_value(t, app.lpf.entry.active, u32(0))
+	folder_set(app, folder)
+	action_run(app, .Use_Project_Entry)
+	session.wait_box(s, "project_entry_status")
+	save_ask(app, d, fmt.temp("{}/renamed.fm", folder))
+	session.wait_until(s, d, proc(_: ^session.Session, d: ^Doc) -> bool {
+		return filepath.base_name(d.path) == "renamed.fm"
+	}, "Save As renames the entry document")
+	testing.expect_value(t, app.lpf.entry.active, u32(0))
+	action_run(app, .Use_Project_Entry)
+	session.wait_box(s, "project_entry_status")
+	doc_remove(app, d)
+	testing.expect_value(t, app.lpf.entry.active, u32(0))
+}

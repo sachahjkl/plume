@@ -3,6 +3,32 @@
 All notable changes to plume are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.18.0] - 2026-12-15 22:39
+
+### Added
+- **Rename Formula procedures across files.** Choose the project entry and review every affected file, including files without tabs. Apply or undo the changes together.
+- **Language actions across open documents.** Review all changes together. Apply, undo or redo the group from any affected document.
+- **Native Formula analyzers.** Review a folder’s native packs before allowing them to run. Revoke access to return to built-in checks.
+- **Control recipes from the terminal.** Stop or rerun a recipe and jump to reported locations. Each tab shows its process state.
+- **Preview language actions.** Press `Ctrl+.` at the caret or click the lightbulb beside a diagnostic. Choose a fix or refactoring. Review the changes in the editor and undo them in one step.
+
+### Changed
+- **Review matches and Git changes.** Search controls show progress and match position. Git previews highlight the changed text and ask before discarding it.
+- **Navigate code from the keyboard.** Move through symbols and references with the arrow keys. Signature help identifies the active parameter. Diagnostic popups separate messages from source locations.
+- **Switch Markdown views without losing your place.** Select source, split view or preview in the title bar.
+- **Manage language providers by extension.** Review each provider’s state, edit its association or restart it from the row menu.
+- **Start from the welcome screen.** Open recent files or run a command. Tabs distinguish unsaved and external changes. Narrow windows group format controls in one menu.
+- **Compare code colours in Settings.** Each scheme shows the same code sample in the current light or dark mode. Comments and line numbers have more contrast.
+- **Review language actions at a glance.** Set Boolean options with checkboxes. Switch between unified and side-by-side previews with the layout icons. Move between changes and see the changed text within each line.
+
+### Fixed
+- **Editor scrollbars stay inside the document.** Resizing the editor no longer draws a scrollbar over the status bar.
+- **Readable tooltips.** Text in the preview layout switch now has space on all sides.
+- **Restarting a language provider dismisses old completions.** Plume rejects stale edits before changing the document or its undo history.
+
+### Security
+- **Opening a folder no longer runs Odin tools.** Plume reads recipe declarations without executing project tools. Add tool commands to .plume/recipes to run them explicitly.
+
 ## [0.17.0] - 2026-12-14 01:45
 
 ### Added
@@ -254,6 +280,7 @@ and the versions follow [semantic versioning](https://semver.org/).
 ### Added
 - **Plume, a text editor for code and prose.** A file opens with its text in the first frame, a large one shows its start while the rest is read. Tabs and panes, colour schemes dark and light, several carets and a column, find and replace with patterns and inside the selection, find in the folder's files, the folder's tree, the lines changed since the last commit with their preview, folding, wrap, minimap, rulers and guides. The session keeps the tabs and their unsaved text; a file changed on the disk is read again or you choose. Encodings and line endings are kept and switched from the status bar. plume file:12:5 opens a file at a line, in the running window, and a name with no file opens empty for the save to make it. A save never leaves a file half written, keeps its mode and its links, never writes over what another program wrote since, and never writes a character its encoding cannot hold.
 
+[0.18.0]: https://github.com/sachahjkl/plume/releases/tag/v0.18.0
 [0.17.0]: https://github.com/sachahjkl/plume/releases/tag/v0.17.0
 [0.16.1]: https://github.com/sachahjkl/plume/releases/tag/v0.16.1
 [0.16.0]: https://github.com/sachahjkl/plume/releases/tag/v0.16.0

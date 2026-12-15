@@ -218,7 +218,9 @@ lpf_action_disk_stage :: proc(disk: ^Lpf_Action_File_Disk, output: []u8) -> bool
 	size: win.DWORD
 	_ = GetKernelObjectSecurity(disk.target, LPF_ACTION_DACL, nil, 0, &size)
 	if size == 0 { return false }
-	descriptor, alloc_err := memory.make_slice(u8, int(size), context.temp_allocator)
+	// Windows probes the descriptor on a DWORD boundary. A byte slice can start
+	// at an unaligned offset after the path strings in the worker arena.
+	descriptor, alloc_err := memory.make_slice(win.DWORD, (int(size) + 3) / 4, context.temp_allocator)
 	if alloc_err != .None ||
 	!GetKernelObjectSecurity(disk.target, LPF_ACTION_DACL, raw_data(descriptor), size, &size) {return false}
 	security   := win.SECURITY_ATTRIBUTES {nLength = u32(size_of(win.SECURITY_ATTRIBUTES)), lpSecurityDescriptor = raw_data(descriptor)}

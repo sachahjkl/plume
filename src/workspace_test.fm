@@ -24,7 +24,7 @@ workspace_welcome_opens_palette_and_recent_file :: proc(t: ^testing.T) {
 	#if SHOTS != "" { session.save_png(s, "welcome_recent_dark.png") }
 	session.click(s, "open_recent_file")
 	session.wait_until(s, app, doc_ready, "welcome reopens the recent file")
-	testing.expect_value(t, current_doc(app).path, path)
+	testing.expect_value(t, current_doc(app).path, path_clean(path))
 }
 
 @(test)

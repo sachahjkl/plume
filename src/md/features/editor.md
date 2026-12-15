@@ -9,6 +9,9 @@ A row: the margin (a box plume draws), the text (a scroll box of the toolkit aro
 rows shown), and the minimap (a box plume draws) laid over the text's right edge, left of the scroll bar. The scroll box gives the wheel, the glide of the settings, the bar and
 its autohide. The margin and the minimap read the scroll box's offset when they draw.
 
+The document area clips the dock to its current bounds. The dock uses the previous layout to place its panels.
+If the area shrinks, this clip keeps the editor and its scroll bars out of the status bar during that frame.
+
 ## Rows
 
 - A row is a line, or a part of one when lines wrap. Each block of the text keeps, in the view's cache, its lines' rows

@@ -7,6 +7,7 @@ fmt :: #import "std:format"
 #import "std:log"
 #import "std:math"
 #import "std:os"
+filepath :: #import "std:path"
 #import "std:slice"
 #import "std:strings"
 #import "std:testing"
@@ -667,6 +668,54 @@ a_floating_tab_closes_by_its_cross :: proc(t: ^testing.T) {
 	session.click(s, "dock_close")
 	session.frames(s, 2)
 	testing.expect_value(t, app.docs.count, 0)
+}
+
+@(test)
+editor_scrollbar_stays_above_status_during_resize :: proc(t: ^testing.T) {
+	short := write_file(t, "short.txt", transmute([]u8) string("one\ntwo\nthree\n"))
+	b     := strings.builder_make(0, context.temp_allocator)
+	for i in 0..<120 { fmt.write(&b, "line {}\n", i) }
+	long := write_file(t, "long.txt", transmute([]u8) strings.to_string(&b))
+	s, app := start(t, []Open_Request {{path = short}}, {1200, 680})
+	folder_set(app, filepath.parent(short))
+	session.wait_box(s, "files_head")
+	session.wait_until(s, app, doc_ready, "short file is ready")
+
+	for path, i in ([2]string {short, long}) {
+		width := i == 0 ?1200: 560
+		session.resize(s, {width, 680})
+		open_request(app, {path = path})
+		session.wait_until(s, app, doc_ready, "file is ready")
+		session.wait_box(s, "files_head")
+		session.wait_until(s, app, editor_scrollbar_layout_ready, "editor fits above the status bar before resize")
+
+		sb := ui.box_from_key(ui.Key(current_doc(app).view.box_key))
+		if !testing.expect(t, sb != nil, "the editor has a scroll box") { return }
+		track, _, has_bar := ui.scrollbar_rects(sb)
+		if !testing.expect(t, has_bar, "the editor shows a vertical scroll bar") { return }
+		x := int((track.min.x + track.max.x) * 0.5)
+
+		// Keep the first frame after the resize; the dock still has the old panel sizes in that frame.
+		platform.set_size(s.win, {width, 460})
+		session.frame(s)
+		status := session.get(s, "status_bar").rect
+		first  := session.capture(s)
+		testing.expect_value(t, first.height, 460)
+		testing.expect_value(t, status.max.y, f32(first.height))
+		session.wait_until(s, app, editor_scrollbar_layout_ready, "editor fits above the status bar after resize")
+		settled := session.capture(s)
+		for y in int(status.min.y)..<int(status.max.y) {
+			if !testing.expectf(t, session.near(session.pixel(first, x, y), session.pixel(settled, x, y)),
+				"window width {}: the scroll bar does not change the status pixel at {}, {}", width, x, y) { break }
+		}
+	}
+}
+
+@(private = "file")
+editor_scrollbar_layout_ready :: proc(s: ^session.Session, app: ^App) -> bool {
+	dock := ui.box_from_key(app.dock.space_key)
+	sb := ui.box_from_key(ui.Key(current_doc(app).view.box_key))
+	return dock != nil && sb != nil && sb.rect.max.y == dock.rect.max.y
 }
 
 // The caret's glide is in the content's coordinates: a key moves its target by a cell, a scroll does not move it (a

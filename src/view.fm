@@ -93,7 +93,8 @@ build_page :: proc(app: ^App, em: f32) {
 	ui.next({width = ui.fill(), height = ui.fill()})
 	if ui.views_dock(&app.views, BODY_SPACE, { content = true, bottom_span = .Content }) {
 		ui.next({width = ui.fill(), height = ui.fill()})
-		if ui.row(id = "###body") { dock_build(app, em, slot) }
+		// The dock places panels from the previous layout. Clip them to the space this frame leaves.
+		if ui.row(flags = {.Clip}, id = "###body") { dock_build(app, em, slot) }
 	}
 	search_bar_build(app, em)
 	if app.lpf.show_timeline { lpf_timeline_build(app, em) }

@@ -135,6 +135,9 @@ lpf_route :: proc(r: ^Lpf_Router, request: Lpf_Cmd) {
 	}
 
 	if cmd.kind != .Open_Doc && cmd.kind != .Sync_Doc {
+		if old == nil && cmd.kind == .Query_Actions && r.catalog != nil {
+			lpf_action_post_failure(r.catalog.app, cmd.action, .Unavailable)
+		}
 		if cmd.kind == .Close_Doc && index >= 0 { _ = collections.unordered_remove(&r.routes, index) }
 		lpf_dispatch(old, cmd)
 		return

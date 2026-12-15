@@ -20,6 +20,7 @@ CLICK_MS :: 450
 
 // A click or drag can move the selection before the text reaches the editor.
 editor_type_early :: proc(app: ^App) {
+	if d := current_doc(app); d != nil && lpf_actions_visible(app, d) { return }
 	st := &app.main.state
 	if st.typed.count == 0 || ui.focus_key() != app.editor_key || app.current != app.editor_doc { return }
 	if ui.mouse_pressed() || ui.mouse_pressed(.Right) || ui.mouse_pressed(.Middle) { return }
@@ -59,6 +60,7 @@ editor_input :: proc(app: ^App, d: ^Doc, c: ^ui.Box, sb: ^ui.Box, e: ^Editor_Dra
 	pointer_input(app, d, c, sb, sig)
 	if ui.focus_key() != c.key { return }
 	if d.version == nil { return }
+	if lpf_actions_visible(app, d) { return }
 	if lpf_comp_keys(app, d) { return }
 	if parameter_keys(app, d) { return }
 	if ui.key_press(.Escape) && (app.lpf.sig.open || app.lpf.symbols.open || app.lpf.refs.open) {

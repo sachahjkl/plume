@@ -1,0 +1,394 @@
+#module plume
+
+#import "std:collections"
+#import "std:devenv/actions"
+wire :: #import "std:devenv/lpf/wire"
+lpf_tr :: #import "std:devenv/lpf/transport"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:text/unicode"
+diff :: #import "trame:diff"
+syntax :: #import "trame:syntax"
+#import "trame:ui"
+text :: #import "text"
+
+LPF_ACTION_DIFF_BYTES :: 1024 * 1024
+LPF_ACTION_DIFF_ROWS :: 32_768
+
+worker_actions_reset :: proc(w: ^Lpf_Worker) {
+	if w.action_ticket != nil {
+		w.action_ticket.invalid.store(true, .Release)
+		lpf_action_ticket_release(w.action_ticket)
+	}
+	w.action_ticket, w.action_pending, w.action_list = nil, {}, {}
+}
+
+worker_action_cancel_request :: proc(w: ^Lpf_Worker, request: wire.Msg_Header, slot: wire.Query_Slot) {
+	if request.req_id == 0 || w.sup.channel.ctrl == nil { return }
+	channel  := &w.sup.channel
+	w.req_id += 1
+	// Supersede both slots even when the ring is full or the next Cancel overwrites cancel_req_id.
+	wire.query_publish(channel.ctrl, slot, w.req_id)
+	wire.cancel_publish(channel.ctrl, request.req_id)
+	payload, _ := wire.encode_cancel(w.tx_buf, request.req_id)
+	if lpf_tr.host_push(channel, { kind = .Cancel, req_id = w.req_id }, payload) == .None { w.tx_frames += 1 }
+}
+
+worker_actions_cancel :: proc(w: ^Lpf_Worker) {
+	if w.action_pending.kind == .Resolve_Action { worker_action_cancel_request(w, w.action_pending, .Resolve_Action) }
+	worker_action_cancel_request(w, w.action_list, .Actions)
+	worker_actions_reset(w)
+}
+
+worker_actions_document_changed :: proc(w: ^Lpf_Worker, id: u32) {
+	if w.action_ticket != nil && w.action_ticket.doc_id == id { worker_actions_cancel(w) }
+}
+
+worker_action_send :: proc(w: ^Lpf_Worker, kind: wire.Msg_Kind, slot: wire.Query_Slot, d: ^Lpf_Worker_Doc, payload: []u8) {
+	channel  := &w.sup.channel
+	w.req_id += 1
+	header   := wire.Msg_Header {kind = kind, doc_id = d.lpf_id, req_id = w.req_id, rev = d.rev}
+	wire.query_publish(channel.ctrl, slot, header.req_id)
+	if lpf_tr.host_push(channel, header, payload) != .None {
+		lpf_action_post_failure(w.client.app, w.action_ticket, .Provider)
+		return
+	}
+	w.tx_frames     += 1
+	w.action_pending = header
+	if kind == .Query_Actions { w.action_list = header }
+}
+
+worker_action_list :: proc(w: ^Lpf_Worker) {
+	ticket := w.action_ticket
+	if ticket.invalid.load(.Acquire) { return }
+	if w.sup.channel.ctrl == nil {
+		lpf_action_post_failure(w.client.app, ticket, .Unavailable)
+		return
+	}
+	if w.action_caps & wire.CAP_ACTIONS == 0 {
+		lpf_action_post_failure(w.client.app, ticket, .Unsupported)
+		return
+	}
+	d := worker_find_doc_by_plume(w, ticket.doc_id)
+	if d == nil || d.rev != ticket.revision || d.version != ticket.source {
+		lpf_action_post_failure(w.client.app, ticket, .Stale)
+		return
+	}
+	start := text.pos_to_byte(d.version, sel_lo(ticket.range))
+	end   := text.pos_to_byte(d.version, sel_hi(ticket.range))
+	if u64(end) > 0xffff_ffff {
+		lpf_action_post_failure(w.client.app, ticket, .Invalid)
+		return
+	}
+	payload, _ := wire.encode_query_actions(w.tx_buf, u32(start), u32(end - start))
+	worker_action_send(w, .Query_Actions, .Actions, d, payload)
+}
+
+worker_action_resolve :: proc(w: ^Lpf_Worker, input: ^Lpf_Action_Input) {
+	ticket := w.action_ticket
+	d      := worker_find_doc_by_plume(w, ticket.doc_id)
+	if w.action_caps & wire.CAP_ACTIONS == 0 || w.sup.channel.ctrl == nil || w.action_list.req_id == 0 ||
+	w.action_pending.req_id != 0 || d == nil || d.rev != ticket.revision || d.version != ticket.source {
+		lpf_action_post_failure(w.client.app, ticket, .Stale)
+		return
+	}
+	buf         := w.tx_buf[:min(len(w.tx_buf), int(wire.ring_max_payload(w.sup.channel.ed_ring)))]
+	payload, ok := wire.encode_resolve_action(buf, input.handle, input.owner, input.id, input.scope, input.values)
+	if !ok {
+		lpf_action_post_failure(w.client.app, ticket, .Invalid)
+		return
+	}
+	worker_action_send(w, .Resolve_Action, .Resolve_Action, d, payload)
+}
+
+lpf_action_reply_matches :: proc(request, reply: wire.Msg_Header) -> bool {
+	if request.req_id == 0 || request.req_id != reply.req_id || request.doc_id != reply.doc_id ||
+	request.rev != reply.rev || reply.flags != wire.FLAG_FINAL {return false}
+	return reply.kind == .Error_Response ||
+	(request.kind == .Query_Actions && reply.kind == .Actions_Result) ||
+	(request.kind == .Resolve_Action && reply.kind == .Action_Result)
+}
+
+worker_action_receive :: proc(w: ^Lpf_Worker, header: wire.Msg_Header, payload: []u8) {
+	request := w.action_pending
+	ticket  := w.action_ticket
+	if ticket == nil || ticket.invalid.load(.Acquire) || !lpf_action_reply_matches(request, header) { return }
+	w.action_pending = {}
+	reply := lpf_action_reply_new(w.client.app, ticket)
+	if len(payload) > int(wire.ring_max_payload(w.sup.channel.prov_ring)) {
+		reply.failure = .Invalid
+	} else if header.kind == .Error_Response {
+		error, ok    := wire.decode_error(payload)
+		reply.failure = !ok ? .Invalid: error.status == .Stale ? .Stale: .Provider
+	} else if header.kind == .Actions_Result {
+		if !lpf_action_copy_list(reply, payload) { reply.failure = .Invalid }
+	} else {
+		reply.failure = lpf_action_prepare_preview(reply, request, payload)
+	}
+	if ticket.invalid.load(.Acquire) { lpf_action_drop_reply(reply, 0); return }
+	lpf_action_post_reply(reply)
+}
+
+lpf_action_copy_list :: proc(reply: ^Lpf_Action_Reply, payload: []u8) -> bool {
+	decoded, ok := wire.decode_actions_result(payload)
+	if !ok { return false }
+	al := memory.growing_arena_allocator(&reply.arena)
+	reply.items, _ = memory.make_slice(wire.Action_Spec, decoded.action_count, al)
+
+	for &item, index in reply.items {
+		record, _ := wire.action_at(decoded, index)
+		item.handle, item.kind, item.fix_all = record.handle, record.kind, record.fix_all
+		item.owner = strings.clone(record.owner, al) or_else ""
+		item.id    = strings.clone(record.id, al) or_else ""
+		item.title = strings.clone(record.title, al) or_else ""
+		item.parameters, _ = memory.make_slice(actions.Parameter, record.parameter_count, al)
+
+		for &parameter, position in item.parameters {
+			choices: [actions.MAX_CHOICES]actions.Option
+			parameter, _    = wire.action_parameter(decoded, record.first_parameter + position, choices[:])
+			parameter.id    = strings.clone(parameter.id, al) or_else ""
+			parameter.label = strings.clone(parameter.label, al) or_else ""
+			parameter.default_value = strings.clone(parameter.default_value, al) or_else ""
+			count := len(parameter.choices)
+			parameter.choices, _ = memory.make_slice(actions.Option, count, al)
+
+			for &option, i in parameter.choices {
+				option = {strings.clone(choices[i].id, al) or_else "", strings.clone(choices[i].label, al) or_else ""}
+			}
+		}
+	}
+
+	reply.listed = true
+	return true
+}
+
+lpf_action_prepare_preview :: proc(reply: ^Lpf_Action_Reply, request: wire.Msg_Header, payload: []u8) -> Lpf_Action_Failure {
+	decoded, ok := wire.decode_action_result(payload)
+	if !ok || !wire.action_result_matches_request(decoded, request, wire.CAP_ACTIONS) { return .Invalid }
+	al := memory.growing_arena_allocator(&reply.arena)
+	if decoded.error_count > 0 {
+		reply.errors, _ = memory.make_slice(wire.Action_Error, decoded.error_count, al)
+
+		for &error, i in reply.errors {
+			record, _ := wire.action_error(decoded, i)
+			error      = {strings.clone(record.id, al) or_else "", strings.clone(record.message, al) or_else ""}
+		}
+
+		return .None
+	}
+	doc, _  := wire.action_document(decoded, 0)
+	source  := reply.ticket.source
+	scratch := memory.growing_arena_make(os.heap_allocator())
+	defer memory.growing_arena_destroy(&scratch)
+	c := context
+	c.temp_allocator = memory.growing_arena_allocator(&scratch)
+	push_context c {
+		edits := collections.array_make(text.Edit, doc.edit_count, context.temp_allocator)
+		ops   := collections.array_make(Lpf_Edit_Op, doc.edit_count, al)
+		previous: wire.Edit_Input
+		used := 0
+		size := i64(source.bytes)
+
+		for index in 0..<doc.edit_count {
+			if reply.ticket.invalid.load(.Acquire) { return .Stale }
+			edit, _ := wire.action_edit(decoded, doc.first_edit + index)
+			if index > 0 && edit == previous { continue }
+			previous = edit
+			end     := u64(edit.start) + u64(edit.old_len)
+			if end > u64(source.bytes) || !version_byte_boundary(source, int(edit.start)) ||
+			!version_byte_boundary(source, int(end)) {return .Invalid}
+			cost := u64(edit.old_len) + u64(len(edit.new_text))
+			if u64(used) + cost > LPF_ACTION_DIFF_BYTES { return .Preview_Limit }
+			used     += int(cost)
+			from, to := text.byte_to_pos(source, int(edit.start)), text.byte_to_pos(source, int(end))
+			before   := text.text_between(source, from, to, context.temp_allocator)
+			if before == edit.new_text { continue }
+			size        += i64(len(edit.new_text)) - i64(edit.old_len)
+			replacement := strings.clone(edit.new_text, al) or_else ""
+			collections.append(&edits, {from, to, replacement})
+			collections.append(&ops, {edit.start, edit.old_len, replacement})
+		}
+
+		if ops.count == 0 || size > 0xffff_ffff { return .Invalid }
+		candidate := text.replace_many(source, collections.to_slice(&edits))
+		reply.preview.candidate = candidate
+		reply.preview.selection = lpf_action_map_selection(source, candidate, reply.ticket.selection, collections.to_slice(&ops))
+		reply.preview.ops       = collections.to_slice(&ops)
+		return lpf_action_diff(reply, collections.to_slice(&edits), al)
+	}
+	return .None
+}
+
+lpf_action_map_selection :: proc(source, candidate: ^text.Version, selection: Sel, ops: []Lpf_Edit_Op) -> Sel {
+	lo   := text.pos_to_byte(source, sel_lo(selection))
+	hi   := text.pos_to_byte(source, sel_hi(selection))
+	from := text.byte_to_pos(candidate, lpf_action_map_offset(ops, lo, lo == hi ? .Caret: .Start))
+	to   := text.byte_to_pos(candidate, lpf_action_map_offset(ops, hi, lo == hi ? .Caret: .End))
+	if text.pos_less(selection.head, selection.anchor) { return { anchor = to, head = from, cells = -1 } }
+	return {anchor = from, head = to, cells = -1}
+}
+
+Lpf_Action_Edge :: enum u8 { Start, End, Caret }
+
+lpf_action_map_offset :: proc(ops: []Lpf_Edit_Op, offset: int, edge: Lpf_Action_Edge) -> int {
+	delta := 0
+
+	for op in ops {
+		start, length := int(op.start), len(op.new_text)
+		if offset < start { break }
+		if offset == start {
+			// An insertion at a selection boundary stays outside the selected text.
+			if op.old_len == 0 && edge != .End { return start + delta + length }
+			return start + delta
+		}
+		if offset < start + int(op.old_len) { return start + delta + (edge == .Start ?0: length) }
+		delta += length - int(op.old_len)
+	}
+
+	return offset + delta
+}
+
+Lpf_Action_Hunk :: struct {
+	old_first, old_end, new_first, new_end: int,
+}
+
+lpf_action_diff :: proc(reply: ^Lpf_Action_Reply, edits: []text.Edit, allocator: Allocator) -> Lpf_Action_Failure {
+	hunks := collections.array_make(Lpf_Action_Hunk, len(edits), context.temp_allocator)
+	old   := reply.ticket.source
+	new   := reply.preview.candidate
+	delta := 0
+
+	for op, i in reply.preview.ops {
+		start := int(op.start) + delta
+		hunk := Lpf_Action_Hunk {
+			edits[i].from.line, edits[i].to.line + 1,
+			text.byte_to_pos(new, start).line, text.byte_to_pos(new, start + len(op.new_text)).line + 1,
+		}
+		delta += len(op.new_text) - int(op.old_len)
+		if hunks.count > 0 {
+			last := &hunks.data[hunks.count - 1]
+			if hunk.old_first < last.old_end || hunk.new_first < last.new_end {
+				last.old_end = max(last.old_end, hunk.old_end)
+				last.new_end = max(last.new_end, hunk.new_end)
+				continue
+			}
+		}
+		collections.append(&hunks, hunk)
+	}
+
+	builder := Lpf_Action_Diff_Builder {
+		reply = reply,
+		rows  = collections.array_make(Lpf_Action_Diff_Row, len(edits) * 2, allocator),
+		spans = collections.array_make(syntax.Span, 16, context.temp_allocator),
+	}
+	CONTEXT_LINES :: 2
+	old_at, new_at := 0, 0
+
+	for hunk in collections.to_slice(&hunks) {
+		h := hunk
+
+		for h.old_first < h.old_end && h.new_first < h.new_end &&
+		text.line(old, h.old_first) == text.line(new, h.new_first) {
+			h.old_first += 1
+			h.new_first += 1
+		}
+
+		for h.old_end > h.old_first && h.new_end > h.new_first &&
+		text.line(old, h.old_end - 1) == text.line(new, h.new_end - 1) {
+			h.old_end -= 1
+			h.new_end -= 1
+		}
+
+		if h.old_first == h.old_end && h.new_first == h.new_end { continue }
+		before := min(h.old_first - old_at, h.new_first - new_at)
+		if builder.rows.count > 0 && before > 2 * CONTEXT_LINES {
+			if !lpf_action_diff_context(&builder, old, old_at, new_at, CONTEXT_LINES) { return .Preview_Limit }
+			collections.append(&builder.rows, Lpf_Action_Diff_Row {line = {kind = .Gap}})
+		}
+		if builder.rows.count == 0 || before > 2 * CONTEXT_LINES { before = min(before, CONTEXT_LINES) }
+		if !lpf_action_diff_context(&builder, old, h.old_first - before, h.new_first - before, before) { return .Preview_Limit }
+
+		for i in h.old_first..<h.old_end {
+			if !lpf_action_diff_line(&builder, { kind = .Removed, text = text.line(old, i), old_no = i + 1 }) { return .Preview_Limit }
+		}
+
+		for i in h.new_first..<h.new_end {
+			if !lpf_action_diff_line(&builder, { kind = .Added, text = text.line(new, i), new_no = i + 1 }) { return .Preview_Limit }
+		}
+
+		old_at, new_at = h.old_end, h.new_end
+	}
+
+	trailing := min(CONTEXT_LINES, text.line_count(old) - old_at, text.line_count(new) - new_at)
+	if !lpf_action_diff_context(&builder, old, old_at, new_at, trailing) { return .Preview_Limit }
+	reply.preview.rows = collections.to_slice(&builder.rows)
+	lines, _ := memory.make_slice(diff.Line, builder.rows.count, context.temp_allocator)
+
+	for row, i in reply.preview.rows { lines[i] = row.line }
+
+	reply.preview.split_rows = diff.split_rows(lines, allocator)
+	return .None
+}
+
+Lpf_Action_Diff_Builder :: struct {
+	reply: ^Lpf_Action_Reply,
+	rows:  collections.Array(Lpf_Action_Diff_Row),
+	spans: collections.Array(syntax.Span),
+	bytes: int,
+}
+
+lpf_action_diff_context :: proc(b: ^Lpf_Action_Diff_Builder, source: ^text.Version, old, new, count: int) -> bool {
+	for i in 0..<count {
+		if !lpf_action_diff_line(b, { kind = .Same, text = text.line(source, old + i), old_no = old + i + 1, new_no = new + i + 1 }) { return false }
+	}
+
+	return true
+}
+
+lpf_action_diff_line :: proc(b: ^Lpf_Action_Diff_Builder, line: diff.Line) -> bool {
+	b.bytes += len(line.text)
+	if b.bytes > LPF_ACTION_DIFF_BYTES || b.rows.count >= LPF_ACTION_DIFF_ROWS ||
+	b.reply.ticket.invalid.load(.Acquire) {return false}
+	collections.clear(&b.spans)
+	if b.reply.ticket.language.highlight { syntax.spans(line.text, b.reply.ticket.language, &b.spans) }
+	tokens   := collections.to_slice(&b.spans)
+	spans, _ := memory.make_slice(syntax.Span, len(tokens), b.rows.allocator)
+	copy(spans, tokens)
+	points     := collections.array_make(Lpf_Action_Column, 0, b.rows.allocator)
+	cell, last := 0, 0
+
+	for r, i in line.text {
+		if i - last >= 256 {
+			collections.append(&points, {i, cell})
+			last = i
+		}
+		cell = lpf_action_advance_column(cell, r, b.reply.ticket.tab)
+	}
+
+	b.reply.preview.cells = max(b.reply.preview.cells, cell)
+	collections.append(&b.rows, Lpf_Action_Diff_Row {line = line, spans = spans, checkpoints = collections.to_slice(&points)})
+	return true
+}
+
+lpf_action_advance_column :: proc(cell: int, r: rune, tab: int) -> int {
+	if r == '\t' { return (cell / tab + 1) * tab }
+	return cell + text.rune_cells(r)
+}
+
+lpf_action_visible :: proc(value: string, allocator: Allocator = context.temp_allocator) -> string {
+	out := strings.builder_make(len(value), allocator)
+
+	for character in value {
+		switch {
+		case unicode.is_control_rune(character) || character == 0x061c || character == 0x200e || character == 0x200f ||
+			(character >= 0x2028 && character <= 0x202e) || (character >= 0x2066 && character <= 0x2069):
+			strings.builder_write_string(&out, "\\u{")
+			strings.builder_write_hex(&out, u64(character), uppercase = true)
+			strings.builder_write_byte(&out, '}')
+		case: strings.builder_write_rune(&out, character)
+		}
+	}
+
+	return ui.text_shown(strings.to_string(&out), allocator)
+}

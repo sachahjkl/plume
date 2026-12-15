@@ -714,6 +714,7 @@ doc_changed :: proc(app: ^App, d: ^Doc) {
 }
 
 doc_changed_local :: proc(app: ^App, d: ^Doc) {
+	lpf_actions_invalidate(app)
 	app.navigation.step_until = 0
 	if app.git_preview.open && app.git_preview.doc == d.id { git_preview_close(app) }
 	session_dirty(app)

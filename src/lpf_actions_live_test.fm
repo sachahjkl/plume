@@ -1,0 +1,92 @@
+#module plume
+
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:path"
+#import "std:strings"
+#import "std:testing"
+session :: #import "trame:testkit/session"
+#import "trame:ui"
+text :: #import "text"
+
+@(test)
+lpf_formula_actions :: proc(t: ^testing.T) {
+	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" { return }
+	body :: `#module program
+// café
+first :: proc(value: int) -> bool { return (value > 0) == true }
+second :: proc(value: int) -> bool { return (value > 0) == true }
+`
+	file   := write_file(t, "actions.fm", transmute([]u8) string(body))
+	policy := path_join({path.parent(file), ".editorconfig"})
+	rules :: "root = true\n[*.fm]\nformula_diagnostic.A1008.severity = error\n"
+	if !testing.expect_value(t, os.write_entire_file(policy, transmute([]u8) string(rules)), os.Error.None) { return }
+	s, app := start(t, []Open_Request {{path = file}}, {1440, 620})
+	session.wait_until(s, app, doc_ready, "actions.fm loaded")
+	d := current_doc(app)
+	lpf_start(app)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+			d := current_doc(app)
+			_, actionable := lpf_hint_action_at(d, 2)
+			return lpf_current_stats(app).state == .Ready && actionable
+		}, "Formula sent a diagnostic with actions")
+	match :: "(value > 0) == true"
+	first := strings.index(text.line(d.version, 2), match)
+	doc_caret(d, {2, first + len(match)})
+	d.sels.data[0].anchor = {2, first}
+	rev, undo := d.revision, d.undo.count
+	a         := &app.lpf.actions
+	focus_editor(app)
+	session.frames(s, 2)
+
+	for pass in 0..<2 {
+		if pass == 0 {
+			session.key(s, .Period, {.Ctrl})
+		} else {
+			gutter := session.wait_box(s, fmt.temp("gutter{}", d.id))
+			scroll := ui.box_of(&app.main.state, ui.Key(d.view.box_key))
+			y      := gutter.rect.min.y + d.view.pad + d.view.line_h * 2.5 - scroll.view_off.y
+			session.click_at(s, {gutter.rect.min.x + 7, y})
+		}
+		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+				return app.lpf.actions.phase == .Listed || app.lpf.actions.phase == .Failed
+			}, "Formula listed actions")
+		if !testing.expectf(t, a.phase == .Listed && len(a.items) == 1, "one comparison: {}", a.message) { return }
+		if !testing.expect(t, a.items[0].owner == "A1008" && a.items[0].fix_all, "repeatable comparison fix") { return }
+		if pass == 0 { session.frames(s, 2); session.save_png(s, "fix-list.png") }
+		if pass == 1 { session.key(s, .Right) }
+		session.key(s, .Return)
+		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+				return app.lpf.actions.phase == .Preview || app.lpf.actions.phase == .Failed
+			}, "Formula resolved the action")
+		if !testing.expectf(t, a.phase == .Preview, "preview: {}", a.message) { return }
+		testing.expect_value(t, d.revision, rev)
+		testing.expect_value(t, d.undo.count, undo)
+		session.frames(s, 2)
+		session.save_png(s, pass == 0 ?"fix.png": "fix-all.png")
+		if pass == 0 {
+			session.key(s, .Escape)
+			testing.expect(t, a.phase == .Idle && d.revision == rev, "cancel leaves the document intact")
+		} else {
+			session.click_text(s, "Side by side")
+			testing.expect(t, app.lpf.action_diff_split, "show the side-by-side diff")
+			session.save_png(s, "fix-all-split.png")
+			session.click_text(s, "Unified")
+			testing.expect(t, !app.lpf.action_diff_split, "return to the unified diff")
+		}
+	}
+
+	session.click_text(s, "Apply changes")
+	session.frames(s, 2)
+	session.save_png(s, "fixed.png")
+	testing.expect_value(t, text.line(d.version, 1), "// café")
+	selection := doc_primary(d)
+	testing.expect_value(t, selection.anchor.col, first)
+	testing.expect_value(t, selection.head.col, first + len("(value > 0)"))
+	testing.expect_value(t, text.line(d.version, 2), "first :: proc(value: int) -> bool { return (value > 0) }")
+	testing.expect_value(t, text.line(d.version, 3), "second :: proc(value: int) -> bool { return (value > 0) }")
+	testing.expect_value(t, d.undo.count, undo + 1)
+	testing.expect(t, doc_undo(d), "one undo restores both comparisons")
+
+	for row in 2..<4 { testing.expect(t, strings.contains(text.line(d.version, row), match), "comparison restored") }
+}

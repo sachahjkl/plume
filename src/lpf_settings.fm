@@ -106,6 +106,7 @@ settings_control :: proc(user: rawptr, name: string, em: f32) {
 						lpf_save_rule(app, row.extension, fmt.temp("{}=off", row.extension))
 					}
 					if row.stats.state != .Stopped && ui.button("restart", tr("Restart")).clicked {
+						lpf_actions_cancel(app)
 						path, _ := strings.clone(row.binary, os.heap_allocator())
 						lpf_enqueue(app, {kind = .Restart_Provider, path = path})
 					}

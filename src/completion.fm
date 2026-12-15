@@ -20,8 +20,7 @@ completion_at_caret :: proc(d: ^Doc, c: ^Lpf_Comp_State) -> bool {
 	return sel_empty(s) && s.head == c.caret
 }
 
-@(private = "file")
-completion_boundary :: proc(v: ^text.Version, offset: int) -> bool {
+version_byte_boundary :: proc(v: ^text.Version, offset: int) -> bool {
 	if offset < 0 || offset > v.bytes { return false }
 	p := text.byte_to_pos(v, offset)
 	l := text.line(v, p.line)
@@ -34,7 +33,7 @@ completion_apply :: proc(app: ^App, d: ^Doc, plan: wire.Decoded_Completion_Plan)
 	if plan.stop_count > MAX_PARAMETER_STOPS || plan.import_at > plan.start { return false }
 	start, end := int(plan.start), int(plan.start) + int(plan.length)
 	extra      := int(plan.import_at)
-	if !completion_boundary(d.version, start) || !completion_boundary(d.version, end) || !completion_boundary(d.version, extra) { return false }
+	if !version_byte_boundary(d.version, start) || !version_byte_boundary(d.version, end) || !version_byte_boundary(d.version, extra) { return false }
 	from, to := text.byte_to_pos(d.version, start), text.byte_to_pos(d.version, end)
 	edits: [2]text.Edit
 	n      := 0

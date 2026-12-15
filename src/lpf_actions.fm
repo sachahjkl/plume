@@ -1,0 +1,487 @@
+#module plume
+
+#import "std:collections"
+#import "std:devenv/actions"
+wire :: #import "std:devenv/lpf/wire"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+time :: #import "std:temporal"
+host :: #import "trame:host"
+diff :: #import "trame:diff"
+syntax :: #import "trame:syntax"
+#import "trame:ui"
+text :: #import "text"
+
+LPF_ACTION_WAIT_MS :: 5_000
+
+Lpf_Action_Phase :: enum u8 { Idle, Listing, Listed, Input, Resolving, Preview, Failed }
+
+// The worker invalidates its ticket before closing the connection, even if the UI has a posted preview.
+Lpf_Action_Ticket :: struct {
+	refs:    Atomic(u32),
+	invalid: Atomic(bool),
+	serial, generation: u64,
+	doc_id:    u32,
+	revision:  u64,
+	selection: Sel,
+	range:     Sel,
+	source:    ^text.Version,
+	language:  syntax.Language,
+	tab:       int,
+}
+
+Lpf_Action_Field :: struct {
+	value:      ui.Text_Edit,
+	identifier: ui.Line_Edit,
+	key:        ui.Key,
+	supplied, boolean: bool,
+	choice:  int,
+	problem: string,
+}
+
+Lpf_Actions_State :: struct {
+	phase:       Lpf_Action_Phase,
+	ticket:      ^Lpf_Action_Ticket,
+	list, reply: ^Lpf_Action_Reply,
+	items:       []wire.Action_Spec,
+	fields:      []Lpf_Action_Field,
+	preview:     ^Lpf_Action_Preview,
+	index:       int,
+	scope:       wire.Action_Scope,
+	message:     string,
+	started:     time.Monotonic_Instant,
+	selected:    int,
+	fix_all_selected, focus_form:       bool,
+	cancel_key, unified_key, split_key: ui.Key,
+	window: ^ui.State,
+	doc_id: u32,
+}
+
+Lpf_Action_Input :: struct {
+	arena:     memory.Growing_Arena,
+	handle:    u64,
+	owner, id: string,
+	scope:     wire.Action_Scope,
+	values:    []actions.Argument,
+}
+
+Lpf_Action_Diff_Row :: struct {
+	using line:  diff.Line,
+	spans:       []syntax.Span,
+	checkpoints: []Lpf_Action_Column,
+}
+
+Lpf_Action_Column :: struct { byte, cell: int }
+
+Lpf_Action_Preview :: struct {
+	candidate:  ^text.Version,
+	ops:        []Lpf_Edit_Op,
+	rows:       []Lpf_Action_Diff_Row,
+	split_rows: []diff.Row,
+	selection:  Sel,
+	cells:      int,
+}
+
+Lpf_Action_Failure :: enum u8 { None, Unavailable, Unsupported, Stale, Invalid, Preview_Limit, Provider }
+
+Lpf_Action_Reply :: struct {
+	refs:    Atomic(u32),
+	arena:   memory.Growing_Arena,
+	app:     ^App,
+	ticket:  ^Lpf_Action_Ticket,
+	listed:  bool,
+	items:   []wire.Action_Spec,
+	errors:  []wire.Action_Error,
+	preview: Lpf_Action_Preview,
+	failure: Lpf_Action_Failure,
+}
+
+lpf_action_ticket_retain :: proc(ticket: ^Lpf_Action_Ticket) -> ^Lpf_Action_Ticket {
+	_ = ticket.refs.add(1, .Relaxed)
+	return ticket
+}
+
+lpf_action_ticket_release :: proc(ticket: ^Lpf_Action_Ticket) {
+	if ticket == nil || ticket.refs.sub(1, .Acq_Rel) > 1 { return }
+	text.release(ticket.source)
+	memory.free(ticket, os.heap_allocator())
+}
+
+lpf_action_input_free :: proc(input: ^Lpf_Action_Input) {
+	if input == nil { return }
+	memory.growing_arena_destroy(&input.arena)
+	memory.free(input, os.heap_allocator())
+}
+
+lpf_action_drop_reply :: proc(raw: rawptr, _: u64) {
+	reply := (^Lpf_Action_Reply)(raw)
+	if reply == nil || reply.refs.sub(1, .Acq_Rel) > 1 { return }
+	text.release(reply.preview.candidate)
+	lpf_action_ticket_release(reply.ticket)
+	memory.growing_arena_destroy(&reply.arena)
+	memory.free(reply, os.heap_allocator())
+}
+
+lpf_action_reply_new :: proc(app: ^App, ticket: ^Lpf_Action_Ticket) -> ^Lpf_Action_Reply {
+	heap     := os.heap_allocator()
+	reply, _ := memory.new(Lpf_Action_Reply, heap)
+	reply.app = app
+	reply.refs.store(1, .Relaxed)
+	reply.ticket = lpf_action_ticket_retain(ticket)
+	reply.arena  = memory.growing_arena_make(heap)
+	return reply
+}
+
+lpf_action_hold_draw :: proc(app: ^App, reply: ^Lpf_Action_Reply) {
+	holds := &app.lpf.action_draws
+	if holds.data == nil { holds^ = collections.array_make(Lpf_Action_Draw_Hold, 1, os.heap_allocator()) }
+	_ = reply.refs.add(1, .Relaxed)
+	collections.append(holds, {reply, ui.current_state()})
+}
+
+Lpf_Action_Draw_Hold :: struct { reply: ^Lpf_Action_Reply, window: ^ui.State }
+
+lpf_action_collect_draw :: proc(l: ^Lpf_Client, window: ^ui.State) {
+	for i := l.action_draws.count - 1; i >= 0; i -= 1 {
+		hold := l.action_draws.data[i]
+		if hold.window == window {
+			lpf_action_drop_reply(hold.reply, 0)
+			_ = collections.unordered_remove(&l.action_draws, i)
+		}
+	}
+}
+
+lpf_action_drain :: proc(raw: rawptr, _: u64) {
+	l   := (^Lpf_Client)(raw)
+	_, _ = ui.post_queue_drain(&l.action_posts)
+}
+
+lpf_action_post_reply :: proc(reply: ^Lpf_Action_Reply) {
+	app := reply.app
+	if !ui.post_queue_push(&app.lpf.action_posts, lpf_action_on_reply, reply) {
+		lpf_action_drop_reply(reply, 0)
+		return
+	}
+	_ = ui.post(&app.main.state, lpf_action_drain, &app.lpf)
+}
+
+lpf_action_post_failure :: proc(app: ^App, ticket: ^Lpf_Action_Ticket, failure: Lpf_Action_Failure) {
+	reply        := lpf_action_reply_new(app, ticket)
+	reply.failure = failure
+	lpf_action_post_reply(reply)
+}
+
+lpf_actions_clear :: proc(app: ^App) {
+	l := &app.lpf
+	s := &l.actions
+	if s.ticket != nil { s.ticket.invalid.store(true, .Release) }
+	if len(s.fields) > 0 {
+		if l.action_retired_fields.data == nil {
+			l.action_retired_fields = collections.array_make([]Lpf_Action_Field, 1, os.heap_allocator())
+		}
+		collections.append(&l.action_retired_fields, s.fields)
+	}
+	lpf_action_drop_reply(s.list, 0)
+	lpf_action_drop_reply(s.reply, 0)
+	lpf_action_ticket_release(s.ticket)
+	s^ = {}
+}
+
+// A field already built this frame still receives its caret geometry during drawing.
+lpf_action_fields_collect :: proc(l: ^Lpf_Client) {
+	for fields in collections.to_slice(&l.action_retired_fields) {
+		for &field in fields { ui.text_edit_destroy(&field.value) }
+
+		for &field in fields { ui.line_edit_destroy(&field.identifier) }
+
+		memory.free(fields, os.heap_allocator())
+	}
+
+	collections.clear(&l.action_retired_fields)
+}
+
+lpf_actions_cancel :: proc(app: ^App) {
+	s := &app.lpf.actions
+	if s.phase == .Preview {
+		if d := doc_by_id(app, s.doc_id); d != nil { d.restore_scroll = true }
+	}
+	if ticket := s.ticket; ticket != nil {
+		ticket.invalid.store(true, .Release)
+		preview: ^Lpf_Action_Reply
+		if s.phase == .Preview { preview, s.reply = s.reply, nil }
+		lpf_enqueue(app, {kind = .Cancel_Action, doc_id = ticket.doc_id,
+				action = lpf_action_ticket_retain(ticket), action_reply = preview})
+	}
+	lpf_actions_clear(app)
+}
+
+lpf_action_current :: proc(app: ^App, ticket: ^Lpf_Action_Ticket) -> ^Doc {
+	if ticket == nil || ticket.serial != app.lpf.action_serial ||
+	ticket.generation != app.lpf.generation || ticket.invalid.load(.Acquire) {return nil}
+	d      := doc_by_id(app, ticket.doc_id)
+	window := app.lpf.actions.window
+	if (window == nil || window == &app.main.state || window == ui.current_state()) && app.current != ticket.doc_id { return nil }
+	if d == nil || d.id != ticket.doc_id || !doc_writable(d) ||
+	d.version != ticket.source || d.revision != ticket.revision {return nil}
+	sel := doc_primary(d)
+	if sel.anchor != ticket.selection.anchor || sel.head != ticket.selection.head { return nil }
+	return d
+}
+
+lpf_action_fail :: proc(app: ^App, message: string) {
+	window, id := app.lpf.actions.window, app.lpf.actions.doc_id
+	lpf_actions_cancel(app)
+	s := &app.lpf.actions
+	s.phase, s.message = .Failed, message
+	s.window, s.doc_id = window, id
+}
+
+lpf_action_require_current :: proc(app: ^App) -> ^Doc {
+	d := lpf_action_current(app, app.lpf.actions.ticket)
+	if d == nil { lpf_action_fail(app, tr("The action expired. List language actions again.")) }
+	return d
+}
+
+lpf_actions_invalidate :: proc(app: ^App) {
+	if app.lpf.actions.ticket != nil { lpf_action_fail(app, tr("The action expired. List language actions again.")) }
+}
+
+lpf_actions_open :: proc(app: ^App) {
+	d := current_doc(app)
+	if d != nil { lpf_actions_open_at(app, d, doc_primary(d)) }
+}
+
+lpf_actions_open_at :: proc(app: ^App, d: ^Doc, range: Sel) {
+	lpf_actions_cancel(app)
+	if !doc_writable(d) || d.results || !app.lpf.started { return }
+	lpf_hover_clear(&app.lpf)
+	lpf_comp_clear(&app.lpf)
+	lpf_sig_clear(&app.lpf)
+	lpf_symbols_clear(&app.lpf)
+	lpf_refs_clear(&app.lpf)
+	ticket      := lpf_action_ticket_new(app, d)
+	ticket.range = range
+	window      := ui.current_state()
+	if window == nil { window = &app.main.state }
+	app.lpf.actions = {phase = .Listing, ticket = ticket, doc_id = d.id, window = window, started = time.monotonic_now()}
+	lpf_enqueue(app, {kind = .Query_Actions, doc_id = d.id, action = lpf_action_ticket_retain(ticket)})
+	ui.wake_within(&app.main.state, LPF_ACTION_WAIT_MS + 1)
+}
+
+lpf_action_ticket_new :: proc(app: ^App, d: ^Doc) -> ^Lpf_Action_Ticket {
+	l    := &app.lpf
+	heap := os.heap_allocator()
+	if l.action_posts.slots == nil {
+		ui.post_queue_init(&l.action_posts, 8, .Drop_Oldest, on_drop = lpf_action_drop_reply, allocator = heap)
+	}
+	l.action_serial += 1
+	ticket, _       := memory.new(Lpf_Action_Ticket, heap)
+	ticket.refs.store(1, .Relaxed)
+	ticket.serial, ticket.generation = l.action_serial, l.generation
+	ticket.doc_id, ticket.revision   = d.id, d.revision
+	ticket.source, ticket.selection  = text.retain(d.version), doc_primary(d)
+	ticket.range = ticket.selection
+	ticket.tab   = d_tab(app, d)
+	if d.has_language { ticket.language = d.language }
+	return ticket
+}
+
+lpf_action_choose :: proc(app: ^App, index: int, scope: wire.Action_Scope) -> bool {
+	s := &app.lpf.actions
+	if s.phase != .Listed || index < 0 || index >= len(s.items) { return false }
+	if lpf_action_require_current(app) == nil { return false }
+	item := s.items[index]
+	if scope != .One && (scope != .Fix_All_Document || !item.fix_all) { return false }
+	s.phase, s.index, s.scope, s.focus_form = .Input, index, scope, true
+	s.fields, _ = memory.make_slice(Lpf_Action_Field, len(item.parameters), os.heap_allocator())
+
+	for parameter, i in item.parameters {
+		field       := &s.fields[i]
+		field.choice = -1
+		if value, ok := actions.value(item.parameters, nil, parameter.id); ok {
+			_ = lpf_action_set_argument(app, i, value, false)
+		}
+	}
+
+	if len(s.fields) == 0 { return lpf_action_submit(app) }
+	return true
+}
+
+lpf_action_set_argument :: proc(app: ^App, index: int, value: string, supplied: bool = true) -> bool {
+	s := &app.lpf.actions
+	if s.phase != .Input || index < 0 || index >= len(s.fields) { return false }
+	p := s.items[s.index].parameters[index]
+	f := &s.fields[index]
+	switch p.kind {
+	case .Text: ui.text_edit_set(&f.value, value)
+	case .Identifier: ui.line_edit_set(&f.identifier, value)
+	case .Boolean:
+		if value != "true" && value != "false" { return false }
+		f.boolean = value == "true"
+	case .Choice:
+		choice := -1
+
+		for option, i in p.choices { if option.id == value { choice = i; break } }
+
+		if choice < 0 { return false }
+		f.choice = choice
+	}
+	f.supplied, f.problem = supplied, ""
+	return true
+}
+
+lpf_action_arguments :: proc(s: ^Lpf_Actions_State, buffer: []actions.Argument) -> []actions.Argument {
+	count := 0
+
+	for parameter, i in s.items[s.index].parameters {
+		field := &s.fields[i]
+		if !field.supplied { continue }
+		value: string
+		switch parameter.kind {
+		case .Text: value = ui.text_edit_string(&field.value)
+		case .Identifier: value = ui.line_edit_string(&field.identifier)
+		case .Boolean: value = field.boolean ?"true": "false"
+		case .Choice:
+			if field.choice >= 0 { value = parameter.choices[field.choice].id }
+		}
+		buffer[count] = {id = parameter.id, value = value}
+		count        += 1
+	}
+
+	return buffer[:count]
+}
+
+lpf_action_submit :: proc(app: ^App) -> bool {
+	s := &app.lpf.actions
+	if s.phase != .Input || lpf_action_require_current(app) == nil { return false }
+
+	for &field in s.fields { field.problem = "" }
+
+	lpf_action_drop_reply(s.reply, 0)
+	s.reply = nil
+	item   := s.items[s.index]
+	values: [actions.MAX_PARAMETERS]actions.Argument
+	args    := lpf_action_arguments(s, values[:])
+	problem := actions.validate_arguments(item.parameters, args)
+	if problem.code != .None {
+		for parameter, i in item.parameters {
+			if parameter.id == problem.id { s.fields[i].problem = actions.error_message(problem); break }
+		}
+
+		return false
+	}
+	heap       := os.heap_allocator()
+	input, _   := memory.new(Lpf_Action_Input, heap)
+	input.arena = memory.growing_arena_make(heap)
+	al         := memory.growing_arena_allocator(&input.arena)
+	input.handle, input.scope = item.handle, s.scope
+	input.owner     = strings.clone(item.owner, al) or_else ""
+	input.id        = strings.clone(item.id, al) or_else ""
+	input.values, _ = memory.make_slice(actions.Argument, len(args), al)
+
+	for arg, i in args {
+		input.values[i] = {strings.clone(arg.id, al) or_else "", strings.clone(arg.value, al) or_else ""}
+	}
+
+	s.phase, s.started = .Resolving, time.monotonic_now()
+	ticket := s.ticket
+	lpf_enqueue(app, {kind = .Resolve_Action, doc_id = ticket.doc_id, action = lpf_action_ticket_retain(ticket), action_input = input})
+	ui.wake_within(&app.main.state, LPF_ACTION_WAIT_MS + 1)
+	return true
+}
+
+lpf_action_on_reply :: proc(raw: rawptr, _: u64) {
+	reply := (^Lpf_Action_Reply)(raw)
+	app   := reply.app
+	s     := &app.lpf.actions
+	if s.ticket != reply.ticket ||
+	(s.phase != .Listing && s.phase != .Resolving) || lpf_action_current(app, s.ticket) == nil {
+		lpf_action_drop_reply(reply, 0)
+		return
+	}
+	if s.window != nil { ui.wake_within(s.window, 1) }
+	if reply.failure != .None {
+		message: string
+		switch reply.failure {
+		case .None:
+		case .Unavailable: message = tr("No language provider is available for this document.")
+		case .Unsupported: message = tr("The language provider does not support actions.")
+		case .Stale: message = tr("The action expired. List language actions again.")
+		case .Invalid: message = tr("The language provider returned an invalid action.")
+		case .Preview_Limit: message = tr("The action exceeds the preview size limit.")
+		case .Provider: message = tr("The language provider could not complete the action.")
+		}
+		lpf_action_drop_reply(reply, 0)
+		lpf_action_fail(app, message)
+	} else if s.phase == .Listing && reply.listed {
+		s.phase, s.list, s.items = .Listed, reply, reply.items
+	} else if s.phase == .Resolving && !reply.listed {
+		if len(reply.errors) > 0 {
+			parameters := s.items[s.index].parameters
+
+			for error in reply.errors {
+				matched := false
+
+				for parameter, i in parameters {
+					if parameter.id == error.id { s.fields[i].problem = error.message; matched = true; break }
+				}
+
+				if !matched {
+					lpf_action_drop_reply(reply, 0)
+					lpf_action_fail(app, tr("The language provider returned an invalid action field."))
+					return
+				}
+			}
+
+			s.phase, s.reply = .Input, reply
+		} else {
+			s.phase, s.reply, s.preview = .Preview, reply, &reply.preview
+		}
+	} else {
+		lpf_action_drop_reply(reply, 0)
+	}
+	host.host_settle(&app.main)
+}
+
+lpf_action_apply :: proc(app: ^App) -> bool {
+	s := &app.lpf.actions
+	if s.phase != .Preview { return false }
+	d := lpf_action_require_current(app)
+	if d == nil { return false }
+	// Claim the preview before the worker can invalidate its connection.
+	if _, claimed := s.ticket.invalid.compare_exchange(false, true, .Acq_Rel, .Acquire); !claimed {
+		lpf_actions_invalidate(app)
+		return false
+	}
+	base   := d.revision
+	reply  := s.reply
+	s.reply = nil
+	doc_take_version(d, reply.preview.candidate)
+	if d.sels.count > 0 { d.sels.data[d.primary] = reply.preview.selection }
+	d.parameters.count = 0
+	collections.clear(&d.folds)
+	lpf_remove_hints(d)
+	lpf_actions_cancel(app)
+	lpf_timing_begin(app, d)
+	lpf_enqueue(app, {kind = .Edit_Doc, doc_id = d.id, rev = d.revision, base_rev = base,
+			version = text.retain(d.version), edits = reply.preview.ops, action_reply = reply})
+	doc_changed_local(app, d)
+	app.follow_caret = true
+	focus_editor(app)
+	return true
+}
+
+lpf_actions_follow :: proc(app: ^App) {
+	s := &app.lpf.actions
+	if s.window != nil && s.window != ui.current_state() { return }
+	if s.ticket == nil || lpf_action_require_current(app) == nil { return }
+	if s.phase == .Listing || s.phase == .Resolving {
+		elapsed := time.to_milliseconds(time.monotonic_since(s.started))
+		if elapsed >= LPF_ACTION_WAIT_MS {
+			lpf_action_fail(app, tr("The language provider did not answer in time."))
+		} else {
+			ui.wake_within(&app.main.state, LPF_ACTION_WAIT_MS - int(elapsed) + 1)
+		}
+	}
+}

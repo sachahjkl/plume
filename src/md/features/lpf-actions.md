@@ -2,7 +2,28 @@
 
 The provider understands syntax. Plume owns consent, input, document versions and undo.
 This is the host design. Only negotiate a capability when its entire path works, including cancellation.
-Current completions edit one open document. They do not imply support for deferred actions or workspace transactions.
+Negotiate CAP_ACTIONS alone. A request covers one open document and its primary selection.
+Keep a local request serial as well as the wire request ID. Cancellation followed by another request at
+the same position must not revive the first one. A provider restart invalidates its handles even when
+the client generation stays the same. Never request CAP_ACTION_WORKSPACE for this path.
+
+## Actions at the code
+
+Keep the selection and surrounding code visible. Ctrl+. and the command palette work for refactorings
+even without a diagnostic. A lightbulb in the gutter offers the same menu at a diagnostic. Never steal
+a fold or change marker. Avoid background action requests for each caret movement.
+
+Anchor the compact menu and input form to the active editor. Fit them above or below the selection.
+Keep Fix All secondary and explicit. Focus the first input. Arrow keys move through actions, Enter
+advances one step and Escape cancels even while a request is pending. A single key press must never
+both choose and commit. Return focus to the editor on dismissal.
+
+Use compact rows for parameters. Keep identifiers on one line. Let text grow to show multiple lines.
+Show the diff in the editor with complete source lines, line numbers, syntax colours and added and
+removed backgrounds. The unified and side-by-side layouts share one checked candidate. Switching
+layouts must not ask the provider to resolve the action again. Preserve the editable buffer and its
+scroll position until acceptance. Prepare both layouts and syntax spans on the worker. Render only
+visible rows. No bottom panel.
 
 ## Trust before execution
 
@@ -13,6 +34,16 @@ An installed provider starts with built-in analysis only. Project discovery must
 build.fm, #run, dependency hooks and native packs. A provider that needs project execution must identify the
 canonical root, compiler and driver, and report a verified digest of all executable inputs. Include resolved paths,
 ordered transitive dependencies, generated code and build options. Severity changes alone do not change authority.
+
+Formula's proposed permission covers native analyzer packs only. Require an explicitly opened folder
+with lexicon.lex at its root. Opening a single file never selects a root. Document directives and build.fm
+stay off after permission. Inspect with `formula lpf --inspect-project <root>` on a worker. Reject failed
+or malformed responses. Show the canonical root and pack paths before requesting a decision.
+Pass `--project-root` and `--approval` together to a separate supervisor only after approval.
+Set Hello.root_path to the exact canonical root. Send only existing canonical document paths within it.
+Route other documents to the built-in provider. Watch the absolute file and directory paths in `inputs`,
+including external paths. Reinspect on change. If the digest differs or inspection fails, stop the group.
+Never restart a privileged process automatically after a disconnect.
 
 Plume offers built-ins, permission for this session, or permission for these exact versions.
 Store grants outside the project. Bind each to one canonical root, toolchain identity and digest.
@@ -31,6 +62,15 @@ List actions for the selection or a diagnostic. Identify each by owner and actio
 rule code or position. Resolve only the chosen action. Fix All requires an explicit repeatable quick fix
 without parameters. Never infer it from the first proposed alternative.
 
+Repetition and destinations are independent. One rename can edit several files. Fix All in Document
+can repeat a correction many times without leaving one file. Only offer scopes the provider declares.
+Check the destination limit before listing and against every target. Immediate and deferred actions
+produce the same plan. The two preview layouts are views of that plan.
+
+When Formula publishes the new types, replace the old wire model directly. Do not translate new scopes
+back into a boolean. Use the shared parameter modes and segmented edit checks. Keep version identity,
+selection mapping, preview budgets and history in Plume.
+
 Keep the provider generation, snapshot, document ID, revision and selection with the request.
 Invalidate handles on edits, cancellation, provider restart, policy changes or dependency changes.
 Copy borrowed wire strings before releasing the frame. A moved diagnostic mark is not an edit anchor.
@@ -48,12 +88,26 @@ in the LF document, relative to the original version. Reject overflow, split cha
 text, overlaps and competing insertions at one offset. Collapse exact duplicates. Do not repair a bad range
 by rounding. A completion's import and replacement at one offset form one ordered replacement.
 
+Map the primary selection through the edits on the worker. Clamping the old columns after a shorter
+replacement can select unrelated code. Keep the direction of the selection. Undo restores the original selections.
+
 Show the checked diff before accepting a deferred action. Formula verifies semantics; the host checks
 identity, writability and every revision again at commit. A stale preview must be recomputed.
 Apply one document as one undo step and send LPF the same edit set. No file writes during resolution.
 
-Cross-file edits stay disabled until all targets have stable file identity and checked versions.
-Prepare every new version and history entry before publishing any. Publish the entire group together
-and notify providers afterwards. Undo and redo require the same group at every history head.
-If any target changed, closed or became read-only, reject the whole operation. Do not simulate atomicity
-by looping over independent document edits or saves.
+## Groups of open documents
+
+Keep workspace negotiation off until preview, commit, undo and redo work together. Accept only documents
+already open in the same provider connection. A wire slot includes its generation. Resolve it on that
+worker and retain its exact version. Never open a path from a response. Reject aliases, unknown slots,
+revisions that no longer match, and targets that cannot be edited. Limit the entire preview, not each file.
+
+Show every target before applying the group. Recheck all document IDs, versions, revisions and writability
+before changing any buffer. Prepare every new version and history entry before publishing any. Publish the
+entire group together, then notify providers and refresh views. Saving remains a separate operation.
+
+Each group has one identity shared by its history entries. Store document IDs, never pointers to tabs
+that can close. Undo and redo from any member require the same group at every corresponding history head.
+A later local edit must be undone first. If a member closed, reloaded, became read-only or lost the
+matching entry, refuse the whole operation. Reopening its path cannot restore its identity. Never let a
+single-document history command split the group. Retire group storage with the last history reference.

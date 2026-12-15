@@ -19,7 +19,9 @@ DOCUMENT_BAR_EM :: 2.5
 STATUS_EM :: 1.9
 
 view_build :: proc(h: ^host.Host, size: host.Vec2) {
-	app         := (^App)(h.user)
+	app := (^App)(h.user)
+	lpf_action_collect_draw(&app.lpf, &h.state)
+	lpf_action_fields_collect(&app.lpf)
 	app.frames  += 1
 	build_start := time.monotonic_now()
 	defer {
@@ -38,7 +40,9 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 	defer shells_build_end(app)
 	if ui.views_frame(&app.views) {
 		window_keys(app)
-		if !app.settings_open && !app.about_open && ui.focus_key() == app.editor_key && app.editor_key != 0 {
+		lpf_actions_follow(app)
+		action_keys := lpf_actions_keys(app)
+		if !action_keys && !app.settings_open && !app.about_open && ui.focus_key() == app.editor_key && app.editor_key != 0 {
 			actions_keys(app)
 			editor_type_early(app)
 		}
@@ -219,6 +223,10 @@ doc_build :: proc(app: ^App, d: ^Doc, em: f32) {
 		if app.find.open && app.current == d.id { find_bar_build(app, d) }
 		switch {
 		case d.version != nil:
+			if lpf_actions_visible(app, d) && app.lpf.actions.phase == .Preview {
+				lpf_actions_diff_build(app, d, em)
+				return
+			}
 			markdown_doc_build(app, d)
 			focus_key := d.preview.mode == .Preview ?ui.Key(d.preview.scroll_key): app.editor_key
 			if app.focus_editor && app.current == d.id {

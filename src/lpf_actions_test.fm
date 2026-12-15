@@ -1,0 +1,295 @@
+#module plume
+
+#import "std:collections"
+#import "std:strings"
+#import "std:devenv/actions"
+wire :: #import "std:devenv/lpf/wire"
+#import "std:testing"
+time :: #import "std:temporal"
+session :: #import "trame:testkit/session"
+#import "trame:ui"
+
+@(private = "file")
+action_test_ticket :: proc(app: ^App, phase: Lpf_Action_Phase) -> ^Lpf_Action_Ticket {
+	lpf_actions_cancel(app)
+	ticket         := lpf_action_ticket_new(app, current_doc(app))
+	app.lpf.actions = {phase = phase, ticket = ticket, doc_id = ticket.doc_id, window = &app.main.state, started = time.monotonic_now()}
+	return ticket
+}
+
+@(test)
+lpf_actions_unsupported_provider :: proc(t: ^testing.T) {
+	path   := write_file(t, "unsupported.fm", transmute([]u8) string("value :: 1"))
+	s, app := start(t, []Open_Request {{path = path}})
+	session.wait_until(s, app, doc_ready, "unsupported provider document")
+	ticket := action_test_ticket(app, .Listing)
+	client := Lpf_Endpoint {app = app}
+	control: wire.Control_Header
+	w := Lpf_Worker {client = &client, hello_acked = true, action_ticket = lpf_action_ticket_retain(ticket)}
+	defer worker_actions_reset(&w)
+	w.sup.channel.ctrl = &control
+	w.action_caps      = wire.negotiate_action_caps(wire.CAP_ACTIONS, wire.CAP_DIAGNOSTICS)
+	worker_action_list(&w)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+			return app.lpf.actions.phase == .Failed
+		}, "provider declined actions")
+	testing.expect_value(t, app.lpf.actions.message, tr("The language provider does not support actions."))
+	testing.expect_value(t, w.req_id, u64(0))
+	testing.expect_value(t, current_doc(app).undo.count, 0)
+}
+
+@(test)
+lpf_actions_reply_identity :: proc(t: ^testing.T) {
+	query := wire.Msg_Header {kind = .Query_Actions, doc_id = wire.doc_id_make(0, 3), rev = 7, req_id = 9}
+	reply := query
+	reply.kind, reply.flags = .Actions_Result, wire.FLAG_FINAL
+	testing.expect(t, lpf_action_reply_matches(query, reply), "accept the exact final result")
+	reply.req_id -= 1
+	testing.expect(t, !lpf_action_reply_matches(query, reply), "reject a superseded request ID")
+	reply.req_id, reply.rev = query.req_id, query.rev + 1
+	testing.expect(t, !lpf_action_reply_matches(query, reply), "reject an incorrect revision")
+	reply.rev, reply.doc_id = query.rev, wire.doc_id_make(0, 4)
+	testing.expect(t, !lpf_action_reply_matches(query, reply), "reject a new generation of the same wire slot")
+	reply.doc_id, reply.flags = query.doc_id, wire.FLAG_FINAL | wire.FLAG_TRUNCATED
+	testing.expect(t, !lpf_action_reply_matches(query, reply), "reject a truncated result")
+	reply.kind, reply.flags = .Action_Result, wire.FLAG_FINAL
+	testing.expect(t, !lpf_action_reply_matches(query, reply), "reject a result from the other slot")
+}
+
+@(test)
+lpf_actions_fields_and_cancel :: proc(t: ^testing.T) {
+	path   := write_file(t, "input.fm", transmute([]u8) string("π foo"))
+	s, app := start(t, []Open_Request {{path = path}})
+	session.wait_until(s, app, doc_ready, "action input document")
+	old    := lpf_action_reply_new(app, action_test_ticket(app, .Listing))
+	ticket := action_test_ticket(app, .Listing)
+	lpf_action_on_reply(old, 0)
+	testing.expect(t, app.lpf.actions.phase == .Listing, "a late reply cannot affect a new request at the same caret")
+
+	parameters := []actions.Parameter {
+		{id = "text", label = "Text", kind = .Text, has_default = true, default_value = "first\nsecond"},
+		{id = "name", label = "Identifier", kind = .Identifier, required = true},
+		{id = "mode", label = "Mode", kind = .Choice, choices = {{id = "lower", label = "Lower case"}}},
+		{id = "enabled", label = "Enabled", kind = .Boolean, has_default = true, default_value = "true"},
+	}
+	items := []wire.Action_Spec {
+		{handle = 26, owner = "test", id = "fix", title = "Fix the name", kind = .Quick_Fix},
+		{handle = 27, owner = "test", id = "refactor", title = "Change the name", kind = .Refactor, parameters = parameters},
+	}
+	buffer: [4096]u8
+	payload, ok := wire.encode_actions_result(buffer[:], items)
+	if !testing.expect(t, ok, "encode a checked action list") { return }
+	list := lpf_action_reply_new(app, ticket)
+	if !testing.expect(t, lpf_action_copy_list(list, payload), "copy the checked action list") { lpf_action_drop_reply(list, 0); return }
+
+	for &byte in buffer { byte = 0 }
+
+	lpf_action_on_reply(list, 0)
+	testing.expect(t, !lpf_action_choose(app, 1, .Fix_All_Document), "interactive refactors have no Fix All")
+	session.wait_text(s, "Change the name")
+	session.key(s, .Down)
+	testing.expect_value(t, app.lpf.actions.selected, 1)
+	session.key(s, .Return)
+	model := &app.lpf.actions
+	if !testing.expect(t, model.phase == .Input, "clicking an action with parameters opens its form") { return }
+	session.wait_text(s, "Identifier")
+	testing.expect_value(t, ui.focus_key(), model.fields[0].key)
+	session.key(s, .Tab)
+	testing.expect_value(t, ui.focus_key(), model.fields[1].key)
+	testing.expect(t, !lpf_action_submit(app), "missing required input does not resolve")
+	testing.expect(t, model.fields[1].problem != "", "the problem belongs to the field")
+	compiled: [actions.MAX_PARAMETERS]actions.Argument
+	testing.expect_value(t, len(lpf_action_arguments(model, compiled[:])), 0)
+	testing.expect(t, lpf_action_set_argument(app, 0, ""), "empty literal overrides the default")
+	testing.expect(t, lpf_action_set_argument(app, 1, "π"), "identifier remains literal")
+	testing.expect(t, lpf_action_set_argument(app, 2, "lower"), "use the choice ID")
+	testing.expect(t, lpf_action_set_argument(app, 3, "false"), "use the Boolean spelling")
+	args := lpf_action_arguments(model, compiled[:])
+	testing.expect_value(t, len(args), 4)
+	testing.expect_value(t, args[0].value, "")
+	testing.expect_value(t, args[1].value, "π")
+	testing.expect_value(t, args[2].value, "lower")
+	testing.expect_value(t, args[3].value, "false")
+	testing.expect(t, lpf_action_submit(app), "valid values request a preview")
+	errors := lpf_action_reply_new(app, ticket)
+	encoded_errors, encoded := wire.encode_action_result(buffer[:], nil, {{id = "name", message = "This name is in use"}})
+	if !testing.expect(t, encoded, "encode a field error") { lpf_action_drop_reply(errors, 0); return }
+	request := wire.Msg_Header {kind = .Resolve_Action, doc_id = wire.doc_id_make(0, 1), rev = ticket.revision, req_id = 4}
+	testing.expect(t, lpf_action_prepare_preview(errors, request, encoded_errors) == .None, "copy the field error")
+	lpf_action_on_reply(errors, 0)
+	testing.expect_value(t, model.fields[1].problem, "This name is in use")
+	testing.expect_value(t, lpf_action_arguments(model, compiled[:])[1].value, "π")
+	session.wait_text(s, "This name is in use")
+	session.key(s, .Escape)
+	testing.expect(t, model.phase == .Idle && whole(current_doc(app)) == "π foo", "cancel leaves the document intact")
+	testing.expect_value(t, ui.focus_key(), app.editor_key)
+	waiting := action_test_ticket(app, .Listing)
+	late    := lpf_action_reply_new(app, waiting)
+	session.key(s, .Escape)
+	lpf_action_on_reply(late, 0)
+	testing.expect(t, model.phase == .Idle && ui.focus_key() == app.editor_key, "Escape cancels while listing and leaves focus in the editor")
+}
+
+@(private = "file")
+action_test_plan :: proc(t: ^testing.T, app: ^App, ticket: ^Lpf_Action_Ticket, request: wire.Msg_Header,
+	edits: []wire.Edit_Input, doc_id: u32, rev: u64, expected: Lpf_Action_Failure,
+) -> ^Lpf_Action_Reply {
+	reply := lpf_action_reply_new(app, ticket)
+	storage: [4096]u8
+	payload, ok := wire.encode_action_result(storage[:], {{doc_id = doc_id, base_rev = rev, edits = edits}}, nil)
+	if !testing.expect(t, ok, "encode the test result") { lpf_action_drop_reply(reply, 0); return nil }
+	failure := lpf_action_prepare_preview(reply, request, payload)
+	testing.expect_value(t, failure, expected)
+	if failure != .None || expected != .None { lpf_action_drop_reply(reply, 0); return nil }
+
+	for &byte in storage { byte = 0 }
+
+	return reply
+}
+
+@(test)
+lpf_actions_extract_constant :: proc(t: ^testing.T) {
+	body :: `#module shipping
+
+free_shipping :: proc(total: int) -> bool {
+    return total >= 5000
+}
+`
+	file   := write_file(t, "shipping.fm", transmute([]u8) string(body))
+	s, app := start(t, []Open_Request {{path = file}}, {1024, 740})
+	session.wait_until(s, app, doc_ready, "shipping.fm loaded")
+	d := current_doc(app)
+	doc_caret(d, {3, 24})
+	d.sels.data[0].anchor = {3, 20}
+	ticket := action_test_ticket(app, .Listing)
+	parameters := []actions.Parameter {
+		{id = "name", label = "Constant name", kind = .Identifier, required = true},
+		{id = "comment", label = "Comment", kind = .Text},
+		{id = "scope", label = "Scope", kind = .Choice, choices = {{id = "file", label = "File"}, {id = "local", label = "Procedure"}}},
+		{id = "replace", label = "Replace all occurrences", kind = .Boolean},
+	}
+	items := []wire.Action_Spec {{handle = 1, owner = "test", id = "extract", title = "Extract constant", kind = .Refactor, parameters = parameters}}
+	buffer: [4096]u8
+	payload, ok := wire.encode_actions_result(buffer[:], items)
+	if !testing.expect(t, ok, "encode extract constant") { return }
+	list := lpf_action_reply_new(app, ticket)
+	if !testing.expect(t, lpf_action_copy_list(list, payload), "copy refactor inputs") { lpf_action_drop_reply(list, 0); return }
+	lpf_action_on_reply(list, 0)
+	session.wait_text(s, "Extract constant")
+	session.key(s, .Return)
+	session.wait_text(s, "Constant name")
+	session.type_text(s, "FREE_SHIPPING_MIN")
+	session.key(s, .Tab)
+	session.type_text(s, "Order total in cents.")
+	session.key(s, .Tab)
+	session.key(s, .Down)
+	session.click_text(s, "File")
+	session.key(s, .Tab)
+	session.key(s, .Down)
+	session.click_text(s, "True")
+
+	session.frames(s, 2)
+	session.save_png(s, "refactor.png")
+	session.key(s, .Return)
+	if !testing.expect(t, app.lpf.actions.phase == .Resolving, "request refactoring") { return }
+	id      := wire.doc_id_make(0, 1)
+	request := wire.Msg_Header {kind = .Resolve_Action, doc_id = id, rev = d.revision, req_id = 1}
+	edits := []wire.Edit_Input {
+		{start = u32(strings.index(body, "free_shipping")), new_text = "// Order total in cents.\nFREE_SHIPPING_MIN :: 5000\n\n"},
+		{start = u32(strings.index(body, "5000")), old_len = 4, new_text = "FREE_SHIPPING_MIN"},
+	}
+	reply := action_test_plan(t, app, ticket, request, edits, id, d.revision, .None)
+	if reply == nil { return }
+	lpf_action_on_reply(reply, 0)
+	session.wait_text(s, "Apply changes")
+	session.frames(s, 2)
+	session.save_png(s, "refactor-preview.png")
+	testing.expect(t, app.lpf.actions.phase == .Preview, "submitting the form does not apply the preview")
+	session.event(s, {kind = .Key_Press, key = .Return, repeat = true})
+	session.frames(s, 2)
+	testing.expect(t, app.lpf.actions.phase == .Preview && whole(d) == string(body), "held Enter does not apply")
+	session.event(s, {kind = .Key_Release, key = .Return})
+	session.key(s, .Return)
+	testing.expect(t, strings.contains(whole(d), "return total >= FREE_SHIPPING_MIN"), "use the new constant")
+	testing.expect(t, doc_undo(d), "undo extraction")
+	testing.expect_value(t, whole(d), string(body))
+}
+
+@(test)
+lpf_actions_checked_atomic_undo :: proc(t: ^testing.T) {
+	path   := write_file(t, "action.fm", transmute([]u8) string("π foo\nbar"))
+	s, app := start(t, []Open_Request {{path = path}})
+	session.wait_until(s, app, doc_ready, "action preview document")
+	d := current_doc(app)
+	doc_caret(d, {0, 2})
+	start_rev, start_undo := d.revision, d.undo.count
+	start_sel := doc_primary(d)
+	edits := []wire.Edit_Input {
+		{start = 2, old_len = 4, new_text = " dot"},
+		{start = 2, old_len = 4, new_text = " dot"},
+		{start = 6, old_len = 1, new_text = ""},
+	}
+	wire_id := wire.doc_id_make(0, 1)
+	request := wire.Msg_Header {kind = .Resolve_Action, doc_id = wire_id, rev = start_rev, req_id = 1}
+	ticket  := action_test_ticket(app, .Resolving)
+	_        = action_test_plan(t, app, ticket, request, {{start = 1, old_len = 1, new_text = "x"}}, wire_id, start_rev, .Invalid)
+	_        = action_test_plan(t, app, ticket, request, {{start = 11, new_text = "x"}}, wire_id, start_rev, .Invalid)
+	_        = action_test_plan(t, app, ticket, request, edits, wire.doc_id_make(1, 1), start_rev, .Invalid)
+	_        = action_test_plan(t, app, ticket, request, edits, wire_id, start_rev + 1, .Invalid)
+
+	for stale in 0..<4 {
+		ticket = action_test_ticket(app, .Resolving)
+		reply := action_test_plan(t, app, ticket, request, edits, wire_id, start_rev, .None)
+		if reply == nil { return }
+		lpf_action_on_reply(reply, 0)
+		switch stale {
+		case 0: doc_caret(d, {0, 3})
+		case 1: d.revision += 1
+		case 2: app.lpf.generation += 1
+		case 3: ticket.invalid.store(true, .Release)
+		}
+		testing.expect(t, !lpf_action_apply(app), "selection, revision, generation and connection changes invalidate a preview")
+		testing.expect_value(t, whole(d), "π foo\nbar")
+		testing.expect_value(t, d.undo.count, start_undo)
+		d.revision = start_rev
+		doc_caret(d, start_sel.head)
+	}
+
+	ticket = action_test_ticket(app, .Resolving)
+	collections.append(&d.sels, Sel {anchor = {1, 0}, head = {1, 0}, cells = -1})
+	app.lpf.actions.items = {{title = "Change two locations"}}
+	reply := action_test_plan(t, app, ticket, request, edits, wire_id, start_rev, .None)
+	if reply == nil { return }
+	testing.expect_value(t, len(reply.preview.ops), 2)
+	testing.expect_value(t, len(reply.preview.rows), 3)
+	testing.expect_value(t, reply.preview.rows[0].text, "π foo")
+	testing.expect_value(t, reply.preview.rows[2].text, "π dotbar")
+	lpf_action_on_reply(reply, 0)
+	testing.expect_value(t, whole(d), "π foo\nbar")
+	session.wait_box(s, "action_diff_content")
+	session.click_text(s, "Apply changes")
+	testing.expect_value(t, whole(d), "π dotbar")
+	testing.expect_value(t, d.revision, start_rev + 1)
+	testing.expect_value(t, d.undo.count, start_undo + 1)
+	testing.expect(t, doc_undo(d), "undo both edits")
+	testing.expect_value(t, whole(d), "π foo\nbar")
+	testing.expect_value(t, doc_primary(d).head, start_sel.head)
+	testing.expect_value(t, d.sels.count, 2)
+	testing.expect(t, doc_redo(d), "redo both edits")
+	testing.expect_value(t, whole(d), "π dotbar")
+
+	ticket = action_test_ticket(app, .Resolving)
+	app.lpf.actions.items = {{title = "Lengthen the buffer"}}
+	request.rev = d.revision
+	more       := strings.repeat("one more line\n", 70, context.temp_allocator) or_else ""
+	reply       = action_test_plan(t, app, ticket, request, {{start = 0, new_text = more}}, wire_id, d.revision, .None)
+	if reply == nil { return }
+	lpf_action_on_reply(reply, 0)
+	scroller := session.wait_box(s, "action_diff_content").parent
+	session.key(s, .End)
+	testing.expect(t, scroller.view_target.y > 0, "End scrolls the unified diff")
+	testing.expect_value(t, whole(d), "π dotbar")
+	session.key(s, .Escape)
+	testing.expect_value(t, ui.focus_key(), app.editor_key)
+	testing.expect_value(t, d.scroll.y, f32(0))
+}

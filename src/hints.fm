@@ -25,6 +25,22 @@ Hint :: struct {
 	message:   string,
 	detail:    string, // the rows the compiler wrote under it (its code, its caret), "" none
 	recipe:    string, // the recipe whose run said it
+	action:    Maybe(Hint_Action),
+}
+
+Hint_Action :: struct { revision: u64, start, length: u32 }
+
+lpf_hint_action_at :: proc(d: ^Doc, line: int) -> (Hint_Action, bool) {
+	first := hint_at(d, line)
+	if first < 0 { return {}, false }
+
+	for i in first..<d.hints.count {
+		h := &d.hints.data[i]
+		if h.line != line { break }
+		if action, ok := h.action.?; ok && action.revision == d.revision { return action, true }
+	}
+
+	return {}, false
 }
 
 // How long the pointer rests on a hint before its tooltip shows.

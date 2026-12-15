@@ -57,6 +57,17 @@ The probe renders at 3840 × 2160 without a desktop window. It disables smooth s
 It skips 12 warm-up frames and reports the median and 95th percentile of 120 moving frames.
 GPU work overlaps CPU work. Do not add their times. Offscreen times exclude the compositor and display refresh.
 
+## Test language actions
+
+In the development shell, run `PLUME_LPF_TEST=1 FORMULA_TEST_FILTER=lpf_formula_actions ./build/plumetool test lpf_formula_actions`.
+The headless test uses Formula on PATH. It enables rule A1008 in a temporary project.
+It checks preview, cancellation, Fix All and undo on a document with UTF-8 text.
+Find the screenshots in `build/session/lpf_formula_actions/`.
+
+Run `FORMULA_TEST_FILTER=lpf_actions_ ./build/plumetool test lpf_actions_` for the host tests.
+The extraction test supplies an LPF response with all four parameter types.
+Find the form and preview in `build/session/lpf_actions_extract_constant/`.
+
 ## Measure LPF diagnostics
 
 Put Formula and Lex packages with LPF manifests on PATH.

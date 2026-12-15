@@ -1,0 +1,333 @@
+#module plume
+
+#import "std:collections"
+#import "std:devenv/actions"
+fmt :: #import "std:format"
+lucide :: #import "trame:lucide"
+#import "trame:ui"
+
+LPF_ACTION_MENU_ROWS :: 7
+LPF_ACTION_POPUP :: "###language_actions_popup"
+
+lpf_actions_visible :: proc(app: ^App, d: ^Doc) -> bool {
+	s := &app.lpf.actions
+	return s.phase != .Idle && app.current == d.id && s.doc_id == d.id &&
+	(s.window == nil || s.window == ui.current_state())
+}
+
+lpf_actions_dismiss :: proc(app: ^App) {
+	if ui.menu_any_open() { ui.menu_close() }
+	lpf_actions_cancel(app)
+	focus_editor(app)
+}
+
+lpf_actions_keys :: proc(app: ^App) -> bool {
+	d := current_doc(app)
+	if d == nil || !lpf_actions_visible(app, d) || ui.palette_is_open(&app.palette) || app.settings_open || app.about_open { return false }
+	s := &app.lpf.actions
+	if ui.key_press(.Escape) { lpf_actions_dismiss(app); return true }
+	if ui.menu_any_open() { return true }
+	if s.phase == .Listed && len(s.items) > 0 {
+		move := int(ui.key_press(.Down)) - int(ui.key_press(.Up))
+		if move != 0 {
+			s.selected         = clamp(s.selected + move, 0, len(s.items) - 1)
+			s.fix_all_selected = false
+		}
+		if ui.key_press(.Home) { s.selected, s.fix_all_selected = 0, false }
+		if ui.key_press(.End) { s.selected, s.fix_all_selected = len(s.items) - 1, false }
+		if ui.key_press(.Right) { s.fix_all_selected = s.items[s.selected].fix_all }
+		if ui.key_press(.Left) { s.fix_all_selected = false }
+	}
+	if s.phase == .Input {
+		if ui.key_press(.Tab) { lpf_action_focus_field(s, 1) }
+		if ui.key_press(.Tab, { .Shift }) { lpf_action_focus_field(s, -1) }
+	}
+	if !lpf_action_enter() { return true }
+	if s.cancel_key != 0 && ui.focus_key() == s.cancel_key { lpf_actions_dismiss(app); return true }
+	switch s.phase {
+	case .Listed:
+		if len(s.items) > 0 { _ = lpf_action_choose(app, s.selected, s.fix_all_selected ? .Fix_All_Document: .One) }
+	case .Input: _ = lpf_action_submit(app)
+	case .Preview:
+		switch ui.focus_key() {
+		case s.unified_key: app.lpf.action_diff_split = false
+		case s.split_key: app.lpf.action_diff_split = true
+		case: _ = lpf_action_apply(app)
+		}
+	case .Failed: lpf_actions_dismiss(app)
+	case .Idle, .Listing, .Resolving:
+	}
+	return true
+}
+
+// Do not let a held Enter accept an asynchronously delivered preview.
+lpf_action_enter :: proc() -> bool {
+	events  := &ui.current_state().events
+	pressed := false
+
+	for event, i in collections.to_slice(&events.list) {
+		if event.kind != .Key_Press || event.key != .Return || event.mods != {} || events.consumed.data[i] { continue }
+		events.consumed.data[i] = true
+		pressed = pressed || !event.repeat
+	}
+
+	return pressed
+}
+
+lpf_actions_popup :: proc(app: ^App, d: ^Doc, content: ^ui.Box) {
+	s := &app.lpf.actions
+	if !lpf_actions_visible(app, d) || s.phase == .Preview || ui.palette_is_open(&app.palette) { return }
+	head := doc_primary(d).head
+	if s.ticket != nil { head = s.ticket.range.head }
+	row, x := caret_place(d, head)
+	y      := content.rect.min.y + d.view.pad + f32(row) * d.view.line_h
+	win    := ui.current_state().window_size
+	em     := ui.font_size()
+	x      += content.rect.min.x
+	x       = clamp(x, 0, max(0, win.x - em))
+	y       = clamp(y, 0, max(0, win.y - d.view.line_h))
+	anchor := ui.Rect {{x, y}, {x + d.view.cell, y + d.view.line_h}}
+	above, below := anchor.min.y, win.y - anchor.max.y
+	side         := below >= above ?ui.Popover_Side.Below: .Above
+	width        := em * (s.phase == .Input ?34: 28)
+	if ui.popover(LPF_ACTION_POPUP, anchor, min(width, win.x - em), side, align_right = false) {
+		title := tr("Language actions")
+		if s.phase == .Input || s.phase == .Resolving { title = lpf_action_visible(s.items[s.index].title) }
+		if lpf_action_header(app, title, s.phase == .Input ?tr("Preview changes"): "", em) {
+			_ = lpf_action_submit(app)
+			return
+		}
+		switch s.phase {
+		case .Idle, .Preview:
+		case .Listing: lpf_action_message(tr("Finding actions…"))
+		case .Resolving: lpf_action_message(tr("Preparing changes…"))
+		case .Failed: lpf_action_message(s.message)
+		case .Listed:
+			if len(s.items) == 0 { lpf_action_message(tr("No actions for this selection.")) } else { lpf_actions_list_build(app, em) }
+		case .Input:
+			if ui.dense_scope() {
+				row    := ui.dense_row_height() + 4 * ui.scale()
+				gap    := 5 * ui.scale()
+				height := (row + gap) * f32(len(s.fields)) + gap * 3
+
+				for &field in s.fields {
+					height += row * f32(min(ui.text_edit_line_count(&field.value), 3) - 1 + int(field.problem != ""))
+				}
+
+				height = min(height, max(em * 4, max(above, below) - em * 3.5))
+				ui.next({width = ui.fill(), height = ui.px(height)})
+				if ui.scroll_y("###action_inputs") {
+					lpf_actions_form_build(app, min(width, win.x - em) * 0.34, row, gap)
+				}
+			}
+		}
+	}
+}
+
+lpf_action_header :: proc(app: ^App, title, primary: string, em: f32) -> bool {
+	ui.next({width = ui.fill(), height = ui.px(em * 2.75), gap = {ui.SPACE_1, 0}})
+	if ui.row(.Center, id = "###action_bar") {
+		ui.space(ui.SPACE_1)
+		ui.next({width = ui.px(em), font = ui.lucide_icons(), fg = ui.color("accent"), text_pad = 0})
+		ui.build_box({.Draw_Text, .No_Text_Trunc}, lucide.LIGHTBULB + "###action_icon")
+		ui.next({width = ui.fill()})
+		ui.label_tip(fmt.temp("{}###language_action_title", title))
+		if app.lpf.actions.phase == .Preview { lpf_action_layout_buttons(&app.lpf) }
+		if primary != "" && ui.button("action_primary", primary, o = { size = .Small, intent = .Primary }).clicked { return true }
+		cancel := ui.button("action_cancel", tr("Cancel"), o = {face = .Ghost, size = .Small})
+		app.lpf.actions.cancel_key = cancel.box.key
+		if cancel.clicked {
+			lpf_actions_dismiss(app)
+		}
+		ui.space(ui.SPACE_1)
+	}
+	ui.hline(ui.fill())
+	return false
+}
+
+lpf_action_layout_buttons :: proc(l: ^Lpf_Client) {
+	unified := ui.button("action_unified", tr("Unified"), o = {face = .Ghost, size = .Small, lit = !l.action_diff_split})
+	split   := ui.button("action_split", tr("Side by side"), o = {face = .Ghost, size = .Small, lit = l.action_diff_split})
+	l.actions.unified_key, l.actions.split_key = unified.box.key, split.box.key
+	if unified.clicked { l.action_diff_split = false }
+	if split.clicked { l.action_diff_split = true }
+}
+
+lpf_action_message :: proc(message: string) {
+	ui.next({width = ui.fill(), height = ui.children_sum()})
+	if ui.row(id = "###action_message") {
+		ui.space(ui.SPACE_2)
+		ui.paragraph(fmt.temp("{}###message", message), selectable = false)
+		ui.space(ui.SPACE_2)
+	}
+}
+
+lpf_actions_list_build :: proc(app: ^App, em: f32) {
+	s := &app.lpf.actions
+	if len(s.items) > LPF_ACTION_MENU_ROWS {
+		if wheel := int(ui.wheel_steps(ui.parent_box(), true)); wheel != 0 {
+			s.selected         = clamp(s.selected - wheel, 0, len(s.items) - 1)
+			s.fix_all_selected = false
+		}
+	}
+	shown := min(LPF_ACTION_MENU_ROWS, len(s.items))
+	first := clamp(s.selected - shown / 2, 0, len(s.items) - shown)
+
+	for index in first..<first + shown {
+		item := s.items[index]
+		ui.next({width = ui.fill(), height = ui.px(em * 2.1), gap = {ui.SPACE_1, 0}})
+		if ui.row(.Center, id = fmt.temp("###action_item_{}", index)) {
+			ui.space(ui.SPACE_1)
+			title    := lpf_action_visible(item.title)
+			selected := index == s.selected
+			if ui.button("choose", title, o = { face = .Row, size = .Small, width = ui.fill(),
+					left = true, selected = selected && !s.fix_all_selected}).clicked {
+				_ = lpf_action_choose(app, index, .One)
+				return
+			}
+			if item.fix_all && ui.button("fix_all", tr("Fix All in Document"), o = { face = .Row, size = .Small,
+					quiet = true, selected = selected && s.fix_all_selected}).clicked {
+				_ = lpf_action_choose(app, index, .Fix_All_Document)
+				return
+			}
+			ui.space(ui.SPACE_1)
+		}
+	}
+
+	if shown < len(s.items) {
+		if ui.tags("weak") {
+			ui.next({width = ui.fill(), text_align = .Center})
+			ui.label(fmt.temp("{} / {}###action_count", s.selected + 1, len(s.items)))
+		}
+	}
+}
+
+lpf_actions_form_build :: proc(app: ^App, label_width, row, gap: f32) {
+	s := &app.lpf.actions
+	parameters := s.items[s.index].parameters
+	ui.spacer(ui.px(gap * 2))
+
+	for parameter, i in parameters {
+		ui.next({width = ui.fill(), height = ui.children_sum()})
+		if ui.column(id = fmt.temp("###action_field_{}", i)) { lpf_action_field_build(app, i, parameter, label_width, row, gap) }
+		ui.spacer(ui.px(gap))
+	}
+}
+
+lpf_action_focus_field :: proc(s: ^Lpf_Actions_State, step: int) {
+	if len(s.fields) == 0 { return }
+	at := 0
+
+	for field, i in s.fields { if ui.focus_key() == field.key { at = (i + step + len(s.fields)) % len(s.fields); break } }
+
+	if key := s.fields[at].key; key != 0 { ui.focus_by_keys(key) }
+}
+
+lpf_action_field_build :: proc(app: ^App, i: int, parameter: actions.Parameter, label_width, row, gap: f32) {
+	s := &app.lpf.actions
+	parameters := s.items[s.index].parameters
+	field      := &s.fields[i]
+	can_omit   := !parameter.required || parameter.has_default
+	text_field := parameter.kind == .Text || parameter.kind == .Identifier
+	ui.next({width = ui.fill(), height = ui.children_sum(), gap = {gap, 0}})
+	if ui.row(.Center, id = "###action_value_row") {
+		ui.spacer(ui.px(gap))
+		ui.next({width = ui.px(label_width), height = ui.px(row), text_pad = 0})
+		label := lpf_action_visible(parameter.label)
+		ui.label_tip(fmt.temp("{}###action_field_label", label))
+		edit: ui.Edit_Result
+		switch parameter.kind {
+		case .Identifier:
+			ui.next({width = ui.fill(), height = ui.px(row)})
+			edit = ui.line_edit("###action_value", &field.identifier, {
+					placeholder  = parameter.required ?tr("Required"): "",
+					paste_policy = {user = &field.identifier, reason = lpf_action_identifier_paste},
+				})
+		case .Text:
+			ui.next({width = ui.fill(), text_pad = 4 * ui.scale()})
+			edit = ui.text_edit("###action_value", &field.value, {
+					wrap = true,
+					auto_height = true, max_lines = 3,
+					placeholder  = parameter.required ?tr("Required"): "",
+					paste_policy = {user = &field.value, reason = lpf_action_paste_limit},
+				})
+		case .Choice, .Boolean:
+			lpf_action_options_build(app, row, i, parameter, field, can_omit)
+			field.key = ui.key_from_string(ui.parent_box().key, "###action_value")
+		}
+		if text_field {
+			field.key = edit.box.key
+			if edit.changed { field.supplied = true; field.problem = "" }
+			if edit.paste_reason != "" { field.problem = edit.paste_reason }
+			if can_omit && field.supplied && ui.button("omit", icon = parameter.has_default ?lucide.ROTATE_CCW: lucide.X,
+				o = {face = .Ghost, size = .Small, icon_font = ui.lucide_icons(),
+					tip = parameter.has_default ?tr("Use default"): tr("Omit")}).clicked {
+				value, _ := actions.value(parameters, nil, parameter.id)
+				_         = lpf_action_set_argument(app, i, value, false)
+			}
+			if !field.supplied && parameter.kind == .Text &&
+			ui.button("supply", icon = lucide.CHECK, o = {face = .Ghost, size = .Small,
+					icon_font = ui.lucide_icons(), tip = tr("Use this value")}).clicked {
+				field.supplied, field.problem = true, ""
+			}
+		}
+		if i == 0 && s.focus_form && field.key != 0 {
+			ui.focus_by_keys(field.key)
+			s.focus_form = false
+		}
+		ui.spacer(ui.px(gap))
+	}
+	if field.problem != "" {
+		if ui.tags("bad") { lpf_action_message(lpf_action_visible(field.problem)) }
+	}
+}
+
+lpf_action_options_build :: proc(app: ^App, height: f32, index: int, parameter: actions.Parameter, field: ^Lpf_Action_Field, can_omit: bool) {
+	labels: [actions.MAX_CHOICES + 1]string
+	first := int(can_omit)
+	count := 2
+	value_index, default_index := int(field.boolean), int(parameter.default_value == "true")
+	if parameter.kind == .Choice {
+		count       = len(parameter.choices)
+		value_index = field.choice
+
+		for option, j in parameter.choices {
+			labels[first + j] = lpf_action_visible(option.label)
+			if option.id == parameter.default_value { default_index = j }
+		}
+	} else {
+		labels[first], labels[first + 1] = tr("False"), tr("True")
+	}
+	if can_omit {
+		labels[0] = parameter.has_default ?fmt.temp(tr("Default: {}"), labels[first + default_index]): tr("Omit")
+	}
+	selected := first + value_index
+	if !field.supplied { selected = first - 1 }
+	eyebrow := selected < 0 ?tr("Select a value"): ""
+	ui.next({width = ui.fill(), height = ui.px(height)})
+	if !ui.dropdown("###action_value", labels[:first + count], &selected, { eyebrow = eyebrow }) { return }
+	field.supplied, field.problem = selected >= first, ""
+	if field.supplied {
+		if parameter.kind == .Choice { field.choice = selected - first } else { field.boolean = selected - first == 1 }
+	} else if parameter.has_default {
+		_ = lpf_action_set_argument(app, index, parameter.default_value, false)
+	}
+}
+
+lpf_action_identifier_paste :: proc(raw: rawptr, value: string) -> string {
+	field := (^ui.Line_Edit)(raw)
+	selected_bytes := abs(field.mark - field.cursor)
+	remaining      := actions.MAX_VALUE_BYTES - (len(ui.line_edit_string(field)) - selected_bytes)
+	if len(value) > remaining { return tr("The value exceeds 4096 bytes.") }
+
+	for r in value { if r == '\n' || r == '\r' { return tr("Enter a single line.") } }
+
+	return ""
+}
+
+lpf_action_paste_limit :: proc(raw: rawptr, value: string) -> string {
+	field := (^ui.Text_Edit)(raw)
+	selected_bytes := max(field.mark, field.cursor) - min(field.mark, field.cursor)
+	remaining      := actions.MAX_VALUE_BYTES - (len(ui.text_edit_string(field)) - selected_bytes)
+	return len(value) > remaining ?tr("The value exceeds 4096 bytes."): ""
+}

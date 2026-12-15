@@ -17,8 +17,8 @@
 
 ## Next
 
-- **Preview language actions.** Collect inputs without blocking editing. Show the proposed changes and reject stale edits
-  before applying them as one undo step. See [LPF actions](src/md/features/lpf-actions.md).
+- **Undo changes across documents.** Preview a workspace action. Apply or undo the entire group only if every
+  document still matches the preview or history entry. See [LPF actions](src/md/features/lpf-actions.md).
 - **Project permissions.** Let the user authorize a verified set of executable inputs and revoke that decision.
   Keep built-in checks available without permission. See [project execution](src/md/features/lpf-actions.md).
 

@@ -246,6 +246,10 @@ document_drop :: proc(user: rawptr, e: ui.Tab_Out_End) {
 document_window_destroy :: proc(app: ^App, d: ^Doc) {
 	w := d.window
 	if w == nil { return }
+	if state := ui.view_window_state(&w.views, DOCUMENT_VIEW); state != nil {
+		lpf_action_collect_draw(&app.lpf, state)
+		if app.lpf.actions.window == state { lpf_actions_cancel(app) }
+	}
 	if w.win != nil { ui.tab_out_window_gone(&app.tab_out, w.win) }
 
 	for window, i in collections.to_slice(&app.document_windows) {
@@ -349,7 +353,9 @@ document_window_build :: proc(v: ^ui.View, w: ^Document_Window) {
 		app.focus_editor, app.follow_caret = focus, follow
 	}
 	if v.shown {
-		if w.editor_key != 0 && ui.focus_key() == w.editor_key { actions_keys(app) }
+		lpf_action_collect_draw(&app.lpf, ui.current_state())
+		lpf_actions_follow(app)
+		if !lpf_actions_keys(app) && w.editor_key != 0 && ui.focus_key() == w.editor_key { actions_keys(app) }
 		if ui.key_press(.S, { .Ctrl }) { save_doc(app, d, false) }
 		confirms_follow(app)
 	}

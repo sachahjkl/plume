@@ -286,6 +286,7 @@ workspace_changed_on_disk :: proc(data: rawptr, _: u64) {
 	app := m.app
 	memory.free(m, os.heap_allocator())
 	if app.folder == "" { return }
+	lpf_actions_invalidate(app)
 	app.workspace_watch_events += 1
 	ui.file_tree_refresh(&app.files)
 	app.palette_state.sources.files_due = true

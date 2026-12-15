@@ -1,0 +1,174 @@
+#module plume
+
+fmt :: #import "std:format"
+#import "std:math"
+diff :: #import "trame:diff"
+#import "trame:draw"
+#import "trame:font"
+#import "trame:ui"
+text :: #import "text"
+
+Lpf_Action_Diff_Draw :: struct {
+	editor:  Editor_Draw,
+	preview: ^Lpf_Action_Preview,
+	scroll:  ^ui.Box,
+	numbers, gutter: f32,
+	tab:   int,
+	split: bool,
+	added, removed, add_sign, remove_sign, divider: ui.Color,
+}
+
+lpf_actions_diff_build :: proc(app: ^App, d: ^Doc, em: f32) {
+	s     := &app.lpf.actions
+	title := lpf_action_visible(s.items[s.index].title)
+	if s.scope == .Fix_All_Document { title = fmt.temp(tr("Fix All in Document: {}"), title) }
+	if lpf_action_header(app, title, tr("Apply changes"), em) {
+		_ = lpf_action_apply(app)
+		return
+	}
+	if s.phase != .Preview { return }
+	preview := s.preview
+	mono    := editor_mono_face(&app.shared.fonts, ui.current_state(), app.shared.font)
+	size    := app.settings.editor.font_size
+	cell    := max(font.text_width(&app.shared.fonts, mono, size, "0"), size * 0.5)
+	height  := math.round(size * 1.55)
+	metrics := font.metrics(&app.shared.fonts, mono, size)
+	digits  := max(len(fmt.temp("{}", max(text.line_count(d.version), text.line_count(preview.candidate)))), 3)
+	numbers := cell * f32(digits + 1)
+	split   := app.lpf.action_diff_split
+	gutter  := numbers * (split ?1: 2) + cell * 3
+	count   := split ?len(preview.split_rows): len(preview.rows)
+	palette := palette_of(app.settings.editor.scheme, app.theme_shown.light)
+	ui.next({width = ui.fill(), height = ui.fill(), bg = palette.background})
+	box := ui.build_box({
+			.Clip, .View_Scroll_X, .View_Clamp_X, .Allow_Overflow_X,
+			.View_Scroll_Y, .View_Clamp_Y, .Allow_Overflow_Y, .Scrollbar_Reserve, .Draw_Background,
+		}, fmt.temp("###action_diff_{}_{}", s.ticket.serial, split))
+	_ = ui.signal(box)
+	lpf_action_diff_scroll(box, height, count)
+	if ui.parent(box) {
+		lpf_action_hold_draw(app, s.reply)
+		data := ui.frame_new(Lpf_Action_Diff_Draw)
+		data^ = {
+			preview = preview, scroll = box, numbers = numbers, gutter = gutter, tab = s.ticket.tab, split = split,
+			editor = {app = app, d = d, mono = mono, size = size, cell = cell, lh = height,
+				baseline = math.round((height + metrics.ascent - metrics.descent) * 0.5), pal = palette},
+		}
+		if ui.tags("diff") {
+			data.added, data.removed        = ui.color("diff_added background"), ui.color("diff_removed background")
+			data.add_sign, data.remove_sign = ui.color("diff_added sign"), ui.color("diff_removed sign")
+			data.divider = ui.color("diff divider")
+		}
+		view_width := box.size.x - ui.scrollbar_room(box, .Y)
+		pane_width := split ?view_width * 0.5: view_width
+		width      := view_width + max(0, gutter + cell * f32(preview.cells + 2) - pane_width)
+		ui.next({width = ui.px(width), height = ui.px(height * f32(count))})
+		content := ui.custom("###action_diff_content", lpf_action_diff_draw, data, {})
+		if ui.a11y_wanted() { ui.a11y_set(content, { role = .Document, name = title }) }
+	}
+}
+
+lpf_action_diff_scroll :: proc(box: ^ui.Box, height: f32, count: int) {
+	page := max(height, box.size.y - height)
+	step := height * f32(int(ui.key_press(.Down)) - int(ui.key_press(.Up)))
+	step += page * f32(int(ui.key_press(.Page_Down)) - int(ui.key_press(.Page_Up)))
+	to   := box.view_target.y + step
+	if ui.key_press(.Home) { to = 0 }
+	if ui.key_press(.End) { to = f32(count) * height }
+	box.view_target.y = clamp(to, 0, max(0, f32(count) * height - box.size.y))
+}
+
+lpf_action_diff_draw :: proc(content: ^ui.Box, raw: rawptr, dc: ^draw.Context) {
+	d    := (^Lpf_Action_Diff_Draw)(raw)
+	e    := &d.editor
+	rows := d.preview.rows
+	view := d.scroll.rect
+	view.max.x  -= ui.scrollbar_room(d.scroll, .Y)
+	view.max.y  -= ui.scrollbar_room(d.scroll, .X)
+	count       := d.split ?len(d.preview.split_rows): len(rows)
+	first, last := diff.visible_rows(d.scroll.view_off.y, d.scroll.view_off.y, d.scroll.size.y, e.lh, count, 1)
+	middle      := math.round((view.min.x + view.max.x) * 0.5)
+	draw.push_clip(dc, view)
+	defer draw.pop_clip(dc)
+
+	for i in first..<last {
+		y := content.rect.min.y + f32(i) * e.lh
+		if !d.split {
+			lpf_action_diff_draw_row(dc, d, rows[i], view, y, .Both)
+			continue
+		}
+		pair := d.preview.split_rows[i]
+		if pair.left >= 0 { lpf_action_diff_draw_row(dc, d, rows[pair.left], { view.min, { middle, view.max.y } }, y, .Old) }
+		if pair.right >= 0 { lpf_action_diff_draw_row(dc, d, rows[pair.right], { { middle, view.min.y }, view.max }, y, .New) }
+	}
+
+	if d.split { draw.rect(dc, { { middle, view.min.y }, { middle + 1, view.max.y } }, d.divider) }
+}
+
+lpf_action_diff_draw_row :: proc(dc: ^draw.Context, d: ^Lpf_Action_Diff_Draw, row: Lpf_Action_Diff_Row, view: ui.Rect, y: f32, numbers: diff.Numbers) {
+	e        := &d.editor
+	x        := view.min.x - d.scroll.view_off.x
+	body_x   := x + d.gutter
+	baseline := y + e.baseline
+	ink      := e.pal.gutter_text
+	draw.push_clip(dc, view)
+	defer draw.pop_clip(dc)
+	switch row.kind {
+	case .Gap:
+		draw.text(dc, e.mono, e.size, {body_x, baseline}, ink, "⋯")
+		return
+	case .Same:
+	case .Removed:
+		draw.rect(dc, {{view.min.x, y}, {view.max.x, y + e.lh}}, d.removed)
+		ink = d.remove_sign
+	case .Added:
+		draw.rect(dc, {{view.min.x, y}, {view.max.x, y + e.lh}}, d.added)
+		ink = d.add_sign
+	}
+	if numbers != .New { lpf_action_diff_number(dc, e, row.old_no, x + d.numbers, baseline) }
+	if numbers != .Old { lpf_action_diff_number(dc, e, row.new_no, x + d.numbers * (numbers == .Both ?2: 1), baseline) }
+	if row.kind != .Same {
+		draw.text(dc, e.mono, e.size, {body_x - e.cell * 2, baseline}, ink, row.kind == .Added ?"+": "-")
+	}
+	left        := max(int((view.min.x - body_x) / e.cell) - 1, 0)
+	right       := max(int((view.max.x - body_x) / e.cell) + 2, left)
+	a, z, cells := lpf_action_diff_columns(row, left, right, d.tab)
+	spans       := row.spans
+	lo, hi      := 0, len(spans)
+
+	for lo < hi {
+		mid := (lo + hi) / 2
+		if spans[mid].end <= a { lo = mid + 1 } else { hi = mid }
+	}
+
+	draw_row_text(dc, e, &e.app.shared.fonts, row.text, a, z, 0, cells, {body_x, baseline}, spans[lo:], view.min.x, view.max.x)
+}
+
+lpf_action_diff_columns :: proc(row: Lpf_Action_Diff_Row, left, right, tab: int) -> (first, end, cell_at_first: int) {
+	lo, hi := 0, len(row.checkpoints)
+
+	for lo < hi {
+		mid := (lo + hi) / 2
+		if row.checkpoints[mid].cell < left { lo = mid + 1 } else { hi = mid }
+	}
+
+	start: Lpf_Action_Column
+	if lo > 0 { start = row.checkpoints[lo - 1] }
+	cell := start.cell
+	first, end, cell_at_first = len(row.text), len(row.text), cell
+
+	for r, i in row.text[start.byte:] {
+		next := lpf_action_advance_column(cell, r, tab)
+		if next >= left && first == len(row.text) { first, cell_at_first = start.byte + i, cell }
+		if cell >= right { end = start.byte + i; break }
+		cell = next
+	}
+
+	return
+}
+
+lpf_action_diff_number :: proc(dc: ^draw.Context, e: ^Editor_Draw, number: int, right, baseline: f32) {
+	if number == 0 { return }
+	label := fmt.temp("{}", number)
+	draw.text(dc, e.mono, e.size, {right - e.cell * f32(len(label)), baseline}, e.pal.gutter_text, label)
+}

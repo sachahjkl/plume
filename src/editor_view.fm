@@ -30,6 +30,7 @@ COUNT_AHEAD_LINES :: 400
 Gutter_Layout :: struct {
 	size:      f32,
 	lead:      f32, // the room before the numbers
+	action_w:  f32,
 	num_right: f32, // the numbers end here
 	mark_x:    f32, // a change's bar
 	mark_w:    f32,
@@ -59,6 +60,7 @@ Editor_Draw :: struct {
 	digits:    int,
 	g:         Gutter_Layout,
 	margin_hot:  bool,
+	action_ink:  ui.Color,
 	map_hot:     bool, // the pointer on the minimap: the view's place shown on it (as VS Code's slider on mouse over)
 	bracket:     [2]text.Pos,
 	has_bracket: bool,
@@ -128,7 +130,8 @@ editor_build :: proc(app: ^App, d: ^Doc) {
 
 	draw_data := ui.frame_new(Editor_Draw)
 	draw_data^ = {app = app, d = d, mono = mono, size = size, cell = cell, lh = lh, pad = pad,
-		baseline = math.round((lh + m.ascent - m.descent) * 0.5), pal = palette_of(es.scheme, app.theme_shown.light)}
+		baseline = math.round((lh + m.ascent - m.descent) * 0.5), pal = palette_of(es.scheme, app.theme_shown.light),
+		action_ink = ui.color("warn text")}
 
 	// the margin, left to right: a little room, the numbers right-aligned, a change's thin bar with room on both sides,
 	// the fold's chevron; then the text's own padding. Each part only when it is shown: no space kept for nothing.
@@ -138,8 +141,10 @@ editor_build :: proc(app: ^App, d: ^Doc) {
 	g      := &draw_data.g
 	g.size  = margin_size
 	g.lead  = math.round(g.size * 0.9)
+	if doc_writable(d) && d.lpf_action_markers { g.action_w = math.round(g.size * 1.4) }
+	g.lead     += g.action_w
 	g.num_right = es.numbers == .Off ?0: g.lead + f32(digits) * ncell
-	g.mark_x    = g.num_right + math.round(g.size * 0.45)
+	g.mark_x    = max(g.num_right, g.action_w) + math.round(g.size * 0.45)
 	g.mark_w    = es.git_gutter ?max(2, math.round(2.5 * ui.scale()) / ui.scale()): 0
 	g.fold_x    = g.mark_x + g.mark_w + (es.git_gutter ?math.round(g.size * 0.3): 0)
 	g.fold_w    = es.folding ?math.round(g.size * 1.1): 0
@@ -182,12 +187,15 @@ editor_build :: proc(app: ^App, d: ^Doc) {
 			c.cursor = .Text
 			if ui.a11y_wanted() { ui.a11y_set(c, { role = .Document, name = doc_title(d) }) }
 			editor_input(app, d, c, sb, draw_data)
-			hints_hover(app, d, c, gb, draw_data)
-			lpf_hover_build(app, d, c, draw_data)
-			lpf_comp_build(app, d, c, draw_data)
-			lpf_sig_build(app, d, c, draw_data)
-			lpf_symbols_build(app, d, c, draw_data)
-			lpf_refs_build(app, d, c, draw_data)
+			if !lpf_actions_visible(app, d) {
+				hints_hover(app, d, c, gb, draw_data)
+				lpf_hover_build(app, d, c, draw_data)
+				lpf_comp_build(app, d, c, draw_data)
+				lpf_sig_build(app, d, c, draw_data)
+				lpf_symbols_build(app, d, c, draw_data)
+				lpf_refs_build(app, d, c, draw_data)
+			}
+			lpf_actions_popup(app, d, c)
 			draw_data.focused = ui.focus_key() == c.key
 			app.editor_key    = c.key
 			app.editor_doc    = d.id
@@ -597,9 +605,17 @@ editor_hints_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 		h := hints[k]
 		if row.a == 0 {
 			draw.push_clip(dc, e.gutter.rect)
-			r      := math.round(min(e.lh * 0.16, e.g.size * 0.25))
-			cx, cy := e.gutter.rect.min.x + math.round(e.g.size * 0.55), row.y + math.round(e.lh * 0.5)
-			draw.rect(dc, {{cx - r, cy - r}, {cx + r, cy + r}}, hint_colour(e.pal, h.kind), radius = r)
+			if _, has := lpf_hint_action_at(d, row.line); e.g.action_w > 0 && has {
+				size := math.round(e.g.size * 0.9)
+				im   := font.metrics(&e.app.shared.fonts, ui.lucide_icons(), size)
+				x    := e.gutter.rect.min.x + (e.g.action_w - size) * 0.5
+				y    := row.y + math.round((e.lh + im.ascent - im.descent) * 0.5)
+				draw.text(dc, ui.lucide_icons(), size, {x, y}, e.action_ink, lucide.LIGHTBULB)
+			} else {
+				r      := math.round(min(e.lh * 0.16, e.g.size * 0.25))
+				cx, cy := e.gutter.rect.min.x + e.g.action_w + math.round(e.g.size * 0.55), row.y + math.round(e.lh * 0.5)
+				draw.rect(dc, {{cx - r, cy - r}, {cx + r, cy + r}}, hint_colour(e.pal, h.kind), radius = r)
+			}
 			draw.pop_clip(dc)
 		}
 		draw.push_clip(dc, clip)
@@ -992,9 +1008,22 @@ gutter_input :: proc(app: ^App, d: ^Doc, g: ^ui.Box, e: ^Editor_Draw) {
 	y    := sig.mouse.y + sb.view_off.y
 	vrow := int((y - e.pad) / e.lh)
 	if vrow < 0 || vrow >= d.view.visible { return }
-	line, _ := line_of_vrow(d, vrow)
-	es      := &app.settings.editor
-	gl      := e.g
+	line, sub := line_of_vrow(d, vrow)
+	es        := &app.settings.editor
+	gl        := e.g
+	if sub == 0 && sig.mouse.x < gl.action_w {
+		if action, has := lpf_hint_action_at(d, line); has {
+			if sig.hovering { g.cursor = .Hand }
+			if sig.pressed {
+				start, end := int(action.start), int(u64(action.start) + u64(action.length))
+				if version_byte_boundary(d.version, start) && version_byte_boundary(d.version, end) {
+					app.current = d.id
+					lpf_actions_open_at(app, d, {anchor = text.byte_to_pos(d.version, end), head = text.byte_to_pos(d.version, start)})
+					return
+				}
+			}
+		}
+	}
 	if sig.pressed {
 		switch {
 		case es.folding && sig.mouse.x >= gl.fold_x:

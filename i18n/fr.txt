@@ -124,6 +124,9 @@ fr Symboles du document
 en Find references
 fr Rechercher les références
 
+en Language actions
+fr Actions du langage
+
 en Format document
 fr Mettre en forme le document
 
@@ -516,6 +519,90 @@ fr {} ne peut pas être affiché dans son dossier
 
 en No window could be started
 fr Aucune fenêtre n'a pu être lancée
+
+en The action expired. List language actions again.
+fr L’action a expiré. Rouvrez la liste des actions du langage.
+
+en No language provider is available for this document.
+fr Aucun fournisseur LPF n’est disponible pour ce document.
+
+en The language provider does not support actions.
+fr Le fournisseur LPF ne prend pas en charge les actions.
+
+en The language provider returned an invalid action.
+fr Le fournisseur LPF a renvoyé une action non valide.
+
+en The action exceeds the preview size limit.
+fr Les modifications dépassent la taille maximale de l’aperçu.
+
+en The language provider could not complete the action.
+fr Le fournisseur LPF n’a pas pu terminer l’action.
+
+en The language provider returned an invalid action field.
+fr Le fournisseur LPF a renvoyé un champ non valide pour cette action.
+
+en The language provider did not answer in time.
+fr Le fournisseur LPF n’a pas répondu à temps.
+
+en Fix All in Document: {}
+fr Tout corriger dans le document : {}
+
+en Apply changes
+fr Appliquer les modifications
+
+en Preview changes
+fr Aperçu des modifications
+
+en Finding actions…
+fr Recherche des actions…
+
+en Preparing changes…
+fr Préparation des modifications…
+
+en No actions for this selection.
+fr Aucune action pour cette sélection.
+
+en Cancel
+fr Annuler
+
+en Unified
+fr Vue unifiée
+
+en Side by side
+fr Côte à côte
+
+en Fix All in Document
+fr Tout corriger dans le document
+
+en Required
+fr Obligatoire
+
+en Use default
+fr Valeur par défaut
+
+en Omit
+fr Omettre
+
+en Use this value
+fr Utiliser cette valeur
+
+en False
+fr Faux
+
+en True
+fr Vrai
+
+en Default: {}
+fr Par défaut : {}
+
+en Select a value
+fr Choisir une valeur
+
+en The value exceeds 4096 bytes.
+fr La valeur dépasse 4 096 octets.
+
+en Enter a single line.
+fr Saisissez une seule ligne.
 
 en Invalid extension
 fr Extension invalide

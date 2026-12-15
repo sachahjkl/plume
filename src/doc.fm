@@ -46,6 +46,7 @@ sel_empty :: proc(s: Sel) -> bool { return s.anchor == s.head }
 Step :: struct {
 	version: ^text.Version,
 	sels:    []Sel, // (heap)
+	primary: int,
 }
 
 // Consecutive edits of one kind within EDIT_GROUP_MS form one undo step.
@@ -71,18 +72,19 @@ Doc :: struct {
 	results:   bool, // the find's results: read only, no session, Enter opens a line's place
 	stamp:     i64, // the file's time as last read or written (0: none)
 	size:      i64, // its bytes as read
-	disk_changed:    bool, // the file changed on the disk while the document holds edits: the person chooses
-	disk_stamp:      i64, // the file's time the change found (kept as the document's when the edits are kept)
-	language:        syntax.Language,
-	has_language:    bool,
-	tab_width:       int, // 0: use app.settings.editor.tab_width
-	indent_spaces:   Maybe(bool), // nil: detect or use app.settings.editor.insert_spaces
-	revision:        u64, // moves with each new version (the jobs and the caches key on it)
-	lpf_timing:      Lpf_Timing,
-	lpf_display:     Lpf_Display,
-	lpf_count:       int,
-	lpf_generation:  u64,
-	lpf_association: ^Lpf_Association,
+	disk_changed:  bool, // the file changed on the disk while the document holds edits: the person chooses
+	disk_stamp:    i64, // the file's time the change found (kept as the document's when the edits are kept)
+	language:      syntax.Language,
+	has_language:  bool,
+	tab_width:     int, // 0: use app.settings.editor.tab_width
+	indent_spaces: Maybe(bool), // nil: detect or use app.settings.editor.insert_spaces
+	revision:      u64, // moves with each new version (the jobs and the caches key on it)
+	lpf_timing:    Lpf_Timing,
+	lpf_display:   Lpf_Display,
+	lpf_count:     int,
+	lpf_action_markers: bool,
+	lpf_generation:     u64,
+	lpf_association:    ^Lpf_Association,
 	sels:       collections.Array(Sel),
 	primary:    int, // the selection the view follows
 	undo, redo: collections.Array(Step),
@@ -184,7 +186,7 @@ history_push :: proc(d: ^Doc, kind: Edit_Kind, now: f64) {
 		return
 	}
 	sels_copy, _ := slice.clone(collections.to_slice(&d.sels), heap)
-	collections.append(&d.undo, Step {text.retain(d.version), sels_copy})
+	collections.append(&d.undo, Step {text.retain(d.version), sels_copy, d.primary})
 	if d.undo.count > UNDO_KEPT {
 		step_free(d.undo.data[0])
 		collections.ordered_remove(&d.undo, 0)
@@ -230,12 +232,12 @@ history_move :: proc(d: ^Doc, from, to: ^collections.Array(Step)) -> bool {
 	heap         := os.heap_allocator()
 	s, _         := collections.pop(from)
 	sels_copy, _ := slice.clone(collections.to_slice(&d.sels), heap)
-	collections.append(to, Step {d.version, sels_copy})
+	collections.append(to, Step {d.version, sels_copy, d.primary})
 	d.version = s.version // (its hold moves from the step to the document)
 	collections.clear(&d.sels)
 	collections.append_slice(&d.sels, s.sels)
 	memory.free(s.sels, heap)
-	d.primary   = d.sels.count - 1
+	d.primary   = s.primary
 	d.revision += 1
 	d.group     = .Other
 
@@ -293,16 +295,10 @@ doc_primary :: proc(d: ^Doc) -> Sel {
 // A version made elsewhere (a replace of every match) taken as one edit: one undo step, the selections kept where they
 // fit.
 doc_take_version :: proc(d: ^Doc, v: ^text.Version) {
-	heap := os.heap_allocator()
-
-	for s in collections.to_slice(&d.redo) { step_free(s) }
-
-	collections.clear(&d.redo)
-	sels_copy, _ := slice.clone(collections.to_slice(&d.sels), heap)
-	collections.append(&d.undo, Step {d.version, sels_copy})
+	history_push(d, .Other, ui.now_ms())
+	text.release(d.version)
 	d.version   = text.retain(v)
 	d.revision += 1
-	d.group     = .Other
 
 	for &x in collections.to_slice(&d.sels) {
 		x.anchor = text.clamp_pos(v, x.anchor)

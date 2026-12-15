@@ -126,6 +126,30 @@ scheme_samples_in_settings :: proc(t: ^testing.T) {
 }
 
 @(test)
+provider_association_draft :: proc(t: ^testing.T) {
+	s, app := start(t, nil, {900, 600})
+	session.key(s, .Comma, {.Ctrl})
+	session.wait_box(s, "prefs_query")
+	session.type_text(s, LPF_PREF)
+	session.click(s, "add_association")
+	session.wait_box(s, "extension")
+	session.type_text(s, "demo")
+	session.key(s, .Return)
+	session.type_text(s, "demo")
+	session.key(s, .Return)
+	session.type_text(s, "demo-provider")
+	session.key(s, .Return)
+	testing.expect_value(t, config.string_of(&app.prefs, LPF_PREF), "demo=demo:demo-provider")
+	testing.expect(t, !app.lpf.controls.open, "the saved draft closes")
+
+	session.click(s, "add_association")
+	session.type_text(s, "discard")
+	session.key(s, .Escape)
+	testing.expect(t, app.settings_open && !app.lpf.controls.open, "Escape closes only the draft")
+	testing.expect_value(t, config.string_of(&app.prefs, LPF_PREF), "demo=demo:demo-provider")
+}
+
+@(test)
 rulers_in_settings :: proc(t: ^testing.T) {
 	s, app := start(t, nil, {1200, 760})
 	ui.a11y_capture(s.state, true)

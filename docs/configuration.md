@@ -46,10 +46,11 @@ The state plume keeps (not settings): the session (`session/session.txt` and the
 
 ## Language providers
 
-Open **Settings → Languages**. Select **Edit** beside a file extension, or fill in the three fields for a new extension.
-Enter the extension without a dot, the provider's language ID and the executable. Select **Save association**.
-Use **Disable** to keep files of that type local. **Reset** restores automatic discovery for that extension.
-Saving reloads the provider list and sends open documents to the selected providers. **Restart** restarts one running provider.
+Open **Settings → Languages**. Select **Add association**, or choose **Edit association** from the extension's menu.
+Enter the extension without a dot, the provider's language ID and the executable.
+Press Enter to advance between fields. Select **Save association** to apply the change. Escape discards the draft.
+Use **Disable for this extension** to keep files of that type local. **Use automatic discovery** removes the override.
+Saving reloads the provider list and sends open documents to the selected providers. **Restart provider** restarts one running provider.
 Click LPF in the status bar to see the process and its log.
 
 For example, set `languages.providers=fm=formula:/opt/My Tools/bin/formula;lex=off`.

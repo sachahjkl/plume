@@ -12,6 +12,7 @@ trame_base :: #import "trame:base"
 debug :: #import "trame:debug"
 #import "trame:draw"
 host :: #import "trame:host"
+lucide :: #import "trame:lucide"
 tasks :: #import "trame:tasks"
 #import "trame:ui"
 text :: #import "text"
@@ -292,7 +293,7 @@ ring_bar_draw :: proc(box: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 panel_lpf :: proc(app: ^App) {
 	l  := &app.lpf
 	st := lpf_current_stats(app)
-	watch_val("executable", st.provider_path)
+	debug.widget(st, lpf_inspector_status)
 	if debug.toggle("Edit timeline", &l.show_timeline) {
 		if d := current_doc(app); d != nil {
 			d.lpf_timing  = {}
@@ -300,20 +301,22 @@ panel_lpf :: proc(app: ^App) {
 		}
 		host.host_settle(&app.main)
 	}
-	watch_val("state", st.state)
-	watch_val("provider PID", st.provider_pid)
-	watch_val("restarts", st.restarts)
-	watch_val("active docs", st.active_docs)
-	watch_val("diagnostics", st.diag_count)
-	watch_val("memfd SHM (KiB)", st.shm_bytes / 1024)
+	if debug.section(tr("Provider details")) {
+		watch_val("executable", st.provider_path)
+		watch_val("provider PID", st.provider_pid)
+		watch_val("restarts", st.restarts)
+		watch_val("active docs", st.active_docs)
+		watch_val("diagnostics", st.diag_count)
+		watch_val("memfd SHM (KiB)", st.shm_bytes / 1024)
+	}
 	if !l.started {
-		if debug.act("Start provider") { lpf_start(app) }
-		debug.note("Configure language providers in Settings > Languages.")
+		if debug.act(tr("Start provider")) { lpf_start(app) }
+		debug.note(tr("Configure language providers in Settings > Languages."))
 		return
 	}
-	if debug.act("Kill provider (SIGKILL)") { lpf_kill_provider(app) }
-	if debug.act("Restart and resync") { lpf_restart_provider(app) }
-	if debug.act("Refresh diagnostics") { lpf_refresh_diagnostics(app) }
+	if debug.act(tr("Refresh diagnostics")) { lpf_refresh_diagnostics(app) }
+	if debug.act(tr("Restart and resync")) { lpf_restart_provider(app) }
+	if debug.act(tr("Kill provider (SIGKILL)")) { lpf_kill_provider(app) }
 
 	if debug.section("Shared-memory SPSC rings (memfd)") {
 		watch_val("Ring_A TX", fmt.temp("{} B ({} frames)", st.ring_a_tail, st.tx_frames))
@@ -346,16 +349,32 @@ panel_lpf :: proc(app: ^App) {
 }
 
 @(private = "file")
+lpf_inspector_status :: proc(st: Lpf_Telemetry) {
+	em := ui.font_size()
+	label, icon, ink := lpf_status({stats = st})
+	ui.next({width = ui.fill(), height = ui.px(em * 2.1), gap = {em * 0.35, 0}})
+	if ui.row(.Center, id = "###lpf_provider_state") {
+		glyph(icon, em * 1.65, ink, em)
+		ui.next({width = ui.fill(), text_pad = 0})
+		ui.label(fmt.temp("{}###lpf_provider_label", label))
+	}
+}
+
+@(private = "file")
 lpf_event_rows :: proc(app: ^App) {
 	l    := &app.lpf
 	em   := ui.font_size()
 	mono := editor_mono_face(&app.shared.fonts, &app.main.state, app.shared.font)
 
 	for i := l.log_count - 1; i >= 0; i -= 1 {
-		ev := l.log_entries[i]
-		fg := ui.color("weak text")
-		if ev.is_err { fg = ui.color("hue_red") } else if ev.is_tx { fg = ui.color("accent") }
-		ui.next({width = ui.fill(), font = mono, font_size = em * 0.82, fg = fg})
-		ui.label(fmt.temp("{}###lpf_ev{}", ev.text, i))
+		ev        := l.log_entries[i]
+		icon, ink := lucide.ARROW_DOWN_LEFT, "weak text"
+		if ev.is_err { icon, ink = lucide.ALERT_CIRCLE, "hue_red" } else if ev.is_tx { icon, ink = lucide.ARROW_UP_RIGHT, "accent" }
+		ui.next({width = ui.fill(), height = ui.px(em * 1.45)})
+		if ui.row(.Center, id = fmt.temp("###lpf_ev{}", i)) {
+			glyph(icon, em * 1.55, ui.color(ink), em * 0.9)
+			ui.next({width = ui.fill(), text_pad = 0, font = mono, font_size = em * 0.82, fg = ui.color("weak text")})
+			ui.label(fmt.temp("{}###lpf_event", ev.text))
+		}
 	}
 }

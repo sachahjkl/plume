@@ -66,3 +66,8 @@ recent_forget :: proc(app: ^App, path: string) {
 recent_items :: proc(app: ^App) -> []string { return store.recent_items(&app.memory.recent) }
 
 recent_label :: proc(path: string) -> (name, folder: string) { return filepath.base_name(path), filepath.parent(path) }
+
+recent_folder_hint :: proc(folder: string) -> string {
+	leaf := filepath.base_name(folder)
+	return leaf != "" ?leaf: folder
+}

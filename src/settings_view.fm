@@ -23,6 +23,7 @@ settings_view_register :: proc(app: ^App) {
 settings_open :: proc(app: ^App) {
 	app.about_open = false
 	if !ui.view_is_open(&app.views, VIEW_SETTINGS) {
+		app.lpf.controls.open = false
 		ui.view_open(&app.views, VIEW_SETTINGS, app)
 		prefs_page.focus_search(&app.settings_page)
 	}
@@ -57,7 +58,7 @@ settings_dialog_view :: proc(v: ^ui.View, app: ^App) {
 		app.settings_open = false
 		return
 	}
-	if !ruler_cancel(&app.ruler_field) && prefs_page.escape_leaves(&app.settings_page) {
+	if !ruler_cancel(&app.ruler_field) && !lpf_draft_cancel(&app.lpf.controls) && prefs_page.escape_leaves(&app.settings_page) {
 		ui.view_end(v, 0)
 		app.settings_open = false
 		return

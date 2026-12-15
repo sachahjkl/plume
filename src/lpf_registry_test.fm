@@ -47,6 +47,7 @@ lpf_edit_association :: proc(t: ^testing.T) {
 	session.key(s, .Comma, {.Ctrl})
 	session.wait_box(s, "prefs_query")
 	session.type_text(s, "languages.providers")
+	session.click(s, "add_association")
 	session.wait_box(s, "extension")
 	session.click(s, "extension")
 	session.type_text(s, "src")
@@ -54,7 +55,7 @@ lpf_edit_association :: proc(t: ^testing.T) {
 	session.type_text(s, "sample")
 	session.click(s, "binary")
 	session.type_text(s, "sample-tool")
-	session.click(s, "save")
+	session.click(s, "save_association")
 	testing.expect_value(t, config.string_of(&app.prefs, LPF_PREF), "src=sample:sample-tool")
 }
 
@@ -92,7 +93,7 @@ lpf_independent_providers :: proc(t: ^testing.T) {
 	session.key(s, .Comma, {.Ctrl})
 	session.wait_box(s, "prefs_query")
 	prefs_page.show(&app.settings_page, &app.prefs, settings_options(app), "languages")
-	session.wait_box(s, "extension")
+	session.wait_box(s, "provider_title")
 	session.frames(s, 2)
 	session.save_png(s, "providers.png")
 	lpf_save_rule(app, "fm", "fm=off")

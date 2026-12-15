@@ -107,16 +107,6 @@ glyph :: proc(g: string, width: f32, fg: Maybe(ui.Color) = nil, size: f32 = 0) {
 }
 
 @(private = "file")
-title_tool :: proc(app: ^App, a: Action, em: f32) {
-	c := ACTIONS[a]
-	h := ui.dense(em * 1.8)
-	ui.next({width = ui.px(h), height = ui.px(h), radius = em * 0.35})
-	sig := ui.button(c.id, icon = c.icon, o = {face = .Ghost, tip = ui.command_tip(c), icon_font = ui.lucide_icons(), disabled = !action_enabled(app, a), lit = action_on(app, a)})
-	ui.act_command(sig.box, c.id)
-	if sig.clicked { action_run(app, a) }
-}
-
-@(private = "file")
 build_title :: proc(app: ^App, em: f32) -> ui.Key {
 	slot: ui.Key
 	ui.next({width = ui.fill(), height = ui.px(math.round(em * DOCUMENT_BAR_EM))})
@@ -135,9 +125,7 @@ build_title :: proc(app: ^App, em: f32) -> ui.Key {
 		}
 		ui.spacer(ui.px(em * 2))
 		if d != nil && d.version != nil && doc_is_markdown(d) {
-			title_tool(app, .Markdown_Preview, em)
-			ui.space(ui.SPACE_1)
-			title_tool(app, .Markdown_Side_By_Side, em)
+			markdown_layout_switch(app, d, em)
 			ui.space(ui.SPACE_1)
 		}
 		if app.settings.system_title {
@@ -202,14 +190,17 @@ dock_build :: proc(app: ^App, em: f32, slot: ui.Key) {
 
 dock_title :: proc(user: rawptr, panel: u32) -> string {
 	app := (^App)(user)
-	if d := doc_by_id(app, panel); d != nil {
-		switch {
-		case doc_edited(d): return fmt.temp(tr("{} (unsaved)"), d.title)
-		case d.read_only && !d.results: return fmt.temp("{} 🔒", d.title)
-		}
-		return d.title
+	return document_label(doc_by_id(app, panel))
+}
+
+document_label :: proc(d: ^Doc) -> string {
+	if d == nil { return "" }
+	switch {
+	case d.disk_changed: return fmt.temp(tr("{} (changed on disk)"), d.title)
+	case doc_edited(d): return fmt.temp(tr("{} (unsaved)"), d.title)
+	case d.read_only && !d.results: return fmt.temp(tr("{} (read-only)"), d.title)
 	}
-	return ""
+	return d.title
 }
 
 // A document's panel: the bars over it, then its editor (or why it shows none).
@@ -254,84 +245,34 @@ failure_text :: proc(f: Failure) -> string {
 	return ""
 }
 
-@(private = "file")
-empty_view :: proc(app: ^App) {
-	em := ui.font_size()
-	actions := [3]ui.Empty_Action {
-		{text = tr("New text"), icon = lucide.FILE_PLUS, intent = .Primary},
-		{text = tr("Open a file…"), icon = lucide.FOLDER_OPEN},
-		{text = tr("Open a folder…"), icon = lucide.FOLDER_TREE},
-	}
-	ui.next({width = ui.fill(), height = ui.fill(), axis = .Y, cross = .Center})
-	if ui.parent(ui.build_box({}, "###empty")) {
-		ui.spacer(ui.fill())
-		// Draw Plume's real embedded logo instead of a Lucide glyph.
-		ui.logo("###empty_logo", math.round(em * 4.5))
-		ui.spacer(ui.px(em * 0.6))
-		ui.next({width = ui.fill(), height = ui.px(em * 1.8), font_size = em * 1.1, text_align = .Center, flags = {.Selectable}})
-		ui.label(fmt.temp("{}###empty_title", ui.text_shown(tr("Plume"))))
-		if ui.tags("weak") {
-			ui.next({width = ui.px(em * ui.EMPTY_STATE_NOTE_EM, 0), text_align = .Center})
-			ui.paragraph(fmt.temp("{}###empty_note", ui.text_shown(tr("Drop a folder or files here."))))
-		}
-		ui.spacer(ui.px(em * 1.0))
-		ui.next({width = ui.children_sum(), height = ui.px(ui.dense(em * 2.2))})
-		if ui.row(.Center, {}, "###empty_actions") {
-			clicked := -1
-
-			for a, i in actions {
-				if i > 0 { ui.spacer(ui.px(em * 0.6)) }
-				if ui.button(fmt.temp("empty_action{}", i), a.text, a.icon, { icon_font = ui.lucide_icons(), intent = a.intent }).clicked { clicked = i }
-			}
-
-			switch clicked {
-			case 0: action_run(app, .New)
-			case 1: action_run(app, .Open)
-			case 2: action_run(app, .Open_Folder)
-			}
-		}
-		// (a little above the middle: the eye reads the top half first)
-		ui.spacer(ui.fill())
-		ui.spacer(ui.fill())
-	}
-}
-
-// The status bar: a message for a few seconds, else the caret's place and the document's format, each a button that
-// changes it.
+// Keep position and language in view. Put format details in one menu when they need more space.
 @(private = "file")
 build_status :: proc(app: ^App, em: f32) {
-	h := ui.dense(em * STATUS_EM)
+	h     := ui.dense(em * STATUS_EM)
+	width := ui.current_state().window_size.x / em
 	ui.next({width = ui.fill(), height = ui.px(h)})
 	ui.a11y({role = .Status, live = .Polite})
-	if ui.row(.Center) {
-		ui.space(ui.SPACE_1)
+	if ui.row(.Center, { .Clip }, "###status_bar") {
+		ui.space(ui.SPACE_2)
 		ui.next({height = ui.px(h - 4)})
 		if b := prefs_page.update_badge(app.updates.updater, proc(user: rawptr) { app_restart((^App)(user)) }, app); b != nil {
 			ui.space(ui.CONTROL_GAP)
 		}
-		if ui.style({ font_size = em * 0.85 }) {
+		if ui.style({ font_size = em * 0.88 }) {
 			d := current_doc(app)
-			if app.git_status.branch != "" {
-				status_item(app, "st_branch", lucide.GIT_BRANCH, app.git_status.branch, .Files, h)
-			}
-			if app.lpf.started {
-				lpf_label := "LPF"
-				stats     := lpf_current_stats(app)
-				switch stats.state {
-				case .Ready:
-					if stats.diag_count > 0 {
-						lpf_label = fmt.temp("LPF · {} err", stats.diag_count)
-					} else {
-						lpf_label = fmt.temp("LPF · PID {}", stats.provider_pid)
+			if width >= 44 && app.git_status.branch != "" {
+				branch_width := min(em * 9, ui.text_width(ui.parent_box().font, ui.font_size(), app.git_status.branch))
+				ui.next({width = ui.px(em * 1.6 + math.ceiling(branch_width)), height = ui.pct(1)})
+				if ui.row(.Center, id = "###status_branch") {
+					glyph(lucide.GIT_BRANCH, em * 1.3, ui.color("weak text"), em * 0.88)
+					ui.next({width = ui.fill(), height = ui.pct(1), text_pad = 0})
+					if ui.tags("weak") {
+						branch := ui.label(fmt.temp("{}###branch_name", ui.text_shown(app.git_status.branch)))
+						if ui.hovered_box_for(branch.box) { if ui.tooltip() { ui.tooltip_text(app.git_status.branch) } }
 					}
-				case .Crashed: lpf_label = "LPF · crashed"
-				case .Recovering: lpf_label = "LPF · recovering"
-				case .Failed: lpf_label = "LPF · failed"
-				case .Starting, .Handshaking: lpf_label = "LPF · starting"
-				case .Stopped, .Draining: lpf_label = "LPF · off"
 				}
-				status_item(app, "st_lpf", lucide.CPU, lpf_label, .Open_Lpf_Debug, h)
 			}
+			status_lpf(app, d, h, width)
 			msg := ui.status_text(&app.status)
 			if msg == "" && d != nil {
 				switch d.state {
@@ -342,47 +283,95 @@ build_status :: proc(app: ^App, em: f32) {
 			}
 			ui.space(ui.SPACE_2)
 			ui.next({width = ui.fill(), flags = {.Selectable}})
-			if ui.tags("weak") { ui.label(fmt.temp("{}###status", msg)) }
-			if d != nil && d.version != nil {
-				p     := doc_primary(d)
-				place := fmt.temp(tr("Ln {}, Col {}"), p.head.line + 1, text.cells_at(text.line(d.version, p.head.line), p.head.col, d_tab(app, d)) + 1)
-				if d.sels.count > 1 { place = fmt.temp(tr("{} · {} selections"), place, d.sels.count) }
-				if d.read_only {
-					status_item(app, "st_ro", lucide.LOCK, tr("Read-only"), .Reload, h)
-					status_rule(h)
-				}
-				status_item(app, "st_place", "", place, .Go_To_Line, h)
-				status_rule(h)
-				app.status_indent_key = status_item(app, "st_indent", "", doc_uses_spaces(app, d) ?fmt.temp(tr("Spaces: {}"), d_tab(app, d)): fmt.temp(tr("Tabs: {}"), d_tab(app, d)), .Indentation, h)
-				status_rule(h)
-				app.status_enc_key = status_item(app, "st_enc", "", text.ENCODING_NAMES[d.encoding], .Encoding, h)
-				status_rule(h)
-				app.status_eol_key = status_item(app, "st_eol", "", text.ENDING_NAMES[d.ending], .Line_Ending, h)
-				status_rule(h)
-				app.status_lang_key = status_item(app, "st_lang", "", d.has_language ?d.language.label: tr("Plain text"), .Language, h)
-			}
+			if ui.tags("weak") { ui.label(fmt.temp("{}###status", ui.text_shown(msg))) }
+			app.status_indent_key, app.status_enc_key, app.status_eol_key, app.status_lang_key = 0, 0, 0, 0
+			if d != nil && d.version != nil { status_document(app, d, h, width) }
 		}
-		ui.space(ui.SPACE_1)
+		ui.space(ui.SPACE_2)
 	}
 }
 
-// An item of the status bar: its words (an icon before them), a press runs its action; the action's words and keys are
-// its tooltip.
 @(private = "file")
-status_item :: proc(app: ^App, id, icon, words: string, a: Action, h: f32) -> ui.Key {
-	em := ui.font_size()
-	ui.next({height = ui.px(h - 2), radius = em * 0.25, text_pad = em * 0.55})
-	sig := ui.button(id, words, icon = icon, o = {face = .Ghost, tip = ui.command_tip(ACTIONS[a]), icon_font = icon != "" ?ui.lucide_icons(): {}})
+status_lpf :: proc(app: ^App, d: ^Doc, h, width: f32) {
+	if !app.lpf.started || d == nil || d.version == nil { return }
+	stats := lpf_current_stats(app)
+	if app.lpf.catalog != nil && d.lpf_association == nil { return }
+	icon, label, tint := lucide.CPU, tr("LPF idle"), ui.color("weak text")
+	switch stats.state {
+	case .Ready:
+		icon, label, tint = lucide.CHECK_CIRCLE, tr("LPF connected"), ui.color("good text")
+		if d.lpf_count > 0 {
+			icon, label, tint = lucide.ALERT_CIRCLE, fmt.temp(tr("LPF diagnostics: {}"), d.lpf_count), ui.color("warn text")
+		}
+	case .Crashed, .Failed: icon, label, tint = lucide.ALERT_TRIANGLE, tr("LPF failed"), ui.color("bad text")
+	case .Recovering: icon, label = lucide.ACTIVITY, tr("LPF restarting")
+	case .Starting, .Handshaking: icon, label = lucide.ACTIVITY, tr("LPF starting")
+	case .Draining: label = tr("LPF stopping")
+	case .Stopped:
+	}
+	short := ""
+	if width >= 44 { short = stats.state == .Ready && d.lpf_count == 0 ?tr("LPF"): label }
+	key := status_item(app, "st_lpf", icon, short, .Open_Lpf_Debug, h, label, tint)
+	if width < 44 && stats.state == .Ready && d.lpf_count > 0 {
+		ui.badge(ui.box_from_key(key), d.lpf_count, .Warning)
+	}
+}
+
+@(private = "file")
+status_document :: proc(app: ^App, d: ^Doc, h, width: f32) {
+	if d.read_only && !d.results {
+		em := ui.font_size()
+		ui.next({width = ui.px(em * 2.25), height = ui.px(h - 2), font = ui.lucide_icons(), text_align = .Center, fg = ui.color("weak text")})
+		lock := ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###st_ro", lucide.LOCK))
+		ui.a11y_set(lock, {role = .Image, name = tr("Read-only")})
+		if ui.hovered_box_for(lock) { if ui.tooltip() { ui.tooltip_text(tr("Read-only")) } }
+	}
+	p     := doc_primary(d)
+	col   := text.cells_at(text.line(d.version, p.head.line), p.head.col, d_tab(app, d)) + 1
+	place := fmt.temp(tr("Ln {}, Col {}"), p.head.line + 1, col)
+	if d.sels.count > 1 && width >= 70 { place = fmt.temp(tr("{} · {} selections"), place, d.sels.count) }
+	if width < 30 { place = fmt.temp("{}:{}", p.head.line + 1, col) }
+	status_item(app, "st_place", "", place, .Go_To_Line, h)
+	status_rule(h)
+	if width >= 61 {
+		app.status_indent_key = status_item(app, "st_indent", "", doc_uses_spaces(app, d) ?fmt.temp(tr("Spaces: {}"), d_tab(app, d)): fmt.temp(tr("Tabs: {}"), d_tab(app, d)), .Indentation, h)
+		app.status_enc_key    = status_item(app, "st_enc", "", text.ENCODING_NAMES[d.encoding], .Encoding, h)
+		app.status_eol_key    = status_item(app, "st_eol", "", text.ENDING_NAMES[d.ending], .Line_Ending, h)
+		status_rule(h)
+	} else {
+		key := status_format_button(h)
+		app.status_indent_key, app.status_enc_key, app.status_eol_key = key, key, key
+	}
+	if width >= 30 {
+		language := d.has_language ?d.language.label: tr("Plain text")
+		app.status_lang_key = status_item(app, "st_lang", "", language, .Language, h)
+	} else {
+		app.status_lang_key = app.status_indent_key
+	}
+}
+
+@(private = "file")
+status_item :: proc(app: ^App, id, icon, words: string, a: Action, h: f32, detail: string = "", tint: Maybe(ui.Color) = nil) -> ui.Key {
+	em  := ui.font_size()
+	tip := ui.command_tip(ACTIONS[a])
+	if detail != "" { tip = fmt.temp("{}\n{}", detail, tip) }
+	ui.next({
+			height = ui.px(h - 2), width = words == "" ?ui.px(em * 2.25): {},
+			radius = em * 0.3, text_pad = em * 0.42,
+		})
+	sig := ui.button(id, words, icon, {
+			face = .Ghost, tip = tip, icon_font = ui.lucide_icons(), icon_color = tint,
+			disabled = !action_enabled(app, a),
+		})
+	ui.act_command(sig.box, ACTIONS[a].id)
 	if sig.clicked { action_run(app, a) }
 	return sig.box.key
 }
 
-// A thin rule between two items.
 @(private = "file")
 status_rule :: proc(h: f32) {
-	line := max(1, ui.scale()) / ui.scale()
-	c    := ui.color("weak text")
-	c.a  *= 0.45
-	ui.next({width = ui.px(line), height = ui.px(h * 0.55), bg = c})
+	ui.space(ui.SPACE_1)
+	ui.next({width = ui.px(max(1, ui.scale()) / ui.scale()), height = ui.px(h * 0.48), bg = ui.color("border")})
 	ui.build_box({.Draw_Background}, "")
+	ui.space(ui.SPACE_1)
 }

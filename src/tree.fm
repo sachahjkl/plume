@@ -3,7 +3,7 @@
 // The side panels (src/md/features/folder.md): the folder's files and find in its files, two views of the toolkit docked
 // at the window's left edge (one alone has no tab strip; both, the toolkit's tabs). The files are the toolkit's
 // ui.file_tree: folders read on its chores, its filter, its file acts and drags; plume gives it the open file and git's
-// letters. Each panel's top is a dense title row whose acts show while the pointer is on it.
+// letters. The folder header keeps common controls visible and groups the rest in its menu.
 
 #import "std:collections"
 fmt :: #import "std:format"
@@ -94,30 +94,42 @@ files_toggle :: proc(app: ^App) {
 	files_show(app)
 }
 
-// A panel's top: its title in small capitals, weak, and its acts at the right while the pointer is on the row (or the
-// keyboard is in it). Returns the row's box: a caller builds its acts in it.
-side_header :: proc(id, title: string) -> (shown: bool) {
-	em := ui.font_size()
-	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.1))})
-	row := ui.build_box({.Hot_Within}, id)
-	ui.push_parent(row)
-	ui.space(ui.SPACE_3)
-	ui.next({width = ui.fill(), height = ui.pct(1), font_size = em * 0.8})
-	upper, _ := strings.to_upper(title, context.temp_allocator)
-	if ui.tags("weak") { ui.label(fmt.temp("{}###title", upper)) }
-	return ui.hot_within(row.key)
-}
+FILES_MENU :: "plume_folder_menu"
 
-side_header_end :: proc() {
-	ui.space(ui.SPACE_2)
-	ui.pop_parent()
-}
-
-// A small act of a panel's title row: its icon, its words as a tooltip.
-side_act :: proc(id, icon, tip: string) -> bool {
+@(private = "file")
+files_header :: proc(app: ^App) {
 	em := ui.font_size()
-	ui.next({width = ui.px(em * 1.7), height = ui.px(em * 1.7), radius = em * 0.3})
-	return ui.button(id, icon = icon, o = {face = .Ghost, tip = tip, icon_font = ui.lucide_icons()}).clicked
+	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.25))})
+	if ui.row(.Center, id = "###files_head") {
+		ui.space(ui.SPACE_3)
+		title := app.folder != "" ?filepath.base_name(app.folder): tr("Files")
+		if title == "" { title = app.folder }
+		glyph(lucide.FOLDER, em * 1.15, ui.color("weak text"), em * 0.9)
+		ui.space(ui.SPACE_2)
+		ui.next({width = ui.fill(), height = ui.pct(1), font_size = em * 0.9, text_pad = 0})
+		sig := ui.label(fmt.temp("{}###title", ui.text_shown(title)))
+		if app.folder != "" && ui.hovered_box_for(sig.box) { if ui.tooltip() { ui.tooltip_text(app.folder) } }
+		if app.folder != "" {
+			ui.next({width = ui.px(em * 1.65), height = ui.px(em * 1.65)})
+			menu := ui.button("files_menu", icon = lucide.ELLIPSIS, o = {
+					face = .Ghost, icon_font = ui.lucide_icons(), tip = tr("Folder options"), lit = ui.menu_is_open(FILES_MENU),
+				})
+			if menu.clicked { ui.menu_open(FILES_MENU, menu.box.rect, menu.box.key, align = .End) }
+		}
+		ui.space(ui.SPACE_2)
+	}
+	if app.folder == "" { return }
+	if ui.menu(FILES_MENU, em * MENU_WIDTH_EM) {
+		t := &app.files
+		if ui.menu_item(tr("Filter files"), ui.chord_text({ .F, { .Ctrl } }), icon = lucide.LIST_FILTER).clicked { ui.file_tree_filter_open(t) }
+		ui.menu_separator()
+		if ui.menu_item(tr("New file"), icon = lucide.FILE_PLUS).clicked { ui.file_tree_command_run(t, "file_tree.new_file") }
+		if ui.menu_item(tr("New folder"), icon = lucide.FOLDER_PLUS).clicked { ui.file_tree_command_run(t, "file_tree.new_folder") }
+		if ui.menu_item(tr("Close every folder"), icon = lucide.LIST_CHEVRONS_DOWN_UP).clicked { ui.file_tree_command_run(t, "file_tree.collapse_all") }
+		if ui.menu_item(tr("Read the folder again"), icon = lucide.REFRESH_CW).clicked { ui.file_tree_refresh(t); git_status_ask(app) }
+		ui.menu_separator()
+		item(app, .Open_Folder)
+	}
 }
 
 // The folder's files.
@@ -126,14 +138,7 @@ files_view :: proc(v: ^ui.View, app: ^App) {
 	t := &app.files
 	ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
 	if ui.column(id = "###files") {
-		if side_header("###files_head", app.folder != "" ?filepath.base_name(app.folder): tr("Files")) && app.folder != "" {
-			if side_act("files_new", lucide.FILE_PLUS, tr("New file")) { ui.file_tree_command_run(t, "file_tree.new_file") }
-			if side_act("files_new_folder", lucide.FOLDER_PLUS, tr("New folder")) { ui.file_tree_command_run(t, "file_tree.new_folder") }
-			if side_act("files_refresh", lucide.REFRESH_CW, tr("Read the folder again")) { ui.file_tree_refresh(t); git_status_ask(app) }
-			if side_act("files_collapse", lucide.LIST_CHEVRONS_DOWN_UP, tr("Close every folder")) { ui.file_tree_command_run(t, "file_tree.collapse_all") }
-			if side_act("files_open", lucide.FOLDER_OPEN, ui.command_tip(ACTIONS[.Open_Folder])) { folder_dialog(app) }
-		}
-		side_header_end()
+		files_header(app)
 		if app.folder == "" {
 			ui.next({width = ui.fill(), height = ui.fill()})
 			if ui.empty_state("###files_empty", { icon = lucide.FOLDER_TREE, title = tr("No folder"), actions = { { text = tr("Open a folder…"), icon = lucide.FOLDER_OPEN } } }) == 0 { folder_dialog(app) }
@@ -150,6 +155,11 @@ files_view :: proc(v: ^ui.View, app: ^App) {
 		if shown, ok := ui.file_tree("###tree", t); ok {
 			for i in shown.first..<shown.last {
 				letter, tag := git_letter(app, i)
+				if d != nil && (doc_edited(d) || d.disk_changed) && !ui.file_tree_entry(t, i).folder &&
+				paths_same(ui.file_tree_path(t, i), path) {
+					mark       := d.disk_changed ?"△": "•"
+					letter, tag = letter == "" ?mark: fmt.temp("{} {}", letter, mark), "warn"
+				}
 				ui.file_tree_row(t, i, {trailing = letter, trailing_tag = tag})
 			}
 		}

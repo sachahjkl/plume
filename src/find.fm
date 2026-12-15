@@ -36,6 +36,7 @@ Find_Bar :: struct {
 Find_Result :: struct {
 	ranges:   collections.Array(text.Range),
 	revision: u64, // the version the ranges are places of (a replace acts only on that one)
+	serial:   u64, // a query can find the same number of matches at different positions
 	current:  int, // -1: none
 	busy:     bool,
 	full:     bool, // text.FIND_MAX reached
@@ -64,7 +65,6 @@ find_open :: proc(app: ^App, replace: bool) {
 	f := &app.find
 	f.open, f.focus = true, true
 	f.replace       = f.replace || replace
-	if replace && !f.replace { f.replace = true }
 	p := doc_primary(d)
 	if !sel_empty(p) && sel_lo(p).line == sel_hi(p).line && sel_hi(p).col - sel_lo(p).col <= FIND_SEED_MAX {
 		ui.line_edit_set(&f.needle, text.text_between(d.version, sel_lo(p), sel_hi(p), context.temp_allocator))
@@ -77,6 +77,9 @@ find_close :: proc(app: ^App) {
 	f     := &app.find
 	f.open = false
 	f.in_selection = false
+	f.asked_rev    = 0
+	f.serial      += 1
+	if f.stop != nil { f.stop.store(true, .Release); f.stop = nil }
 	if d := doc_by_id(app, f.doc); d != nil { find_result_clear(&d.find) }
 	focus_editor(app)
 }
@@ -113,7 +116,11 @@ find_refresh :: proc(app: ^App, d: ^Doc) {
 	f.stop    = j.stop
 	if f.in_selection { collections.append_slice(&j.scope, collections.to_slice(&f.scope)) }
 	d.find.busy = true
-	if !tasks.add(&app.bg, find_run, j, { urgent = true }) { find_job_free(j) }
+	if !tasks.add(&app.bg, find_run, j, { urgent = true }) {
+		f.stop = nil
+		find_result_clear(&d.find)
+		find_job_free(j)
+	}
 }
 
 Find_Job :: struct {
@@ -180,19 +187,17 @@ find_done :: proc(data: rawptr, _: u64) {
 	if d == nil { return }
 	f.error = j.error
 	r      := &d.find
-	if r.ranges.allocator.procedure == nil { r.ranges = collections.array_make(text.Range, 0, os.heap_allocator()) }
-	collections.clear(&r.ranges)
-	collections.append_slice(&r.ranges, collections.to_slice(&j.ranges))
+	collections.destroy(&r.ranges)
+	r.ranges, j.ranges = j.ranges, {}
 	r.busy     = false
 	r.revision = j.revision
+	r.serial   = j.serial
 	r.full     = r.ranges.count >= text.FIND_MAX
 	// the current match: the first at or after the caret
 	r.current = -1
 	if r.ranges.count > 0 {
-		head     := sel_lo(doc_primary(d))
-		r.current = 0
-
-		for m, i in collections.to_slice(&r.ranges) { if !text.pos_less(m.from, head) { r.current = i; break } }
+		i        := find_bound(collections.to_slice(&r.ranges), sel_lo(doc_primary(d)), false)
+		r.current = i % r.ranges.count
 	}
 	host.host_settle(&app.main)
 }
@@ -217,19 +222,33 @@ find_step :: proc(app: ^App, dir: int) {
 	if !app.find.open { find_open(app, false); return }
 	r  := &d.find
 	rs := collections.to_slice(&r.ranges)
-	if len(rs) == 0 { return }
+	if !find_ready(app, d) { return }
 	p := doc_primary(d)
-	i := -1
-	if dir > 0 {
-		for m, k in rs { if text.pos_less(sel_lo(p), m.from) || (sel_empty(p) && m.from == p.head) { i = k; break } }
+	i := find_bound(rs, sel_lo(p), dir > 0 && !sel_empty(p))
+	if dir < 0 { i -= 1 }
+	find_select(app, d, (i + len(rs)) % len(rs))
+}
 
-		if i < 0 { i = 0 }
-	} else {
-		for k := len(rs) - 1; k >= 0; k -= 1 { if text.pos_less(rs[k].from, sel_lo(p)) { i = k; break } }
+@(private = "file")
+find_bound :: proc(rs: []text.Range, at: text.Pos, after: bool) -> int {
+	lo, hi := 0, len(rs)
 
-		if i < 0 { i = len(rs) - 1 }
+	for lo < hi {
+		mid := (lo + hi) / 2
+		p   := rs[mid].from
+		if text.pos_less(p, at) || (after && p == at) { lo = mid + 1 } else { hi = mid }
 	}
-	find_select(app, d, i)
+
+	return lo
+}
+
+@(private = "file")
+find_ready :: proc(app: ^App, d: ^Doc) -> bool {
+	f := &app.find
+	return f.open && d != nil && f.doc == d.id && !d.find.busy && !f.error &&
+	d.find.revision == d.revision && d.find.ranges.count > 0 &&
+	f.asked == ui.line_edit_string(&f.needle) &&
+	f.asked_opts == [4]bool {f.regex, f.match_case, f.whole_word, f.in_selection}
 }
 
 @(private = "file")
@@ -250,7 +269,7 @@ find_replace_one :: proc(app: ^App) {
 	d := current_doc(app)
 	f := &app.find
 	// (matches of a version before this one are places of another text: the find under way gives this one's)
-	if d == nil || d.find.ranges.count == 0 || d.find.revision != d.revision { return }
+	if !find_ready(app, d) || !doc_writable(d) { return }
 	i := d.find.current
 	if i < 0 { find_step(app, 1); return }
 	m := d.find.ranges.data[i]
@@ -271,8 +290,7 @@ find_replace_one :: proc(app: ^App) {
 find_replace_all :: proc(app: ^App) {
 	d := current_doc(app)
 	f := &app.find
-	if d == nil || d.find.ranges.count == 0 || !doc_writable(d) { return }
-	if d.find.revision != d.revision { say(app, tr("The matches are being found again: replace once they are")); return }
+	if !find_ready(app, d) || !doc_writable(d) { return }
 	heap        := os.heap_allocator()
 	j, _        := memory.new(Replace_Job, heap)
 	with_c, _   := strings.clone(ui.line_edit_string(&f.with), heap)
@@ -343,105 +361,147 @@ replace_done :: proc(data: rawptr, _: u64) {
 ////////////////////////////////
 // The bar
 
-// The bar over the current document's text. Its fields start at the text's column (the margin's width less the
-// replace's chevron): what is found reads under what is typed. The switches are inside the field, as small toggles.
+search_tool :: proc(id, icon, tip: string, width: f32, disabled: bool = false) -> bool {
+	ui.next({width = ui.px(width), height = ui.px(width), radius = width * 0.18})
+	return ui.button(id, icon = icon, o = {
+			face = .Ghost, tip = tip, icon_font = ui.lucide_icons(), disabled = disabled,
+		}).clicked
+}
+
+search_option :: proc(id, icon, tip: string, on: ^bool, width: f32) -> bool {
+	ui.next({width = ui.px(width), height = ui.px(width), radius = width * 0.18})
+	if !ui.button(id, icon = icon, o = {
+			face = on^?ui.Button_Face.Toggled: .Ghost, tip = tip,
+			icon_font = ui.lucide_icons(), intent = on^?ui.Intent.Primary: .Neutral,
+		}).clicked {return false}
+	on^ = !on^
+	return true
+}
+
+search_glyph :: proc(id, glyph: string, em: f32) {
+	ui.next({width = ui.px(em * 1.65), font = ui.lucide_icons(), fg = ui.color("accent"), text_align = .Center, text_pad = 0})
+	ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###{}", glyph, id))
+}
+
+@(private = "file")
+find_options_build :: proc(app: ^App, d: ^Doc, width: f32) {
+	f := &app.find
+	search_option("find_case", lucide.CASE_SENSITIVE, ui.key_tip(tr("Match the case"), {.C, {.Alt}}), &f.match_case, width)
+	search_option("find_word", lucide.WHOLE_WORD, ui.key_tip(tr("Whole words"), {.W, {.Alt}}), &f.whole_word, width)
+	search_option("find_regex", lucide.REGEX, ui.key_tip(tr("A pattern"), {.R, {.Alt}}), &f.regex, width)
+	if search_option("find_sel", lucide.SQUARE_DASHED_TEXT, ui.key_tip(tr("Inside the selection"), { .L, { .Alt } }), &f.in_selection, width) { scope_take(app, d) }
+	if ui.key_press(.C, { .Alt }) { f.match_case = !f.match_case }
+	if ui.key_press(.W, { .Alt }) { f.whole_word = !f.whole_word }
+	if ui.key_press(.R, { .Alt }) { f.regex = !f.regex }
+	if ui.key_press(.L, { .Alt }) { f.in_selection = !f.in_selection; scope_take(app, d) }
+}
+
+@(private = "file")
+find_navigation :: proc(app: ^App, d: ^Doc, em, button: f32, compact: bool) {
+	f     := &app.find
+	r     := &d.find
+	ready := find_ready(app, d)
+	value: string
+	tone := "weak"
+	switch {
+	case ui.line_edit_string(&f.needle) == "": value = ""
+	case r.busy: value = tr("Finding…")
+	case f.error: value, tone = tr("Not a pattern"), "bad"
+	case !ready: value = tr("No results")
+	case: value, tone = fmt.temp(tr("{} / {}{}"), r.current + 1, r.ranges.count, r.full ?"+": ""), "info"
+	}
+	ui.next({width = compact ?ui.fill(): ui.px(8 * em), text_align = .Right, font_size = em * 0.9})
+	if ui.tags(tone) { ui.label_tip(fmt.temp("{}###find_count", value)) }
+	if search_tool("find_prev", lucide.ARROW_UP, ui.command_tip(ACTIONS[.Find_Previous]), button, !ready) { find_step(app, -1) }
+	if search_tool("find_next", lucide.ARROW_DOWN, ui.command_tip(ACTIONS[.Find_Next]), button, !ready) { find_step(app, 1) }
+}
+
+// Keep the options beside the query. In a split pane, move them to the result row.
 find_bar_build :: proc(app: ^App, d: ^Doc) {
 	f := &app.find
 	if !f.open { return }
-	em     := ui.font_size()
-	before := ui.line_edit_string(&f.needle)
-	h      := ui.dense(em * 2.0)
-	btn    := em * 1.7
-	lead   := max(d.view.gutter_w + d.view.pad - btn - em * 0.25, em * 0.5)
+	em      := ui.font_size()
+	h       := ui.dense(em * 2.15)
+	button  := ui.dense(em * 1.85)
+	room    := ui.parent_box().size.x
+	compact := room > 0 && room < em * 30
+	field   := ui.fill()
+	if room > em * 54 { field = ui.px(em * 38) }
+	cancel, forward, backward, replace_one: bool
 	ui.next({width = ui.fill(), height = ui.children_sum(), bg = ui.color("background")})
-	if ui.column(id = "###find_bar") {
-		// (the field as wide as the pane leaves it beside the count and the arrows, 26 ems at most)
-		room := ui.parent_box().size.x
-		if room <= 0 { room = em * 60 }
-		field_w := clamp(room - lead - btn - em * 11, em * 9, em * 26)
+	if ui.column(id = "###find_bar", flags = { .Draw_Background, .Clip }) {
 		ui.space(ui.SPACE_1)
-		changed := false
-		ui.next({width = ui.fill(), height = ui.px(h)})
+		ui.next({width = ui.fill(), height = ui.px(h), gap = {ui.SPACE_1, 0}})
 		if ui.row(.Center) {
-			ui.spacer(ui.px(lead), exact = true)
-			ui.next({width = ui.px(btn), height = ui.px(btn), radius = em * 0.3})
-			if ui.button("find_more", icon = f.replace ?lucide.CHEVRON_DOWN: lucide.CHEVRON_RIGHT, o = { face = .Ghost, tip = f.replace ?tr("Hide the replacement"): tr("Replace (Ctrl+H)"), icon_font = ui.lucide_icons() }).clicked { f.replace = !f.replace }
-			ui.spacer(ui.px(em * 0.25), exact = true)
-			ui.next({width = ui.px(field_w), height = ui.px(h), radius = em * 0.35})
+			ui.spacer(ui.px(em * 0.35), exact = true)
+			chevron := f.replace ?lucide.CHEVRON_DOWN: lucide.CHEVRON_RIGHT
+			tip     := f.replace ?tr("Hide the replacement"): ui.command_tip(ACTIONS[.Replace])
+			if search_tool("find_more", chevron, tip, button) { f.replace = !f.replace }
+			ui.next({width = field, height = ui.px(h)})
 			if ui.input_frame("###find_frame") {
-				ui.spacer(ui.px(em * 0.4), exact = true)
+				if !compact { search_glyph("find_icon", lucide.SEARCH, em) }
 				ui.next({width = ui.fill(), height = ui.pct(1), text_align = .Left})
 				res: ui.Edit_Result
 				if ui.tags("bare") { res = ui.line_edit("###find_needle", &f.needle, { placeholder = tr("Find"), placeholder_focused = true }) }
 				if f.focus { ui.set_focus(res.box.key); f.focus = false }
-				if ui.focus_key() == res.box.key {
-					if ui.key_press(.Return) { find_step(app, 1) }
-					if ui.key_press(.Return, { .Shift }) { find_step(app, -1) }
-				}
-				toggle :: proc(id, icon, tip: string, on: ^bool) -> bool {
-					em := ui.font_size()
-					ui.next({width = ui.px(em * 1.6), height = ui.px(em * 1.6), radius = em * 0.25})
-					if ui.button(id, icon = icon, o = { face = .Ghost, tip = tip, icon_font = ui.lucide_icons(), lit = on^ }).clicked { on^ = !on^; return true }
-					return false
-				}
-				changed |= toggle("find_case", lucide.CASE_SENSITIVE, tr("Match the case (Alt+C)"), &f.match_case)
-				changed |= toggle("find_word", lucide.WHOLE_WORD, tr("Whole words (Alt+W)"), &f.whole_word)
-				changed |= toggle("find_regex", lucide.REGEX, tr("A pattern (Alt+R)"), &f.regex)
-				if toggle("find_sel", lucide.SQUARE_DASHED_TEXT, tr("Inside the selection (Alt+L)"), &f.in_selection) { scope_take(app, d); changed = true }
-				ui.spacer(ui.px(em * 0.2), exact = true)
+				cancel   = res.cancelled
+				forward  = res.committed
+				backward = ui.focus_key() == res.box.key && ui.key_press(.Return, {.Shift})
+				if !compact { find_options_build(app, d, button); ui.spacer(ui.px(em * 0.15), exact = true) }
 			}
-			if ui.key_press(.C, { .Alt }) { f.match_case = !f.match_case; changed = true }
-			if ui.key_press(.W, { .Alt }) { f.whole_word = !f.whole_word; changed = true }
-			if ui.key_press(.R, { .Alt }) { f.regex = !f.regex; changed = true }
-			if ui.key_press(.L, { .Alt }) { f.in_selection = !f.in_selection; scope_take(app, d); changed = true }
-			ui.space(ui.SPACE_2)
-			r := &d.find
-			count: string
-			tag := ""
-			switch {
-			case f.error: count, tag = tr("Not a pattern"), "bad"
-			case ui.line_edit_string(&f.needle) == "": count = ""
-			case r.busy && r.ranges.count == 0: count, tag = "…", "weak"
-			case r.ranges.count == 0: count, tag = tr("No results"), "warn"
-			case: count = fmt.temp(tr("{} of {}{}"), r.current + 1, r.ranges.count, r.full ?"+": "")
+			if !compact {
+				find_refresh(app, d)
+				find_navigation(app, d, em, button, false)
 			}
-			ui.next({width = ui.text_size(), height = ui.pct(1)})
-			if ui.tags(tag) { ui.label(fmt.temp("{}###find_count", count)) }
-			ui.space(ui.SPACE_1)
-			nav :: proc(id, icon, tip: string) -> bool {
-				em := ui.font_size()
-				ui.next({width = ui.px(em * 1.7), height = ui.px(em * 1.7), radius = em * 0.3})
-				return ui.button(id, icon = icon, o = {face = .Ghost, tip = tip, icon_font = ui.lucide_icons()}).clicked
-			}
-			if nav("find_prev", lucide.ARROW_UP, ui.command_tip(ACTIONS[.Find_Previous])) { find_step(app, -1) }
-			if nav("find_next", lucide.ARROW_DOWN, ui.command_tip(ACTIONS[.Find_Next])) { find_step(app, 1) }
-			ui.spacer(ui.fill())
-			if nav("find_close", lucide.X, ui.key_tip(tr("Close"), { .Escape, {} })) { find_close(app) }
-			ui.space(ui.SPACE_2)
+			cancel |= search_tool("find_close", lucide.X, ui.key_tip(tr("Close"), {.Escape, {}}), button)
+			ui.spacer(ui.px(em * 0.35), exact = true)
 		}
-		if changed { f.asked_rev = 0 }
-		if f.replace {
-			ui.space(ui.SPACE_1)
+		if compact {
 			ui.next({width = ui.fill(), height = ui.px(h)})
 			if ui.row(.Center) {
-				ui.spacer(ui.px(lead + btn + em * 0.25), exact = true)
-				ui.next({width = ui.px(field_w), height = ui.px(h), radius = em * 0.35})
-				wres := ui.line_edit("###find_with", &f.with, {placeholder = f.regex ?tr("Replace with ($1 a group)"): tr("Replace with")})
-				if ui.focus_key() == wres.box.key && ui.key_press(.Return) { find_replace_one(app) }
 				ui.space(ui.SPACE_2)
-				ui.next({height = ui.px(em * 1.7), radius = em * 0.3})
-				if ui.button("replace_one", tr("Replace"), o = { disabled = !doc_writable(d), tip = tr("The current match, then the next (Enter)") }).clicked { find_replace_one(app) }
-				ui.space(ui.SPACE_1)
-				ui.next({height = ui.px(em * 1.7), radius = em * 0.3})
-				if ui.button("replace_all", tr("Replace all"), o = { disabled = !doc_writable(d), tip = tr("Every match, as one undo step") }).clicked { find_replace_all(app) }
+				find_options_build(app, d, button)
+				find_refresh(app, d)
+				find_navigation(app, d, em, button, true)
+				ui.space(ui.SPACE_2)
+			}
+		}
+		if f.replace {
+			ui.space(ui.SPACE_1)
+			ui.next({width = ui.fill(), height = ui.px(h), gap = {ui.SPACE_1, 0}})
+			if ui.row(.Center) {
+				ui.spacer(ui.px(button + em * 0.35 + ui.SPACE_1), exact = true)
+				ui.next({width = field, height = ui.px(h)})
+				if ui.input_frame("###replace_frame") {
+					if !compact { search_glyph("replace_icon", lucide.REPLACE, em) }
+					ui.next({width = ui.fill(), height = ui.pct(1), text_align = .Left})
+					res: ui.Edit_Result
+					if ui.tags("bare") { res = ui.line_edit("###find_with", &f.with, { placeholder = f.regex ?tr("Replace with ($1 a group)"): tr("Replace with") }) }
+					replace_one = res.committed
+					cancel     |= res.cancelled
+				}
+				disabled := !find_ready(app, d) || !doc_writable(d)
+				one, all := "", ""
+				if !compact { one, all = tr("Replace"), d.find.full ?tr("Replace listed"): tr("Replace all") }
+				replace_one |= ui.button("replace_one", one, lucide.REPLACE, {
+						size = .Small, intent = .Primary, face = .Raised, icon_font = ui.lucide_icons(), disabled = disabled,
+						tip = ui.key_tip(tr("Replace the current match"), {.Return, {}}),
+					}).clicked
+				all_tip := d.find.full ?tr("Replace the matches shown as one undo step"): tr("Replace all matches as one undo step")
+				if ui.button("replace_all", all, lucide.REPLACE_ALL, {
+						size = .Small, face = .Ghost, icon_font = ui.lucide_icons(), disabled = disabled,
+						tip = all_tip,
+					}).clicked {find_replace_all(app)}
+				ui.spacer(ui.px(em * 0.35), exact = true)
 			}
 		}
 		ui.space(ui.SPACE_1)
 	}
 	ui.hline(ui.fill())
-	if ui.line_edit_string(&f.needle) != before { f.asked_rev = 0 }
-	if ui.key_press(.Escape) { find_close(app) }
-	find_refresh(app, d)
+	if cancel || ui.key_press(.Escape) { find_close(app); return }
+	if forward { find_step(app, 1) }
+	if backward { find_step(app, -1) }
+	if replace_one { find_replace_one(app) }
 }
 
 // "Inside the selection" turned on: the selections now are where the find looks.

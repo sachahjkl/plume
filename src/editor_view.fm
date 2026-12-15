@@ -8,7 +8,6 @@
 fmt :: #import "std:format"
 #import "std:math"
 #import "std:memory"
-#import "std:strings"
 utf8 :: #import "std:text/utf8"
 #import "trame:draw"
 #import "trame:font"
@@ -59,9 +58,10 @@ Editor_Draw :: struct {
 	gutter_w:  f32,
 	digits:    int,
 	g:         Gutter_Layout,
-	margin_hot:  bool,
-	action_ink:  ui.Color,
-	map_hot:     bool, // the pointer on the minimap: the view's place shown on it (as VS Code's slider on mouse over)
+	margin_hot: bool,
+	action_ink: ui.Color,
+	review_ink, review_add, review_remove, review_add_bg, review_remove_bg: ui.Color,
+	map_hot:     bool, // the viewport marker is stronger while the pointer is over the minimap
 	bracket:     [2]text.Pos,
 	has_bracket: bool,
 	scroll:      ^ui.Box, // the text's scroll box (its offset)
@@ -93,6 +93,7 @@ editor_mono_face :: proc(fonts: ^font.State, state: ^ui.State, fallback: font.Fo
 
 // The editor of "d", filling its parent. Returns its text's box (the keyboard's).
 editor_build :: proc(app: ^App, d: ^Doc) {
+	if p := &app.git_preview; p.doc == d.id && p.version != d.version { git_preview_close(app) }
 	es    := &app.settings.editor
 	zoom  := ui.zoom_zone(&app.zone, "editor")
 	fonts := &app.shared.fonts
@@ -149,6 +150,7 @@ editor_build :: proc(app: ^App, d: ^Doc) {
 	g.fold_x    = g.mark_x + g.mark_w + (es.git_gutter ?math.round(g.size * 0.3): 0)
 	g.fold_w    = es.folding ?math.round(g.size * 1.1): 0
 	gutter     := g.fold_x + g.fold_w
+	if d.results { gutter = 0 }
 	draw_data.gutter_w, draw_data.digits = gutter, digits
 	v.gutter_w = gutter
 
@@ -186,6 +188,9 @@ editor_build :: proc(app: ^App, d: ^Doc) {
 			c       := ui.custom(fmt.temp("###content{}", d.id), content_draw, draw_data, {.Clickable, .Focusable, .Text_Input})
 			c.cursor = .Text
 			if ui.a11y_wanted() { ui.a11y_set(c, { role = .Document, name = doc_title(d) }) }
+			if app.git_preview.doc == d.id && ui.focus_key() == c.key && !lpf_actions_visible(app, d) && !app.lpf.comp.open {
+				if ui.key_press(.Escape) { git_preview_close(app) }
+			}
 			editor_input(app, d, c, sb, draw_data)
 			if !lpf_actions_visible(app, d) {
 				hints_hover(app, d, c, gb, draw_data)
@@ -200,6 +205,13 @@ editor_build :: proc(app: ^App, d: ^Doc) {
 			app.editor_key    = c.key
 			app.editor_doc    = d.id
 			if v.peek_rows > 0 && app.git_preview.open && app.git_preview.doc == d.id {
+				draw_data.review_ink = ui.color("accent")
+				if ui.tags("diff") {
+					draw_data.review_add       = ui.color("diff_added sign")
+					draw_data.review_remove    = ui.color("diff_removed sign")
+					draw_data.review_add_bg    = ui.color("diff_added background")
+					draw_data.review_remove_bg = ui.color("diff_removed background")
+				}
 				if ui.parent(c) { peek_header(app, d, sb, view, draw_data) }
 			}
 		}
@@ -313,6 +325,17 @@ editor_ask :: proc(app: ^App, d: ^Doc, e: ^Editor_Draw) {
 @(private = "file")
 editor_follow :: proc(app: ^App, d: ^Doc, sb: ^ui.Box, view: [2]f32, rescaled: bool) {
 	v := &d.view
+	if p := &app.git_preview; p.doc == d.id && p.reveal && sb.size.y > 0 {
+		p.reveal = false
+		d.go_to  = nil
+		d.center = false
+		sb.view_target.x = 0
+		room := max(view.y - f32(v.peek_rows) * v.line_h, 0)
+		sb.view_target.y = max(v.pad + f32(v.peek_v) * v.line_h - min(room * 0.4, v.line_h * 4), 0)
+		sb.view_off      = sb.view_target
+		ui.scrollbar_reveal(sb)
+		return
+	}
 	target: text.Pos
 	center := false
 	jump   := false
@@ -420,7 +443,8 @@ content_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	n         := text.line_count(d.version)
 	matches   := find_first_on(d, line)
 	ranges    := collections.to_slice(&d.find.ranges)
-	sels      := collections.to_slice(&d.sels)
+	if d.find.busy || d.find.revision != d.revision { ranges = nil }
+	sels := collections.to_slice(&d.sels)
 	rows: []Hint_Row
 	if e.app.lpf.started || d.hints.count > 0 {
 		rows, _    = memory.make_slice(Hint_Row, last_v - first_v + 1, ui.frame_allocator())
@@ -453,6 +477,11 @@ content_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 			if es.current_line && primary.head.line == line && sel_empty(primary) {
 				draw.rect(dc, {{clip.min.x, y}, {clip.max.x, y + e.lh}}, e.pal.current_line)
 			}
+			if d.results && len(l) > 0 && l[0] != ' ' && l[len(l) - 1] == ':' {
+				tint  := e.pal.match_current
+				tint.a = 0.1
+				draw.rect(dc, {{clip.min.x, y}, {clip.max.x, y + e.lh}}, tint)
+			}
 			// Go to live-peek highlight band
 			if peek := &e.app.palette_state.sources.peek; peek.active && peek.doc_id == d.id && peek.peek_line == line {
 				band  := e.pal.match_current
@@ -477,9 +506,11 @@ content_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 				x0, x1 := x_of(e, l, c0, base, origin.x, rv), x_of(e, l, c1, base, origin.x, rv)
 				r      := ui.Rect {{x0, y + 1}, {max(x1, x0 + 2), y + e.lh - 1}}
 				draw.rect(dc, r, e.pal.match, radius = 2)
-				edge := e.pal.match_current
-				if i != d.find.current { edge.a *= 0.55 }
-				draw.rect(dc, r, edge, radius = 2, border = i == d.find.current ?2: 1)
+				if i != d.find.current {
+					edge   := e.pal.match_current
+					edge.a *= 0.6
+					draw.rect(dc, {{r.min.x, r.max.y - 1}, r.max}, edge)
+				}
 			}
 
 			// the selections (from the first that reaches this line: 200 000 carets cost the ones on it)
@@ -495,6 +526,16 @@ content_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 				x0, x1 := x_of(e, l, c0, base, origin.x, rv), x_of(e, l, c1, base, origin.x, rv)
 				if hi.line > line && last_row { x1 += e.cell * 0.5 } // (the line break, selected)
 				draw.rect(dc, {{x0, y}, {x1, y + e.lh}}, e.pal.selection)
+			}
+
+			// A selected match keeps its boundary above the selection fill.
+			if i := d.find.current; i >= 0 && i < len(ranges) && i >= matches {
+				m := ranges[i]
+				if m.from.line == line && m.to.col >= max(a, rv.av) && m.from.col <= min(z, zv) {
+					x0 := x_of(e, l, max(m.from.col, a), base, origin.x, rv)
+					x1 := x_of(e, l, min(m.to.col, z), base, origin.x, rv)
+					draw.rect(dc, {{x0, y + 1}, {max(x1, x0 + 2), y + e.lh - 1}}, e.pal.match_current, radius = 2, border = 1.5)
+				}
 			}
 
 			// the bracket and its pair
@@ -636,80 +677,82 @@ editor_hints_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	}
 }
 
-// A change's peek between the lines: a band across the view, its first row the change's title and acts (the
-// interface's buttons, over it), then the lines that were there, in the text's column, on the removed lines' tint.
+// Keep line numbers and signs fixed. Only the preview text follows the horizontal scroll.
 @(private = "file")
 peek_draw :: proc(dc: ^draw.Context, e: ^Editor_Draw, clip: ui.Rect, origin: [2]f32, y: f32) {
-	v    := &e.d.view
-	p    := &e.app.git_preview
-	h    := f32(v.peek_rows) * e.lh
-	band := ui.Rect {{clip.min.x, y}, {clip.max.x, y + h}}
-	kind := peek_colour(e)
-	// (a quiet band in the change's colour: its first row a little more, an edge above and below; the old lines on
-	// the removed lines' faint tint)
-	head  := kind
-	head.a = 0.12
-	draw.rect(dc, {{clip.min.x, y}, {clip.max.x, y + e.lh}}, head)
-	if v.peek_rows > 1 {
-		tint  := e.pal.removed
-		tint.a = 0.07
-		draw.rect(dc, {{clip.min.x, y + e.lh}, {clip.max.x, y + h}}, tint)
-	}
-	edge  := kind
-	edge.a = 0.6
-	draw.rect(dc, {{clip.min.x, y}, {clip.max.x, y + 1}}, edge)
-	draw.rect(dc, {{clip.min.x, y + h - 1}, {clip.max.x, y + h}}, edge)
-	_      = band
-	lines := peek_lines(p.old)
-
-	for l, i in lines {
-		if i + 1 >= v.peek_rows { break }
-		yy        := y + f32(i + 1) * e.lh
-		spaces, _ := strings.repeat(" ", v.tab, context.temp_allocator)
-		shown, _  := strings.replace_all(l, "\t", spaces, context.temp_allocator)
-		draw.text(dc, e.mono, e.size, {origin.x + e.pad, yy + e.baseline}, e.pal.text, shown)
-	}
-
-	all_peek, _ := strings.split_lines(p.old, context.temp_allocator)
-	if more := len(all_peek) - len(lines); more > 0 && len(lines) + 1 < v.peek_rows {
-		yy := y + f32(len(lines) + 1) * e.lh
-		draw.text(dc, e.mono, e.size, {origin.x + e.pad, yy + e.baseline}, e.pal.gutter_text, fmt.temp("… {}", more))
-	}
+	p := &e.app.git_preview
+	if p.doc != e.d.id { return }
+	w := clip.max.x - clip.min.x
+	if w <= 0 { return }
+	strip  := e.review_ink
+	strip.a = 0.13
+	draw.rect(dc, {{clip.min.x, y}, {clip.max.x, y + e.lh}}, strip)
+	draw.rect(dc, {{clip.min.x, y}, {clip.max.x, y + 1}}, e.review_ink)
+	row       := y + e.lh
+	old_count := p.run.old_hi - p.run.old_lo
+	peek_side_draw(dc, e, clip, origin, &row, 0, p.run.old_lo, old_count, true)
+	peek_side_draw(dc, e, clip, origin, &row, min(old_count, PEEK_LINES), p.run.line, p.run.count, false)
 }
 
-// The colour of the change a peek shows.
 @(private = "file")
-peek_colour :: proc(e: ^Editor_Draw) -> ui.Color {
-	#partial switch e.app.git_preview.run.kind {
-	case .Added: return e.pal.added
-	case .Changed: return e.pal.changed
+peek_side_draw :: proc(dc: ^draw.Context, e: ^Editor_Draw, clip: ui.Rect, origin: [2]f32, y: ^f32, offset, first, count: int, removed: bool) {
+	if count == 0 { return }
+	shown  := min(count, PEEK_LINES)
+	sign   := removed ?e.review_remove: e.review_add
+	tint   := removed ?e.review_remove_bg: e.review_add_bg
+	rows   := shown + int(count > shown)
+	bottom := y^ + f32(rows) * e.lh
+	draw.rect(dc, {{clip.min.x, y^}, {clip.max.x, bottom}}, tint)
+	draw.rect(dc, {{clip.min.x, y^}, {clip.min.x + 2, bottom}}, sign)
+	fonts     := &e.app.shared.fonts
+	p         := &e.app.git_preview
+	r         := p.run
+	digits    := f32(max(len(fmt.temp("{}", max(r.old_hi, r.line + r.count))), 3))
+	number_x  := clip.min.x + e.cell
+	sign_x    := number_x + (digits + 1) * e.cell
+	text_x    := sign_x + e.cell * 1.5
+	text_clip := ui.Rect {{text_x, clip.min.y}, clip.max}
+
+	for i in 0..<shown {
+		line     := first + i
+		baseline := y^ + e.baseline
+		draw.text(dc, e.mono, e.size, {number_x, baseline}, e.pal.gutter_text, fmt.temp("{}", line + 1))
+		draw.text(dc, e.mono, e.size, {sign_x, baseline}, sign, removed ?"−": "+")
+		if text_x < clip.max.x {
+			item := p.lines[offset + i]
+			l    := item.text
+			x    := text_x - e.pad + origin.x - clip.min.x
+			rv   := row_view(e, l, 0, len(l), 0, x, text_x, clip.max.x)
+			draw.push_clip(dc, text_clip)
+			lo, hi := max(rv.av, item.lo), min(rv.zv, item.hi)
+			if hi > lo && !p.clipped[offset + i] {
+				x0, x1     := x_of(e, l, lo, 0, x, rv), x_of(e, l, hi, 0, x, rv)
+				emphasis   := sign
+				emphasis.a *= 0.3
+				draw.rect(dc, {{x0, y^ + 1}, {x1, y^ + e.lh - 1}}, emphasis, radius = 3)
+			}
+			draw_row_text(dc, e, fonts, l, rv.av, rv.zv, 0, rv.cells_av, {x, baseline}, nil, text_x, clip.max.x)
+			if rv.zv == len(l) && p.clipped[offset + i] {
+				draw.text(dc, e.mono, e.size, {x + e.pad + f32(rv.cells_zv) * e.cell, baseline}, e.pal.gutter_text, "…")
+			}
+			draw.pop_clip(dc)
+		}
+		y^ += e.lh
 	}
-	return e.pal.removed
+
+	if count > shown {
+		draw.text(dc, e.mono, e.size, {number_x, y^ + e.baseline}, e.pal.gutter_text, fmt.temp(tr("… {} more lines"), count - shown))
+		y^ += e.lh
+	}
 }
 
-// The peek's rows in the margin: its tint, and the removed lines' bar.
 @(private = "file")
 peek_gutter_draw :: proc(dc: ^draw.Context, e: ^Editor_Draw, r: ui.Rect, y: f32) {
-	v     := &e.d.view
-	h     := f32(v.peek_rows) * e.lh
-	head  := peek_colour(e)
-	head.a = 0.12
-	draw.rect(dc, {{r.min.x, y}, {r.max.x, y + e.lh}}, head)
-	tint  := e.pal.removed
-	tint.a = 0.07
-	draw.rect(dc, {{r.min.x, y + e.lh}, {r.max.x, y + h}}, tint)
-	bar := e.pal.removed
-	draw.rect(dc, {{r.min.x + e.g.mark_x, y + e.lh}, {r.min.x + e.g.mark_x + e.g.mark_w, y + h - 1}}, bar)
+	tint  := e.review_ink
+	tint.a = 0.13
+	draw.rect(dc, {{r.min.x, y}, {r.max.x, y + e.lh}}, tint)
+	draw.rect(dc, {{r.min.x, y}, {r.max.x, y + 1}}, e.review_ink)
 }
-
-// The lines a peek shows (at most PEEK_LINES).
-peek_lines :: proc(old: string) -> []string {
-	if old == "" { return nil }
-	lines, _ := strings.split_lines(old, context.temp_allocator)
-	return lines[:min(len(lines), PEEK_LINES)]
-}
-
-PEEK_LINES :: 14
 
 // A folded line's marker after its text, at x on the row at y: a box three cells wide, and its three dots. The dots are
 // drawn, not the glyphs "...": a font puts them on its baseline, low in the box, and its advance overflows the box.
@@ -960,6 +1003,9 @@ gutter_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 				if vrow > last_v { break }
 			}
 			y := top + f32(vrow) * e.lh
+			if es.current_line && line == primary && sel_empty(doc_primary(d)) {
+				draw.rect(dc, {{b.rect.min.x, y}, {b.rect.max.x, y + e.lh}}, e.pal.current_line)
+			}
 			if sub == 0 {
 				if es.numbers != .Off {
 					num := line + 1
@@ -1060,36 +1106,34 @@ minimap_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	defer draw.pop_clip(dc)
 	first, rows, view_rows := minimap_window(d, b, sb, e.lh)
 	// the view's band
-	top := b.rect.min.y + f32(vrow_top(sb, e) - first) * MINIMAP_ROW
-	// (the view's place, while the pointer is on the map: a faint wash and a hairline at its ends; no line between
-	// the text and the map: it is the editor's own, on its ground)
-	if e.map_hot {
-		band  := e.pal.text
-		band.a = 0.06
-		draw.rect(dc, {{b.rect.min.x, top}, {b.rect.max.x, top + f32(view_rows) * MINIMAP_ROW}}, band)
-		edge  := e.pal.text
-		edge.a = 0.18
-		draw.rect(dc, {{b.rect.min.x, top}, {b.rect.max.x, top + 1}}, edge)
-		draw.rect(dc, {{b.rect.min.x, top + f32(view_rows) * MINIMAP_ROW - 1}, {b.rect.max.x, top + f32(view_rows) * MINIMAP_ROW}}, edge)
-	}
+	top    := b.rect.min.y + f32(vrow_top(sb, e) - first) * MINIMAP_ROW
+	band   := e.pal.match_current
+	band.a  = e.map_hot ?0.13: 0.06
+	bottom := top + f32(view_rows) * MINIMAP_ROW
+	draw.rect(dc, {{b.rect.min.x, top}, {b.rect.max.x, bottom}}, band)
+	band.a = e.map_hot ?0.7: 0.35
+	draw.rect(dc, {{b.rect.min.x, top}, {b.rect.min.x + 2, bottom}}, band)
 	cw: f32    = 1
 	line, sub := line_of_vrow(d, first)
 	n         := text.line_count(d.version)
+	v         := &d.view
+	if v.peek_rows > 0 && first >= v.peek_v && first < v.peek_v + v.peek_rows { line, sub = v.peek_at, 0 }
 
 	for r := 0; r < rows && line < n; r += 1 {
+		if v.peek_rows > 0 && first + r >= v.peek_v && first + r < v.peek_v + v.peek_rows { continue }
 		if sub == 0 {
-			l       := text.line(d.version, line)
-			spans   := line_spans(d, line)
-			y       := b.rect.min.y + f32(r) * MINIMAP_ROW
-			ind, at := text.indent_of(l, d.view.tab)
-			x       := b.rect.min.x + 4 + f32(ind) * cw
+			l     := text.line(d.version, line)
+			spans := line_spans(d, line)
+			y     := b.rect.min.y + f32(r) * MINIMAP_ROW
 			// runs of characters as bars, in their class's colour
 			k         := 0
-			run_start := at
+			run_start := 0
 			// (the map is MINIMAP_W cells wide: past that, a line of megabytes is not read)
-			end := min(len(l), at + 4 * MINIMAP_W)
+			end := min(len(l), 4 * MINIMAP_W)
 
-			for i := at; i <= end; i += 1 {
+			for end < len(l) && (l[end] & 0xC0) == 0x80 { end -= 1 }
+
+			for i := 0; i <= end; i += 1 {
 				gap := i == end || l[i] == ' ' || l[i] == '\t'
 				if !gap { continue }
 				if i > run_start {
@@ -1106,7 +1150,6 @@ minimap_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 				run_start = i + 1
 			}
 
-			_ = x
 		}
 		// next row shown
 		rows_of := d.view.wrap > 0 ?len(row_starts(d, text.line(d.version, line))): 1
@@ -1153,8 +1196,6 @@ minimap_input :: proc(app: ^App, d: ^Doc, mm: ^ui.Box, e: ^Editor_Draw) {
 
 doc_title :: proc(d: ^Doc) -> string { return d.title }
 
-_ :: strings
-
 ////////////////////////////////
 // The scroll bar's ticks
 
@@ -1175,13 +1216,20 @@ ticks_make :: proc(d: ^Doc) {
 	v      := &d.view
 	ranges := collections.to_slice(&d.find.ranges)
 	runs   := collections.to_slice(&d.marks.runs)
-	key    := [4]u64 {d.revision, u64(len(ranges)) << 32 | u64(d.find.current + 1), u64(len(runs)) << 32 | d.marks.made_for, u64(v.visible)}
+	if d.find.busy || d.find.revision != d.revision { ranges = nil }
+	key := [6]u64 {
+		d.revision, u64(len(ranges)) << 32 | u64(d.find.current + 1),
+		u64(len(runs)) << 32 | d.marks.made_for, u64(v.visible), d.find.serial, u64(v.peek_v + 1) * u64(v.peek_rows),
+	}
 	if key == v.ticks_for { return }
 	v.ticks_for = key
 	collections.clear(&v.ticks)
 	total := f32(max(v.visible, 1))
 
-	for r in runs {
+	run_step := max((len(runs) + TICKS_MAX - 1) / TICKS_MAX, 1)
+
+	for i := 0; i < len(runs); i += run_step {
+		r := runs[i]
 		k: Tick_Kind
 		switch r.kind {
 		case .None: continue

@@ -2,6 +2,9 @@
 
 ## Files
 
+From the welcome screen, open a recent file or use the command palette.
+In the sidebar, open **Folder options** to filter files, create a file or folder, or refresh the tree.
+
 | Key | |
 |---|---|
 | Ctrl+N | a new text, with no file yet |
@@ -15,6 +18,8 @@
 | Ctrl+B | the folder's files |
 | Ctrl+Shift+V, Ctrl+Alt+V | Markdown preview; live preview beside the text. Drag either margin to set the reading width. |
 | Ctrl+Alt+Shift+Right, Left | move the tab to a pane at the right, at the left (or drag its tab) |
+
+For Markdown, use the three buttons in the title bar to show the source, both views or the preview.
 
 Drop a folder on the window to show its tree in the sidebar. Drop files to open them in tabs.
 You can drop a folder and files together. From a terminal, run [`plume .`](desktop.md#from-a-terminal) to open the current folder.
@@ -36,6 +41,10 @@ Drop the file in a folder to move it. Hold Ctrl to copy it instead. Press Escape
 | Ctrl+Shift+R, Ctrl+Shift+B | Run a project recipe or run the last recipe again. |
 | F8, Shift+F8 | Open the next or previous error from the last recipe. |
 | Ctrl+click on `file:line:col` | Open that location from the terminal output. |
+
+The terminal tab shows the recipe state. Use the stop button to stop a running recipe.
+When the recipe finishes, use the circular arrow to run it again.
+If the last run reported locations, use the two arrows to visit them.
 
 Hidden terminals keep running. When the panel reopens, it shows the same tab, with its working directory and output.
 When the last tab closes, focus returns to the editor. A new terminal starts at the editor zoom, limited to 50–300%.
@@ -111,8 +120,8 @@ A pattern's replacement takes its groups: `$1` to `$9`, `$0` the whole match, `$
 - A chevron folds or unfolds the block under it. Alt+Minus and Alt+Equal fold and unfold at the caret; Alt+Shift+Minus
   folds every block, Alt+Shift+Equal unfolds them.
 - In a git repository, a bar marks the lines added (green) and changed (blue), a tick where lines were removed (red).
-  A click on it shows what was there, and Put it back restores it. Alt+F7 and Alt+Shift+F7 go to the next and the
-  previous change.
+  Click the mark to compare the numbered lines. Use Alt+F7 and Alt+Shift+F7 to visit the next and previous changes.
+  To restore the committed lines, choose **Discard change…** and confirm with **Discard**.
 - A click on a number selects its line; a drag, the lines.
 
 ## The status bar
@@ -123,8 +132,9 @@ Read the steps from left to right. **Send edit** measures the wait before Plume 
 **Total** excludes the monitor's display delay. **Same frame** means the edit and the result appeared together.
 During rapid typing, the panel holds each displayed revision for at least 1.6 seconds, then shows the latest completed edit.
 
-The caret's line and column, then the indentation, the encoding, the line ending and the language: a click on each
-changes it (an encoding or an ending changed is saved with the file).
+Click the line and column to jump to a position. Click the indentation, encoding, line ending or language to change it.
+In narrow windows, open **Document format** for the format controls.
+Plume writes the encoding and line ending when you save the file.
 
 ## Everything else
 

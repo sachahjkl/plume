@@ -7,11 +7,16 @@ filepath :: #import "std:path"
 #import "std:strings"
 config :: #import "trame:config"
 i18n :: #import "trame:i18n"
+lucide :: #import "trame:lucide"
 #import "trame:ui"
 
 Lpf_Controls :: struct {
 	extension, language, binary: ui.Line_Edit,
-	error: string,
+	error:       string,
+	open, focus: bool,
+	target:      ui.Key,
+	anchor:      ui.Key,
+	build:       u64,
 }
 
 lpf_controls_destroy :: proc(f: ^Lpf_Controls) {
@@ -64,87 +69,204 @@ lpf_save_rule :: proc(app: ^App, ext, rule: string) {
 	lpf_configure(app)
 }
 
-lpf_status_label :: proc(row: Lpf_Association) -> string {
-	if row.disabled { return tr("Disabled") }
-	if row.error != "" { return tr(row.error) }
+lpf_status :: proc(row: Lpf_Association) -> (label, icon: string, colour: ui.Color) {
+	weak := ui.color("weak text")
+	if row.disabled { return tr("Disabled"), lucide.BAN, weak }
+	if row.error != "" { return tr("Failed"), lucide.ALERT_CIRCLE, ui.color("bad text") }
 	switch row.stats.state {
-	case .Stopped: return tr("Idle")
-	case .Starting, .Handshaking: return tr("Starting")
-	case .Ready: return tr("Connected")
-	case .Draining: return tr("Stopping")
-	case .Crashed, .Failed: return tr("Failed")
-	case .Recovering: return tr("Restarting")
+	case .Stopped: return tr("Idle"), lucide.CIRCLE, weak
+	case .Starting, .Handshaking: return tr("Starting"), lucide.HOURGLASS, ui.color("warn text")
+	case .Ready: return tr("Connected"), lucide.CHECK_CIRCLE, ui.color("good text")
+	case .Draining: return tr("Stopping"), lucide.HOURGLASS, ui.color("warn text")
+	case .Crashed, .Failed: return tr("Failed"), lucide.ALERT_CIRCLE, ui.color("bad text")
+	case .Recovering: return tr("Restarting"), lucide.HOURGLASS, ui.color("warn text")
 	}
-	return ""
+	return "", "", weak
 }
 
 settings_control :: proc(user: rawptr, name: string, em: f32) {
 	if name == RULERS_PREF { ruler_control(user, name, em); return }
-	app := (^App)(user)
-	f   := &app.lpf.controls
-	c   := app.lpf.catalog
-	ui.next({width = ui.fill(), height = ui.children_sum(), gap = {0, em * 0.5}})
+	app     := (^App)(user)
+	f       := &app.lpf.controls
+	c       := app.lpf.catalog
+	current := c != nil && c.generation == app.lpf.generation
+	ui.next({width = ui.fill(), height = ui.children_sum(), gap = {0, em * 0.6}})
 	if ui.column(id = "###language_providers") {
-		if c != nil && c.generation == app.lpf.generation {
-			for row, i in collections.to_slice(&c.rows) {
-				ui.next({width = ui.fill(), height = ui.children_sum(), gap = {em * 0.5, 0}})
-				if ui.row(.Center, id = fmt.temp("###provider{}", i)) {
-					title := row.name != "" ?row.name: row.language
-					ui.label(fmt.temp(".{}   {} {}", row.extension, title, row.version))
-					ui.label(lpf_status_label(row))
+		if f.build + 1 < ui.current_state().build_index { f.open = false }
+		f.build = ui.current_state().build_index
+		if !f.open || f.target != 0 {
+			ui.next({width = ui.fill(), height = ui.children_sum(), gap = {em * 0.4, 0}})
+			if ui.row(.Center, id = "###provider_tools") {
+				add := ui.button("add_association", tr("Add association"), lucide.PLUS,
+					{size = .Small, icon_font = ui.lucide_icons(), disabled = f.open})
+				if add.clicked {
+					lpf_draft_open(f, 0, add.box.key, {})
+				}
+				if app.lpf.started {
 					ui.spacer(ui.fill())
-					if ui.button("edit", tr("Edit"), o = { face = .Ghost }).clicked {
-						ui.line_edit_set(&f.extension, row.extension)
-						ui.line_edit_set(&f.language, row.language)
-						ui.line_edit_set(&f.binary, row.binary)
-						f.error = ""
-					}
-					if row.manual && ui.button("reset", tr("Reset"), o = { face = .Ghost }).clicked {
-						lpf_save_rule(app, row.extension, "")
-					}
-					if !row.disabled && ui.button("disable", tr("Disable"), o = { face = .Ghost }).clicked {
-						lpf_save_rule(app, row.extension, fmt.temp("{}=off", row.extension))
-					}
-					if row.stats.state != .Stopped && ui.button("restart", tr("Restart")).clicked {
-						lpf_actions_cancel(app)
-						path, _ := strings.clone(row.binary, os.heap_allocator())
-						lpf_enqueue(app, {kind = .Restart_Provider, path = path})
-					}
-				}
-				if row.binary != "" {
-					ui.next({width = ui.fill()})
-					if ui.tags("weak") { ui.label(row.binary) }
+					if ui.button("rescan_providers", icon = lucide.REFRESH_CW, o = {
+							size = .Small, icon_font = ui.lucide_icons(), tip = tr("Rescan providers"),
+							disabled = f.open,
+						}).clicked {lpf_configure(app)}
 				}
 			}
+		}
+		if f.open && f.target == 0 { lpf_draft(app, em) }
+		if !current {
+			if app.lpf.started { if ui.tags("weak") { ui.label(tr("Scanning for providers…")) } }
+			return
+		}
+		if c.rows.count == 0 {
+			if ui.tags("weak") { ui.label(tr("No language providers found.")) }
+		}
 
-			for issue in collections.to_slice(&c.issues) { ui.label(issue) }
-		}
-		ui.hline(ui.fill())
-		ui.next({width = ui.fill(), height = ui.children_sum(), gap = {em * 0.5, 0}})
-		if ui.row(.Center, id = "###association") {
+		for row in collections.to_slice(&c.rows) { lpf_provider_row(app, row, em) }
+
+		for issue in collections.to_slice(&c.issues) {
 			ui.next({width = ui.fill()})
-			_ = ui.line_edit("###extension", &f.extension, {placeholder = tr("Extension without dot")})
-			ui.next({width = ui.fill()})
-			_ = ui.line_edit("###language", &f.language, {placeholder = tr("Language ID")})
+			_ = ui.label_tip(issue)
 		}
-		ui.next({width = ui.fill()})
-		_ = ui.line_edit("###binary", &f.binary, {placeholder = tr("Absolute path or executable on PATH")})
-		ui.next({width = ui.fill(), height = ui.children_sum()})
-		if ui.row(.Center, id = "###provider_actions") {
-			if ui.button("save", tr("Save association"), o = { intent = .Primary }).clicked {
-				ext    := strings.trim_space(ui.line_edit_string(&f.extension))
-				lang   := strings.trim_space(ui.line_edit_string(&f.language))
-				binary := strings.trim_space(ui.line_edit_string(&f.binary))
-				if !lpf_identifier(ext) || !lpf_identifier(lang) || !lpf_command_valid(binary) || strings.contains_any(binary, ";") {
-					f.error = i18n.later("Enter an extension, a language ID and an executable.")
-				} else {
-					lpf_save_rule(app, ext, fmt.temp("{}={}:{}", ext, lang, binary))
-					f.error = ""
-				}
-			}
-			ui.spacer(ui.fill())
-			if ui.button("refresh", tr("Rescan providers")).clicked { lpf_configure(app) }
-		}
-		if f.error != "" { ui.label(tr(f.error)) }
 	}
+}
+
+@(private = "file")
+lpf_provider_row :: proc(app: ^App, row: Lpf_Association, em: f32) {
+	f   := &app.lpf.controls
+	id  := fmt.temp("###provider_{}", row.extension)
+	key := ui.key_from_string(ui.parent_box().key, id)
+	ui.hline(ui.fill())
+	ui.next({width = ui.fill(), height = ui.children_sum(), gap = {0, em * 0.2}})
+	if ui.column(id = id) {
+		ui.next({width = ui.fill(), height = ui.children_sum(), gap = {em * 0.5, 0}})
+		if ui.row(.Center, id = "###provider_summary") {
+			title    := row.name != "" ?row.name: row.language
+			identity := fmt.temp(".{}", row.extension)
+			if title != "" { identity = fmt.temp(".{}  ·  {}", row.extension, title) }
+			ui.next({width = ui.fill()})
+			_ = ui.label_tip(fmt.temp("{}###provider_title", identity))
+			state, icon, col := lpf_status(row)
+			ui.next({width = ui.px(em), font = ui.lucide_icons(), text_pad = 0, fg = col, text_align = .Center})
+			ui.a11y({ignore = true})
+			ui.label(fmt.temp("{}###provider_state_icon", icon))
+			if ui.tags("weak") { ui.label(fmt.temp("{}###provider_state", state)) }
+			lpf_provider_menu(app, row, key)
+		}
+		if row.error != "" || row.binary != "" {
+			detail := row.error != "" ?tr(row.error): row.binary
+			if row.error == "" && row.version != "" { detail = fmt.temp("{}  ·  {}", row.version, row.binary) }
+			if ui.tags("weak") {
+				ui.next({width = ui.fill(), font_size = em * 0.88})
+				_ = ui.label_tip(fmt.temp("{}###provider_detail", detail))
+			}
+		}
+		if f.open && f.target == key { lpf_draft(app, em) }
+	}
+}
+
+@(private = "file")
+lpf_provider_menu :: proc(app: ^App, row: Lpf_Association, key: ui.Key) {
+	f  := &app.lpf.controls
+	id := fmt.temp("###provider_actions_{}", row.extension)
+	sig := ui.button("provider_menu", icon = lucide.ELLIPSIS, o = {
+			size = .Small, icon_font = ui.lucide_icons(), tip = tr("Provider actions"), disabled = f.open,
+		})
+	if sig.clicked {
+		ui.menu_open(id, sig.box.rect, sig.box.key, from_keyboard = !sig.pointer_clicked, align = .End)
+	}
+	if ui.menu(id) {
+		if ui.menu_item(tr("Edit association"), icon = lucide.PENCIL, icon_font = ui.lucide_icons()).clicked {
+			lpf_draft_open(f, key, sig.box.key, row)
+		}
+		if !row.disabled &&
+		ui.menu_item(tr("Disable for this extension"), icon = lucide.BAN, icon_font = ui.lucide_icons()).clicked {
+			lpf_save_rule(app, row.extension, fmt.temp("{}=off", row.extension))
+		}
+		if row.manual &&
+		ui.menu_item(tr("Use automatic discovery"), icon = lucide.ROTATE_CCW, icon_font = ui.lucide_icons()).clicked {
+			lpf_save_rule(app, row.extension, "")
+		}
+		if !row.disabled && row.error == "" && row.binary != "" &&
+		(row.stats.state == .Ready || row.stats.state == .Crashed || row.stats.state == .Failed) &&
+		ui.menu_item(tr("Restart provider"), icon = lucide.REFRESH_CW, icon_font = ui.lucide_icons()).clicked {
+			lpf_actions_cancel(app)
+			path, _ := strings.clone(row.binary, os.heap_allocator())
+			lpf_enqueue(app, {kind = .Restart_Provider, path = path})
+		}
+	}
+}
+
+@(private = "file")
+lpf_draft_open :: proc(f: ^Lpf_Controls, target, anchor: ui.Key, row: Lpf_Association) {
+	ui.line_edit_set(&f.extension, row.extension)
+	ui.line_edit_set(&f.language, row.language)
+	ui.line_edit_set(&f.binary, row.binary)
+	f.open, f.focus, f.target, f.anchor, f.error = true, true, target, anchor, ""
+}
+
+@(private = "file")
+lpf_draft :: proc(app: ^App, em: f32) {
+	f := &app.lpf.controls
+	ui.next({width = ui.fill(), height = ui.children_sum(), gap = {0, em * 0.4}})
+	if ui.column(id = "###association_form") {
+		ui.next({width = ui.fill(), height = ui.children_sum(), gap = {em * 0.6, 0}})
+		advance: bool
+		if ui.row(.Center, id = "###association") {
+			if f.target == 0 {
+				advance = lpf_draft_field("###extension", tr("Extension"), tr("Without the dot"), &f.extension, f.focus)
+			}
+			advance = lpf_draft_field("###language", tr("Language ID"), "", &f.language,
+				advance || (f.focus && f.target != 0))
+		}
+		submit := lpf_draft_field("###binary", tr("Executable"), tr("Absolute path or executable on PATH"), &f.binary, advance)
+		f.focus = false
+		if f.error != "" {
+			ui.next({width = ui.fill()})
+			ui.label(tr(f.error))
+		}
+		ui.next({width = ui.fill(), height = ui.children_sum(), gap = {em * 0.4, 0}})
+		if ui.row(.Center, id = "###provider_draft_actions") {
+			save := ui.button("save_association", tr("Save association"), o = {intent = .Primary, size = .Small})
+			if ui.button("cancel_association", tr("Cancel"), o = { face = .Ghost, size = .Small }).clicked {
+				f.open = false
+				ui.set_focus(f.anchor)
+			} else if submit || save.clicked {
+				lpf_draft_save(app)
+			}
+		}
+	}
+}
+
+@(private = "file")
+lpf_draft_field :: proc(id, name, hint: string, value: ^ui.Line_Edit, focus: bool) -> bool {
+	ui.next({width = ui.fill(), height = ui.children_sum()})
+	if ui.column(id = fmt.temp("{}_field", id)) {
+		if ui.tags("weak") { ui.label(name) }
+		ui.next({width = ui.fill()})
+		ui.a11y({name = name})
+		if focus { ui.set_focus(ui.key_from_string(ui.parent_box().key, id)) }
+		return ui.line_edit(id, value, {placeholder = hint, placeholder_focused = true}).committed
+	}
+	return false
+}
+
+@(private = "file")
+lpf_draft_save :: proc(app: ^App) {
+	f      := &app.lpf.controls
+	ext    := strings.trim_space(ui.line_edit_string(&f.extension))
+	lang   := strings.trim_space(ui.line_edit_string(&f.language))
+	binary := strings.trim_space(ui.line_edit_string(&f.binary))
+	if !lpf_identifier(ext) || !lpf_identifier(lang) || !lpf_command_valid(binary) || strings.contains_any(binary, ";") {
+		f.error = i18n.later("Enter an extension, a language ID and an executable.")
+		return
+	}
+	lpf_save_rule(app, ext, fmt.temp("{}={}:{}", ext, lang, binary))
+	f.open = false
+	ui.set_focus(f.anchor)
+}
+
+lpf_draft_cancel :: proc(f: ^Lpf_Controls) -> bool {
+	if !f.open || f.build + 1 < ui.current_state().build_index || !ui.key_press(.Escape) { return false }
+	f.open = false
+	ui.set_focus(f.anchor)
+	return true
 }

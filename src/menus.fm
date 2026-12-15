@@ -17,7 +17,18 @@ LANGUAGE_MENU :: "plume_language_menu"
 ENCODING_MENU :: "plume_encoding_menu"
 LINE_ENDING_MENU :: "plume_line_ending_menu"
 INDENTATION_MENU :: "plume_indentation_menu"
+STATUS_FORMAT_MENU :: "plume_status_format"
 MENU_WIDTH_EM :: 17
+
+status_format_button :: proc(h: f32) -> ui.Key {
+	em := ui.font_size()
+	ui.next({width = ui.px(em * 2.25), height = ui.px(h - 2)})
+	sig := ui.button("st_format", icon = lucide.FILE_SLIDERS, o = {
+			face = .Ghost, icon_font = ui.lucide_icons(), tip = tr("Document format"), lit = ui.menu_is_open(STATUS_FORMAT_MENU),
+		})
+	if sig.clicked { ui.menu_open(STATUS_FORMAT_MENU, sig.box.rect, sig.box.key, align = .End) }
+	return sig.box.key
+}
 
 // Opens a dedicated scoped picker anchored above its status bar button (toggles closed if already open).
 picker_open :: proc(app: ^App, menu_id: string, anchor_key: ui.Key) {
@@ -60,6 +71,12 @@ menus_build :: proc(app: ^App, em: f32) {
 		app.menu_was_open = false
 	}
 	if ui.menu(OPEN_WITH_MENU, em * MENU_WIDTH_EM) { open_with_items(app) }
+	if ui.menu(STATUS_FORMAT_MENU, em * 13) {
+		item(app, .Indentation)
+		item(app, .Encoding)
+		item(app, .Line_Ending)
+		if app.status_lang_key == app.status_indent_key { item(app, .Language) }
+	}
 	picker_menus_build(app, em)
 }
 
@@ -182,6 +199,9 @@ menu_groups :: proc(app: ^App) {
 		ui.menu_separator()
 		item(app, .Save); item(app, .Save_As); item(app, .Save_All); item(app, .Reload)
 		ui.menu_separator()
+		item(app, .Copy_Path); item(app, .Reveal)
+		item(app, .Open_With)
+		ui.menu_separator()
 		item(app, .Close_Tab); item(app, .New_Window)
 		ui.menu_separator()
 		item(app, .Settings); item(app, .Quit)
@@ -215,6 +235,7 @@ menu_groups :: proc(app: ^App) {
 		item(app, .Fold); item(app, .Unfold); item(app, .Fold_All); item(app, .Unfold_All)
 		ui.menu_separator()
 		item(app, .Theme_Next); item(app, .Text_Bigger); item(app, .Text_Smaller); item(app, .Full_Screen)
+		item(app, .Open_Lpf_Debug)
 		ui.menu_separator()
 		item(app, .Toggle_Terminal); item(app, .New_Terminal); item(app, .Focus_Terminal); item(app, .Focus_Editor)
 		item(app, .Run_Recipe); item(app, .Rerun_Recipe)
@@ -228,8 +249,6 @@ menu_groups :: proc(app: ^App) {
 		item(app, .Next_Change); item(app, .Previous_Change); item(app, .Show_Change)
 		ui.menu_separator()
 		item(app, .Next_Place); item(app, .Previous_Place)
-		ui.menu_separator()
-		item(app, .Recent)
 	}
 	if ui.menu_submenu(i18n.tr("Find")) {
 		item(app, .Find); item(app, .Replace); item(app, .Find_Next); item(app, .Find_Previous)

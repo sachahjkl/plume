@@ -103,6 +103,8 @@ shots :: proc(t: ^testing.T) {
 		d := current_doc(app)
 		git_preview_open(app, d, collections.to_slice(&d.marks.runs)[0].line)
 		save(s, "change.png")
+		change_step(app, d, 1)
+		save(s, "git_lines.png")
 		git_preview_close(app)
 		// two files side by side, the minimap, every space shown
 		open_request(app, {path = fmt.temp("{}/src/words.py", dir)})
@@ -156,6 +158,12 @@ shots :: proc(t: ^testing.T) {
 				return doc.preview.doc != nil && doc.preview.parsed_rev == doc.revision
 			}, "markdown preview ready")
 		save(s, "markdown_side_by_side.png")
+		md   := current_doc(app)
+		pane := session.get(s, fmt.temp("md_right{}", md.id))
+		body := session.get(s, fmt.temp("md_pv_body{}", md.id))
+		testing.expectf(t, body.rect.max.x <= pane.rect.max.x, "body {} exceeds pane {}", body.rect, pane.rect)
+		row := session.get(s, fmt.temp("md_split_row{}", md.id))
+		testing.expectf(t, pane.rect.max.x <= row.rect.max.x + 1, "preview {} exceeds split {}", pane.rect, row.rect)
 		action_run(app, .Markdown_Side_By_Side)
 
 		// Debug window panel tabs (without redundant Plume prefix)
@@ -214,6 +222,16 @@ shots :: proc(t: ^testing.T) {
 		s, _ := start(t, nil, SHOT_SIZE)
 		session.wait_text(s, "Plume")
 		save(s, "empty.png")
+	}
+	{
+		s, app := start(t, nil, SHOT_SIZE, []string {"--pref", "appearance.mode=dark"})
+
+		for name in ([]string { "notes.txt", "src/words.py", "README.md", "src/editor.odin" }) {
+			recent_add(app, fmt.temp("{}/{}", dir, name))
+		}
+
+		session.wait_box(s, "open_recent_file")
+		save(s, "welcome.png")
 	}
 	{
 		s, app := start(t, []Open_Request {{path = main_path}}, SHOT_SIZE)

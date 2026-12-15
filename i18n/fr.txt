@@ -394,6 +394,27 @@ fr Les préférences ne peuvent pas être écrites
 en Untitled
 fr Sans titre
 
+en Provider details
+fr Détails du fournisseur
+
+en Start provider
+fr Démarrer le fournisseur
+
+en Configure language providers in Settings > Languages.
+fr Configurez les fournisseurs dans Réglages > Langages.
+
+en Refresh diagnostics
+fr Actualiser les diagnostics
+
+en Restart and resync
+fr Redémarrer et resynchroniser
+
+en Kill provider (SIGKILL)
+fr Forcer l’arrêt du fournisseur (SIGKILL)
+
+en … {} more lines
+fr … {} lignes de plus
+
 en {} changed on the disk and is read again
 fr {} a changé sur le disque et est relu
 
@@ -403,32 +424,26 @@ fr Le fichier a changé sur le disque alors que cet onglet contient des modifica
 en Keep my edits
 fr Garder mes modifications
 
-en The matches are being found again: replace once they are
-fr Les correspondances sont recherchées à nouveau : remplacez une fois trouvées
-
 en The text changed meanwhile: nothing was replaced
 fr Le texte a changé entre-temps : rien n'a été remplacé
 
 en {} replaced
 fr {} remplacés
 
-en Hide the replacement
-fr Masquer le remplacement
+en Match the case
+fr Respecter la casse
 
-en Replace (Ctrl+H)
-fr Remplacer (Ctrl+H)
+en Whole words
+fr Mots entiers
 
-en Match the case (Alt+C)
-fr Respecter la casse (Alt+C)
+en A pattern
+fr Un motif
 
-en Whole words (Alt+W)
-fr Mots entiers (Alt+W)
+en Inside the selection
+fr Dans la sélection
 
-en A pattern (Alt+R)
-fr Un motif (Alt+R)
-
-en Inside the selection (Alt+L)
-fr Dans la sélection (Alt+L)
+en Finding…
+fr Recherche en cours…
 
 en Not a pattern
 fr Motif invalide
@@ -436,8 +451,11 @@ fr Motif invalide
 en No results
 fr Aucun résultat
 
-en {} of {}{}
-fr {} sur {}{}
+en {} / {}{}
+fr {} / {}{}
+
+en Hide the replacement
+fr Masquer le remplacement
 
 en Close
 fr Fermer
@@ -448,29 +466,38 @@ fr Remplacer par ($1 : un groupe)
 en Replace with
 fr Remplacer par
 
-en The current match, then the next (Enter)
-fr La correspondance actuelle, puis la suivante (Entrée)
+en Replace listed
+fr Remplacer les résultats affichés
 
 en Replace all
 fr Tout remplacer
 
-en Every match, as one undo step
-fr Toutes les correspondances, en une seule annulation
+en Replace the current match
+fr Remplacer le résultat actuel
 
-en Added since the last commit
-fr Ajouté depuis le dernier commit
+en Replace the matches shown as one undo step
+fr Remplacer les résultats affichés en une seule opération annulable
 
-en Before the change
-fr Avant la modification
+en Replace all matches as one undo step
+fr Tout remplacer en une seule opération annulable
 
-en Removed since the last commit
-fr Supprimé depuis le dernier commit
+en Git change
+fr Modification Git
 
-en Put it back
-fr Le remettre
+en Restore committed lines?
+fr Restaurer les lignes du dernier commit ?
 
-en The lines of the last commit in place of these
-fr Les lignes du dernier commit à la place de celles-ci
+en Discard change…
+fr Annuler la modification…
+
+en Restore the committed lines and discard the current change
+fr Restaurer les lignes du dernier commit et annuler la modification actuelle
+
+en Discard
+fr Abandonner
+
+en Cancel
+fr Annuler
 
 en Note
 fr Note
@@ -562,9 +589,6 @@ fr Préparation des modifications…
 en No actions for this selection.
 fr Aucune action pour cette sélection.
 
-en Cancel
-fr Annuler
-
 en Diff layout
 fr Disposition du diff
 
@@ -619,6 +643,9 @@ fr Exécutable introuvable
 en Disabled
 fr Désactivé
 
+en Failed
+fr Échec
+
 en Idle
 fr Inactif
 
@@ -631,26 +658,47 @@ fr Connecté
 en Stopping
 fr Arrêt en cours
 
-en Failed
-fr Échec
-
 en Restarting
 fr Redémarrage
 
-en Reset
-fr Réinitialiser
+en Add association
+fr Ajouter une association
 
-en Disable
-fr Désactiver
+en Rescan providers
+fr Rechercher les fournisseurs
 
-en Restart
-fr Redémarrer
+en Scanning for providers…
+fr Recherche de fournisseurs…
 
-en Extension without dot
-fr Extension sans point
+en No language providers found.
+fr Aucun fournisseur de langage trouvé.
+
+en Provider actions
+fr Actions du fournisseur
+
+en Edit association
+fr Modifier l’association
+
+en Disable for this extension
+fr Désactiver pour cette extension
+
+en Use automatic discovery
+fr Utiliser la détection automatique
+
+en Restart provider
+fr Redémarrer le fournisseur
+
+en Extension
+fr Extension
+
+en Without the dot
+fr Sans le point
 
 en Language ID
 fr Identifiant du langage
+
+en Executable
+fr Exécutable
 
 en Absolute path or executable on PATH
 fr Chemin absolu ou exécutable dans le PATH
@@ -661,8 +709,59 @@ fr Enregistrer l’association
 en Enter an extension, a language ID and an executable.
 fr Indiquez une extension, un identifiant de langage et un exécutable.
 
-en Rescan providers
-fr Rechercher les fournisseurs
+en Edit timeline
+fr Chronologie des modifications
+
+en Same frame
+fr Même image
+
+en Next frame
+fr Image suivante
+
+en +{} frames
+fr +{} images
+
+en Edit to measure latency
+fr Modifiez le texte pour mesurer la latence
+
+en No connected provider
+fr Aucun fournisseur connecté
+
+en Checking…
+fr Vérification…
+
+en Send edit
+fr Envoi de la modification
+
+en Type check
+fr Vérification des types
+
+en Draw frame
+fr Rendu
+
+en Function
+fr Fonction
+
+en Struct
+fr Structure
+
+en Enum
+fr Énumération
+
+en Constant
+fr Constante
+
+en Variable
+fr Variable
+
+en Field
+fr Champ
+
+en Module
+fr Module
+
+en Symbol
+fr Symbole
 
 en Copy signature
 fr Copier la signature
@@ -670,8 +769,29 @@ fr Copier la signature
 en Signature copied
 fr Signature copiée
 
+en Completions
+fr Suggestions
+
+en Insert
+fr Insérer
+
+en Parameter {} of {}
+fr Paramètre {} sur {}
+
+en Signature
+fr Signature
+
 en References
 fr Références
+
+en Select
+fr Sélectionner
+
+en Markdown source
+fr Source Markdown
+
+en Markdown layout
+fr Affichage Markdown
 
 en The file is too large to preview.
 fr Le fichier est trop volumineux pour l'aperçu.
@@ -681,6 +801,9 @@ fr Rendu de l'aperçu…
 
 en Markdown preview width
 fr Largeur de l’aperçu Markdown
+
+en Document format
+fr Format du document
 
 en Cut
 fr Couper
@@ -732,9 +855,6 @@ fr Menu
 
 en Help
 fr Aide
-
-en Go to
-fr Aller à
 
 en Recent files
 fr Fichiers récents
@@ -808,32 +928,29 @@ fr Contraste élevé
 en Find results
 fr Résultats
 
-en Searching {} files for "{}"
-fr Recherche dans {} fichiers de « {} »
+en Search for "{}" in {} files
+fr Rechercher « {} » dans {} fichiers
 
 en {} matches in {} files
 fr {} correspondances dans {} fichiers
 
-en Match the case
-fr Respecter la casse
+en Show search results
+fr Afficher les résultats
 
-en Whole words
-fr Mots entiers
+en Stop search
+fr Arrêter la recherche
 
-en A pattern
-fr Un motif
-
-en {} found so far…
-fr {} trouvés pour l'instant…
+en Search
+fr Rechercher
 
 en No folder
 fr Aucun dossier
 
-en {} in {} files
-fr {} dans {} fichiers
+en {} found so far…
+fr {} trouvés pour l'instant…
 
-en Stop
-fr Arrêter
+en Stopped · {} found
+fr Recherche arrêtée · {} résultats
 
 en The session cannot be written: if plume stops now, the unsaved text is lost
 fr La session ne peut pas être écrite : si plume s'arrête maintenant, le texte non enregistré est perdu
@@ -1039,6 +1156,33 @@ fr Terminal {}
 en Close {}
 fr Fermer {}
 
+en Running
+fr En cours
+
+en Shell ready
+fr Terminal prêt
+
+en Stopped
+fr Arrêté
+
+en Completed
+fr Terminé
+
+en Exit code {}
+fr Code de sortie : {}
+
+en Failed to start
+fr Échec du démarrage
+
+en Stop recipe
+fr Arrêter la recette
+
+en Run recipe again
+fr Relancer la recette
+
+en {}: stopped
+fr {} : arrêtée
+
 en {}: done
 fr {} : terminé
 
@@ -1063,20 +1207,32 @@ fr Déjà mis en forme
 en Document formatted
 fr Document mis en forme
 
+en Folder options
+fr Options du dossier
+
+en Filter files
+fr Filtrer les fichiers
+
 en New file
 fr Nouveau fichier
 
 en New folder
 fr Nouveau dossier
 
-en Read the folder again
-fr Relire le dossier
-
 en Close every folder
 fr Replier tous les dossiers
 
+en Read the folder again
+fr Relire le dossier
+
+en {} (changed on disk)
+fr {} (modifié sur le disque)
+
 en {} (unsaved)
 fr {} (non enregistré)
+
+en {} (read-only)
+fr {} (lecture seule)
 
 en {} cannot be opened
 fr {} ne peut pas être ouvert
@@ -1093,14 +1249,38 @@ fr Ses octets ne sont pas de l'UTF-16 complet : réécrits, ils changeraient.
 en It is not a file: a folder, a pipe or a device.
 fr Ce n'est pas un fichier : un dossier, un tube ou un périphérique.
 
-en Drop a folder or files here.
-fr Déposez un dossier ou des fichiers ici.
-
 en Reading {}…
 fr Lecture de {}…
 
 en Reading the rest of {}…
 fr Lecture de la suite de {}…
+
+en LPF idle
+fr LPF en attente
+
+en LPF connected
+fr LPF connecté
+
+en LPF diagnostics: {}
+fr Diagnostics LPF : {}
+
+en LPF failed
+fr Échec de LPF
+
+en LPF restarting
+fr Redémarrage de LPF
+
+en LPF starting
+fr Démarrage de LPF
+
+en LPF stopping
+fr Arrêt de LPF
+
+en LPF
+fr LPF
+
+en Read-only
+fr Lecture seule
 
 en Ln {}, Col {}
 fr Ln {}, Col {}
@@ -1108,11 +1288,14 @@ fr Ln {}, Col {}
 en {} · {} selections
 fr {} · {} sélections
 
-en Read-only
-fr Lecture seule
-
 en Spaces: {}
 fr Espaces : {}
 
 en Tabs: {}
 fr Tabulations : {}
+
+en Drop a folder or files here.
+fr Déposez un dossier ou des fichiers ici.
+
+en Start editing
+fr Commencer à écrire

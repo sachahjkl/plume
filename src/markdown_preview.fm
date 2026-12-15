@@ -13,6 +13,7 @@ filepath :: #import "std:path"
 #import "std:strings"
 ascii :: #import "std:text/ascii"
 host :: #import "trame:host"
+lucide :: #import "trame:lucide"
 markdown :: #import "trame:markdown"
 tasks :: #import "trame:tasks"
 #import "trame:ui"
@@ -39,9 +40,11 @@ Markdown_Preview :: struct {
 	dirty:      bool,
 	due_ms:     f64,
 	scroll_key: u64, // preview scroll box key for proportional scroll sync
-	last_ed_frac: f32,
-	last_pv_frac: f32,
-	synced:       bool,
+	scroll:     [2]f32,
+	restore_scroll: bool,
+	last_ed_target, last_pv_target: f32,
+	last_ed_limit, last_pv_limit:   f32,
+	synced: bool,
 }
 
 is_markdown_path :: proc(path: string) -> bool {
@@ -54,6 +57,21 @@ doc_is_markdown :: proc(d: ^Doc) -> bool {
 	if d == nil { return false }
 	if d.has_language && d.language.label == "Markdown" { return true }
 	return is_markdown_path(d.path)
+}
+
+markdown_layout_switch :: proc(app: ^App, d: ^Doc, em: f32) {
+	if !doc_is_markdown(d) || d.version == nil { return }
+	modes    := [3]Preview_Mode {.Off, .Side_By_Side, .Preview}
+	selected := d.preview.mode == .Off ?0: (d.preview.mode == .Side_By_Side ?1: 2)
+	icons    := []string {lucide.FILE_CODE, lucide.COLUMNS_2, lucide.EYE}
+	tips := []string {
+		tr("Markdown source"),
+		ui.command_tip(ACTIONS[.Markdown_Side_By_Side]),
+		ui.command_tip(ACTIONS[.Markdown_Preview]),
+	}
+	if icon_switch("###markdown_layout", tr("Markdown layout"), icons, tips, &selected, em) {
+		markdown_preview_set_mode(app, d, modes[selected], refocus = !ui.current_state().focus_visible)
+	}
 }
 
 preview_free :: proc(doc: ^markdown.Doc, src: string) {
@@ -70,8 +88,11 @@ markdown_preview_destroy :: proc(p: ^Markdown_Preview) {
 	p^ = {}
 }
 
-markdown_preview_set_mode :: proc(app: ^App, d: ^Doc, mode: Preview_Mode) {
-	if d == nil { return }
+markdown_preview_set_mode :: proc(app: ^App, d: ^Doc, mode: Preview_Mode, refocus: bool = true) {
+	if d == nil || d.preview.mode == mode { return }
+	// Each layout has its own widget keys. Carry the offsets across those keys.
+	d.restore_scroll         = mode != .Preview
+	d.preview.restore_scroll = mode == .Preview
 	d.preview.mode = mode
 	if mode != .Off {
 		if d.preview.split <= 0 { d.preview.split = 0.5 }
@@ -82,7 +103,7 @@ markdown_preview_set_mode :: proc(app: ^App, d: ^Doc, mode: Preview_Mode) {
 			markdown_preview_dispatch(app, d)
 		}
 	}
-	focus_editor(app)
+	if refocus { focus_editor(app) }
 	host.host_settle(&app.main)
 }
 
@@ -208,7 +229,7 @@ markdown_doc_build :: proc(app: ^App, d: ^Doc) {
 			ui.next({width = left_w, height = ui.fill()})
 			if ui.column(id = fmt.temp("###md_left{}", d.id)) { editor_build(app, d) }
 			_ = ui.splitter(fmt.temp("###md_split{}", d.id), .X, &d.preview.split, 0.2, 0.8, {default_size = 0.5, unit = row_w, flush = true})
-			ui.next({width = ui.fill(), height = ui.fill()})
+			ui.next({width = ui.pct(1 - share), height = ui.fill(), flags = {.Clip}})
 			if ui.column(id = fmt.temp("###md_right{}", d.id)) { markdown_preview_pane(app, d) }
 		}
 		markdown_sync_scroll(d)
@@ -239,11 +260,16 @@ markdown_preview_pane :: proc(app: ^App, d: ^Doc) {
 	if p.mode == .Preview { flags += { .Focusable } }
 	sb := ui.build_box(flags, fmt.temp("###md_preview{}", d.id))
 	p.scroll_key = u64(sb.key)
-	_       = ui.signal(sb)
-	avail  := max(0, sb.size.x - ui.scrollbar_room(sb, .Y))
-	width  := p.drag_width > 0 ?p.drag_width: f32(es.preview_width)
-	column := ui.reading_column(avail, width, zoom)
-	side   := column.margin
+	if p.restore_scroll {
+		sb.view_off, sb.view_target = p.scroll, p.scroll
+		p.restore_scroll = false
+	}
+	_        = ui.signal(sb)
+	p.scroll = sb.view_off
+	avail   := max(0, sb.size.x - ui.scrollbar_room(sb, .Y))
+	width   := p.drag_width > 0 ?p.drag_width: f32(es.preview_width)
+	column  := ui.reading_column(avail, width, zoom)
+	side    := column.margin
 	if ui.parent(sb) {
 		ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X})
 		if ui.row(id = fmt.temp("###md_pv_row{}", d.id)) {
@@ -283,29 +309,24 @@ markdown_sync_scroll :: proc(d: ^Doc) {
 	sb_ed := ui.box_from_key(ui.Key(d.view.box_key))
 	sb_pv := ui.box_from_key(ui.Key(p.scroll_key))
 	if sb_ed == nil || sb_pv == nil { return }
-	ed_lim  := ui.view_limit(sb_ed, .Y)
-	pv_lim  := ui.view_limit(sb_pv, .Y)
-	ed_frac := ed_lim > 1 ?clamp(sb_ed.view_off.y / ed_lim, 0, 1): 0
-	pv_frac := pv_lim > 1 ?clamp(sb_pv.view_off.y / pv_lim, 0, 1): 0
-	if !p.synced {
-		if pv_lim > 1 {
-			sb_pv.view_target.y = ed_frac * pv_lim
-			sb_pv.view_off.y    = sb_pv.view_target.y
-			pv_frac = ed_frac
-		}
-		p.last_ed_frac, p.last_pv_frac, p.synced = ed_frac, pv_frac, true
+	ed_lim := ui.view_limit(sb_ed, .Y)
+	pv_lim := ui.view_limit(sb_pv, .Y)
+	if ed_lim <= 1 || pv_lim <= 1 {
+		p.synced = false
 		return
 	}
-	EPS :: 0.002
-	ed_moved := abs(ed_frac - p.last_ed_frac) > EPS
-	pv_moved := abs(pv_frac - p.last_pv_frac) > EPS
-	if ed_moved && !pv_moved && pv_lim > 1 {
-		sb_pv.view_target.y = ed_frac * pv_lim
-		p.last_ed_frac, p.last_pv_frac = ed_frac, ed_frac
-	} else if pv_moved && !ed_moved && ed_lim > 1 {
-		sb_ed.view_target.y = pv_frac * ed_lim
-		p.last_ed_frac, p.last_pv_frac = pv_frac, pv_frac
-	} else {
-		p.last_ed_frac, p.last_pv_frac = ed_frac, pv_frac
+	ed_target := clamp(sb_ed.view_target.y, 0, ed_lim)
+	pv_target := clamp(sb_pv.view_target.y, 0, pv_lim)
+	// Layout and scroll animation can move a viewport without scrolling it.
+	// Follow changes in the targets and let the editor anchor a new layout.
+	layout_changed := ed_lim != p.last_ed_limit || pv_lim != p.last_pv_limit
+	if !p.synced {
+		ui.view_jump(sb_pv, ed_target / ed_lim * pv_lim)
+	} else if layout_changed || abs(ed_target - p.last_ed_target) > 0.5 {
+		sb_pv.view_target.y = ed_target / ed_lim * pv_lim
+	} else if abs(pv_target - p.last_pv_target) > 0.5 {
+		sb_ed.view_target.y = pv_target / pv_lim * ed_lim
 	}
+	p.last_ed_target, p.last_pv_target         = sb_ed.view_target.y, sb_pv.view_target.y
+	p.last_ed_limit, p.last_pv_limit, p.synced = ed_lim, pv_lim, true
 }

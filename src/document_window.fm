@@ -5,6 +5,7 @@ fmt :: #import "std:format"
 #import "std:math"
 #import "std:memory"
 #import "std:os"
+filepath :: #import "std:path"
 #import "trame:host"
 lucide :: #import "trame:lucide"
 #import "trame:platform"
@@ -82,10 +83,11 @@ document_drag_card :: proc(user: rawptr, tab: u64) {
 	if d == nil { return }
 	em := ui.font_size()
 	ui.spacer(ui.px(math.round(em * ui.DOCK_TAB_PAD_EM)))
-	document_tab_icon(d, em)
+	document_tab_icon(d, em, true)
 	ui.spacer(ui.px(math.round(em * 0.45)))
 	ui.next({width = ui.fill(), height = ui.pct(1), text_pad = 0})
 	ui.build_box({.Draw_Text}, fmt.temp("{}###drag_title", d.title))
+	document_tab_state(d, em)
 	ui.spacer(ui.px(math.round(em * ui.DOCK_TAB_PAD_EM)))
 }
 
@@ -104,27 +106,39 @@ document_tab :: proc(user: rawptr, tab: ui.Dock_Tab) {
 	if !tab.active { ui.push_tags("weak") }
 	defer { if !tab.active { ui.pop_tags() } }
 	ui.spacer(ui.px(math.round(em * ui.DOCK_TAB_PAD_EM)))
-	document_tab_icon(d, em)
+	document_tab_icon(d, em, tab.active)
 	ui.spacer(ui.px(math.round(em * 0.45)))
 	words := fmt.temp("{}###dock_title", d.title)
 	ui.next({width = ui.tab_title_width(words, 0, 0), height = ui.pct(1), text_pad = 0})
 	ui.build_box({.Draw_Text}, words)
+	document_tab_state(d, em)
 	ui.spacer(ui.px(math.round(em * 0.5)))
+	if tab.hot && !tab.held && app.tab_out.phase == .Idle && ui.hovered_for({ box = tab.box, hovering = tab.hot }) {
+		if ui.tooltip() {
+			ui.tooltip_text(document_label(d))
+			if d.path != "" { ui.tooltip_text(d.path) }
+		}
+	}
 }
 
 @(private = "file")
-document_tab_icon :: proc(d: ^Doc, em: f32) {
-	side := math.round(em * 1.35)
-	if doc_edited(d) {
-		ui.logo("###unsaved_quill", side)
-	} else {
-		icon := lucide.FILE_TEXT
-		switch {
-		case d.read_only && !d.results: icon = lucide.LOCK
-		case doc_is_markdown(d): icon = lucide.BOOK_OPEN
-		case d.has_language: icon = lucide.FILE_CODE
-		}
-		glyph(icon, side, ui.color("text"), math.round(em))
+document_tab_icon :: proc(d: ^Doc, em: f32, active: bool) {
+	icon := d.path != "" ?ui.file_icon(filepath.base_name(d.path), false): lucide.FILE_TEXT
+	if d.results { icon = lucide.FILE_SEARCH }
+	glyph(icon, math.round(em * 1.35), ui.color(active ?"accent": "weak text"), math.round(em))
+}
+
+@(private = "file")
+document_tab_state :: proc(d: ^Doc, em: f32) {
+	slot := math.round(em * 1.15)
+	switch {
+	case d.disk_changed: glyph(lucide.ALERT_TRIANGLE, slot, ui.color("warn text"), math.round(em * 0.85))
+	case doc_edited(d):
+		ui.next({width = ui.px(slot), height = ui.pct(1), font = ui.lucide_icons(), font_size = math.round(em * 1.2), text_align = .Center, fg = ui.color("warn text")})
+		ui.a11y({ignore = true})
+		ui.build_box({.Draw_Text, .No_Text_Trunc}, lucide.DOT + "###unsaved_marker")
+	case d.read_only && !d.results: glyph(lucide.LOCK, slot, ui.color("weak text"), math.round(em * 0.8))
+	case: ui.spacer(ui.px(slot))
 	}
 }
 
@@ -313,7 +327,7 @@ document_windows_step :: proc(app: ^App) {
 document_window_build :: proc(v: ^ui.View, w: ^Document_Window) {
 	app, d := w.app, w.doc
 	if v.presentation != .External || (app.docs_gone.count > 0 && doc_by_id(app, d.id) == nil) { return }
-	title := dock_title(app, d.id)
+	title := document_label(d)
 	ui.view_title(v, title)
 	if w.win == nil { return }
 	em := ui.font_size()
@@ -328,7 +342,7 @@ document_window_build :: proc(v: ^ui.View, w: ^Document_Window) {
 			sig := ui.signal(tab)
 			ui.a11y_set(tab, {role = .Tab, name = title})
 			if ui.parent(tab) { if ui.tab_body() {
-					document_tab(app, {panel = d.id, active = true, box = tab})
+					document_tab(app, {panel = d.id, active = true, box = tab, hot = sig.hovering})
 					if ui.dock_tab_close(ui.command_tip(ACTIONS[.Close_Tab])) || sig.middle_clicked {
 						close_tab(app, d)
 					}

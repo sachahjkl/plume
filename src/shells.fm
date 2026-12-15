@@ -10,7 +10,6 @@ fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
 filepath :: #import "std:path"
-#import "std:slice"
 #import "std:strings"
 utf8 :: #import "std:text/utf8"
 fsx :: #import "trame:fsx"
@@ -33,12 +32,14 @@ TERMINAL_EM :: 14
 
 // A terminal of the panel: a shell, or a recipe's run.
 Shell :: struct {
-	app:     ^App,
-	t:       ^terminal.Terminal,
-	id:      int,
-	title:   string, // its tab's words (owned)
-	dir:     string, // where the relative paths of its output are taken from (owned)
-	recipe:  bool,
+	app:    ^App,
+	t:      ^terminal.Terminal,
+	id:     int,
+	title:  string, // its tab's words (owned)
+	dir:    string, // where the relative paths of its output are taken from (owned)
+	recipe: bool,
+	recipe_generation: u64,
+	stop_asked:        bool,
 	colours: vt.Colours, // what its emulation was given last (a new scheme or theme gives it others)
 }
 
@@ -70,6 +71,7 @@ Shells :: struct {
 	reading:  int, // the ask in flight (answers of an older one are dropped)
 	source:   ui.Palette_Source,
 	last:     string, // the last recipe run (owned; "": none)
+	last_run: int, // shell ID of the last recipe run
 	places:   collections.Array(Found_Place), // what F8 walks: the last run's places, or the last find's matches
 	places_arena: memory.Growing_Arena,
 	diagnostics:  collections.Array(Found_Place), // the last recipe's places: the editor's hints
@@ -239,6 +241,7 @@ shells_view :: proc(v: ^ui.View, app: ^App) {
 		if tab.closed >= 0 { s.close_due = s.list.data[tab.closed] }
 		if tab.changed { s.focus = true }
 		shell_add_button(app)
+		shell_controls(app, s.list.data[s.active])
 	}
 	sh   := s.list.data[s.active]
 	es   := &app.settings.editor
@@ -261,9 +264,16 @@ shells_view :: proc(v: ^ui.View, app: ^App) {
 @(private = "file")
 shell_tab :: proc(user: rawptr, tab: ui.Tab_Content) {
 	app := (^App)(user)
-	ui.a11y_default(tab.box, {role = .Tab, name = tab.label, selected = tab.on})
+	sh  := app.shells.list.data[tab.index]
+	icon, state, col := shell_state(sh)
+	ui.a11y_default(tab.box, {role = .Tab, name = tab.label, description = state, selected = tab.on})
 	em := ui.font_size()
 	ui.spacer(ui.px(em * 0.6))
+	ui.next({width = ui.px(em), height = ui.pct(1), font = ui.lucide_icons(),
+			font_size = em * 0.85, fg = col, text_pad = 0, text_align = .Center})
+	ui.a11y({ignore = true})
+	ui.label(fmt.temp("{}###terminal_state", icon))
+	ui.spacer(ui.px(em * 0.35))
 	// Scroll before the terminal numbers become unreadable. Cap the width of long recipe names.
 	width := min(ui.text_width(ui.top_style().font, em, tab.label), em * 14)
 	ui.next({width = ui.px(width), height = ui.pct(1), text_pad = 0})
@@ -285,8 +295,66 @@ shell_add_button :: proc(app: ^App) {
 	em := ui.font_size()
 	if ui.button("terminal_tab_new", icon = lucide.PLUS, o = {
 			size = .Small, height = em * 1.6, width = ui.px(em * 1.6), icon_font = ui.lucide_icons(),
-			tip = i18n.tr("New terminal"),
+			tip = ui.command_tip(ACTIONS[.New_Terminal]),
 		}).clicked {shell_new(app)}
+}
+
+@(private = "file")
+shell_state :: proc(sh: ^Shell) -> (icon, label: string, colour: ui.Color) {
+	pal := palette_of(sh.app.settings.editor.scheme, sh.app.theme_shown.light)
+	switch terminal.state(sh.t) {
+	case .Starting:
+		return lucide.HOURGLASS, tr("Starting"), pal.gutter_text
+	case .Running:
+		if sh.stop_asked { return lucide.HOURGLASS, tr("Stopping"), pal.changed }
+		if sh.recipe { return lucide.CIRCLE_PLAY, tr("Running"), pal.changed }
+		return lucide.TERMINAL, tr("Shell ready"), pal.gutter_text
+	case .Exited:
+		code := terminal.exit_code(sh.t)
+		if sh.stop_asked { return lucide.CIRCLE_STOP, tr("Stopped"), pal.gutter_text }
+		if code == 0 { return lucide.CHECK_CIRCLE, tr("Completed"), pal.added }
+		return lucide.ALERT_CIRCLE, fmt.temp(tr("Exit code {}"), code), pal.removed
+	case .Failed:
+		return lucide.CIRCLE_X, tr("Failed to start"), pal.removed
+	}
+	return "", "", pal.gutter_text
+}
+
+@(private = "file")
+shell_controls :: proc(app: ^App, sh: ^Shell) {
+	s     := &app.shells
+	em    := ui.font_size()
+	state := terminal.state(sh.t)
+	if (sh.recipe || state != .Running) && ui.parent_box().size.x > em * 28 {
+		_, label, _ := shell_state(sh)
+		ui.spacer(ui.px(em * 0.4))
+		if ui.tags("weak") {
+			ui.next({width = ui.text_size(em * 0.35)})
+			ui.label(fmt.temp("{}###terminal_active_state", label))
+		}
+	}
+	if !sh.recipe { return }
+	o := ui.Button_Options {size = .Small, height = em * 1.6, width = ui.px(em * 1.6),
+		icon_font = ui.lucide_icons()}
+	if state == .Running {
+		stop := o
+		stop.tip, stop.disabled, stop.intent = tr("Stop recipe"), sh.stop_asked, .Danger
+		if ui.button("terminal_stop", icon = lucide.CIRCLE_STOP, o = stop).clicked {
+			sh.stop_asked = true
+			terminal.stop(sh.t)
+		}
+	} else if state != .Starting && sh.recipe_generation == s.source.version && s.read_for == app.folder {
+		o.tip = tr("Run recipe again")
+		if ui.button("terminal_rerun", icon = lucide.ROTATE_CCW, o = o).clicked {
+			recipe_run(app, sh.title)
+		}
+	}
+	if sh.id != s.last_run || s.places.count == 0 || s.places.data[0].recipe != sh.title { return }
+	ui.spacer(ui.px(em * 0.25))
+	o.tip = ui.command_tip(ACTIONS[.Previous_Place])
+	if ui.button("terminal_previous_place", icon = lucide.CHEVRON_UP, o = o).clicked { place_step(app, true) }
+	o.tip = ui.command_tip(ACTIONS[.Next_Place])
+	if ui.button("terminal_next_place", icon = lucide.CHEVRON_DOWN, o = o).clicked { place_step(app, false) }
 }
 
 // The emulation's colours from the editor's scheme: its text and its ground, and the 16 a program asks for by number
@@ -452,7 +520,9 @@ recipe_run :: proc(app: ^App, name: string) {
 	memory.growing_arena_clear(&s.places_arena)
 	collections.clear(&s.places)
 	s.place_at = -1
-	shell_open(app, r.name, command, dir, r.env, true)
+	sh        := shell_open(app, r.name, command, dir, r.env, true)
+	sh.recipe_generation = s.source.version
+	s.last_run = sh.id
 }
 
 recipe_rerun :: proc(app: ^App) {
@@ -589,13 +659,13 @@ recipes_job_done :: proc(data: rawptr, _: u64) {
 @(private = "file")
 shell_exited :: proc(sh: ^Shell, code: int) {
 	app := sh.app
-	if !sh.recipe { return }
+	if !sh.recipe || sh.id != app.shells.last_run { return }
 	heap         := os.heap_allocator()
 	j, _         := memory.new(Places_Job, heap)
 	text_copy, _ := strings.clone(terminal.text(sh.t), heap)
 	dir_copy, _  := strings.clone(sh.dir, heap)
 	name_copy, _ := strings.clone(sh.title, heap)
-	j^      = {app = app, text = text_copy, dir = dir_copy, code = code, name = name_copy}
+	j^      = {app = app, id = sh.id, text = text_copy, dir = dir_copy, code = code, name = name_copy, stopped = sh.stop_asked}
 	j.arena = memory.growing_arena_make(heap)
 	// (the finders' patterns, for the worker to compile: a regular expression is not shared between threads)
 	finders     := collections.to_slice(&app.shells.finders)
@@ -615,11 +685,13 @@ shell_exited :: proc(sh: ^Shell, code: int) {
 
 Places_Job :: struct {
 	app:     ^App,
+	id:      int,
 	finders: []Finder, // (heap)
 	text:    string,
 	dir:     string,
 	name:    string,
 	code:    int,
+	stopped: bool,
 	places:  collections.Array(Found_Place),
 	arena:   memory.Growing_Arena,
 }
@@ -689,6 +761,7 @@ places_job_done :: proc(data: rawptr, _: u64) {
 	j   := (^Places_Job)(data)
 	app := j.app
 	s   := &app.shells
+	if j.id != s.last_run { places_job_free(j); return }
 	memory.growing_arena_destroy(&s.places_arena)
 	s.places_arena = j.arena
 	j.arena        = {}
@@ -715,6 +788,7 @@ places_job_done :: proc(data: rawptr, _: u64) {
 	for p in collections.to_slice(&s.places) { if p.kind == .Warning { warnings += 1 } }
 
 	switch {
+	case j.stopped: say(app, tr("{}: stopped"), j.name)
 	case j.code == 0 && s.places.count == 0: say(app, i18n.tr("{}: done"), j.name)
 	case j.code == 0: say(app, i18n.tr("{}: done, {} warnings (F8)"), j.name, warnings)
 	case s.places.count == 0: say(app, i18n.tr("{}: failed"), j.name)

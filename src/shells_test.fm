@@ -41,6 +41,12 @@ a_recipe_runs_and_its_error_opens :: proc(t: ^testing.T) {
 	testing.expect(t, strings.has_suffix(d.path, "main.odin"), "main.odin is shown")
 	testing.expect_value(t, doc_primary(d).head.line, 3)
 
+	session.click(s, "terminal_previous_place")
+	testing.expect_value(t, app.shells.place_at, 0)
+	testing.expect(t, current_doc(app) == d, "the terminal button opens the same place as F8")
+	session.leave(s)
+	session.save_png(s, "recipe-result.png")
+
 	// Ctrl and a click on the row: the same place
 	close_tab(app, d)
 	session.frames(s, 2)

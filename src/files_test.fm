@@ -144,9 +144,15 @@ the_margin_marks_what_changed_since_the_commit :: proc(t: ^testing.T) {
 	// the change put back from the preview
 	git_preview_open(app, d, 1)
 	// (lines 1 and 2 changed side by side: one change, both lines before it)
-	testing.expect(t, app.git_preview.open && app.git_preview.old == "one\ntwo", "the preview holds what was there")
-	session.wait_text(s, "Put it back")
-	session.click_text(s, "Put it back")
+	p := &app.git_preview
+	testing.expect(t, p.open && p.run.old_hi - p.run.old_lo == 2, "the preview shows both lines from the commit")
+	testing.expect_value(t, text.line(p.base, p.run.old_lo), "one")
+	revision := d.revision
+	session.wait_text(s, "Discard change…")
+	session.click_text(s, "Discard change…")
+	testing.expect(t, p.confirm && d.revision == revision, "the first click asks before editing")
+	session.wait_text(s, "Discard")
+	session.key(s, .Return)
 	testing.expect_value(t, text.line(d.version, 0), "one")
 	testing.expect_value(t, text.line(d.version, 1), "two")
 	// find in files inside a git repository exercises git_run_cmd (trame:process) for ls-files and git status

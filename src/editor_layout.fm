@@ -49,23 +49,24 @@ Doc_View :: struct {
 	max_cells: int, // the widest line drawn so far (the width of the content without wrap)
 	box_key:   u64, // the scroll box of the text, as last built (its offset is the gutter's)
 	// a change's peek: rows put between the lines before line peek_at (-1: none), at the row shown peek_v
-	peek_at:    int,
-	peek_rows:  int,
-	peek_v:     int,
-	gutter_w:   f32, // the margin's width, as last built (the find bar starts at the text's column)
-	ticks:      collections.Array(Tick), // the matches' and the changes' places on the scroll bar (made when they move)
-	ticks_for:  [4]u64,
-	cell:       f32, // a cell's width and a row's height in pixels, as last built
-	line_h:     f32,
-	pad:        f32,
-	blink_from: f64, // the caret shows from this time on, then blinks
-	glide:      ui.Caret_Glide, // a single caret's way to its place, in the content's coordinates
-	gliding:    bool, // it moved at the last draw: the next build asks for a frame
-	glide_seen: text.Pos, // the caret's place at the last build
-	drag:       Drag, // a press of the pointer in the text, until its release
-	hover_mark: int, // the line whose change the margin's preview shows (-1: none)
-	colours:    u64, // moves when colours come or go (what reads them, the bracket's pair, is found again)
-	bracket:    Bracket_Found, // the caret's bracket and its pair, found once per text, caret and colours
+	peek_at:     int,
+	peek_target: int, // the requested line, before the folds move the insertion point
+	peek_rows:   int,
+	peek_v:      int,
+	gutter_w:    f32, // the margin's width, as last built
+	ticks:       collections.Array(Tick), // the matches' and the changes' places on the scroll bar (made when they move)
+	ticks_for:   [6]u64,
+	cell:        f32, // a cell's width and a row's height in pixels, as last built
+	line_h:      f32,
+	pad:         f32,
+	blink_from:  f64, // the caret shows from this time on, then blinks
+	glide:       ui.Caret_Glide, // a single caret's way to its place, in the content's coordinates
+	gliding:     bool, // it moved at the last draw: the next build asks for a frame
+	glide_seen:  text.Pos, // the caret's place at the last build
+	drag:        Drag, // a press of the pointer in the text, until its release
+	hover_mark:  int, // the line whose change the margin's preview shows (-1: none)
+	colours:     u64, // moves when colours come or go (what reads them, the bracket's pair, is found again)
+	bracket:     Bracket_Found, // the caret's bracket and its pair, found once per text, caret and colours
 }
 
 Bracket_Found :: struct {
@@ -210,11 +211,30 @@ view_count :: proc(d: ^Doc) {
 	}
 
 	v.visible = max(total - hidden, 1)
-	if v.peek_rows > 0 {
-		n         := text.line_count(ver)
-		v.peek_v   = folded_vrow(d, v.peek_at >= n ?total: urow_of_line(d, v.peek_at))
-		v.visible += v.peek_rows
+	view_count_peek(d)
+}
+
+// A peek changes the displayed row count without invalidating the document's row cache.
+view_set_peek :: proc(d: ^Doc, line, rows: int) {
+	view_sync(d)
+	v         := &d.view
+	v.visible -= v.peek_rows
+	v.peek_target, v.peek_rows = line, rows
+	view_count_peek(d)
+}
+
+@(private = "file")
+view_count_peek :: proc(d: ^Doc) {
+	v := &d.view
+	if v.peek_rows == 0 { return }
+	v.peek_at = v.peek_target
+
+	for f in collections.to_slice(&d.folds) {
+		if v.peek_at > f.line && v.peek_at <= f.end { v.peek_at = f.end + 1 }
 	}
+
+	v.peek_v   = folded_vrow(d, urow_of_line(d, v.peek_at))
+	v.visible += v.peek_rows
 }
 
 @(private = "file")

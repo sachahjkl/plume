@@ -73,7 +73,8 @@ palette_sources_add :: proc(app: ^App) {
 	ps := &app.palette_state.sources
 	ps.peek.peek_line = -1
 	ps.peek.orig_sels = collections.array_make(Sel, 0, os.heap_allocator())
-	ps.go_to  = {name = "line", title = i18n.later("Go to"), prefix = .Go_To, searches = true, enter = i18n.later("Go"), read = go_to_read, poll = go_to_poll, act = go_to_act, user = app}
+	// The dedicated prefix names this mode. A source title would repeat it in every result.
+	ps.go_to  = {name = "line", prefix = .Go_To, searches = true, enter = i18n.later("Go"), read = go_to_read, poll = go_to_poll, act = go_to_act, user = app}
 	ps.recent = {name = "recent", title = i18n.later("Recent files"), prefix = .Paths, plain = true, enter = i18n.later("Open"), read = recent_read, poll = recent_poll, act = recent_act, user = app}
 	ui.palette_add(&app.palette, &ps.go_to)
 	ui.palette_add(&app.palette, &ps.recent)
@@ -101,15 +102,13 @@ parse_line_col :: proc(q: string) -> (line, col: int, ok: bool) {
 	return
 }
 
-@(private = "file")
-go_to_preview :: proc(l: string, al: Allocator) -> string {
-	s := strings.trim_space(l)
-	if len(s) <= 100 { out, _ := strings.clone(s, al); return out }
+location_preview :: proc(l: string, al: Allocator) -> string {
+	if len(l) <= 100 { out, _ := strings.clone(strings.trim_space(l), al); return out }
 	cut := 100
 
-	for cut > 0 && (s[cut] & 0xc0) == 0x80 { cut -= 1 }
+	for cut > 0 && (l[cut] & 0xc0) == 0x80 { cut -= 1 }
 
-	return fmt.to_string("{}…", s[:cut], allocator = al)
+	return fmt.to_string("{}…", strings.trim_space(l[:cut]), allocator = al)
 }
 
 @(private = "file")
@@ -144,21 +143,21 @@ go_to_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palett
 					id     = fmt.to_string("{}:{}", cur_line, cur.col + 1, allocator = al),
 					title  = fmt.to_string(i18n.tr("Type a line number (1..{}) or line:column (e.g. 42:10)"), n, allocator = al),
 					detail = fmt.to_string(i18n.tr("Current: line {}, col {}"), cur_line, cur_col, allocator = al),
-					icon   = lucide.HASH,
+					icon   = lucide.MAP_PIN,
 				})
 			if n > 1 {
 				first_title, _ := strings.clone(i18n.tr("First line (1)"), al)
 				collections.append(&items, ui.Palette_Item {
 						id     = "1:1",
 						title  = first_title,
-						detail = go_to_preview(text.line(d.version, 0), al),
-						icon   = lucide.ARROW_UP,
+						detail = location_preview(text.line(d.version, 0), al),
+						icon   = lucide.ARROW_UP_TO_LINE,
 					})
 				collections.append(&items, ui.Palette_Item {
 						id     = fmt.to_string("{}:1", n, allocator = al),
 						title  = fmt.to_string(i18n.tr("Last line ({})"), n, allocator = al),
-						detail = go_to_preview(text.line(d.version, n - 1), al),
-						icon   = lucide.ARROW_DOWN,
+						detail = location_preview(text.line(d.version, n - 1), al),
+						icon   = lucide.ARROW_DOWN_TO_LINE,
 					})
 			}
 		} else if line, col, ok := parse_line_col(trimmed); ok {
@@ -167,14 +166,14 @@ go_to_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palett
 			collections.append(&items, ui.Palette_Item {
 					id     = fmt.to_string("{}:{}", line, max(col, 1), allocator = al),
 					title  = title,
-					detail = go_to_preview(text.line(d.version, line - 1), al),
-					icon   = lucide.HASH,
+					detail = location_preview(text.line(d.version, line - 1), al),
+					icon   = lucide.LOCATE_FIXED,
 				})
 		} else {
 			collections.append(&items, ui.Palette_Item {
 					id       = "",
 					title    = fmt.to_string(i18n.tr("Type a line number (1..{}) or line:column (e.g. 42:10)"), n, allocator = al),
-					icon     = lucide.HASH,
+					icon     = lucide.INFO,
 					disabled = true,
 				})
 		}
@@ -286,7 +285,7 @@ recent_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palet
 
 	for path in recent {
 		name, folder := recent_label(path)
-		collections.append(&items, ui.palette_item_clone({id = path, title = name, detail = folder, icon = lucide.FILE_TEXT}, al))
+		collections.append(&items, ui.palette_item_clone({id = path, title = name, detail = folder, icon = ui.file_icon(name, false)}, al))
 	}
 
 	a.items = collections.to_slice(&items)

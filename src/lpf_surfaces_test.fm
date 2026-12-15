@@ -1,0 +1,132 @@
+#module plume
+
+#import "std:os"
+#import "std:testing"
+fmt :: #import "std:format"
+session :: #import "trame:testkit/session"
+text :: #import "text"
+
+@(private = "file")
+lpf_surfaces_start :: proc(t: ^testing.T, size: [2]int, prefs: []string, loc := #caller_location) -> (s: ^session.Session, app: ^App) {
+
+	body := `#module sample
+
+// Return the number of bytes, rounded up to the nearest multiple of alignment.
+// Use a positive alignment.
+align_bytes :: proc(byte_count, alignment: int) -> int {
+	return ((byte_count + alignment - 1) / alignment) * alignment
+}
+
+align_words :: proc(word_count: int) -> int {
+	return align_bytes(word_count * 8, 8)
+}
+
+calculate :: proc() -> int {
+	return align_bytes(16, 8)
+}
+`
+	path  := write_file(t, "sample.fm", transmute([]u8) body)
+	s, app = start(t, []Open_Request {{path = path, line = 14, col = 23}}, size, prefs, loc)
+	session.wait_until(s, app, doc_ready, "sample.fm loaded")
+	lpf_start(app)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+			return lpf_current_stats(app).state == .Ready
+		}, "Formula is connected")
+	focus_editor(app)
+	session.frames(s, 2)
+	return
+}
+
+@(test)
+lpf_code_surfaces :: proc(t: ^testing.T) {
+	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" { return }
+	s, app := lpf_surfaces_start(t, {920, 640}, []string {"--pref", "appearance.mode=dark"})
+	d      := current_doc(app)
+
+	doc_caret(d, {13, 23})
+	lpf_query_signature(app, d, doc_primary(d).head)
+	session.wait_box(s, "lpf_sig_heading")
+	session.frames(s, 2)
+	session.save_png(s, "signature.png")
+	session.key(s, .Escape)
+
+	row, x  := caret_place(d, {13, 12})
+	content := session.get(s, fmt.temp("content{}", d.id))
+	session.move(s, content.rect.min + [2]f32 {x, d.view.pad + (f32(row) + 0.5) * d.view.line_h})
+	session.wait_box(s, "hov_sig")
+	session.wait_box(s, "lpf_hov_goto")
+	session.wait_idle(s)
+	session.save_png(s, "symbol-hover.png")
+	session.move(s, {0, 0})
+	lpf_hover_clear(&app.lpf)
+
+	lpf_query_symbols(app, d)
+	session.wait_box(s, "lpf_symbols_menu")
+	session.key(s, .Down)
+	testing.expect_value(t, app.navigation.symbols.selected, 1)
+	session.save_png(s, "symbols.png")
+	symbol_pos := app.lpf.symbols.items.data[1].pos
+	session.key(s, .Return)
+	testing.expect_value(t, doc_primary(d).head, symbol_pos)
+	testing.expect(t, !app.lpf.symbols.open, "Enter closes the symbol list")
+
+	doc_caret(d, {13, 12})
+	lpf_query_references(app, d, doc_primary(d).head)
+	session.wait_box(s, "lpf_refs_menu")
+	session.key(s, .Up)
+	testing.expect_value(t, app.navigation.references.selected, app.lpf.refs.items.count - 1)
+	session.save_png(s, "references.png")
+	reference_pos := app.lpf.refs.items.data[app.navigation.references.selected].pos
+	session.key(s, .Return)
+	testing.expect_value(t, doc_primary(d).head, reference_pos)
+
+	other := doc_untitled(app)
+	split_move(app, other, .Right)
+	open_request(app, {path = d.path})
+	session.wait_box(s, fmt.temp("content{}", other.id))
+	lpf_query_symbols(app, d)
+	session.wait_box(s, "lpf_symbols_menu")
+	session.key(s, .Down)
+	testing.expect_value(t, app.navigation.symbols.selected, 1)
+	session.key(s, .Escape)
+}
+
+@(test)
+lpf_code_surfaces_light :: proc(t: ^testing.T) {
+	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" { return }
+	s, app := lpf_surfaces_start(t, {480, 420}, []string {"--pref", "appearance.mode=light", "--pref", "editor.scheme=harbour"})
+	d      := current_doc(app)
+	doc_caret(d, {13, 10})
+	lpf_query_completion(app, d, doc_primary(d).head)
+	session.wait_box(s, "lpf_comp_menu")
+	session.key(s, .Down)
+	session.save_png(s, "completions-light-narrow.png")
+	session.key(s, .Escape)
+
+	doc_caret(d, {13, 20})
+	edits := [1]text.Edit {{{13, 20}, {13, 22}, "\"bad\""}}
+	if !testing.expect(t, doc_apply_and_notify(app, d, edits[:], .Insert), "insert an argument of the wrong type") { return }
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+			return current_doc(app).hints.count > 0
+		}, "Formula reports a type error")
+	hint     := d.hints.data[0]
+	text_box := session.get(s, fmt.temp("content{}", d.id))
+	y        := text_box.rect.min.y + d.view.pad + f32(vrow_of_line(d, hint.line)) * d.view.line_h + d.view.line_h * 0.5
+	gutter   := session.get(s, fmt.temp("gutter{}", d.id))
+	session.move(s, {session.center(gutter).x, y})
+	session.wait_box(s, "hint_message")
+	session.save_png(s, "diagnostic-light-narrow.png")
+
+	session.move(s, {0, 0})
+	session.key(s, .G, {.Ctrl})
+	session.type_text(s, "14")
+	session.wait_text(s, "Go to line 14")
+	session.wait_idle(s)
+	session.save_png(s, "go-to-light-narrow.png")
+	session.key(s, .Escape)
+
+	debug_open_lpf(app)
+	session.wait_box(s, "lpf_provider_label")
+	session.wait_idle(s)
+	session.save_png(s, "inspector-light-narrow.png")
+}

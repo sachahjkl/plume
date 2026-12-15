@@ -31,6 +31,11 @@ SEARCH_NUMBER_WIDTH :: 6
 // A line longer than this is cut in the results (a minified file's line).
 SEARCH_LINE_MOST :: 400
 
+Search_Section :: struct {
+	first, end: int, // result rows from this file, excluding the file heading
+	path:       string,
+}
+
 Search_Panel :: struct {
 	needle: ui.Line_Edit,
 	regex, match_case, whole_word: bool,
@@ -41,14 +46,20 @@ Search_Panel :: struct {
 	files:    int, // the files with a match
 	searched: int, // the files read
 	error:    bool,
+	edited:   bool, // the field differs from the submitted query
+	stopped:  bool,
 	focus:    bool,
 	doc:      u32, // the "Find results" document (0: none yet)
 	open:     bool, // the bar is shown (above the status bar)
+	sections: collections.Array(Search_Section),
+	paths:    memory.Growing_Arena,
 }
 
 search_destroy :: proc(s: ^Search_Panel) {
 	ui.line_edit_destroy(&s.needle)
 	if s.stop != nil { s.stop.store(true, .Release) }
+	collections.destroy(&s.sections)
+	memory.growing_arena_destroy(&s.paths)
 }
 
 // Ctrl+Shift+F: the panel shown, its field with the keyboard (the selection's text in it).
@@ -60,8 +71,10 @@ search_open :: proc(app: ^App) {
 	s.open = true
 	if d := current_doc(app); d != nil && d.version != nil && !d.results {
 		p := doc_primary(d)
-		if !sel_empty(p) && sel_lo(p).line == sel_hi(p).line {
-			ui.line_edit_set(&s.needle, text.text_between(d.version, sel_lo(p), sel_hi(p), context.temp_allocator))
+		if !sel_empty(p) && sel_lo(p).line == sel_hi(p).line && sel_hi(p).col - sel_lo(p).col <= FIND_SEED_MAX {
+			needle   := text.text_between(d.version, sel_lo(p), sel_hi(p), context.temp_allocator)
+			s.edited |= needle != ui.line_edit_string(&s.needle)
+			ui.line_edit_set(&s.needle, needle)
 		}
 	}
 	ui.line_edit_select_all(&s.needle)
@@ -85,6 +98,12 @@ results_doc :: proc(app: ^App) -> ^Doc {
 	doc_set_version(d, empty, true)
 	text.release(empty)
 	find_result_clear(&d.find)
+	if s.sections.allocator.procedure == nil {
+		s.sections = collections.array_make(Search_Section, 0, os.heap_allocator())
+		s.paths    = memory.growing_arena_make(os.heap_allocator())
+	}
+	collections.clear(&s.sections)
+	memory.growing_arena_clear(&s.paths)
 	return d
 }
 
@@ -95,6 +114,7 @@ search_start :: proc(app: ^App) {
 	s.stop    = nil
 	s.serial += 1
 	s.error, s.matches, s.files, s.searched = false, 0, 0, 0
+	s.edited, s.stopped = false, false
 	needle := ui.line_edit_string(&s.needle)
 	if needle == "" || app.folder == "" { s.busy = false; return }
 	d := results_doc(app)
@@ -111,7 +131,7 @@ search_start :: proc(app: ^App) {
 	j.stop, _ = memory.new(Atomic(bool), heap)
 	s.stop    = j.stop
 	s.busy    = true
-	if !tasks.add(&app.bg, search_run, j) { s.busy = false; search_job_free(j) }
+	if !tasks.add(&app.bg, search_run, j) { s.busy = false; s.stop = nil; search_job_free(j) }
 }
 
 Search_Job :: struct {
@@ -134,16 +154,18 @@ search_job_free :: proc(j: ^Search_Job) {
 
 // A piece of the results' text, its matches as places in it (lines from the piece's first) and in their files.
 Search_Batch :: struct {
-	app:    ^App,
-	serial: u64,
-	body:   strings.Builder,
-	lines:  int, // the piece's line breaks
-	ranges: collections.Array(text.Range), // in the piece
-	places: collections.Array(Found_Place), // the matches in their files (paths owned by `arena`)
-	arena:  memory.Growing_Arena,
+	app:      ^App,
+	serial:   u64,
+	body:     strings.Builder,
+	lines:    int, // the piece's line breaks
+	ranges:   collections.Array(text.Range), // in the piece
+	places:   collections.Array(Found_Place), // the matches in their files (paths owned by `arena`)
+	sections: collections.Array(Search_Section), // the files of the result rows
+	arena:    memory.Growing_Arena,
 	matches, files, searched: int,
 	done:  bool,
 	error: bool,
+	stop:  ^Atomic(bool), // the final batch owns the stop flag until the interface accepts the result
 }
 
 @(private = "file")
@@ -151,12 +173,13 @@ batch_new :: proc(j: ^Search_Job) -> ^Search_Batch {
 	heap := os.heap_allocator()
 	b, _ := memory.new(Search_Batch, heap)
 	b^ = {
-		app    = j.app,
-		serial = j.serial,
-		body   = strings.builder_make(0, heap),
-		ranges = collections.array_make(text.Range, 0, heap),
-		places = collections.array_make(Found_Place, 0, heap),
-		arena  = memory.growing_arena_make(heap),
+		app      = j.app,
+		serial   = j.serial,
+		body     = strings.builder_make(0, heap),
+		ranges   = collections.array_make(text.Range, 0, heap),
+		places   = collections.array_make(Found_Place, 0, heap),
+		sections = collections.array_make(Search_Section, 0, heap),
+		arena    = memory.growing_arena_make(heap),
 	}
 	return b
 }
@@ -166,12 +189,15 @@ batch_free :: proc(b: ^Search_Batch) {
 	strings.destroy(&b.body)
 	collections.destroy(&b.ranges)
 	collections.destroy(&b.places)
+	collections.destroy(&b.sections)
 	memory.growing_arena_destroy(&b.arena)
+	memory.free(b.stop, os.heap_allocator())
 	memory.free(b, os.heap_allocator())
 }
 
 @(private = "file")
 batch_post :: proc(j: ^Search_Job, b: ^Search_Batch) {
+	if b.done { b.stop, j.stop = j.stop, nil }
 	if !ui.post(&j.app.main.state, search_batch_done, b) { batch_free(b) }
 }
 
@@ -221,7 +247,7 @@ search_run :: proc(data: rawptr) {
 		collections.destroy(&files)
 	}
 	b := batch_new(j)
-	fmt.write(&b.body, i18n.tr("Searching {} files for \"{}\""), files.count, j.options.needle)
+	fmt.write(&b.body, tr("Search for \"{}\" in {} files"), j.options.needle, files.count)
 	strings.builder_write_byte(&b.body, '\n')
 	b.lines += 1
 	total   := 0
@@ -256,8 +282,10 @@ search_run :: proc(data: rawptr) {
 			rel, rok := path_rel(j.folder, path, context.temp_allocator)
 			if !rok { rel = path }
 			fmt.write(&b.body, "\n{}:\n", rel)
-			b.lines += 2
-			b.files += 1
+			b.lines   += 2
+			b.files   += 1
+			first     := b.lines
+			path_c, _ := strings.clone(path, memory.allocator(&b.arena))
 			// each match with its lines around: runs closer than twice the context share their lines
 			ctx  := max(j.context_lines, 0)
 			last := -1 // the last line written
@@ -281,8 +309,7 @@ search_run :: proc(data: rawptr) {
 					if r.from.col > SEARCH_LINE_MOST { continue }
 					to := min(r.to.col, SEARCH_LINE_MOST)
 					collections.append(&b.ranges, text.Range {from = {at, text_at + r.from.col}, to = {at, text_at + to}})
-					p_c, _ := strings.clone(path, memory.allocator(&b.arena))
-					collections.append(&b.places, Found_Place {path = p_c, line = m.line + 1, col = r.from.col + 1, kind = .Other})
+					collections.append(&b.places, Found_Place {path = path_c, line = m.line + 1, col = r.from.col + 1, kind = .Other})
 				}
 
 				b.matches += m.ranges.count
@@ -296,6 +323,8 @@ search_run :: proc(data: rawptr) {
 					last = n
 				}
 			}
+
+			collections.append(&b.sections, Search_Section {first = first, end = b.lines, path = path_c})
 		}
 		memory.free_all(context.temp_allocator)
 		found = collections.array_make(text.Range, 0, context.temp_allocator)
@@ -385,6 +414,11 @@ search_batch_done :: proc(data: rawptr, _: u64) {
 
 		for r in collections.to_slice(&b.ranges) { collections.append(&d.find.ranges, text.Range { from = { r.from.line + base, r.from.col }, to = { r.to.line + base, r.to.col } }) }
 
+		for section in collections.to_slice(&b.sections) {
+			path, _ := strings.clone(section.path, memory.allocator(&s.paths))
+			collections.append(&s.sections, Search_Section {section.first + base, section.end + base, path})
+		}
+
 		d.find.revision = d.revision
 	}
 	// the places, the list F8 walks: a find's matches replace a recipe's errors
@@ -409,10 +443,9 @@ search_batch_done :: proc(data: rawptr, _: u64) {
 	host.host_settle(&app.main)
 }
 
-// A line of the results: its file and its line, read from the text (the header above it, the number at its start).
-// false: a line that names none (the title, a header, the count).
+// Use the worker's file locations so the results keep working after the folder changes.
 results_place :: proc(app: ^App, d: ^Doc, line: int) -> (r: Open_Request, ok: bool) {
-	if d.version == nil || line >= text.line_count(d.version) { return }
+	if d.id != app.search.doc || d.version == nil || line >= text.line_count(d.version) { return }
 	l := text.line(d.version, line)
 	if len(l) == 0 || (l[0] != ' ' && (l[0] < '0' || l[0] > '9')) { return }
 	digits := strings.trim_left(l, " ")
@@ -423,21 +456,22 @@ results_place :: proc(app: ^App, d: ^Doc, line: int) -> (r: Open_Request, ok: bo
 	n, nok := strconv.parse_int(digits[:end])
 	if !nok { return }
 
-	for k := line - 1; k >= 0; k -= 1 {
-		h := text.line(d.version, k)
-		if len(h) == 0 || h[0] == ' ' || !strings.has_suffix(h, ":") { continue }
-		rel  := h[:len(h) - 1]
-		path := rel
-		if !filepath.is_absolute(rel) { path = path_join({ app.folder, rel }, context.temp_allocator) }
-		// (the column of the first match of the line, when the line is a match's)
-		col := 1
+	sections := collections.to_slice(&app.search.sections)
+	lo, hi   := 0, len(sections)
 
-		for fr in collections.to_slice(&d.find.ranges) { if fr.from.line == line { col = fr.from.col - (len(l) - len(digits)) - end - 2 + 1; break } }
-
-		return {path = path_clean(path), line = n, col = max(col, 1)}, true
+	for lo < hi {
+		mid := (lo + hi) / 2
+		if sections[mid].end <= line { lo = mid + 1 } else { hi = mid }
 	}
 
-	return
+	if lo == len(sections) || sections[lo].first > line { return }
+
+	col := 1
+	if at := find_first_on(d, line); at >= 0 {
+		fr := d.find.ranges.data[at]
+		if fr.from.line == line { col = fr.from.col - (len(l) - len(digits)) - end - 2 + 1 }
+	}
+	return {path = sections[lo].path, line = n, col = max(col, 1)}, true
 }
 
 // Enter, a double click or Ctrl and a click on a line of the results: its file at its line.
@@ -448,49 +482,100 @@ results_go :: proc(app: ^App, d: ^Doc, line: int) -> bool {
 	return true
 }
 
-// The bar above the status bar: the field, its switches, where the find is, and its close button. Escape in the bar
-// closes it and gives the keyboard back to the text. The answer is the document "Find results", not the bar.
+// Keep the search action in the same place when it becomes a stop action.
 search_bar_build :: proc(app: ^App, em: f32) {
 	s := &app.search
 	if !s.open { return }
+	room    := ui.parent_box().size.x
+	compact := room > 0 && room < em * 40
+	button  := ui.dense(em * 1.85)
+	h       := ui.dense(em * 2.15)
+	field   := room > em * 74 ?ui.px(em * 44): ui.fill()
+	apply, close: bool
 	ui.hline(ui.fill())
-	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.2)), bg = ui.color("background")})
-	if ui.row(.Center, id = "###search_bar") {
-		ui.space(ui.SPACE_2)
-		ui.next({width = ui.px(em * 1.2), height = ui.pct(1), font = ui.lucide_icons(), text_align = .Center})
-		if ui.tags("weak") { ui.build_box({ .Draw_Text, .No_Text_Trunc }, lucide.FILE_SEARCH + "###search_icon") }
+	ui.next({width = ui.fill(), height = ui.children_sum(), bg = ui.color("background")})
+	if ui.column(id = "###search_bar", flags = { .Draw_Background, .Clip }) {
 		ui.space(ui.SPACE_1)
-		ui.next({width = ui.fill()})
-		res := ui.line_edit("###search_needle", &s.needle, {placeholder = tr("Find in the folder's files"), placeholder_focused = true})
-		if s.focus { ui.set_focus(res.box.key); s.focus = false }
-		focused := ui.focus_key() == res.box.key
-		if res.committed || (focused && ui.key_press(.Return)) { search_start(app) }
-		// (the field takes Escape itself: it says so, and lets the keyboard go)
-		if res.cancelled { search_close(app) }
-		toggle :: proc(id, icon, tip: string, on: ^bool) -> bool {
-			if ui.button(id, icon = icon, o = { tip = tip, icon_font = ui.lucide_icons(), lit = on^ }).clicked { on^ = !on^; return true }
-			return false
+		ui.next({width = ui.fill(), height = ui.px(h), gap = {ui.SPACE_1, 0}})
+		if ui.row(.Center) {
+			ui.spacer(ui.px(em * 0.35), exact = true)
+			ui.next({width = field, height = ui.px(h)})
+			if ui.input_frame("###search_frame") {
+				if !compact { search_glyph("search_icon", lucide.FILE_SEARCH, em) }
+				ui.next({width = ui.fill(), height = ui.pct(1), text_align = .Left})
+				res: ui.Edit_Result
+				if ui.tags("bare") {
+					res = ui.line_edit("###search_needle", &s.needle, {
+							placeholder = tr("Find in the folder's files"), placeholder_focused = true,
+						})
+				}
+				if s.focus { ui.set_focus(res.box.key); s.focus = false }
+				s.edited    |= res.changed
+				apply, close = res.committed, res.cancelled
+				if !compact { apply |= search_options(s, button); ui.spacer(ui.px(em * 0.15), exact = true) }
+			}
+			if !compact { search_status(app, em, false) }
+			if app.current != s.doc && doc_by_id(app, s.doc) != nil {
+				if search_tool("search_results", lucide.LIST, tr("Show search results"), button) {
+					ui.dock_activate(&app.dock, s.doc)
+					app.current = s.doc
+					focus_editor(app)
+				}
+			}
+			if s.busy {
+				if search_tool("search_stop", lucide.SQUARE, tr("Stop search"), button) { search_stop(app) }
+			} else {
+				disabled := app.folder == "" || ui.line_edit_string(&s.needle) == ""
+				label    := compact ?"": tr("Search")
+				apply |= ui.button("search_start", label, lucide.SEARCH, {
+						size = .Small, face = .Raised, intent = .Primary, icon_font = ui.lucide_icons(),
+						tip = ui.key_tip(tr("Search"), {.Return, {}}), disabled = disabled,
+					}).clicked
+			}
+			close |= search_tool("search_close", lucide.X, ui.key_tip(tr("Close"), {.Escape, {}}), button)
+			ui.spacer(ui.px(em * 0.35), exact = true)
 		}
-		if toggle("search_case", lucide.CASE_SENSITIVE, tr("Match the case"), &s.match_case) { search_start(app) }
-		if toggle("search_word", lucide.WHOLE_WORD, tr("Whole words"), &s.whole_word) { search_start(app) }
-		if toggle("search_regex", lucide.REGEX, tr("A pattern"), &s.regex) { search_start(app) }
-		ui.space(ui.SPACE_2)
-		words: string
-		switch {
-		case s.error: words = tr("Not a pattern")
-		case s.busy: words = fmt.temp(tr("{} found so far…"), s.matches)
-		case app.folder == "": words = tr("No folder")
-		case s.matches == 0 && s.serial > 0 && ui.line_edit_string(&s.needle) != "": words = tr("No results")
-		case s.matches > 0: words = fmt.temp(tr("{} in {} files"), s.matches, s.files)
-		case: words = filepath.base_name(app.folder)
+		if compact {
+			ui.next({width = ui.fill(), height = ui.px(h)})
+			if ui.row(.Center) {
+				ui.space(ui.SPACE_2)
+				apply |= search_options(s, button)
+				search_status(app, em, true)
+				ui.space(ui.SPACE_2)
+			}
 		}
-		ui.next({width = ui.px(em * 9), text_align = .Right})
-		if ui.tags(s.error ?"bad": "weak") { ui.label(fmt.temp("{}###search_count", words)) }
-		ui.space(ui.SPACE_1)
-		if s.busy && ui.button("search_stop", icon = lucide.SQUARE, o = { face = .Ghost, tip = tr("Stop"), icon_font = ui.lucide_icons() }).clicked { search_stop(app) }
-		if ui.button("search_close", icon = lucide.X, o = { face = .Ghost, tip = tr("Close"), icon_font = ui.lucide_icons() }).clicked { search_close(app) }
 		ui.space(ui.SPACE_1)
 	}
+	if close { search_close(app); return }
+	if apply { search_start(app) }
+}
+
+@(private = "file")
+search_options :: proc(s: ^Search_Panel, button: f32) -> bool {
+	changed := search_option("search_case", lucide.CASE_SENSITIVE, tr("Match the case"), &s.match_case, button)
+	changed |= search_option("search_word", lucide.WHOLE_WORD, tr("Whole words"), &s.whole_word, button)
+	changed |= search_option("search_regex", lucide.REGEX, tr("A pattern"), &s.regex, button)
+	return changed
+}
+
+@(private = "file")
+search_status :: proc(app: ^App, em: f32, compact: bool) {
+	s := &app.search
+	words: string
+	tone := "weak"
+	switch {
+	case app.folder == "": words, tone = tr("No folder"), "warn"
+	case s.busy && s.matches == 0: words = tr("Finding…")
+	case s.busy: words = fmt.temp(tr("{} found so far…"), s.matches)
+	case s.edited || s.serial == 0: words = filepath.base_name(app.folder)
+	case s.stopped: words = fmt.temp(tr("Stopped · {} found"), s.matches)
+	case s.error: words, tone = tr("Not a pattern"), "bad"
+	case ui.line_edit_string(&s.needle) == "": words = filepath.base_name(app.folder)
+	case s.matches == 0: words = tr("No results")
+	case: words = fmt.temp(tr("{} matches in {} files"), s.matches, s.files)
+	}
+	ui.next({width = compact ?ui.fill(): ui.px(em * 14), text_align = .Right, font_size = em * 0.9})
+	if ui.tags(tone) { ui.label_tip(fmt.temp("{}###search_count", words)) }
 }
 
 // The bar closed; the keyboard back to the text.
@@ -505,5 +590,6 @@ search_stop :: proc(app: ^App) {
 	if s.stop != nil { s.stop.store(true, .Release) }
 	s.stop    = nil
 	s.busy    = false
+	s.stopped = true
 	s.serial += 1
 }

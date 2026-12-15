@@ -12,8 +12,8 @@ fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
 filepath :: #import "std:path"
-#import "std:slice"
 #import "std:strings"
+diff :: #import "trame:diff"
 #import "trame:draw"
 host :: #import "trame:host"
 lucide :: #import "trame:lucide"
@@ -34,10 +34,11 @@ Mark_Run :: struct {
 
 Git_Marks :: struct {
 	runs:     collections.Array(Mark_Run),
-	base:     string, // the file as the last commit has it (heap)
-	has_base: bool, // it is known: in a repository, and the commit has the file (else every line is new)
+	base:     ^text.Version, // nil if the last commit does not have the file
+	has_base: bool, // shown by the inspector
 	tracked:  bool, // the file is in a repository
 	made_for: u64, // the revision the runs are of
+	compared: ^text.Version, // the comparison stays valid through changes to folds and layout
 	dirty:    bool, // an edit since: the runs are made again at due_ms
 	due_ms:   f64,
 	busy:     bool, // a worker compares
@@ -51,7 +52,8 @@ GIT_MAX_LINES :: 400_000
 
 git_marks_clear :: proc(m: ^Git_Marks) {
 	collections.destroy(&m.runs)
-	memory.free(m.base, os.heap_allocator())
+	text.release(m.base)
+	text.release(m.compared)
 	m^ = {}
 }
 
@@ -62,8 +64,7 @@ Git_Job :: struct {
 	version:   ^text.Version, // (held)
 	revision:  u64,
 	read_base: bool,
-	base:      string, // the commit's text: given, or read (heap)
-	has_base:  bool,
+	base:      ^text.Version, // the commit's text, held while the job runs
 	tracked:   bool,
 	runs:      collections.Array(Mark_Run),
 }
@@ -71,7 +72,7 @@ Git_Job :: struct {
 // The commit's text read again and the lines compared (a file opened or saved).
 git_ask :: proc(app: ^App, d: ^Doc, base: bool = false) {
 	if !app.settings.editor.git_gutter || d.path == "" || d.version == nil { return }
-	if !base && d.marks.has_base { git_diff_ask(app, d); return }
+	if !base && d.marks.base != nil { git_diff_ask(app, d); return }
 	git_job(app, d, true)
 }
 
@@ -107,8 +108,7 @@ git_job :: proc(app: ^App, d: ^Doc, read_base: bool) {
 		runs = collections.array_make(Mark_Run, 0, heap),
 	}
 	if !read_base {
-		base_c, _ := strings.clone(d.marks.base, heap)
-		j.base, j.has_base, j.tracked = base_c, d.marks.has_base, d.marks.tracked
+		j.base, j.tracked = text.retain(d.marks.base), d.marks.tracked
 	}
 	d.marks.dirty, d.marks.busy = false, true
 	if !tasks.add(&app.bg, git_run, j) { git_job_free(j); d.marks.busy = false }
@@ -119,7 +119,7 @@ git_job_free :: proc(j: ^Git_Job) {
 	heap := os.heap_allocator()
 	text.release(j.version)
 	memory.free(j.path, heap)
-	memory.free(j.base, heap)
+	text.release(j.base)
 	collections.destroy(&j.runs)
 	memory.free(j, heap)
 }
@@ -175,9 +175,9 @@ git_read_base :: proc(j: ^Git_Job) {
 	j.tracked    = true
 	out, git_ok := git_run_cmd(root, "show", fmt.temp("HEAD:{}", rel))
 	if !git_ok { return }
-	decoded, _, _, derr := text.decode(transmute([]u8) out, os.heap_allocator())
-	if derr != .None { memory.free(decoded, os.heap_allocator()); return }
-	j.base, j.has_base = decoded, true
+	decoded, _, _, derr := text.decode(transmute([]u8) out, context.temp_allocator)
+	if derr != .None { return }
+	j.base = text.from_text(decoded)
 }
 
 // Myers O((N+M)D) line diff between slices `a` and `b` after trimming common prefix and suffix.
@@ -222,10 +222,12 @@ git_compare :: proc(j: ^Git_Job) {
 	for i in 0..<n { b[i] = text.line(j.version, i) }
 
 	a: []string
-	if j.has_base {
-		base := j.base
-		if strings.has_suffix(base, "\n") && n > 0 && b[n - 1] != "" { base = base[:len(base) - 1] }
-		a, _ = strings.split(base, "\n", context.temp_allocator)
+	if j.base != nil {
+		count := text.line_count(j.base)
+		if count > 1 && text.line(j.base, count - 1) == "" && n > 0 && b[n - 1] != "" { count -= 1 }
+		a, _ = memory.make_slice(string, count, context.temp_allocator)
+
+		for i in 0..<count { a[i] = text.line(j.base, i) }
 	}
 	na, nb := len(a), len(b)
 	// Trim common prefix and suffix.
@@ -343,55 +345,56 @@ git_done :: proc(data: rawptr, _: u64) {
 	m     := &d.marks
 	m.busy = false
 	if j.read_base {
-		memory.free(m.base, os.heap_allocator())
-		m.base, j.base        = j.base, ""
-		m.has_base, m.tracked = j.has_base, j.tracked
+		if app.git_preview.doc == d.id { git_preview_close(app) }
+		text.release(m.base)
+		m.base, j.base = j.base, nil
+		m.has_base     = m.base != nil
+		m.tracked      = j.tracked
 	}
-	collections.clear(&m.runs)
-	collections.append_slice(&m.runs, collections.to_slice(&j.runs))
-	m.made_for = j.revision
-	if j.revision != d.revision { m.dirty = true } // (edited meanwhile: once more)
+	collections.destroy(&m.runs)
+	m.runs, j.runs = j.runs, {}
+	m.made_for     = j.revision
+	if j.version != d.version { m.dirty = true } // (edited meanwhile: once more)
+	text.release(m.compared)
+	m.compared = nil
+	if m.runs.count > 0 { m.compared, j.version = j.version, nil }
 	host.host_settle(&app.main)
 }
 
 // The mark of a line (Removed: lines were taken away just above it).
 git_mark_at :: proc(d: ^Doc, line: int) -> Mark_Kind {
-	if r, ok := run_at(d, line); ok { return r.kind }
+	if i := run_at(d, line); i >= 0 { return d.marks.runs.data[i].kind }
 	return .None
 }
 
 @(private = "file")
-run_at :: proc(d: ^Doc, line: int) -> (Mark_Run, bool) {
+run_at :: proc(d: ^Doc, line: int) -> int {
 	runs   := collections.to_slice(&d.marks.runs)
 	lo, hi := 0, len(runs)
 
 	for lo < hi {
 		mid := (lo + hi) / 2
 		r   := runs[mid]
-		if r.kind == .Removed {
-			if r.line < line { lo = mid + 1 } else if r.line > line { hi = mid } else { return r, true }
-		} else {
-			if r.line + r.count <= line { lo = mid + 1 } else if r.line > line { hi = mid } else { return r, true }
-		}
+		if r.line + max(r.count, 1) <= line { lo = mid + 1 } else { hi = mid }
 	}
 
-	if lo < len(runs) {
-		r := runs[lo]
-		if (r.kind == .Removed && r.line == line) || (r.kind != .Removed && line >= r.line && line < r.line + r.count) { return r, true }
-	}
-	return {}, false
+	if lo < len(runs) && runs[lo].line <= line { return lo }
+	return -1
 }
 
 // The mark of a line in the margin's own column (between the numbers and the chevrons, clear of the text): a thin bar
 // for added and changed lines, a small wedge pointing at the gap where lines were removed.
 git_mark_draw :: proc(dc: ^draw.Context, e: ^Editor_Draw, d: ^Doc, line, sub: int, at: [2]f32) {
-	r, ok := run_at(d, line)
-	if !ok { return }
+	i := run_at(d, line)
+	if i < 0 { return }
+	r := d.marks.runs.data[i]
 	w := e.g.mark_w
 	switch r.kind {
 	case .None:
 	case .Added: draw.rect(dc, {{at.x, at.y}, {at.x + w, at.y + e.lh}}, e.pal.added)
-	case .Changed: draw.rect(dc, {{at.x, at.y}, {at.x + w, at.y + e.lh}}, e.pal.changed)
+	case .Changed:
+		draw.rect(dc, {{at.x, at.y}, {at.x + w - 1, at.y + e.lh}}, e.pal.changed)
+		draw.rect(dc, {{at.x + w, at.y}, {at.x + w + 1, at.y + e.lh}}, e.pal.changed)
 	case .Removed:
 		if sub == 0 {
 			s := math.round(e.size * 0.3)
@@ -404,20 +407,24 @@ git_mark_draw :: proc(dc: ^draw.Context, e: ^Editor_Draw, d: ^Doc, line, sub: in
 change_step :: proc(app: ^App, d: ^Doc, dir: int) {
 	runs := collections.to_slice(&d.marks.runs)
 	if len(runs) == 0 { return }
-	line   := doc_primary(d).head.line
-	target := -1
-	if dir > 0 {
-		for r in runs { if r.line > line { target = r.line; break } }
-
-		if target < 0 { target = runs[0].line }
-	} else {
-		for i := len(runs) - 1; i >= 0; i -= 1 {
-			r := runs[i]
-			if r.line + max(r.count, 1) <= line { target = r.line; break }
-		}
-
-		if target < 0 { target = runs[len(runs) - 1].line }
+	if p := &app.git_preview; p.doc == d.id {
+		if d.marks.compared != d.version { return }
+		i := (p.index + dir + len(runs)) % len(runs)
+		doc_caret(d, {min(runs[i].line, text.line_count(d.version) - 1), 0})
+		git_preview_at(app, d, i)
+		return
 	}
+	line   := doc_primary(d).head.line
+	lo, hi := 0, len(runs)
+
+	for lo < hi {
+		mid    := (lo + hi) / 2
+		r      := runs[mid]
+		before := dir > 0 ?r.line <= line: r.line + max(r.count, 1) <= line
+		if before { lo = mid + 1 } else { hi = mid }
+	}
+
+	target := runs[(lo + min(dir, 0) + len(runs)) % len(runs)].line
 	doc_caret(d, {min(target, text.line_count(d.version) - 1), 0})
 	d.go_to  = doc_primary(d).head
 	d.center = true
@@ -426,88 +433,138 @@ change_step :: proc(app: ^App, d: ^Doc, dir: int) {
 ////////////////////////////////
 // The preview of a change
 
+PEEK_LINES :: 6
+PEEK_LINE_MAX :: 4096
+
 Git_Preview :: struct {
-	open: bool,
-	doc:  u32,
-	run:  Mark_Run,
-	old:  string, // the lines that were there (heap)
+	open:    bool,
+	doc:     u32,
+	run:     Mark_Run,
+	index:   int,
+	base:    ^text.Version,
+	version: ^text.Version, // the added rows borrow text from this snapshot
+	lines:   [2 * PEEK_LINES]diff.Line,
+	clipped: [2 * PEEK_LINES]bool,
+	reveal:  bool,
+	confirm: bool,
 }
 
-// The change at a line shown in a peek between the lines, under it (its rows pushed down: nothing of the text is
-// covered), the view brought to it.
 git_preview_open :: proc(app: ^App, d: ^Doc, line: int) {
-	r, ok := run_at(d, line)
-	if !ok { return }
+	i    := run_at(d, line)
+	n    := text.line_count(d.version)
+	runs := collections.to_slice(&d.marks.runs)
+	if i < 0 && line == n - 1 && len(runs) > 0 && runs[len(runs) - 1].line == n { i = len(runs) - 1 }
+	if i >= 0 { git_preview_at(app, d, i) }
+}
+
+@(private = "file")
+git_preview_at :: proc(app: ^App, d: ^Doc, i: int) {
+	if d.marks.compared != d.version { return }
+	r := d.marks.runs.data[i]
 	git_preview_close(app)
-	lines, _ := strings.split(d.marks.base, "\n", context.temp_allocator)
-	old      := strings.join(lines[min(r.old_lo, len(lines)):min(r.old_hi, len(lines))], "\n", os.heap_allocator()) or_else ""
-	app.git_preview = {open = true, doc = d.id, run = r, old = old}
-	v        := &d.view
-	v.peek_at = r.kind == .Removed ?r.line: r.line + r.count
-	shown    := len(peek_lines(old))
-	v.peek_rows = 1 + shown + (len(lines[min(r.old_lo, len(lines)):min(r.old_hi, len(lines))]) > shown ?1: 0)
-	v.dirty     = true
-	d.revision += 1
-	d.go_to     = text.Pos {min(v.peek_at, text.line_count(d.version) - 1), 0}
+	app.git_preview = {
+		open = true, doc = d.id, run = r, index = i, reveal = true,
+		base = text.retain(d.marks.base), version = text.retain(d.version),
+	}
+	old_n := r.old_hi - r.old_lo
+	p     := &app.git_preview
+	old_shown, new_shown := min(old_n, PEEK_LINES), min(r.count, PEEK_LINES)
+
+	for i in 0..<old_shown { git_preview_line(p, i, p.base, r.old_lo + i, .Removed) }
+
+	for i in 0..<new_shown { git_preview_line(p, old_shown + i, d.version, r.line + i, .Added) }
+
+	diff.mark(p.lines[:old_shown + new_shown])
+	rows := 1 + old_shown + new_shown
+	if old_n > PEEK_LINES { rows += 1 }
+	if r.count > PEEK_LINES { rows += 1 }
+	view_set_peek(d, r.line + r.count, rows)
 	host.host_settle(&app.main)
 }
 
+@(private = "file")
+git_preview_line :: proc(p: ^Git_Preview, i: int, v: ^text.Version, line: int, kind: diff.Kind) {
+	raw := text.line(v, line)
+	end := min(len(raw), PEEK_LINE_MAX)
+
+	for end < len(raw) && (raw[end] & 0xC0) == 0x80 { end -= 1 }
+
+	p.lines[i]   = {kind = kind, text = raw[:end]}
+	p.clipped[i] = end < len(raw)
+}
+
 git_preview_close :: proc(app: ^App) {
-	if d := doc_by_id(app, app.git_preview.doc); d != nil && d.view.peek_rows > 0 {
-		d.view.peek_rows, d.view.peek_at = 0, -1
-		d.view.dirty = true
-		d.revision  += 1
+	if d := doc_by_id(app, app.git_preview.doc); d != nil && d.view.peek_rows > 0 && d.version != nil {
+		view_set_peek(d, 0, 0)
 	}
-	memory.free(app.git_preview.old, os.heap_allocator())
+	text.release(app.git_preview.base)
+	text.release(app.git_preview.version)
 	app.git_preview = {}
 }
 
-// The peek's first row, over its band (the editor view module draws the rest): what the change is, then its acts, each with
-// its words or its tooltip. Kept in the view's width whatever the horizontal scroll.
 peek_header :: proc(app: ^App, d: ^Doc, sb: ^ui.Box, view: [2]f32, e: ^Editor_Draw) {
-	p  := &app.git_preview
-	v  := &d.view
-	em := ui.font_size()
-	ui.next({fixed_x = sb.view_off.x + e.pad, fixed_y = e.pad + f32(v.peek_v) * e.lh, width = ui.px(max(view.x - 2 * e.pad - ui.scrollbar_room(sb, .Y), em * 10)), height = ui.px(e.lh)})
-	if ui.row(.Center, id = "###peek") {
-		title: string
-		switch p.run.kind {
-		case .Added: title = tr("Added since the last commit")
-		case .Changed: title = tr("Before the change")
-		case .Removed: title = tr("Removed since the last commit")
-		case .None:
+	p      := &app.git_preview
+	v      := &d.view
+	em     := ui.font_size()
+	w      := max(view.x - ui.scrollbar_room(sb, .Y), 0)
+	button := min(e.lh, em * 1.75)
+	ui.next({fixed_x = sb.view_off.x, fixed_y = e.pad + f32(v.peek_v) * e.lh, width = ui.px(w), height = ui.px(e.lh), gap = {2, 0}})
+	if ui.row(.Center, flags = { .Clip }, id = "###peek") {
+		if b := ui.box_from_key(ui.focus_key()); b != nil && b.parent == ui.parent_box() {
+			if ui.key_press(.Escape) {
+				if p.confirm { p.confirm = false } else { git_preview_close(app); focus_editor(app); return }
+			}
+			if ui.command_pressed(ACTIONS[.Previous_Change]) { change_step(app, d, -1); return }
+			if ui.command_pressed(ACTIONS[.Next_Change]) { change_step(app, d, 1); return }
 		}
-		ui.next({width = ui.fill(), font_size = em * 0.9})
-		if ui.tags("weak") { ui.label(fmt.temp("{}###peek_title", title)) }
-		bh := ui.px(max(e.lh - 2, em * 1.4))
-		ui.next({height = bh, radius = em * 0.3, font_size = em * 0.9})
-		if ui.button("peek_revert", tr("Put it back"), icon = lucide.UNDO_2, o = { face = .Ghost, icon_font = ui.lucide_icons(), tip = tr("The lines of the last commit in place of these") }).clicked { git_revert(app, d); return }
-		ui.next({width = bh, height = bh, radius = em * 0.3})
-		if ui.button("peek_prev", icon = lucide.ARROW_UP, o = { face = .Ghost, icon_font = ui.lucide_icons(), tip = ui.command_tip(ACTIONS[.Previous_Change]) }).clicked { peek_step(app, d, -1); return }
-		ui.next({width = bh, height = bh, radius = em * 0.3})
-		if ui.button("peek_next", icon = lucide.ARROW_DOWN, o = { face = .Ghost, icon_font = ui.lucide_icons(), tip = ui.command_tip(ACTIONS[.Next_Change]) }).clicked { peek_step(app, d, 1); return }
-		ui.next({width = bh, height = bh, radius = em * 0.3})
-		if ui.button("peek_close", icon = lucide.X, o = { face = .Ghost, icon_font = ui.lucide_icons(), tip = ui.key_tip(tr("Close"), { .Escape, {} }) }).clicked { git_preview_close(app); return }
+		ui.spacer(ui.px(em * 0.3), exact = true)
+		if w >= em * 24 { search_glyph("peek_icon", lucide.GIT_COMPARE, em) }
+		title := tr("Git change")
+		if p.confirm { title = tr("Restore committed lines?") }
+		ui.next({width = ui.fill(), font_size = em * 0.85})
+		ui.label_tip(fmt.temp("{}###peek_title", title))
+		count := d.marks.runs.count
+		if count > 1 && !p.confirm {
+			if w >= em * 21 {
+				ui.next({text_pad = 0, font_size = em * 0.85})
+				if ui.tags("weak") { ui.label(fmt.temp("{} / {}###peek_position", p.index + 1, count)) }
+			}
+			if search_tool("peek_prev", lucide.ARROW_UP, ui.command_tip(ACTIONS[.Previous_Change]), button) { change_step(app, d, -1); return }
+			if search_tool("peek_next", lucide.ARROW_DOWN, ui.command_tip(ACTIONS[.Next_Change]), button) { change_step(app, d, 1); return }
+		}
+		label, tip := tr("Discard change…"), tr("Restore the committed lines and discard the current change")
+		face       := ui.Button_Face.Ghost
+		if p.confirm { label, face = tr("Discard"), .Raised }
+		if w < em * 21 && !p.confirm { label = "" }
+		ui.next({height = ui.px(button), font_size = min(em * 0.85, e.lh * 0.65)})
+		discard := ui.button("peek_revert", label, lucide.UNDO_2, {
+				size = .Small, face = face, intent = .Danger, icon_font = ui.lucide_icons(), tip = tip,
+				disabled = !doc_writable(d) || p.version != d.version,
+			})
+		if discard.clicked {
+			if p.confirm && !discard.second_click { git_revert(app, d); focus_editor(app); return }
+			p.confirm = true
+		}
+		close_tip := p.confirm ?tr("Cancel"): tr("Close")
+		if search_tool("peek_close", lucide.X, ui.key_tip(close_tip, { .Escape, {} }), button) {
+			if p.confirm { p.confirm = false } else { git_preview_close(app); focus_editor(app) }
+		}
+		ui.spacer(ui.px(em * 0.25), exact = true)
 	}
-	if ui.key_press(.Escape) { git_preview_close(app) }
-}
-
-// The next or the previous change, in the peek.
-@(private = "file")
-peek_step :: proc(app: ^App, d: ^Doc, dir: int) {
-	line := app.git_preview.run.line
-	git_preview_close(app)
-	doc_caret(d, {line, 0})
-	change_step(app, d, dir)
-	git_preview_open(app, d, doc_primary(d).head.line)
 }
 
 // The change undone: the commit's lines in place of the run's (one undo step).
 @(private = "file")
 git_revert :: proc(app: ^App, d: ^Doc) {
 	p := app.git_preview
+	if !p.confirm || p.doc != d.id || p.version != d.version || !doc_writable(d) { return }
 	r := p.run
 	n := text.line_count(d.version)
+	old: string
+	if r.old_hi > r.old_lo {
+		last := r.old_hi - 1
+		old   = text.text_between(p.base, {r.old_lo, 0}, {last, len(text.line(p.base, last))}, context.temp_allocator)
+	}
 	edit: text.Edit
 	switch r.kind {
 	case .None:
@@ -518,13 +575,12 @@ git_revert :: proc(app: ^App, d: ^Doc) {
 		edit = {from, to, ""}
 	case .Changed:
 		last := r.line + r.count - 1
-		edit  = {{r.line, 0}, {last, len(text.line(d.version, last))}, p.old}
+		edit  = {{r.line, 0}, {last, len(text.line(d.version, last))}, old}
 	case .Removed:
-		if r.line < n { edit = { { r.line, 0 }, { r.line, 0 }, strings.concatenate([]string { p.old, "\n" }, context.temp_allocator) or_else "" } } else {
-			edit = {text.end_pos(d.version), text.end_pos(d.version), strings.concatenate([]string {"\n", p.old}, context.temp_allocator) or_else ""}
+		if r.line < n { edit = { { r.line, 0 }, { r.line, 0 }, strings.concatenate([]string { old, "\n" }, context.temp_allocator) or_else "" } } else {
+			edit = {text.end_pos(d.version), text.end_pos(d.version), strings.concatenate([]string {"\n", old}, context.temp_allocator) or_else ""}
 		}
 	}
-	// (apply before closing the preview: git_preview_close frees p.old, which edit.text aliases for .Changed)
 	edits   := [1]text.Edit {edit}
 	applied := doc_apply(d, edits[:], .Other)
 	git_preview_close(app)

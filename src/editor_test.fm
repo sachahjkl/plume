@@ -375,11 +375,11 @@ document_caption_commands :: proc(t: ^testing.T) {
 	s, app, first := open_text(t, "body")
 	before        := session.get(s, "dock_tab_100").rect
 	session.type_text(s, "ink")
-	session.wait_box(s, "unsaved_quill")
+	session.wait_box(s, "unsaved_marker")
 	testing.expect_value(t, session.get(s, "dock_tab_100").rect, before)
 	session.key(s, .Z, {.Ctrl})
 	session.frames(s, 2)
-	testing.expect(t, session.find(s, "unsaved_quill") == nil, "undo restores the file icon")
+	testing.expect(t, session.find(s, "unsaved_marker") == nil, "undo clears the unsaved marker")
 	session.click(s, "main_menu")
 	session.wait_text(s, "File")
 	session.key(s, .Escape)
@@ -528,12 +528,32 @@ a_find_inside_the_selection_stays_there :: proc(t: ^testing.T) {
 	testing.expect_value(t, collections.to_slice(&d.find.ranges)[0].from.line, 1)
 }
 
+@(test)
+find_field_keys_step_and_reopen :: proc(t: ^testing.T) {
+	s, app, d := open_text(t, "cat\ndog\ncat\n")
+	session.key(s, .F, {.Ctrl})
+	session.type_text(s, "cat")
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { r := current_doc(app).find; return !r.busy && r.ranges.count == 2 }, "two matches")
+	session.key(s, .Return)
+	testing.expect_value(t, doc_primary(d).head.line, 0)
+	session.key(s, .Return)
+	testing.expect_value(t, doc_primary(d).head.line, 2)
+	session.key(s, .Return, {.Shift})
+	testing.expect_value(t, doc_primary(d).head.line, 0)
+	session.key(s, .Escape)
+	testing.expect(t, !app.find.open, "Escape closes the focused find field")
+	session.key(s, .F, {.Ctrl})
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { r := current_doc(app).find; return !r.busy && r.ranges.count == 2 }, "the same query finds matches after reopening")
+	testing.expect_value(t, d.find.ranges.count, 2)
+}
+
 // A file the person cannot write opens read-only and takes no edit. The fact is given: whoever runs the tests (root in
 // the release's container writes a file of mode 444).
 @(test)
 a_read_only_file_takes_no_edit :: proc(t: ^testing.T) {
-	path        := write_file(t, "locked.txt", transmute([]u8) string("keep\n"))
-	s, app      := start(t)
+	path   := write_file(t, "locked.txt", transmute([]u8) string("keep\n"))
+	s, app := start(t)
+	ui.a11y_capture(s.state, true)
 	app.writable = proc(path: string) -> bool { return false }
 	open_request(app, {path = path})
 	session.wait_until(s, app, doc_ready, "the file")
@@ -542,7 +562,11 @@ a_read_only_file_takes_no_edit :: proc(t: ^testing.T) {
 	session.frames(s, 2)
 	session.type_text(s, "nope")
 	testing.expect_value(t, whole(d), "keep\n")
-	session.wait_text(s, "Read-only")
+	lock := session.get(s, "st_ro")
+	node := ui.a11y_find(s.state, lock.key)
+	if testing.expect(t, node >= 0, "the lock announces the file state") {
+		testing.expect_value(t, platform.a11y_node_string(ui.a11y_tree(s.state), node, .Label), "Read-only")
+	}
 }
 
 // The system's answer: a file of mode 444 (Windows: marked read-only) is one the person cannot write, unless the

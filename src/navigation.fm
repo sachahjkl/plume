@@ -17,10 +17,17 @@ Navigation_Stack :: struct {
 	count:  int,
 }
 
+Navigation_Result :: struct {
+	doc_id:   u32,
+	revision: u64,
+	selected: int,
+}
+
 Navigation :: struct {
 	back, forward: Navigation_Stack,
 	active:        u32,
 	step_until:    f64,
+	symbols, references: Navigation_Result,
 }
 
 navigation_clear :: proc(stack: ^Navigation_Stack) {

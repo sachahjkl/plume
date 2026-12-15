@@ -1,0 +1,61 @@
+#module plume
+
+filepath :: #import "std:path"
+time :: #import "std:temporal"
+#import "std:testing"
+session :: #import "trame:testkit/session"
+#import "trame:ui"
+
+@(test)
+workspace_welcome_opens_palette_and_recent_file :: proc(t: ^testing.T) {
+	path   := write_file(t, "welcome-draft.txt", transmute([]u8) "Hello")
+	s, app := start(t, nil, [2]int {1000, 640}, []string {"--pref", "appearance.mode=dark"})
+	recent_add(app, path)
+	session.wait_box(s, "open_recent_file")
+	session.wait_idle(s, 4 * time.Second)
+	session.click(s, "welcome_palette")
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool { return ui.palette_is_open(&app.palette) },
+		"welcome opens the command palette", 4 * time.Second)
+	session.key(s, .Escape)
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool { return !ui.palette_is_open(&app.palette) }, "palette closes")
+	session.leave(s)
+	session.wait_box(s, "open_recent_file")
+	session.wait_idle(s, 4 * time.Second)
+	#if SHOTS != "" { session.save_png(s, "welcome_recent_dark.png") }
+	session.click(s, "open_recent_file")
+	session.wait_until(s, app, doc_ready, "welcome reopens the recent file")
+	testing.expect_value(t, current_doc(app).path, path)
+}
+
+@(test)
+workspace_narrow_format_menu_applies_line_ending :: proc(t: ^testing.T) {
+	path   := write_file(t, "narrow-draft.txt", transmute([]u8) "First\nSecond\n")
+	s, app := start(t, []Open_Request {{path = path}}, [2]int {480, 480}, []string {"--pref", "appearance.mode=light"})
+	session.wait_until(s, app, doc_ready, "the document is ready")
+	session.wait_box(s, "st_format")
+	session.wait_idle(s, 4 * time.Second)
+	#if SHOTS != "" { session.save_png(s, "status_narrow_light.png") }
+	testing.expect(t, session.find(s, "st_eol") == nil, "the compact menu replaces the separate line ending button")
+	session.click(s, "st_format")
+	session.wait_text(s, "Line ending…", 4 * time.Second)
+	session.click_text(s, "Line ending…")
+	session.wait_text(s, "CRLF", 4 * time.Second)
+	session.click_text(s, "CRLF")
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool { return current_doc(app).ending == .Crlf }, "the line ending changes")
+	testing.expect(t, doc_edited(current_doc(app)), "a format change marks the document unsaved")
+}
+
+@(test)
+workspace_folder_commands_stay_in_the_menu :: proc(t: ^testing.T) {
+	path   := write_file(t, "folder-draft.txt", transmute([]u8) "Hello")
+	s, app := start(t)
+	folder_set(app, filepath.parent(path))
+	session.wait_box(s, "files_menu", 4 * time.Second)
+	session.wait_idle(s, 4 * time.Second)
+	testing.expect(t, session.find(s, "files_new") == nil, "the folder header has one menu button")
+	session.click(s, "files_menu")
+	session.wait_text(s, "New file", 4 * time.Second)
+	session.click_text(s, "Filter files")
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool { return app.files.filter_open },
+		"the folder menu opens the tree filter", 4 * time.Second)
+}

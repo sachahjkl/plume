@@ -1,5 +1,6 @@
 #module plume
 
+#import "std:collections"
 #import "std:strings"
 #import "std:testing"
 time :: #import "std:temporal"
@@ -11,6 +12,26 @@ session :: #import "trame:testkit/session"
 SCROLL_TEST_PROMPT :: "plume-scroll>"
 SCROLL_TEST_END :: "FILLED_GRID"
 SCROLL_TEST_BOUND :: 3 * time.Second
+
+@(test)
+terminal_recipe_can_stop_and_rerun :: proc(t: ^testing.T) {
+	s, app := start(t)
+	collections.append(&app.shells.recipes, Recipe {name = "Wait", commands = {"read line"}})
+	recipe_run(app, "Wait")
+	shell  := app.shells.list.data[0]
+	old_id := shell.id
+	session.wait_box(s, "terminal_stop")
+	session.click(s, "terminal_stop")
+	session.wait_until(s, shell, proc(s: ^session.Session, shell: ^Shell) -> bool {
+			return terminal.state(shell.t) == .Exited
+		}, "the stopped recipe exits")
+	testing.expect(t, shell.stop_asked, "the terminal keeps the stop state after the process exits")
+	session.wait_box(s, "terminal_rerun")
+	session.click(s, "terminal_rerun")
+	session.wait_box(s, "terminal_stop")
+	testing.expect_value(t, app.shells.list.count, 1)
+	testing.expect(t, app.shells.list.data[0].id != old_id, "rerun replaces the stopped recipe")
+}
 
 @(test)
 terminal_tabs_keep_independent_scroll_positions :: proc(t: ^testing.T) {

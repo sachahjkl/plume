@@ -108,6 +108,7 @@ App :: struct {
 	changelog:     prefs_page.Changelog,
 	settings_open: bool,
 	settings_page: prefs_page.Page,
+	scheme_choice: int, // The radio group uses a stable address across frames.
 	ruler_field:   Ruler_Field,
 	about_open:    bool,
 

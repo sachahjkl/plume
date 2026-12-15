@@ -565,14 +565,14 @@ fr Aucune action pour cette sélection.
 en Cancel
 fr Annuler
 
+en Diff layout
+fr Disposition du diff
+
 en Unified
 fr Vue unifiée
 
 en Side by side
 fr Côte à côte
-
-en Diff layout
-fr Disposition du diff
 
 en Fix All in Document
 fr Tout corriger dans le document
@@ -796,6 +796,15 @@ fr Saisissez au maximum 128 colonnes et 8 192 octets à la fois.
 en Enter a positive integer.
 fr Saisissez un entier supérieur à zéro.
 
+en Colour scheme
+fr Jeu de couleurs
+
+en Theme
+fr Thème
+
+en High contrast
+fr Contraste élevé
+
 en Find results
 fr Résultats
 
@@ -852,9 +861,6 @@ fr Hauteur de ligne
 
 en The height of a line, as a multiple of the text's size.
 fr La hauteur d'une ligne, en multiple de la taille du texte.
-
-en Colour scheme
-fr Jeu de couleurs
 
 en The colours of the code. Theme: the colours of the window's theme. Each scheme has a dark and a light version, which follow the theme's.
 fr Les couleurs du code. Thème : celles du thème de la fenêtre. Chaque jeu a une version sombre et une claire, qui suivent celle du thème.

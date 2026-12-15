@@ -5,6 +5,7 @@ fmt :: #import "std:format"
 #import "std:strings"
 #import "std:testing"
 config :: #import "trame:config"
+#import "trame:draw"
 #import "trame:platform"
 session :: #import "trame:testkit/session"
 #import "trame:ui"
@@ -27,6 +28,16 @@ every_scheme_has_its_colours :: proc(t: ^testing.T) {
 	for s, i in SCHEMES {
 		testing.expect_value(t, SCHEME_IDS[i + 1], s.id)
 		testing.expect(t, s.dark.background != s.light.background, "a dark and a light version")
+
+		for c in ([]Scheme_Colors { s.dark, s.light }) {
+			bg := draw.hex(c.background)
+
+			for ink in ([]u32 { c.text, c.keyword, c.str, c.comment, c.func, c.type_ }) {
+				testing.expectf(t, ui.contrast(bg, draw.hex(ink)) >= 4.5, "{}: unreadable syntax colour {}", s.id, ink)
+			}
+
+			testing.expectf(t, ui.contrast(bg, draw.hex(c.gutter_text)) >= 3, "{}: faint line numbers", s.id)
+		}
 	}
 }
 
@@ -96,6 +107,22 @@ settings_opens_in_a_modal_over_the_editor :: proc(t: ^testing.T) {
 	session.frames(s, 4)
 	session.key(s, .Escape)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return !app.settings_open }, "Escape closes settings modal")
+}
+
+@(test)
+scheme_samples_in_settings :: proc(t: ^testing.T) {
+	s, app := start(t, nil, {1080, 740})
+	session.key(s, .Comma, {.Ctrl})
+	session.wait_box(s, "prefs_query")
+	session.type_text(s, "editor.scheme")
+	session.wait_box(s, "sample_harbour")
+	session.click(s, "sample_harbour")
+	testing.expect_value(t, app.settings.editor.scheme, "harbour")
+	session.key(s, .Down)
+	testing.expect_value(t, app.settings.editor.scheme, "orchard")
+	session.key(s, .Escape)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return !app.settings_open }, "settings close")
+	testing.expect_value(t, config.string_of(&app.prefs, SCHEME_PREF), "orchard")
 }
 
 @(test)

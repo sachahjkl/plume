@@ -91,6 +91,9 @@ shots :: proc(t: ^testing.T) {
 		session.key(s, .R, {.Alt})
 		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return current_doc(app).find.ranges.count > 3 }, "the matches")
 		save(s, "find.png")
+		session.key(s, .H, {.Ctrl})
+		ui_line_set(&app.find.with, "total")
+		save(s, "replace.png")
 		find_close(app)
 		// the palette
 		session.key(s, .K, {.Ctrl})
@@ -113,6 +116,15 @@ shots :: proc(t: ^testing.T) {
 		session.key(s, .Comma, {.Ctrl})
 		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return app.settings_open }, "the settings open")
 		save(s, "settings.png")
+		session.wait_box(s, "prefs_query")
+		session.type_text(s, "editor.scheme")
+		session.wait_box(s, "sample_harbour")
+		save(s, "schemes.png")
+		pref_set_string(app, "appearance.mode", "dark")
+		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return !app.theme_shown.light }, "dark scheme samples")
+		save(s, "schemes_dark.png")
+		pref_set_string(app, "appearance.mode", "light")
+		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return app.theme_shown.light }, "light editor")
 		session.key(s, .Escape)
 		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return !app.settings_open }, "the settings close")
 
@@ -202,6 +214,24 @@ shots :: proc(t: ^testing.T) {
 		s, _ := start(t, nil, SHOT_SIZE)
 		session.wait_text(s, "Plume")
 		save(s, "empty.png")
+	}
+	{
+		s, app := start(t, []Open_Request {{path = main_path}}, SHOT_SIZE)
+		folder_set(app, dir)
+		session.wait_until(s, app, coloured, "the project is open")
+		search_open(app)
+		session.wait_box(s, "search_needle")
+		ui_line_set(&app.search.needle, "word")
+		search_start(app)
+		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return !app.search.busy && app.search.matches > 0 }, "the project matches")
+		save(s, "project_search.png")
+	}
+	{
+		s, app := start(t, []Open_Request {{path = main_path, line = 14}}, SHOT_SIZE, []string {"--pref", "appearance.mode=dark"})
+		folder_set(app, dir)
+		session.wait_until(s, app, coloured, "dark editor")
+		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return app.git_status.letters.count > 0 && current_doc(app).marks.runs.count > 0 }, "dark editor changes")
+		save(s, "dark.png")
 	}
 	_ = ui.now_ms
 	_ = text.Pos {}

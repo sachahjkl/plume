@@ -13,7 +13,7 @@ monospace font of the editor is the toolkit's `appearance.text.mono_font`. plume
 | `general.restore_session` | true | With no file given, the tabs of the last session come back, their unsaved text kept |
 | `editor.font_size` | 14 | Base text size. The editor and Markdown preview share a zoom from 25% to 3200%. Plume remembers it across restarts. Use Ctrl+wheel, Ctrl+= or Ctrl+−. Ctrl+0 restores 100%. |
 | `editor.line_height` | 1.45 | A line's height, as a multiple of the text's size |
-| `editor.scheme` | plume | The colours of the code: theme, plume, ink, harbour, orchard, ember, contrast; each has a dark and a light version |
+| `editor.scheme` | plume | Compare the same code sample in theme, plume, ink, harbour, orchard, ember and contrast. Click a sample or use the arrow keys. Each scheme follows the light or dark mode. |
 | `editor.tab_width` | 4 | The columns of a tab, and an indentation step |
 | `editor.insert_spaces` | true | Tab puts spaces |
 | `editor.detect_indent` | true | A file indented with tabs or with spaces is indented its way |

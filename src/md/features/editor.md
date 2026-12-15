@@ -152,3 +152,8 @@ in one write without replacing unfinished typing. Escape discards that typing be
 A scheme (src/schemes.fm) gives each class of trame:syntax its colour, and the editor's own (ground, caret, selection,
 guides, matches). Each scheme has a dark and a light version; the theme's light or dark chooses. "Theme" takes the
 window's theme's colours of code. The matches are a light tint and an edge, so the letters keep their colour on them.
+
+The settings page shows the same short expression in every scheme, using the editor's actual palette
+and font. A list of names alone cannot tell a reader how comments compare with identifiers.
+The palette command keeps its searchable list. Target at least 4.5:1 for code and comments on the
+normal background in each built-in scheme. Give line numbers at least 3:1 without competing with code.

@@ -73,6 +73,7 @@ Manual builds run their own checks. The Linux package uses Debian for its glibc 
 
 ## File Index
 
+- [features/interface.md](features/interface.md): visual hierarchy, compact controls and keyboard access across the editor
 - [data/text.md](data/text.md): versions and blocks, edits, encodings and endings, why not a rope or a piece table
 - [data/document.md](data/document.md): a document, its selections, its undo steps, its format
 - [features/opening.md](features/opening.md): the opening's budget and its rules, what waits for the first frame, the

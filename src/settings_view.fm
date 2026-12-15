@@ -89,6 +89,9 @@ CUSTOM_PREFS := [2]string {RULERS_PREF, LPF_PREF}
 settings_build :: proc(app: ^App) {
 	ui.next({width = ui.fill(), height = ui.fill()})
 	o := settings_options(app)
+	// Keep the command palette's searchable list of scheme names.
+	o.custom_names = {RULERS_PREF, LPF_PREF, SCHEME_PREF}
+	o.custom       = editor_settings_control
 	prefs_page.build(&app.settings_page, &app.prefs, o)
 }
 

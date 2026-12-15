@@ -166,31 +166,15 @@ lpf_action_icon :: proc(kind: wire.Action_Kind) -> string {
 }
 
 lpf_action_layout_switch :: proc(l: ^Lpf_Client, em: f32) {
-	id :: "###action_layout"
-	tips    := []string {tr("Unified"), tr("Side by side")}
-	choice  := int(l.action_diff_split)
-	group   := ui.key_from_string(ui.parent_box().key, id)
-	changed := false
-	if ui.style({ font = ui.lucide_icons(), text_pad = 0 }) {
-		ui.next({width = ui.px(em * 4.4), height = ui.px(em * 1.8)})
-		ui.a11y({name = tr("Diff layout")})
-		changed = ui.segmented(id, {lucide.LIST, lucide.COLUMNS_2}, &choice, tips)
-		if changed {
-			l.action_diff_split     = choice == 1
-			l.actions.reveal_change = true
-		}
-	}
-	inner := ui.key_from_string(ui.key_from_string(group, "###seg_lane"), "###seg_inner")
 	keys: [2]ui.Key
-
-	for tip, i in tips {
-		cell   := ui.key_from_string(inner, fmt.temp("###segc{}", i))
-		keys[i] = ui.key_from_string(cell, fmt.temp("###seg{}", i))
-		if box := ui.box_from_key(keys[i]); box != nil { ui.a11y_set(box, { name = tip }) }
+	choice := int(l.action_diff_split)
+	if icon_switch("###action_layout", tr("Diff layout"), { lucide.LIST, lucide.COLUMNS_2 },
+		{tr("Unified"), tr("Side by side")}, &choice, em, keys[:]) {
+		l.action_diff_split     = choice == 1
+		l.actions.reveal_change = true
+		ui.set_focus(keys[choice])
 	}
-
 	l.actions.unified_key, l.actions.split_key = keys[0], keys[1]
-	if changed { ui.set_focus(keys[choice]) }
 }
 
 lpf_action_message :: proc(message: string) {

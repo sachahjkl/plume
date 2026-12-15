@@ -1,0 +1,41 @@
+# Interface
+
+The document owns the window. Keep the editor at the same position while controls gain focus or
+appear on hover. Use the same visual language as the action preview throughout Plume. Make frequent
+operations discoverable without filling the window with an extra toolbar.
+
+Use the theme accent for the current item and the primary action. Reserve semantic colours for
+changes, problems and process state. Pair each colour with a shape, icon or label. Use Trame's
+native controls and Lucide glyphs at consistent sizes. Keep related options together. Show a
+segmented control for mutually exclusive layouts, a checkbox for a Boolean and a menu for a list.
+Keep text where the icon alone cannot explain a consequence. Give icon actions a translated name
+and tooltip. Use actual key bindings in hints. Never make a hover the only path to a command.
+
+## Shell
+
+The empty window offers a short path to the next document, including recent work when available.
+Tabs and the file tree share file identity. Distinguish the active file, unsaved text and external
+changes. Keep the folder header quiet and preserve its menu. The status bar reports actionable
+state. Keep provider process IDs in the inspector. At narrow widths drop secondary detail before
+letting controls overlap. Preserve keyboard access and detached windows.
+
+## Search and review
+
+Keep the query, options, result position and navigation together. Visually separate the replacement
+from the search and distinguish replacement of one result from replacement of all. Keep invalid
+patterns and empty results clear. A Git change preview and a language action share navigation,
+line colours and emphasis. Make the operation that discards edits explicit.
+
+## Tools
+
+Expose Markdown modes together without adding controls to other text documents. Keep reading width
+and scroll position stable. Terminal controls distinguish running work, exit status and navigation
+to a reported location. Show settings as choices with their current state, not internal names.
+Use icons and keyboard hints to identify suggestions, destinations and available commands.
+An inspector can show raw measurements. Keep them out of everyday editing.
+
+## Cost
+
+Reuse data already held by workers and documents. Do not query the filesystem to decorate a row.
+Do not count, filter or sort the whole document, tree or result set in a frame. Keep the startup
+budget. Check the actual headless frames in light and dark themes and at narrow widths.

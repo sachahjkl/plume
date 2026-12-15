@@ -1,0 +1,77 @@
+#module plume
+
+fmt :: #import "std:format"
+#import "std:math"
+#import "trame:draw"
+#import "trame:font"
+#import "trame:ui"
+
+editor_settings_control :: proc(user: rawptr, name: string, em: f32) {
+	if name != SCHEME_PREF { settings_control(user, name, em); return }
+	app    := (^App)(user)
+	choice := &app.scheme_choice
+
+	for id, i in SCHEME_IDS {
+		if app.settings.editor.scheme == id { choice^ = i; break }
+	}
+
+	mono     := editor_mono_face(&app.shared.fonts, ui.current_state(), app.shared.font)
+	size     := math.round(em * 0.94)
+	cell     := font.text_width(&app.shared.fonts, mono, size, "0")
+	metrics  := font.metrics(&app.shared.fonts, mono, size)
+	height   := math.round(em * 2.2)
+	baseline := math.round((height + metrics.ascent - metrics.descent) * 0.5)
+	ui.next({width = ui.fill(), height = ui.children_sum(), gap = {0, math.round(em * 0.25)}})
+	ui.a11y({role = .Radio_Group, name = tr("Colour scheme")})
+	if ui.column(id = "###editor_schemes") {
+		for id, i in SCHEME_IDS {
+			ui.next({width = ui.fill(), height = ui.px(height)})
+			if ui.row(.Center, id = fmt.temp("###scheme_{}", id)) {
+				label := SCHEME_LABELS[i]
+				if id == "theme" { label = tr("Theme") }
+				if id == "contrast" { label = tr("High contrast") }
+				ui.next({width = ui.px(em * 11), height = ui.px(height)})
+				ui.a11y({name = label})
+				picked := ui.radio("###scheme_choice", label, choice, i)
+				key    := ui.key_from_string(ui.parent_box().key, "###scheme_choice")
+				pal    := palette_of(id, app.theme_shown.light)
+				edge   := choice^ == i ?ui.color("accent"): ui.color("border")
+				ui.next({width = ui.fill(), height = ui.px(height), cursor = .Hand, bg = pal.background, border = edge, radius = em * 0.36})
+				ui.a11y({ignore = true})
+				box    := ui.build_box({.Clickable, .Clip, .Draw_Background, .Draw_Border}, fmt.temp("###sample_{}", id))
+				sample := ui.frame_new(Scheme_Sample)
+				sample^ = {mono, size, cell, baseline, pal}
+				box.custom, box.custom_user = scheme_sample_draw, sample
+				if ui.signal(box).clicked {
+					ui.set_focus(key)
+					choice^ = i
+					picked  = true
+				}
+				if picked { pref_set_string(app, SCHEME_PREF, SCHEME_IDS[choice^]) }
+			}
+		}
+	}
+}
+
+@(private = "file")
+Scheme_Sample :: struct {
+	mono: font.Font_Id,
+	size, cell, baseline: f32,
+	pal: Palette,
+}
+
+@(private = "file")
+scheme_sample_draw :: proc(b: ^ui.Box, raw: rawptr, dc: ^draw.Context) {
+	s   := (^Scheme_Sample)(raw)
+	pos := b.rect.min + [2]f32 {s.cell * 1.5, s.baseline}
+	// The same tokens in each row make differences in contrast easy to see.
+	tokens  := []string {"return ", "paint", "(", "\"Sky\"", ", ", "blue", ")  ", "// Preview"}
+	classes := []int {1, 4, 0, 2, 0, 5, 0, 3}
+	draw.push_clip(dc, b.rect)
+	defer draw.pop_clip(dc)
+
+	for token, i in tokens {
+		draw.text(dc, s.mono, s.size, pos, s.pal.classes[classes[i]], token)
+		pos.x += s.cell * f32(len(token))
+	}
+}

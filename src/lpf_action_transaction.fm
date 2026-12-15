@@ -11,54 +11,56 @@ tasks :: #import "trame:tasks"
 // The UI owns the plans and the history references. The worker only reads the files and direction.
 // A completion publishes the prepared buffer changes or asks the worker to reverse the disk changes.
 Lpf_Action_Transaction :: struct {
-	app: ^App,
-	group: ^Workspace_History,
-	reply: ^Lpf_Action_Reply,
+	app:    ^App,
+	group:  ^Workspace_History,
+	reply:  ^Lpf_Action_Reply,
 	commit: Lpf_Action_Commit,
-	moves: [wire.MAX_ACTION_DOCUMENTS]Workspace_History_Move,
-	loads: [wire.MAX_ACTION_DOCUMENTS]u32,
+	moves:  [wire.MAX_ACTION_DOCUMENTS]Workspace_History_Move,
+	loads:  [wire.MAX_ACTION_DOCUMENTS]u32,
 	forward, restoring: bool,
-	cancelled, done: Atomic(bool),
+	cancelled, done:    Atomic(bool),
 	performed: bool,
-	result: Lpf_Action_File_Result,
+	result:    Lpf_Action_File_Result,
 }
 
 lpf_action_transaction_new :: proc(app: ^App, group: ^Workspace_History, forward: bool) -> ^Lpf_Action_Transaction {
 	transaction, _ := memory.new(Lpf_Action_Transaction, os.heap_allocator())
 	if transaction == nil { return nil }
-	transaction.app = app
-	transaction.group = workspace_history_retain(group)
+	transaction.app     = app
+	transaction.group   = workspace_history_retain(group)
 	transaction.forward = forward
 	return transaction
 }
 
 lpf_action_transaction_free :: proc(transaction: ^Lpf_Action_Transaction) {
 	for step in transaction.commit.steps { step_free(step) }
+
 	for move in transaction.moves { step_free(move.reverse) }
+
 	lpf_action_drop_reply(transaction.reply, 0)
 	workspace_history_release(transaction.group)
 	memory.free(transaction, os.heap_allocator())
 }
 
 lpf_action_transaction_start :: proc(transaction: ^Lpf_Action_Transaction) -> bool {
-	app := transaction.app
+	app   := transaction.app
 	index := &app.lpf_action_disk_versions
 	if index.allocator.procedure == nil { index.allocator = os.heap_allocator() }
 	if collections.map_reserve(index, index.count + len(transaction.group.files)) != .None { return false }
-	if !tasks.add(&app.io, lpf_action_transaction_run, transaction, {urgent = true}) { return false }
+	if !tasks.add(&app.io, lpf_action_transaction_run, transaction, { urgent = true }) { return false }
 	app.lpf_action_transaction = transaction
 	return true
 }
 
 lpf_action_transaction_run :: proc(raw: rawptr) {
 	transaction := (^Lpf_Action_Transaction)(raw)
-	app := transaction.app
-	group := transaction.group
+	app         := transaction.app
+	group       := transaction.group
 	if transaction.restoring {
 		transaction.result = lpf_action_files_restore(group.files, transaction.forward, group.disk_versions)
 	} else if !transaction.cancelled.load(.Acquire) {
 		transaction.performed = true
-		transaction.result = lpf_action_files_transition(group.files, transaction.forward, group.disk_versions)
+		transaction.result    = lpf_action_files_transition(group.files, transaction.forward, group.disk_versions)
 	}
 	transaction.done.store(true, .Release)
 	// The callback borrows only the app. Shutdown joins the workers before it frees the app.
@@ -66,7 +68,7 @@ lpf_action_transaction_run :: proc(raw: rawptr) {
 }
 
 lpf_action_transaction_complete :: proc(raw: rawptr, _: u64) {
-	app := (^App)(raw)
+	app         := (^App)(raw)
 	transaction := app.lpf_action_transaction
 	if transaction == nil || !transaction.done.load(.Acquire) { return }
 	if transaction.restoring {
@@ -90,7 +92,7 @@ lpf_action_transaction_complete :: proc(raw: rawptr, _: u64) {
 	} else {
 		transaction.restoring = true
 		transaction.done.store(false, .Release)
-		if tasks.add(&app.io, lpf_action_transaction_run, transaction, {urgent = true}) { return }
+		if tasks.add(&app.io, lpf_action_transaction_run, transaction, { urgent = true }) { return }
 		lpf_action_transaction_report(transaction, restore_failed = true)
 	}
 	lpf_action_transaction_finish(app)
@@ -98,11 +100,12 @@ lpf_action_transaction_complete :: proc(raw: rawptr, _: u64) {
 
 lpf_action_transaction_index_publish :: proc(transaction: ^Lpf_Action_Transaction) {
 	index := &transaction.app.lpf_action_disk_versions
+
 	for ends in transaction.group.disk_versions {
-		version := transaction.forward ? ends.after : ends.before
-		path := version.file.path
+		version := transaction.forward ?ends.after: ends.before
+		path    := version.file.path
 		// The key borrows the current version's path, so replace the key as well as the value.
-		_ = collections.map_remove(index, path)
+		_    = collections.map_remove(index, path)
 		err := collections.map_set(index, path, version)
 		assert(err == .None, "workspace disk version index was reserved before the write")
 	}
@@ -145,12 +148,14 @@ lpf_action_transaction_finish :: proc(app: ^App, resume_loads: bool = true) {
 
 lpf_action_files_closed :: proc(app: ^App, files: []^Lpf_Action_File) -> bool {
 	for file in files { if doc_by_path(app, file.path) != nil { return false } }
+
 	return true
 }
 
 lpf_action_transaction_defer_load :: proc(app: ^App, d: ^Doc) -> bool {
 	transaction := app.lpf_action_transaction
 	if transaction == nil || d.path == "" { return false }
+
 	for file, index in transaction.group.files {
 		if !paths_same(d.path, path_clean(file.path)) { continue }
 		// A tab opened during the write must read the final disk contents after restoration.
@@ -158,6 +163,7 @@ lpf_action_transaction_defer_load :: proc(app: ^App, d: ^Doc) -> bool {
 		transaction.loads[index] = d.id
 		return true
 	}
+
 	return false
 }
 
@@ -185,6 +191,7 @@ lpf_action_transaction_doc_closed :: proc(app: ^App, id: u32) {
 		transaction.cancelled.store(true, .Release)
 		return
 	}
+
 	for member in transaction.group.members {
 		if member == id { transaction.cancelled.store(true, .Release); return }
 	}
@@ -202,7 +209,7 @@ lpf_action_transaction_close_restore :: proc(app: ^App) {
 		return
 	}
 	transaction.restoring = true
-	if !tasks.add(&app.bg, lpf_action_transaction_run, transaction, {urgent = true}) {
+	if !tasks.add(&app.bg, lpf_action_transaction_run, transaction, { urgent = true }) {
 		transaction.result = {error = .IO, index = -1, restore_failed = true}
 	}
 }

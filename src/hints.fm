@@ -28,9 +28,9 @@ Hint :: struct {
 }
 
 Hint_Action :: struct {
-	revision: u64,
+	revision:      u64,
 	start, length: u32,
-	replacement: Maybe(string),
+	replacement:   Maybe(string),
 }
 
 lpf_hint_action_at :: proc(d: ^Doc, line: int) -> (Hint_Action, bool) {
@@ -95,6 +95,7 @@ expand_tabs :: proc(s: string, tab: int, allocator: Allocator) -> string {
 
 hints_clear :: proc(d: ^Doc) {
 	for h in collections.to_slice(&d.hints) { hint_free(h) }
+
 	collections.clear(&d.hints)
 }
 

@@ -11,7 +11,9 @@ text :: #import "text"
 @(test)
 lpf_action_missing_open_buffer_blocks_discovery :: proc(t: ^testing.T) {
 	w: Lpf_Worker
+
 	for i in 0..<len(w.docs) { _ = worker_alloc_doc(&w, u32(i + 1)) }
+
 	testing.expect(t, worker_alloc_doc(&w, u32(len(w.docs) + 1)) == nil, "the last open has no slot")
 	w.docs[0] = {}
 	testing.expect(t, !worker_action_mirrors_complete(&w, len(w.docs)), "closing a different tab cannot recover the missing buffer")
@@ -48,21 +50,21 @@ lpf_test_rename :: proc(t: ^testing.T, scenario: Lpf_Rename_Case) {
 	entry_text :: "#module main\n#import \"./dependency\"\nmain :: proc() -> int { return dependency.call() }\n// calculate\nlabel :: \"calculate\"\n"
 	declaration :: "#module dependency\ncalculate :: proc() -> int { return 1 }\n"
 	reference :: "#module dependency\ncall :: proc() -> int { return calculate() }\nother :: proc(calculate: int) -> int { return calculate }\n"
-	entry := write_file(t, "main.fm", transmute([]u8)string(entry_text))
-	heap := os.heap_allocator()
-	dir := path_join({path.parent(entry), "dependency"}, heap)
+	entry := write_file(t, "main.fm", transmute([]u8) string(entry_text))
+	heap  := os.heap_allocator()
+	dir   := path_join({path.parent(entry), "dependency"}, heap)
 	defer memory.free(dir, heap)
 	if !testing.expect_value(t, os.make_directory_all(dir), .None) { return }
 	decl := path_join({dir, "declaration.fm"}, heap)
 	defer memory.free(decl, heap)
 	ref := path_join({dir, "reference.fm"}, heap)
 	defer memory.free(ref, heap)
-	if !testing.expect_value(t, os.write_entire_file(decl, transmute([]u8)string(declaration)), .None) { return }
-	if !testing.expect_value(t, os.write_entire_file(ref, transmute([]u8)string(reference)), .None) { return }
-	s, app := start(t, []Open_Request{{path = entry}}, {1280, 720})
+	if !testing.expect_value(t, os.write_entire_file(decl, transmute([]u8) string(declaration)), .None) { return }
+	if !testing.expect_value(t, os.write_entire_file(ref, transmute([]u8) string(reference)), .None) { return }
+	s, app := start(t, []Open_Request {{path = entry}}, {1280, 720})
 	session.wait_until(s, app, doc_ready, "entry loaded")
 	folder_set(app, path.parent(entry))
-	d := current_doc(app)
+	d   := current_doc(app)
 	col := strings.index(text.line(d.version, 2), "dependency.call")
 	doc_caret(d, {2, col})
 	insert_text(app, d, "dependency.calculate() + ", .Insert)
@@ -70,8 +72,8 @@ lpf_test_rename :: proc(t: ^testing.T, scenario: Lpf_Rename_Case) {
 	lpf_start(app)
 	lpf_entry_choose(app, d)
 	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
-		return app.lpf.entry.active == app.current && app.lpf.entry.active != 0
-	}, "the provider uses the selected entry")
+			return app.lpf.entry.active == app.current && app.lpf.entry.active != 0
+		}, "the provider uses the selected entry")
 	tabs := 1
 	if from_declaration {
 		open_request(app, {path = decl})
@@ -82,18 +84,20 @@ lpf_test_rename :: proc(t: ^testing.T, scenario: Lpf_Rename_Case) {
 	a := &app.lpf.actions
 	lpf_actions_open(app)
 	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
-		return app.lpf.actions.phase == .Listed || app.lpf.actions.phase == .Failed
-	}, "list refactorings")
+			return app.lpf.actions.phase == .Listed || app.lpf.actions.phase == .Failed
+		}, "list refactorings")
 	index := -1
+
 	for item, i in a.items {
 		if item.id == "rename.procedure" && item.requires_targets { index = i; break }
 	}
+
 	if !testing.expectf(t, index >= 0, "rename offered at the selected symbol: {}", a.message) { return }
 	if !testing.expect(t, lpf_action_choose(app, index, .Occurrence), "choose rename") { return }
 	if !testing.expect(t, lpf_action_set_argument(app, 0, "compute") && lpf_action_submit(app), "request preview") { return }
 	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
-		return app.lpf.actions.phase != .Resolving
-	}, "checked project diff")
+			return app.lpf.actions.phase != .Resolving
+		}, "checked project diff")
 	if !testing.expectf(t, a.phase == .Preview && len(a.reply.previews) == 3, "three files: {}", a.message) { return }
 	testing.expect_value(t, app.docs.count, tabs)
 	bytes, _ := test_read_file(decl)
@@ -104,15 +108,15 @@ lpf_test_rename :: proc(t: ^testing.T, scenario: Lpf_Rename_Case) {
 		// A new caller changes the graph without touching any file in the preview.
 		added := path_join({dir, "added.fm"}, heap)
 		defer memory.free(added, heap)
-		changed := scenario == .New_Reference ? added : ref
+		changed  := scenario == .New_Reference ?added: ref
 		external := scenario == .New_Reference ?
-			"#module dependency\nadded :: proc() -> int { return calculate() }\n" :
-			"#module dependency\ncall :: proc() -> int { return calculate() + calculate() }\n"
-		if !testing.expect_value(t, os.write_entire_file(changed, transmute([]u8)external), .None) { return }
+		"#module dependency\nadded :: proc() -> int { return calculate() }\n":
+		"#module dependency\ncall :: proc() -> int { return calculate() + calculate() }\n"
+		if !testing.expect_value(t, os.write_entire_file(changed, transmute([]u8) external), .None) { return }
 		if !testing.expect(t, lpf_action_apply(app), "recheck the graph before applying") { return }
 		session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
-			return app.lpf.actions.phase == .Failed || app.lpf.actions.phase == .Idle
-		}, "the external edit invalidates the plan")
+				return app.lpf.actions.phase == .Failed || app.lpf.actions.phase == .Idle
+			}, "the external edit invalidates the plan")
 		testing.expect_value(t, a.phase, .Failed)
 		testing.expect(t, app.lpf_action_transaction == nil, "no writes started")
 		testing.expect(t, strings.contains(text.line(d.version, 2), "dependency.calculate()"), "preserve the open buffer")
@@ -129,8 +133,8 @@ lpf_test_rename :: proc(t: ^testing.T, scenario: Lpf_Rename_Case) {
 	if !from_declaration { session.save_png(s, "closed-file-preview.png") }
 	if !testing.expect(t, lpf_action_apply(app), "apply the checked plan") { return }
 	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
-		return app.lpf_action_transaction == nil && (app.lpf.actions.phase == .Idle || app.lpf.actions.phase == .Failed)
-	}, "publish files and buffer")
+			return app.lpf_action_transaction == nil && (app.lpf.actions.phase == .Idle || app.lpf.actions.phase == .Failed)
+		}, "publish files and buffer")
 	if !testing.expectf(t, strings.contains(text.line(d.version, 2), "dependency.compute()"), "renamed in memory: {}", a.message) { return }
 	testing.expect_value(t, app.docs.count, tabs)
 	testing.expect_value(t, text.line(d.version, 3), "// calculate")
@@ -148,8 +152,8 @@ lpf_test_rename :: proc(t: ^testing.T, scenario: Lpf_Rename_Case) {
 	testing.expect_value(t, string(bytes), "#module dependency\ncall :: proc() -> int { return compute() }\nother :: proc(calculate: int) -> int { return calculate }\n")
 	doc_history_command(app, current_doc(app), false)
 	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
-		return app.lpf_action_transaction == nil
-	}, "undo the group")
+			return app.lpf_action_transaction == nil
+		}, "undo the group")
 	testing.expect(t, strings.contains(text.line(d.version, 2), "dependency.calculate()"), "undo keeps the unsaved reference")
 	bytes, _ = test_read_file(decl)
 	testing.expect_value(t, string(bytes), declaration)
@@ -157,8 +161,8 @@ lpf_test_rename :: proc(t: ^testing.T, scenario: Lpf_Rename_Case) {
 	testing.expect_value(t, string(bytes), reference)
 	doc_history_command(app, current_doc(app), true)
 	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
-		return app.lpf_action_transaction == nil
-	}, "redo the group")
+			return app.lpf_action_transaction == nil
+		}, "redo the group")
 	bytes, _ = test_read_file(ref)
 	testing.expect(t, strings.contains(string(bytes), "return compute()"), "redo updates the closed file")
 	testing.expect(t, strings.contains(text.line(d.version, 2), "dependency.compute()"), "redo updates the entry")

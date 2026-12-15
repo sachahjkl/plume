@@ -28,41 +28,43 @@ Lpf_Project_Inspection :: struct {
 }
 
 Lpf_Project_View :: struct {
-	app: ^App,
-	arena: memory.Growing_Arena,
+	app:        ^App,
+	arena:      memory.Growing_Arena,
 	generation: u64,
-	phase: Lpf_Project_Phase,
-	remember: bool,
-	root: string,
-	packs: []string,
+	phase:      Lpf_Project_Phase,
+	remember:   bool,
+	root:       string,
+	packs:      []string,
 	compiler, fingerprint: string,
 }
 
 Lpf_Project_Stamp :: struct {
 	follow_error, link_error: os.Error,
-	follow_type, link_type: os.File_Type,
+	follow_type, link_type:   os.File_Type,
 	size: i64,
 	modified, changed, link_changed: time.Instant,
 }
 
 Lpf_Project :: struct {
-	arena: memory.Growing_Arena,
+	arena:      memory.Growing_Arena,
 	inspection: Lpf_Project_Inspection,
 	opened, binary, store: string,
 	stamps: []Lpf_Project_Stamp,
 	last_check, last_inspection: time.Monotonic_Instant,
 	endpoint: ^Lpf_Endpoint,
-	ready: bool,
+	ready:    bool,
 }
 
 LPF_INSPECTION_LIMIT :: 4 * 1024 * 1024
 
 lpf_project_digest :: proc(value: string) -> bool {
 	if len(value) != 71 || value[:7] != "blake3:" { return false }
+
 	for i in 7..<len(value) {
 		c := value[i]
 		if !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f') { return false }
 	}
+
 	return true
 }
 
@@ -71,11 +73,11 @@ lpf_project_path :: proc(value: string) -> bool {
 	if os.Path_Separator != '\\' { return value[0] == '/' }
 	// A single leading separator on Windows uses the current drive.
 	return (len(value) > 2 && value[1] == ':' && filepath.is_absolute(value)) ||
-		strings.has_prefix(value, "//") || strings.has_prefix(value, "\\\\")
+	strings.has_prefix(value, "//") || strings.has_prefix(value, "\\\\")
 }
 
 lpf_inspection_paths :: proc(object: ^json.Object, key: string, a: Allocator) -> ([]string, bool) {
-	value, _ := json.object_get(object, key)
+	value, _  := json.object_get(object, key)
 	array, ok := value.(json.Array)
 	if !ok { return nil, false }
 	paths, err := memory.make_slice(string, json.array_len(&array), a)
@@ -86,33 +88,36 @@ lpf_inspection_paths :: proc(object: ^json.Object, key: string, a: Allocator) ->
 		if !valid || !lpf_project_path(p) { return nil, false }
 		paths[i] = p
 	}
+
 	return paths, true
 }
 
 lpf_inspection_parse :: proc(body, root: string, a: Allocator) -> (Lpf_Project_Inspection, bool) {
 	scanner := json.scanner_make(body)
-	keys := 0
+	keys    := 0
+
 	for {
 		token, err := json.scanner_next(&scanner)
 		if err.kind != .None { return {}, false }
 		if token.kind == .End_Of_Input { break }
 		if token.is_key { keys += 1 }
 	}
+
 	if keys != 5 { return {}, false }
 	decoded, err := json.parse_string(body, allocator = a)
 	if err.kind != .None { return {}, false }
 	object, ok := decoded.(json.Object)
 	if !ok || json.object_len(&object) != 5 { return {}, false }
-	root_value, _ := json.object_get(&object, "root")
-	compiler_value, _ := json.object_get(&object, "compiler")
+	root_value, _        := json.object_get(&object, "root")
+	compiler_value, _    := json.object_get(&object, "compiler")
 	fingerprint_value, _ := json.object_get(&object, "fingerprint")
-	reported_root, root_ok := root_value.(string)
-	compiler, compiler_ok := compiler_value.(string)
+	reported_root, root_ok      := root_value.(string)
+	compiler, compiler_ok       := compiler_value.(string)
 	fingerprint, fingerprint_ok := fingerprint_value.(string)
 	if !root_ok || reported_root != root || !lpf_project_path(root) ||
-		!compiler_ok || !lpf_project_digest(compiler) ||
-		!fingerprint_ok || !lpf_project_digest(fingerprint) { return {}, false }
-	packs, packs_ok := lpf_inspection_paths(&object, "packs", a)
+	!compiler_ok || !lpf_project_digest(compiler) ||
+	!fingerprint_ok || !lpf_project_digest(fingerprint) {return {}, false}
+	packs, packs_ok   := lpf_inspection_paths(&object, "packs", a)
 	inputs, inputs_ok := lpf_inspection_paths(&object, "inputs", a)
 	if !packs_ok || !inputs_ok || len(inputs) == 0 { return {}, false }
 	return {root, compiler, fingerprint, packs, inputs}, true
@@ -129,7 +134,7 @@ lpf_project_binary :: proc(c: ^Lpf_Catalog, a: Allocator) -> string {
 	if row == nil || row.disabled || row.error != "" || row.language != "formula" { return "" }
 	// A user association can select any provider. Only the installed Formula CLI implements this contract.
 	separator := ";" if os.Path_Separator == '\\' else ":"
-	dirs, _ := strings.split(os.get_env("PATH", a), separator, a)
+	dirs, _   := strings.split(os.get_env("PATH", a), separator, a)
 	installed := lpf_project_canonical(lpf_resolve("formula", "", dirs, a), a)
 	if installed == "" || installed != lpf_project_canonical(row.binary, a) { return "" }
 	return installed
@@ -139,14 +144,14 @@ lpf_project_inspect :: proc(binary, root: string, a: Allocator) -> (Lpf_Project_
 	dir, dir_err := os.make_directory_temp("", "plume-inspection-", a)
 	if dir_err != .None { return {}, false }
 	defer _ = os.remove_all(dir)
-	output := fsx.path_join(dir, "inspection.json", allocator = a)
+	output         := fsx.path_join(dir, "inspection.json", allocator = a)
 	file, file_err := os.create(output)
 	if file_err != .None { return {}, false }
 	args := [4]string {binary, "lpf", "--inspect-project", root}
 	child, child_err := os.process_start({
-		command = args[:], kill_tree = true, stdout = file,
-		stdin = os.null_file, stderr = os.null_file,
-	})
+			command = args[:], kill_tree = true, stdout = file,
+			stdin = os.null_file, stderr = os.null_file,
+		})
 	_ = os.close(file)
 	if child_err != .None { return {}, false }
 	defer _ = os.process_close(&child)
@@ -157,14 +162,18 @@ lpf_project_inspect :: proc(binary, root: string, a: Allocator) -> (Lpf_Project_
 	inspection, parsed := lpf_inspection_parse(transmute(string) body, root, a)
 	if !parsed { return {}, false }
 	seen := collections.map_make(string, bool, len(inspection.inputs), a)
+
 	for path in inspection.inputs {
 		if collections.map_set(&seen, path, true) != .None { return {}, false }
 	}
+
 	if !collections.map_has(&seen, root) || !collections.map_has(&seen, binary) ||
-		!collections.map_has(&seen, fsx.path_join(root, "lexicon.lex", sep = '/', allocator = a)) { return {}, false }
+	!collections.map_has(&seen, fsx.path_join(root, "lexicon.lex", sep = '/', allocator = a)) {return {}, false}
+
 	for pack in inspection.packs {
 		if pack != lpf_project_canonical(pack, a) || !collections.map_has(&seen, pack) { return {}, false }
 	}
+
 	return inspection, true
 }
 
@@ -177,7 +186,7 @@ lpf_project_document :: proc(root, path: string, a: Allocator = context.temp_all
 
 lpf_project_stamp :: proc(path: string, a: Allocator = context.temp_allocator) -> Lpf_Project_Stamp {
 	follow, follow_err := os.stat(path, a)
-	link, link_err := os.lstat(path, a)
+	link, link_err     := os.lstat(path, a)
 	return {follow_err, link_err, follow.type, link.type, follow.size,
 		follow.modification_time, follow.creation_time, link.creation_time}
 }
@@ -193,6 +202,7 @@ lpf_project_store :: proc(app: ^App, root: string, a: Allocator) -> string {
 	}
 	if !lpf_project_path(dir) { return "" }
 	probe := dir
+
 	for {
 		resolved := lpf_project_canonical(probe, a)
 		if resolved != "" {
@@ -203,10 +213,11 @@ lpf_project_store :: proc(app: ^App, root: string, a: Allocator) -> string {
 		if parent == "" || parent == probe { return "" }
 		probe = parent
 	}
+
 	if !fsx.private_dir(dir) { return "" }
 	canonical := lpf_project_canonical(dir, a)
 	if canonical == "" || canonical == root || vendor.analyzer_inside(canonical, root) { return "" }
-	key := blake3.hash(transmute([]u8) root)
+	key  := blake3.hash(transmute([]u8) root)
 	name := vendor.pins_format_hash(key, a)
 	if !lpf_project_digest(name) { return "" }
 	return fsx.path_join(canonical, name[7:], allocator = a)
@@ -238,7 +249,7 @@ lpf_project_view_free :: proc(view: ^Lpf_Project_View) {
 
 lpf_project_view_ready :: proc(raw: rawptr, _: u64) {
 	view := (^Lpf_Project_View)(raw)
-	app := view.app
+	app  := view.app
 	if !lpf_generation_current(app, view.generation) { lpf_project_view_free(view); return }
 	lpf_project_view_free(app.lpf.project_view)
 	app.lpf.project_view = view
@@ -251,18 +262,20 @@ lpf_project_view_ready :: proc(raw: rawptr, _: u64) {
 }
 
 lpf_project_publish :: proc(r: ^Lpf_Router, phase: Lpf_Project_Phase) {
-	c := r.catalog
-	p := r.project.inspection
-	heap := os.heap_allocator()
+	c         := r.catalog
+	p         := r.project.inspection
+	heap      := os.heap_allocator()
 	view, err := memory.new(Lpf_Project_View, heap)
 	if err != .None { return }
 	view^ = {app = c.app, generation = c.generation, phase = phase, arena = memory.growing_arena_make(heap)}
-	a := memory.growing_arena_allocator(&view.arena)
-	view.root, _ = strings.clone(p.root, a)
-	view.compiler, _ = strings.clone(p.compiler, a)
+	a    := memory.growing_arena_allocator(&view.arena)
+	view.root, _        = strings.clone(p.root, a)
+	view.compiler, _    = strings.clone(p.compiler, a)
 	view.fingerprint, _ = strings.clone(p.fingerprint, a)
-	view.packs, _ = memory.make_slice(string, len(p.packs), a)
+	view.packs, _       = memory.make_slice(string, len(p.packs), a)
+
 	for path, i in p.packs { view.packs[i], _ = strings.clone(path, a) }
+
 	if !ui.post(&c.app.main.state, lpf_project_view_ready, view) { lpf_project_view_free(view) }
 }
 
@@ -270,7 +283,7 @@ lpf_project_configure :: proc(r: ^Lpf_Router, cmd: Lpf_Cmd) {
 	p := &r.project
 	if cmd.path == "" { lpf_project_publish(r, .None); return }
 	p.arena = memory.growing_arena_make(os.heap_allocator())
-	a := memory.growing_arena_allocator(&p.arena)
+	a      := memory.growing_arena_allocator(&p.arena)
 	if cmd.project == .Builtins || cmd.project == .Revoke {
 		p.store = lpf_project_store(r.catalog.app, cmd.project_root, a)
 		phase: Lpf_Project_Phase = .Builtins
@@ -279,7 +292,7 @@ lpf_project_configure :: proc(r: ^Lpf_Router, cmd: Lpf_Cmd) {
 		return
 	}
 	p.opened, _ = strings.clone(cmd.path, a)
-	root := lpf_project_canonical(p.opened, a)
+	root       := lpf_project_canonical(p.opened, a)
 	if root == "" { lpf_project_publish(r, .None); return }
 	p.inspection.root = root
 	if !os.is_file(fsx.path_join(root, "lexicon.lex", allocator = a)) {
@@ -293,7 +306,7 @@ lpf_project_configure :: proc(r: ^Lpf_Router, cmd: Lpf_Cmd) {
 	p.inspection = inspection
 	if len(inspection.packs) == 0 { lpf_project_publish(r, .None); return }
 	p.store = lpf_project_store(r.catalog.app, root, a)
-	saved := lpf_project_grant_matches(p.store, inspection, a)
+	saved  := lpf_project_grant_matches(p.store, inspection, a)
 	if cmd.project == .Discover && saved { lpf_project_publish(r, .Saved); return }
 	allow := cmd.project == .Session || cmd.project == .Exact || (cmd.project == .Restore && saved)
 	if !allow || cmd.project_root != root || cmd.project_compiler != inspection.compiler || cmd.lang != inspection.fingerprint {
@@ -303,10 +316,12 @@ lpf_project_configure :: proc(r: ^Lpf_Router, cmd: Lpf_Cmd) {
 
 	p.stamps, _ = memory.make_slice(Lpf_Project_Stamp, len(inspection.inputs), a)
 	if len(p.stamps) != len(inspection.inputs) { lpf_project_publish(r, .Failed); return }
+
 	for path, i in inspection.inputs { p.stamps[i] = lpf_project_stamp(path) }
+
 	if cmd.project == .Exact {
 		record := lpf_project_grant_bytes(inspection, a)
-		if p.store == "" || !fsx.write_atomic(p.store, transmute([]u8) record, {private = true, flush = true}) {
+		if p.store == "" || !fsx.write_atomic(p.store, transmute([]u8) record, { private = true, flush = true }) {
 			lpf_project_publish(r, .Failed)
 			return
 		}
@@ -341,14 +356,17 @@ lpf_project_lost :: proc(r: ^Lpf_Router) {
 	lpf_endpoint_stop(ep)
 	lpf_endpoint_join(ep)
 	p.endpoint = nil
+
 	for endpoint, i in collections.to_slice(&r.endpoints) {
 		if endpoint == ep { _ = collections.unordered_remove(&r.endpoints, i); break }
 	}
+
 	for i := r.routes.count - 1; i >= 0; i -= 1 {
 		if r.routes.data[i].endpoint != ep { continue }
 		lpf_route_free(r.routes.data[i])
 		_ = collections.unordered_remove(&r.routes, i)
 	}
+
 	if r.entry.endpoint == ep {
 		memory.free(r.entry.folder, os.heap_allocator())
 		r.entry = {}
@@ -356,7 +374,7 @@ lpf_project_lost :: proc(r: ^Lpf_Router) {
 	memory.free(ep.analysis_root, os.heap_allocator())
 	memory.free(ep, os.heap_allocator())
 	forgot := lpf_project_forget(p.store)
-	_ = ui.post(&app.main.state, forgot ?lpf_project_stopped: lpf_project_stop_unsaved, app, r.catalog.generation)
+	_       = ui.post(&app.main.state, forgot ?lpf_project_stopped: lpf_project_stop_unsaved, app, r.catalog.generation)
 }
 
 lpf_project_stop_unsaved :: proc(raw: rawptr, generation: u64) {
@@ -377,34 +395,39 @@ lpf_project_poll :: proc(r: ^Lpf_Router) {
 	now := time.monotonic_now()
 	if time.to_milliseconds(time.monotonic_diff(p.last_check, now)) < 100 { return }
 	p.last_check = now
-	snapshot := p.inspection
+	snapshot    := p.inspection
 	if lpf_project_canonical(p.opened) != snapshot.root || lpf_project_binary(r.catalog, context.temp_allocator) != p.binary {
 		lpf_project_lost(r)
 		return
 	}
+
 	for route in collections.to_slice(&r.routes) {
 		if route.endpoint == p.endpoint && lpf_project_document(snapshot.root, route.spelled) != route.canonical {
 			lpf_project_lost(r)
 			return
 		}
 	}
+
 	// The periodic inspection also catches changes that preserve filesystem timestamps.
 	changed := time.to_milliseconds(time.monotonic_diff(p.last_inspection, now)) >= 5000
+
 	for path, i in snapshot.inputs {
 		stamp := lpf_project_stamp(path)
 		if stamp != p.stamps[i] {
 			p.stamps[i] = stamp
-			changed = true
+			changed     = true
 		}
 	}
+
 	if !changed { return }
 	p.last_inspection = now
-	fresh, ok := lpf_project_inspect(p.binary, snapshot.root, context.temp_allocator)
+	fresh, ok        := lpf_project_inspect(p.binary, snapshot.root, context.temp_allocator)
 	if !ok || fresh.compiler != snapshot.compiler || fresh.fingerprint != snapshot.fingerprint ||
-		len(fresh.inputs) != len(snapshot.inputs) {
+	len(fresh.inputs) != len(snapshot.inputs) {
 		lpf_project_lost(r)
 		return
 	}
+
 	for path, i in fresh.inputs {
 		if path != snapshot.inputs[i] { lpf_project_lost(r); return }
 	}

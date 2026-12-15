@@ -7,41 +7,45 @@ lpf_tr :: #import "std:devenv/lpf/transport"
 
 // Only the provider worker owns these slots. A preview retains the file, never the slot.
 Lpf_Action_Targets :: struct {
-	count: int,
+	count:    int,
 	bindings: [wire.MAX_ACTION_DOCUMENTS]wire.Action_Target_Document,
-	files: [wire.MAX_ACTION_DOCUMENTS]^Lpf_Action_File,
+	files:    [wire.MAX_ACTION_DOCUMENTS]^Lpf_Action_File,
 }
 
 // Re-resolve on Apply: the checked graph can change on disk while the preview is visible.
 // Compare bytes on this worker, never in the editor frame.
 lpf_action_same_plan :: proc(review, current: ^Lpf_Action_Reply) -> bool {
 	if len(review.previews) == 0 || len(review.previews) != len(current.previews) { return false }
+
 	for item, i in review.previews {
 		fresh := current.previews[i]
-		a, b := item.input, fresh.input
+		a, b  := item.input, fresh.input
 		if a.file != nil {
 			if b.file == nil || a.file.path != b.file.path || a.file.identity != b.file.identity ||
-				a.file.parent != b.file.parent || a.file.stamp != b.file.stamp ||
-			string(a.file.before) != string(b.file.before) || string(a.file.after) != string(b.file.after) { return false }
+			a.file.parent != b.file.parent || a.file.stamp != b.file.stamp ||
+			string(a.file.before) != string(b.file.before) || string(a.file.after) != string(b.file.after) {return false}
 		} else if b.file != nil || a.doc_id != b.doc_id || a.source != b.source || a.revision != b.revision {
 			return false
 		}
 		if len(item.ops) != len(fresh.ops) { return false }
+
 		for op, j in item.ops {
 			if op != fresh.ops[j] { return false }
 		}
 	}
+
 	return true
 }
 
 worker_action_targets_clear :: proc(w: ^Lpf_Worker) {
 	t := &w.action_targets
+
 	for file, i in t.files[:t.count] {
 		if file == nil { continue }
 		d := worker_find_doc_by_lpf(w, t.bindings[i].doc_id)
 		if d != nil && d.plume_id == 0 {
 			if w.sup.channel.ctrl != nil {
-				if lpf_tr.host_push(&w.sup.channel, {kind = .Doc_Close, doc_id = d.lpf_id}, nil) == .None {
+				if lpf_tr.host_push(&w.sup.channel, { kind = .Doc_Close, doc_id = d.lpf_id }, nil) == .None {
 					w.tx_frames += 1
 				} else {
 					// A leaked overlay can shadow a newer disk version on the next query.
@@ -53,6 +57,7 @@ worker_action_targets_clear :: proc(w: ^Lpf_Worker) {
 		}
 		lpf_action_file_release(file)
 	}
+
 	t^ = {}
 }
 
@@ -61,18 +66,22 @@ worker_action_targets_clear :: proc(w: ^Lpf_Worker) {
 worker_action_mirrors_complete :: proc(w: ^Lpf_Worker, expected: int) -> bool {
 	if expected == 0 { return true }
 	count := 0
+
 	for d in w.docs {
 		if d.active && d.plume_id != 0 { count += 1 }
 	}
+
 	return count == expected
 }
 
 worker_action_entry :: proc(w: ^Lpf_Worker) -> ^Lpf_Worker_Doc {
 	if w.entry_blocked || w.client == nil || w.client.entry_id == 0 ||
-	!wire.action_targets_enabled(w.action_caps) { return nil }
+	!wire.action_targets_enabled(w.action_caps) {return nil}
+
 	for d in w.docs {
 		if d.active && !d.action_synced { return nil }
 	}
+
 	return worker_find_doc_by_plume(w, w.client.entry_id)
 }
 
@@ -97,6 +106,7 @@ worker_action_bind :: proc(w: ^Lpf_Worker, origin: ^Lpf_Worker_Doc, relative: st
 	if !identity.valid { return .Target }
 	t := &w.action_targets
 	d: ^Lpf_Worker_Doc
+
 	for &existing in w.docs {
 		if !existing.active || existing.path == "" { continue }
 		if paths_same(path_clean(existing.path), path) {
@@ -104,9 +114,11 @@ worker_action_bind :: proc(w: ^Lpf_Worker, origin: ^Lpf_Worker_Doc, relative: st
 			d = &existing
 		} else if lpf_action_file_identity(existing.path) == identity { return .Target }
 	}
+
 	if d != nil {
 		capture := lpf_action_find_source(w.action_ticket, d.plume_id)
 		if !d.action_synced || capture.source != d.version || capture.revision != d.rev { return .Stale }
+
 		for binding in t.bindings[:t.count] { if binding.doc_id == d.lpf_id { return .Invalid } }
 	} else {
 		file, err := lpf_action_file_load(root, relative, remaining^)
@@ -124,7 +136,7 @@ worker_action_bind :: proc(w: ^Lpf_Worker, origin: ^Lpf_Worker_Doc, relative: st
 			lpf_action_file_release(file)
 			return .Preview_Limit
 		}
-		remaining^ -= len(file.before)
+		remaining^      -= len(file.before)
 		t.files[t.count] = file
 		d.rev, d.version, d.path, d.lang = 1, file.source, canonical, origin.lang
 		worker_send_doc_full(w, d, .Doc_Open)
@@ -146,6 +158,7 @@ worker_action_bind_targets :: proc(w: ^Lpf_Worker, request: wire.Msg_Header, pay
 	c.temp_allocator = memory.growing_arena_allocator(&scratch)
 	push_context c {
 		remaining := 64 * 1024 * 1024
+
 		for i in 0..<result.target_count {
 			if w.action_ticket.invalid.load(.Acquire) { return .Stale }
 			relative, valid := wire.action_target(result, i)

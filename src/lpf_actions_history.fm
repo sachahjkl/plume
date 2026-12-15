@@ -8,7 +8,7 @@ text :: #import "text"
 
 Workspace_History_Move :: struct {
 	revision: u64,
-	reverse: Step,
+	reverse:  Step,
 }
 
 Lpf_Action_Commit :: struct {
@@ -24,14 +24,14 @@ lpf_action_disk_version_new :: proc(app: ^App, file: ^Lpf_Action_File, before: b
 	if before {
 		current, _ := collections.map_get(index, file.path)
 		if current != nil && current.identity == file.identity && current.stamp == file.stamp &&
-			current.file.parent == file.parent {
+		current.file.parent == file.parent {
 			current.refs += 1
 			return current
 		}
 	}
 	version, _ := memory.new(Lpf_Action_Disk_Version, os.heap_allocator())
 	if version == nil { return nil }
-	version^ = {refs = 1, index = index, file = lpf_action_file_retain(file), contents = before ? file.before : file.after}
+	version^ = {refs = 1, index = index, file = lpf_action_file_retain(file), contents = before ?file.before: file.after}
 	if before { version.identity, version.stamp = file.identity, file.stamp }
 	return version
 }
@@ -41,7 +41,7 @@ lpf_action_disk_version_release :: proc(version: ^Lpf_Action_Disk_Version) {
 	if version == nil { return }
 	version.refs -= 1
 	if version.refs != 0 { return }
-	path := version.file.path
+	path       := version.file.path
 	current, _ := collections.map_get(version.index, path)
 	if current == version { _ = collections.map_remove(version.index, path) }
 	lpf_action_file_release(version.file)
@@ -58,26 +58,30 @@ workspace_history_release :: proc(group: ^Workspace_History) {
 	group.refs -= 1
 	if group.refs != 0 { return }
 	heap := os.heap_allocator()
+
 	for versions in group.disk_versions {
 		lpf_action_disk_version_release(versions.before)
 		lpf_action_disk_version_release(versions.after)
 	}
+
 	memory.free_slice(group.disk_versions, heap)
+
 	for file in group.files { lpf_action_file_release(file) }
+
 	memory.free_slice(group.files, heap)
 	memory.free_slice(group.members, heap)
 	memory.free(group, heap)
 }
 
 workspace_history_new :: proc(app: ^App, reply: ^Lpf_Action_Reply, files: int) -> ^Workspace_History {
-	heap := os.heap_allocator()
+	heap     := os.heap_allocator()
 	group, _ := memory.new(Workspace_History, heap)
 	if group == nil { return nil }
-	group.refs = 1
-	open := len(reply.previews) - files
+	group.refs    = 1
+	open         := len(reply.previews) - files
 	members, err := memory.make_slice(u32, max(open, 1), heap)
 	if err != .None { workspace_history_release(group); return nil }
-	group.members = members
+	group.members     = members
 	closed, file_err := memory.make_slice(^Lpf_Action_File, files, heap)
 	if file_err != .None { workspace_history_release(group); return nil }
 	group.files = closed
@@ -85,10 +89,11 @@ workspace_history_new :: proc(app: ^App, reply: ^Lpf_Action_Reply, files: int) -
 	if version_err != .None { workspace_history_release(group); return nil }
 	group.disk_versions = versions
 	if open == 0 {
-		group.anchor = reply.ticket.doc_id
+		group.anchor     = reply.ticket.doc_id
 		group.members[0] = group.anchor
 	}
 	doc_index, file_index := 0, 0
+
 	for target in reply.previews {
 		if target.input.file == nil {
 			group.members[doc_index] = target.input.doc_id
@@ -96,22 +101,23 @@ workspace_history_new :: proc(app: ^App, reply: ^Lpf_Action_Reply, files: int) -
 		} else {
 			file := target.input.file
 			group.files[file_index] = lpf_action_file_retain(file)
-			versions := &group.disk_versions[file_index]
+			versions       := &group.disk_versions[file_index]
 			versions.before = lpf_action_disk_version_new(app, file, before = true)
-			versions.after = lpf_action_disk_version_new(app, file, before = false)
+			versions.after  = lpf_action_disk_version_new(app, file, before = false)
 			if versions.before == nil || versions.after == nil { workspace_history_release(group); return nil }
 			file_index += 1
 		}
 	}
+
 	return group
 }
 
 doc_history_command :: proc(app: ^App, d: ^Doc, redo: bool) {
-	from := redo ? &d.redo : &d.undo
+	from := redo ? & d.redo: &d.undo
 	if from.count == 0 { return }
 	group := from.data[from.count - 1].workspace
 	if group == nil {
-		if redo ? doc_redo(d) : doc_undo(d) { after_command(app, d) }
+		if redo ?doc_redo(d): doc_undo(d) { after_command(app, d) }
 		return
 	}
 	if len(group.files) != 0 {
@@ -138,10 +144,11 @@ workspace_history_move :: proc(app: ^App, group: ^Workspace_History, redo: bool)
 	defer {
 		for move in pending { step_free(move.reverse) }
 	}
+
 	for &move, index in pending {
 		d := doc_by_id(app, group.members[index])
 		if d == nil || !doc_writable(d) { return false }
-		from, to := redo ? &d.redo : &d.undo, redo ? &d.undo : &d.redo
+		from, to := redo ? & d.redo: &d.undo, redo ? & d.undo: &d.redo
 		if from.count == 0 { return false }
 		head := from.data[from.count - 1]
 		if head.workspace != group || head.expected != d.version { return false }
@@ -154,6 +161,7 @@ workspace_history_move :: proc(app: ^App, group: ^Workspace_History, redo: bool)
 		}
 		if collections.array_reserve(to, to.count + 1) != .None { return false }
 	}
+
 	if len(group.files) != 0 {
 		transaction := lpf_action_transaction_new(app, group, redo)
 		if transaction == nil { return false }
@@ -173,19 +181,20 @@ workspace_history_moves_current :: proc(app: ^App, group: ^Workspace_History, re
 	for move, index in moves {
 		d := doc_by_id(app, group.members[index])
 		if d == nil || !doc_writable(d) || move.revision != d.revision { return false }
-		from := redo ? &d.redo : &d.undo
+		from := redo ? & d.redo: &d.undo
 		if from.count == 0 { return false }
 		head := from.data[from.count - 1]
 		if head.workspace != group || head.expected != d.version { return false }
 		if d.id != group.anchor && !history_selection_current(d, move.reverse) { return false }
 	}
+
 	return true
 }
 
 workspace_history_publish :: proc(app: ^App, group: ^Workspace_History, redo: bool, moves: []Workspace_History_Move) {
 	for &move, index in moves {
-		d := doc_by_id(app, group.members[index])
-		from, to := redo ? &d.redo : &d.undo, redo ? &d.undo : &d.redo
+		d        := doc_by_id(app, group.members[index])
+		from, to := redo ? & d.redo: &d.undo, redo ? & d.undo: &d.redo
 		if d.id == group.anchor {
 			step, _ := collections.pop(from)
 			collections.append(to, step)
@@ -193,12 +202,13 @@ workspace_history_publish :: proc(app: ^App, group: ^Workspace_History, redo: bo
 			continue
 		}
 		move.reverse.workspace = group
-		move.reverse.expected = text.retain(from.data[from.count - 1].version)
+		move.reverse.expected  = text.retain(from.data[from.count - 1].version)
 		history_move_prepared(d, from, to, move.reverse)
 		move.reverse = {}
 		collections.clear(&d.folds)
 		d.parameters.count = 0
 	}
+
 	for id in group.members { if id != group.anchor { after_command(app, doc_by_id(app, id)) } }
 }
 
@@ -220,6 +230,7 @@ lpf_action_targets_current :: proc(app: ^App, reply: ^Lpf_Action_Reply) -> bool 
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -230,7 +241,9 @@ lpf_action_commit :: proc(app: ^App, reply: ^Lpf_Action_Reply) -> bool {
 	}
 	if !lpf_action_targets_current(app, reply) { return false }
 	files := 0
+
 	for target in reply.previews { if target.input.file != nil { files += 1 } }
+
 	group: ^Workspace_History
 	if len(reply.previews) > 1 || files != 0 {
 		group = workspace_history_new(app, reply, files)
@@ -273,6 +286,7 @@ lpf_action_commit_prepare :: proc(app: ^App, reply: ^Lpf_Action_Reply, group: ^W
 		commit.steps[0] = {workspace = workspace_history_retain(group), expected = text.retain(d.version)}
 		return true
 	}
+
 	for target, i in reply.previews {
 		if target.input.file != nil { continue }
 		d := lpf_action_target(app, target.input)
@@ -281,11 +295,12 @@ lpf_action_commit_prepare :: proc(app: ^App, reply: ^Lpf_Action_Reply, group: ^W
 		if !ok { return false }
 		if group != nil {
 			step.workspace = workspace_history_retain(group)
-			step.expected = text.retain(target.candidate)
+			step.expected  = text.retain(target.candidate)
 		}
 		commit.steps[i] = step
 		if collections.array_reserve(&d.undo, d.undo.count + 1) != .None { return false }
 	}
+
 	return true
 }
 
@@ -294,30 +309,36 @@ lpf_action_commit_current :: proc(app: ^App, reply: ^Lpf_Action_Reply, commit: ^
 	!lpf_generation_current(app, reply.ticket.generation) || lpf_action_target(app, reply.ticket.origin) == nil {
 		return false
 	}
+
 	for target, i in reply.previews {
 		if target.input.file != nil { continue }
 		d := lpf_action_target(app, target.input)
 		if d == nil || !history_selection_current(d, commit.steps[i]) { return false }
 	}
+
 	return true
 }
 
 lpf_action_commit_publish :: proc(app: ^App, reply: ^Lpf_Action_Reply, group: ^Workspace_History, commit: ^Lpf_Action_Commit) {
 	if group != nil && group.anchor != 0 {
 		d := doc_by_id(app, group.anchor)
+
 		for step in collections.to_slice(&d.redo) { step_free(step) }
+
 		collections.clear(&d.redo)
 		history_add_undo(d, commit.steps[0])
 		commit.steps[0] = {}
 		doc_break_group(d)
 		return
 	}
+
 	for target, i in reply.previews {
 		if target.input.file != nil { continue }
 		d := doc_by_id(app, target.input.doc_id)
 		history_publish_action(d, commit.steps[i], target)
 		commit.steps[i] = {}
 	}
+
 	for target in reply.previews {
 		if target.input.file != nil { continue }
 		d := doc_by_id(app, target.input.doc_id)
@@ -325,8 +346,9 @@ lpf_action_commit_publish :: proc(app: ^App, reply: ^Lpf_Action_Reply, group: ^W
 		lpf_timing_begin(app, d)
 		_ = reply.refs.add(1, .Relaxed)
 		lpf_enqueue(app, {kind = .Edit_Doc, doc_id = d.id, rev = d.revision, base_rev = target.input.revision,
-			version = text.retain(d.version), edits = target.ops, action_reply = reply})
+				version = text.retain(d.version), edits = target.ops, action_reply = reply})
 		doc_changed_local(app, d)
 	}
+
 	app.follow_caret = true
 }

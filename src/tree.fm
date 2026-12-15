@@ -63,7 +63,7 @@ git_status_clear :: proc(g: ^Git_Status) {
 // The folder of the tree and of find in files; its panel shown.
 folder_set :: proc(app: ^App, path: string, explicit: bool = false) {
 	if app.folder != path { lpf_entry_clear(app) }
-	heap := os.heap_allocator()
+	heap    := os.heap_allocator()
 	project := path if explicit else ""
 	if project != app.lpf.project_folder {
 		lpf_action_transaction_cancel(app)

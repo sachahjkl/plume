@@ -11,9 +11,9 @@ VIEW_NATIVE_PACKS :: "native_packs"
 
 lpf_project_register :: proc(app: ^App) {
 	ui.view_register(&app.views, VIEW_NATIVE_PACKS, lpf_project_dialog, ui.View_Options {
-		title = i18n.later("Native analyzer packs"), icon = lucide.SHIELD, home = .Dialog,
-		dialog = {width_em = 43, no_header = true},
-	})
+			title = i18n.later("Native analyzer packs"), icon = lucide.SHIELD, home = .Dialog,
+			dialog = {width_em = 43, no_header = true},
+		})
 }
 
 lpf_project_status :: proc(app: ^App, height: f32) {
@@ -21,15 +21,15 @@ lpf_project_status :: proc(app: ^App, height: f32) {
 	p := app.lpf.project_view
 	if p == nil || !lpf_generation_current(app, p.generation) || (p.phase != .Active && p.phase != .Starting) { return }
 	if ui.button("project_status", icon = lucide.SHIELD, o = {
-		face = .Ghost, height = height, icon_font = ui.lucide_icons(), icon_color = ui.color("good text"),
-		tip = tr("Manage native analyzer packs"),
-	}).clicked { ui.view_open(&app.views, VIEW_NATIVE_PACKS, app) }
+			face = .Ghost, height = height, icon_font = ui.lucide_icons(), icon_color = ui.color("good text"),
+			tip = tr("Manage native analyzer packs"),
+		}).clicked {ui.view_open(&app.views, VIEW_NATIVE_PACKS, app)}
 }
 
 lpf_project_dialog :: proc(v: ^ui.View, app: ^App) {
 	p := app.lpf.project_view
 	if p == nil || !lpf_generation_current(app, p.generation) { ui.view_end(v, 0); return }
-	em := ui.font_size()
+	em     := ui.font_size()
 	review := p.phase == .Review
 	failed := p.phase == .Failed
 	if ui.dialog_body("project_review") {
@@ -40,12 +40,12 @@ lpf_project_dialog :: proc(v: ^ui.View, app: ^App) {
 			ui.next({width = ui.fill(), height = ui.children_sum()})
 			if ui.row(id = "###heading") {
 				ui.next({width = ui.px(em * 2.6), height = ui.px(em * 2.6), font_size = em * 1.9,
-					font = ui.lucide_icons(), text_align = .Center, text_pad = 0, fg = ui.color("warn text")})
+						font = ui.lucide_icons(), text_align = .Center, text_pad = 0, fg = ui.color("warn text")})
 				ui.label(lucide.SHIELD)
 				ui.space(0.45)
 				ui.next({width = ui.fill(), height = ui.children_sum()})
 				if ui.column(id = "###summary") {
-					if ui.style({font = ui.styled_face(ui.text_face(.Interface), true, false), font_size = em * 1.32}) {
+					if ui.style({ font = ui.styled_face(ui.text_face(.Interface), true, false), font_size = em * 1.32 }) {
 						lpf_project_text("###decision", review ?tr("Allow Formula to run native code?"): tr("Native code is enabled"))
 					}
 					ui.space(0.35)
@@ -54,7 +54,7 @@ lpf_project_dialog :: proc(v: ^ui.View, app: ^App) {
 			}
 			ui.space(1)
 			ui.next({width = ui.fill(), height = ui.children_sum(), axis = .Y, bg = ui.color("well"), radius = em * 0.6})
-			if ui.parent(ui.build_box({.Draw_Background, .Draw_Border}, "###paths")) {
+			if ui.parent(ui.build_box({ .Draw_Background, .Draw_Border }, "###paths")) {
 				ui.space(0.8)
 				lpf_project_path_row("###folder", tr("Project folder"), lucide.FOLDER, p.root, em)
 				ui.space(0.8)
@@ -78,19 +78,19 @@ lpf_project_dialog :: proc(v: ^ui.View, app: ^App) {
 		choice: Lpf_Project_Decision
 		if failed {
 			if ui.button("project_close", tr("Close")).clicked { ui.view_end(v, 0); return }
-			if !ui.button("project_retry", tr("Inspect again"), o = {intent = .Primary}).clicked { return }
+			if !ui.button("project_retry", tr("Inspect again"), o = { intent = .Primary }).clicked { return }
 			choice = .Review
 		} else if review {
 			if ui.button("project_builtins", tr("Use built-in checks")).clicked {
 				choice = .Builtins
 			} else {
 				label := p.remember ?tr("Allow these exact versions"): tr("Allow for this session")
-				if !ui.button("project_session", label, o = {intent = .Primary}).clicked { return }
+				if !ui.button("project_session", label, o = { intent = .Primary }).clicked { return }
 				choice = p.remember ? .Exact: .Session
 			}
 		} else {
 			if ui.button("project_close", tr("Close")).clicked { ui.view_end(v, 0); return }
-			if !ui.button("project_revoke", tr("Revoke permission"), o = {intent = .Danger}).clicked { return }
+			if !ui.button("project_revoke", tr("Revoke permission"), o = { intent = .Danger }).clicked { return }
 			choice = .Revoke
 		}
 		ui.view_end(v, 0)
@@ -110,19 +110,19 @@ lpf_project_path_row :: proc(id, caption, icon, path: string, em: f32) {
 	if ui.row(id = id) {
 		ui.space(0.35)
 		ui.next({width = ui.px(em * 2.6), height = ui.px(em * 2.6), font_size = em * 1.4,
-			font = ui.lucide_icons(), text_align = .Center, text_pad = 0, fg = ui.color("accent")})
+				font = ui.lucide_icons(), text_align = .Center, text_pad = 0, fg = ui.color("accent")})
 		ui.label(icon)
 		ui.space(0.45)
 		ui.next({width = ui.fill(), height = ui.children_sum()})
 		if ui.column(id = "###identity") {
-			if ui.style({font_size = em * 0.9, fg = ui.color("weak text")}) {
+			if ui.style({ font_size = em * 0.9, fg = ui.color("weak text") }) {
 				lpf_project_text("###kind", caption)
 			}
-			if ui.style({font = ui.styled_face(ui.text_face(.Interface), true, false), font_size = em * 1.12}) {
+			if ui.style({ font = ui.styled_face(ui.text_face(.Interface), true, false), font_size = em * 1.12 }) {
 				lpf_project_text("###name", filepath.base_name(path))
 			}
 			ui.space(0.25)
-			if ui.style({font = ui.text_face(.Mono), font_size = em * 0.92}) {
+			if ui.style({ font = ui.text_face(.Mono), font_size = em * 0.92 }) {
 				lpf_project_text("###path", path)
 			}
 		}
@@ -133,7 +133,7 @@ lpf_project_path_row :: proc(id, caption, icon, path: string, em: f32) {
 lpf_project_text :: proc(id, text: string) {
 	// Paths can contain the label delimiter. Keep their bytes separate from the control ID.
 	ui.next({width = ui.fill(), height = ui.text_size(), text_pad = 0})
-	box := ui.build_box({.Draw_Text, .Text_Wrap, .No_Text_Trunc}, id)
+	box        := ui.build_box({.Draw_Text, .Text_Wrap, .No_Text_Trunc}, id)
 	box.text, _ = strings.clone(text, ui.frame_allocator())
-	if ui.a11y_wanted() { ui.a11y_set(box, {name = text}) }
+	if ui.a11y_wanted() { ui.a11y_set(box, { name = text }) }
 }

@@ -29,7 +29,7 @@ Lpf_Action_File_Disk :: struct {
 	dir_fd, file_fd, stage_fd: i32,
 	root_len: int,
 	identity, parent, replacement: Lpf_Action_File_Identity,
-	original: linux.File_Status,
+	original:   linux.File_Status,
 	keep_stage: bool,
 }
 
@@ -56,18 +56,19 @@ lpf_action_fd_identity :: proc(fd: i32) -> Lpf_Action_File_Identity {
 @(private = "file")
 lpf_action_mount :: proc(fd: i32) -> u64 {
 	status: linux.Statx
-	if linux.statx(fd, "", {.EMPTY_PATH}, {.MNT_ID}, &status) != .NONE || .MNT_ID not_in status.mask { return 0 }
+	if linux.statx(fd, "", { .EMPTY_PATH }, { .MNT_ID }, &status) != .NONE || .MNT_ID not_in status.mask { return 0 }
 	return status.mnt_id
 }
 
 @(private = "file")
 lpf_action_open_parent :: proc(path: string, root_len: int) -> i32 {
-	parent := filepath.parent(path)
+	parent  := filepath.parent(path)
 	fd, err := linux.openat(linux.AT_FDCWD, "/", {.PATH, .DIRECTORY, .CLOEXEC})
 	if err != .NONE { return -1 }
 	mount: u64
 	if root_len == 1 { mount = lpf_action_mount(fd) }
 	start := 1
+
 	for end in 1..=len(parent) {
 		if end < len(parent) && parent[end] != '/' { continue }
 		if end == start && end == len(parent) { break }
@@ -83,6 +84,7 @@ lpf_action_open_parent :: proc(path: string, root_len: int) -> i32 {
 			return -1
 		}
 	}
+
 	return fd
 }
 
@@ -102,7 +104,7 @@ lpf_action_open_regular :: proc(dir: i32, name: cstring, write: bool) -> (i32, l
 	// Opening the descriptor's inode cannot open a FIFO or device substituted at the original name.
 	pin := fmt.to_string("/proc/self/fd/{}", entry, allocator = context.temp_allocator)
 	flags: linux.Open_Flags = {.CLOEXEC}
-	if write { flags += {.RDWR} }
+	if write { flags += { .RDWR } }
 	fd, open_err := linux.openat(linux.AT_FDCWD, lpf_action_cname(pin), flags)
 	if open_err != .NONE {
 		if write && (open_err == .EACCES || open_err == .EPERM || open_err == .EROFS) { return -1, {}, .Read_Only }
@@ -139,10 +141,10 @@ lpf_action_disk_close :: proc(disk: ^Lpf_Action_File_Disk) {
 @(private = "file")
 lpf_action_status_same :: proc(a, b: linux.File_Status, exchanged: bool = false) -> bool {
 	return lpf_action_status_identity(a) == lpf_action_status_identity(b) &&
-		a.size == b.size && a.mode == b.mode && a.user_id == b.user_id && a.group_id == b.group_id &&
-		a.link_count == b.link_count && a.modification_seconds == b.modification_seconds &&
-		a.modification_nanoseconds == b.modification_nanoseconds &&
-		(exchanged || (a.change_seconds == b.change_seconds && a.change_nanoseconds == b.change_nanoseconds))
+	a.size == b.size && a.mode == b.mode && a.user_id == b.user_id && a.group_id == b.group_id &&
+	a.link_count == b.link_count && a.modification_seconds == b.modification_seconds &&
+	a.modification_nanoseconds == b.modification_nanoseconds &&
+	(exchanged || (a.change_seconds == b.change_seconds && a.change_nanoseconds == b.change_nanoseconds))
 }
 
 @(private = "file")
@@ -151,12 +153,14 @@ lpf_action_read_fd :: proc(fd: i32, status: linux.File_Status, limit: int, a: Al
 	buf, err := memory.make_slice(u8, int(status.size), a)
 	if err != .None { return nil, .IO }
 	read := 0
+
 	for read < len(buf) {
 		n := linux.read_bytes_at(fd, buf[read:], i64(read))
 		if n == -i64(linux.Errno.EINTR) { continue }
 		if n <= 0 { break }
 		read += int(n)
 	}
+
 	after: linux.File_Status
 	if read != len(buf) || linux.file_status_fd(fd, &after) != 0 || !lpf_action_status_same(status, after) {
 		memory.free(buf, a)
@@ -180,7 +184,7 @@ lpf_action_entry_matches :: proc(dir: i32, name: cstring, identity: Lpf_Action_F
 	if err != .None { return false }
 	defer _ = linux.close(fd)
 	if lpf_action_status_identity(status) != identity ||
-		(original != nil && !lpf_action_status_same(status, original^, exchanged)) { return false }
+	(original != nil && !lpf_action_status_same(status, original^, exchanged)) {return false}
 	data, read_err := lpf_action_read_fd(fd, status, len(expected), os.heap_allocator())
 	defer memory.free(data, os.heap_allocator())
 	return read_err == .None && string(data) == string(expected)
@@ -198,7 +202,7 @@ lpf_action_disk_read :: proc(disk: ^Lpf_Action_File_Disk, limit: int, a: Allocat
 
 lpf_action_disk_matches :: proc(disk: ^Lpf_Action_File_Disk, expected: []u8) -> bool {
 	return lpf_action_parent_current(disk) &&
-		lpf_action_entry_matches(disk.dir_fd, disk.name, disk.identity, expected, &disk.original)
+	lpf_action_entry_matches(disk.dir_fd, disk.name, disk.identity, expected, &disk.original)
 }
 
 @(private = "file")
@@ -223,28 +227,30 @@ lpf_action_keep_mode :: proc(disk: ^Lpf_Action_File_Disk, fd: i32) -> bool {
 
 lpf_action_disk_stage :: proc(disk: ^Lpf_Action_File_Disk, output: []u8) -> bool {
 	serial := lpf_action_stage_serial.add(1, .Relaxed)
-	name := fmt.to_string(".plume-action-{}-{}", os.pid(), serial, allocator = context.temp_allocator)
-	cname := lpf_action_cname(name)
+	name   := fmt.to_string(".plume-action-{}-{}", os.pid(), serial, allocator = context.temp_allocator)
+	cname  := lpf_action_cname(name)
 	if mkdirat(disk.dir_fd, cname, 0o700) != 0 { return false }
 	disk.stage_dir = cname
-	dir, dir_err := linux.openat(disk.dir_fd, cname, {.DIRECTORY, .NOFOLLOW, .CLOEXEC})
+	dir, dir_err  := linux.openat(disk.dir_fd, cname, {.DIRECTORY, .NOFOLLOW, .CLOEXEC})
 	if dir_err != .NONE { return false }
 	disk.stage_fd = dir
-	fd, err := linux.openat(dir, LPF_ACTION_STAGE_FILE, {.CREAT, .EXCL, .WRONLY, .CLOEXEC}, transmute(linux.Mode)(u32(0o600)))
+	fd, err      := linux.openat(dir, LPF_ACTION_STAGE_FILE, {.CREAT, .EXCL, .WRONLY, .CLOEXEC}, transmute(linux.Mode)(u32(0o600)))
 	if err != .NONE { return false }
 	defer _ = linux.close(fd)
 	written := 0
+
 	for written < len(output) {
 		n := linux.write_bytes(fd, output[written:])
 		if n == -i64(linux.Errno.EINTR) { continue }
 		if n <= 0 { return false }
 		written += int(n)
 	}
+
 	if !lpf_action_keep_mode(disk, fd) || linux.file_sync(fd) != 0 { return false }
 	status: linux.File_Status
 	old := disk.original
 	if linux.file_status_fd(fd, &status) != 0 || status.mode != old.mode ||
-		status.user_id != old.user_id || status.group_id != old.group_id { return false }
+	status.user_id != old.user_id || status.group_id != old.group_id {return false}
 	disk.replacement = lpf_action_status_identity(status)
 	return true
 }
@@ -261,11 +267,11 @@ lpf_action_disk_publish :: proc(disk: ^Lpf_Action_File_Disk, expected, output: [
 	// The exchange leaves the displaced inode available for validation and recovery.
 	if lpf_action_entry_matches(disk.stage_fd, LPF_ACTION_STAGE_FILE, disk.identity, expected, &disk.original, true) {
 		if lpf_action_parent_current(disk) &&
-			lpf_action_entry_matches(disk.dir_fd, disk.name, disk.replacement, output) { return .None, true, false }
+		lpf_action_entry_matches(disk.dir_fd, disk.name, disk.replacement, output) {return .None, true, false}
 		return .Conflict, true, false
 	}
 	// A writer raced the exchange. Put back the entry we displaced if our output still owns the name.
-	restored := lpf_action_entry_matches(disk.dir_fd, disk.name, disk.replacement, output) && lpf_action_disk_exchange(disk)
+	restored       := lpf_action_entry_matches(disk.dir_fd, disk.name, disk.replacement, output) && lpf_action_disk_exchange(disk)
 	disk.keep_stage = !restored
 	return .Conflict, false, !restored
 }
@@ -285,6 +291,6 @@ lpf_action_disk_restore :: proc(disk: ^Lpf_Action_File_Disk, expected, output: [
 
 lpf_action_disk_published :: proc(disk: ^Lpf_Action_File_Disk, expected, output: []u8) -> bool {
 	return lpf_action_parent_current(disk) &&
-		lpf_action_entry_matches(disk.stage_fd, LPF_ACTION_STAGE_FILE, disk.identity, expected, &disk.original, true) &&
-		lpf_action_entry_matches(disk.dir_fd, disk.name, disk.replacement, output)
+	lpf_action_entry_matches(disk.stage_fd, LPF_ACTION_STAGE_FILE, disk.identity, expected, &disk.original, true) &&
+	lpf_action_entry_matches(disk.dir_fd, disk.name, disk.replacement, output)
 }

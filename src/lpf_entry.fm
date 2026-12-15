@@ -19,35 +19,35 @@ Lpf_Entry :: struct {
 Lpf_Entry_Post :: struct {
 	app: ^App,
 	generation, serial: u64,
-	id: u32,
+	id:       u32,
 	rejected: bool,
 }
 
 Lpf_Entry_Route :: struct {
-	id: u32,
-	serial: u64,
-	folder: string,
-	row: ^Lpf_Association,
+	id:       u32,
+	serial:   u64,
+	folder:   string,
+	row:      ^Lpf_Association,
 	endpoint: ^Lpf_Endpoint,
 }
 
 lpf_entry_available :: proc(app: ^App, d: ^Doc) -> bool {
 	return app.lpf.started && app.folder != "" && d != nil && d.state == .Ready &&
-		d.version != nil && !d.results && d.path != "" && app.lpf.entry.requested != d.id
+	d.version != nil && !d.results && d.path != "" && app.lpf.entry.requested != d.id
 }
 
 lpf_entry_send :: proc(app: ^App) {
-	entry := app.lpf.entry
+	entry     := app.lpf.entry
 	folder, _ := strings.clone(app.folder, os.heap_allocator())
 	lpf_enqueue(app, {kind = .Configure, rev = app.lpf.generation, doc_id = entry.requested, path = folder,
-		entry_change = true, entry_serial = entry.serial})
+			entry_change = true, entry_serial = entry.serial})
 }
 
 lpf_entry_choose :: proc(app: ^App, d: ^Doc) {
 	if !lpf_entry_available(app, d) { return }
 	lpf_actions_cancel(app)
 	app.lpf.entry.requested = d.id
-	app.lpf.entry.serial += 1
+	app.lpf.entry.serial   += 1
 	lpf_entry_send(app)
 }
 
@@ -66,14 +66,14 @@ lpf_entry_status :: proc(app: ^App, height: f32) {
 	if d == nil { return }
 	tip := fmt.to_string(tr("Project entry: {}"), d.path, allocator = context.temp_allocator)
 	if ui.button("project_entry_status", filepath.base_name(d.path), lucide.FILE_CODE, {
-		face = .Ghost, height = height, icon_font = ui.lucide_icons(), tip = tip,
-	}).clicked { lpf_entry_clear(app) }
+			face = .Ghost, height = height, icon_font = ui.lucide_icons(), tip = tip,
+		}).clicked {lpf_entry_clear(app)}
 }
 
 lpf_entry_ready :: proc(raw: rawptr, _: u64) {
 	m := (^Lpf_Entry_Post)(raw)
 	defer memory.free(m, os.heap_allocator())
-	app := m.app
+	app   := m.app
 	entry := &app.lpf.entry
 	if m.serial != entry.serial || !lpf_generation_current(app, m.generation) { return }
 	entry.requested, entry.active = m.id, m.id
@@ -82,7 +82,7 @@ lpf_entry_ready :: proc(raw: rawptr, _: u64) {
 }
 
 lpf_entry_publish :: proc(r: ^Lpf_Router, rejected: bool = false) {
-	c := r.catalog
+	c      := r.catalog
 	m, err := memory.new(Lpf_Entry_Post, os.heap_allocator())
 	if err != .None { return }
 	m^ = {app = c.app, generation = c.generation, serial = r.entry.serial, id = r.entry.id, rejected = rejected}
@@ -105,17 +105,19 @@ lpf_entry_same_tool :: proc(entry: ^Lpf_Entry_Route, row: ^Lpf_Association) -> b
 }
 
 lpf_entry_replace :: proc(r: ^Lpf_Router, next: Lpf_Entry_Route) {
-	old := r.entry
+	old    := r.entry
 	r.entry = next
 	if old.endpoint != nil && old.endpoint != next.endpoint && old.endpoint.project_root != "" {
 		lpf_dispatch(old.endpoint, {kind = .Configure})
 	}
-	if next.endpoint != nil { lpf_dispatch(next.endpoint, {kind = .Configure, doc_id = next.id}) }
+	if next.endpoint != nil { lpf_dispatch(next.endpoint, { kind = .Configure, doc_id = next.id }) }
+
 	for &route in collections.to_slice(&r.routes) {
 		if lpf_entry_same_tool(&old, route.row) || lpf_entry_same_tool(&r.entry, route.row) {
 			_ = lpf_route_reassign(r, &route)
 		}
 	}
+
 	heap := os.heap_allocator()
 	memory.free(old.folder, heap)
 	ep := old.endpoint
@@ -135,7 +137,7 @@ lpf_entry_configure :: proc(r: ^Lpf_Router, cmd: Lpf_Cmd) {
 	r.entry.serial = cmd.entry_serial
 	if cmd.doc_id == 0 { lpf_entry_reset(r); return }
 	index := lpf_route_index(r, cmd.doc_id)
-	root := lpf_project_canonical(cmd.path)
+	root  := lpf_project_canonical(cmd.path)
 	if index < 0 || root == "" { lpf_entry_publish(r, true); return }
 	route := &r.routes.data[index]
 	if route.row == nil || lpf_entry_document(root, route.spelled) == "" { lpf_entry_publish(r, true); return }
@@ -152,15 +154,16 @@ lpf_entry_configure :: proc(r: ^Lpf_Router, cmd: Lpf_Cmd) {
 
 lpf_entry_complete :: proc(r: ^Lpf_Router) -> bool {
 	entry := &r.entry
-	root := entry.endpoint.analysis_root
+	root  := entry.endpoint.analysis_root
 	if root == "" || lpf_project_canonical(entry.folder) != root { return false }
-	spelled_root := path_clean(root)
+	spelled_root   := path_clean(root)
 	spelled_folder := path_clean(entry.folder)
-	seen := collections.map_make(string, bool, r.routes.count, context.temp_allocator)
+	seen  := collections.map_make(string, bool, r.routes.count, context.temp_allocator)
 	found := false
+
 	for route in collections.to_slice(&r.routes) {
 		if !lpf_entry_same_tool(entry, route.row) { continue }
-		path := lpf_entry_document(root, route.spelled)
+		path   := lpf_entry_document(root, route.spelled)
 		synced := path != "" && route.endpoint == entry.endpoint && route.canonical == path
 		if route.endpoint == entry.endpoint && !synced { return false }
 		if route.id == entry.id {
@@ -174,8 +177,9 @@ lpf_entry_complete :: proc(r: ^Lpf_Router) -> bool {
 		if !route.dirty { continue }
 		spelled := path_clean(route.spelled)
 		if path != "" || lpf_entry_spelled_inside(spelled, spelled_folder) ||
-			lpf_entry_spelled_inside(spelled, spelled_root) ||
-			vendor.analyzer_inside(lpf_project_canonical(filepath.parent(route.spelled)), root) { return false }
+		lpf_entry_spelled_inside(spelled, spelled_root) ||
+		vendor.analyzer_inside(lpf_project_canonical(filepath.parent(route.spelled)), root) {return false}
 	}
+
 	return found
 }

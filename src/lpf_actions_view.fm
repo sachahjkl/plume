@@ -31,8 +31,8 @@ lpf_actions_keys :: proc(app: ^App) -> bool {
 	if s.phase == .Listed && len(s.items) > 0 {
 		move := int(ui.key_press(.Down)) - int(ui.key_press(.Up))
 		if move != 0 {
-			s.selected         = clamp(s.selected + move, 0, len(s.items) - 1)
-			s.scope = .Occurrence
+			s.selected = clamp(s.selected + move, 0, len(s.items) - 1)
+			s.scope    = .Occurrence
 		}
 		if ui.key_press(.Home) { s.selected, s.scope = 0, .Occurrence }
 		if ui.key_press(.End) { s.selected, s.scope = len(s.items) - 1, .Occurrence }
@@ -45,7 +45,7 @@ lpf_actions_keys :: proc(app: ^App) -> bool {
 	}
 	focus := ui.focus_key()
 	if s.phase == .Preview && focus != 0 &&
-	(focus == s.unified_key || focus == s.split_key || focus == s.document_key) { return true }
+	(focus == s.unified_key || focus == s.split_key || focus == s.document_key) {return true}
 	if !lpf_action_enter() { return true }
 	if s.cancel_key != 0 && ui.focus_key() == s.cancel_key { lpf_actions_dismiss(app); return true }
 	switch s.phase {
@@ -198,8 +198,8 @@ lpf_actions_list_build :: proc(app: ^App, em: f32) {
 	s := &app.lpf.actions
 	if len(s.items) > LPF_ACTION_MENU_ROWS {
 		if wheel := int(ui.wheel_steps(ui.parent_box(), true)); wheel != 0 {
-			s.selected         = clamp(s.selected - wheel, 0, len(s.items) - 1)
-			s.scope = .Occurrence
+			s.selected = clamp(s.selected - wheel, 0, len(s.items) - 1)
+			s.scope    = .Occurrence
 		}
 	}
 	shown := min(LPF_ACTION_MENU_ROWS, len(s.items))
@@ -289,8 +289,8 @@ lpf_action_field_build :: proc(app: ^App, i: int, parameter: actions.Parameter, 
 					wrap = true,
 					auto_height = true, max_lines = 3,
 					enter_commits = true,
-					placeholder  = parameter.presence == .Required ?tr("Required"): "",
-					paste_policy = {user = &field.value, reason = lpf_action_paste_limit},
+					placeholder   = parameter.presence == .Required ?tr("Required"): "",
+					paste_policy  = {user = &field.value, reason = lpf_action_paste_limit},
 				})
 		case .Choice:
 			lpf_action_options_build(app, row, i, parameter, field, can_omit)

@@ -44,19 +44,19 @@ sel_empty :: proc(s: Sel) -> bool { return s.anchor == s.head }
 
 // What an undo step brings back: a version and its selections.
 Step :: struct {
-	version: ^text.Version,
-	sels:    []Sel, // (heap)
-	primary: int,
+	version:   ^text.Version,
+	sels:      []Sel, // (heap)
+	primary:   int,
 	workspace: ^Workspace_History,
 	expected:  ^text.Version,
 }
 
 Workspace_History :: struct {
-	refs: int,
+	refs:    int,
 	members: []u32,
-	files: []^Lpf_Action_File,
+	files:   []^Lpf_Action_File,
 	disk_versions: []Lpf_Action_File_Versions,
-	anchor: u32,
+	anchor:        u32,
 }
 
 // Consecutive edits of one kind within EDIT_GROUP_MS form one undo step.
@@ -209,7 +209,9 @@ history_capture :: proc(d: ^Doc, allocator: Allocator) -> (Step, bool) {
 
 history_selection_current :: proc(d: ^Doc, step: Step) -> bool {
 	if len(step.sels) != d.sels.count || step.primary != d.primary { return false }
+
 	for sel, i in step.sels { if sel != d.sels.data[i] { return false } }
+
 	return true
 }
 
@@ -223,18 +225,21 @@ history_add_undo :: proc(d: ^Doc, step: Step) {
 
 history_publish_action :: proc(d: ^Doc, step: Step, target: Lpf_Action_Preview) {
 	for entry in collections.to_slice(&d.redo) { step_free(entry) }
+
 	collections.clear(&d.redo)
 	history_add_undo(d, step)
 	doc_break_group(d)
 	text.release(d.version)
-	d.version = text.retain(target.candidate)
+	d.version   = text.retain(target.candidate)
 	d.revision += 1
 	d.parameters.count = 0
 	collections.clear(&d.folds)
+
 	for &selection in collections.to_slice(&d.sels) {
 		selection.anchor = text.clamp_pos(d.version, selection.anchor)
-		selection.head = text.clamp_pos(d.version, selection.head)
+		selection.head   = text.clamp_pos(d.version, selection.head)
 	}
+
 	if d.sels.count > 0 {
 		d.sels.data[d.primary] = target.selection
 		sels_normalize(d)

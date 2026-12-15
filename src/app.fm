@@ -165,10 +165,10 @@ App :: struct {
 	menu_was_open: bool,
 	git_preview:   Git_Preview,
 	hint_hover:    Hint_Hover, // the pointer on a hint
-	lpf:    Lpf_Client, // LPF language provider client, worker, hover/completion, telemetry
-	lpf_action_transaction: ^Lpf_Action_Transaction,
+	lpf: Lpf_Client, // LPF language provider client, worker, hover/completion, telemetry
+	lpf_action_transaction:   ^Lpf_Action_Transaction,
 	lpf_action_disk_versions: Lpf_Action_Disk_Versions,
-	shells: Shells, // the Terminal panel and the project's recipes
+	shells:         Shells, // the Terminal panel and the project's recipes
 	focus_editor:   bool, // the next build gives the current document's text the keyboard
 	autosave_at:    f64, // when the save by itself is due (ui clock; 0: none)
 	frames:         int, // the frames built
@@ -620,18 +620,18 @@ doc_new :: proc(app: ^App, path: string) -> ^Doc {
 	app.next_id += 1
 	d.path       = path_clean(path, heap)
 	lpf_action_file_opened(app, d.path)
-	d.sels       = collections.array_make(Sel, 0, heap)
-	d.undo       = collections.array_make(Step, 0, heap)
-	d.redo       = collections.array_make(Step, 0, heap)
-	d.folds      = collections.array_make(Fold, 0, heap)
-	d.hints      = collections.array_make(Hint, 0, heap)
-	d.marks.runs = collections.array_make(Mark_Run, 0, heap)
-	d.find.ranges     = collections.array_make(text.Range, 0, heap)
-	d.view.cache      = collections.map_make(^text.Block, ^Block_Info, 0, heap)
-	d.view.prefix     = collections.array_make(int, 0, heap)
-	d.view.folds      = collections.array_make(Fold_Rows, 0, heap)
-	d.view.ticks      = collections.array_make(Tick, 0, heap)
-	d.primary         = 0
+	d.sels        = collections.array_make(Sel, 0, heap)
+	d.undo        = collections.array_make(Step, 0, heap)
+	d.redo        = collections.array_make(Step, 0, heap)
+	d.folds       = collections.array_make(Fold, 0, heap)
+	d.hints       = collections.array_make(Hint, 0, heap)
+	d.marks.runs  = collections.array_make(Mark_Run, 0, heap)
+	d.find.ranges = collections.array_make(text.Range, 0, heap)
+	d.view.cache  = collections.map_make(^text.Block, ^Block_Info, 0, heap)
+	d.view.prefix = collections.array_make(int, 0, heap)
+	d.view.folds  = collections.array_make(Fold_Rows, 0, heap)
+	d.view.ticks  = collections.array_make(Tick, 0, heap)
+	d.primary     = 0
 	d.view.hover_mark = -1
 	d.view.peek_at    = -1
 	d.marks.line      = -1

@@ -71,14 +71,14 @@ Lpf_Cmd :: struct {
 	action:      ^Lpf_Action_Ticket,
 	action_input: ^Lpf_Action_Input,
 	action_reply: ^Lpf_Action_Reply,
-	project:     Lpf_Project_Decision,
+	project:      Lpf_Project_Decision,
 	project_root: string, // heap owned
 	project_compiler: string, // heap owned
-	entry_change: bool,
-	entry_serial: u64,
-	entry_dirty: bool,
-	entry_documents: int,
-	entry_blocked: bool,
+	entry_change:     bool,
+	entry_serial:     u64,
+	entry_dirty:      bool,
+	entry_documents:  int,
+	entry_blocked:    bool,
 }
 
 Lpf_Hover_State :: struct {
@@ -200,15 +200,15 @@ Lpf_Telemetry :: struct {
 
 // Worker-private mirror of one synced open document so crash recovery resyncs automatically.
 Lpf_Worker_Doc :: struct {
-	sent:     time.Monotonic_Instant,
-	active:   bool,
+	sent:   time.Monotonic_Instant,
+	active: bool,
 	action_synced: bool,
-	plume_id: u32,
-	lpf_id:   u32,
-	rev:      u64,
-	version:  ^text.Version, // retained
-	path:     string, // heap owned
-	lang:     string, // heap owned
+	plume_id:      u32,
+	lpf_id:        u32,
+	rev:     u64,
+	version: ^text.Version, // retained
+	path:    string, // heap owned
+	lang:    string, // heap owned
 }
 
 // UI-thread and shared worker state owned by App.lpf.
@@ -224,10 +224,10 @@ Lpf_Client :: struct {
 	catalog:    ^Lpf_Catalog,
 	controls:   Lpf_Controls,
 	project_folder: string,
-	project_view: ^Lpf_Project_View,
+	project_view:   ^Lpf_Project_View,
 	entry: Lpf_Entry,
 	blocked_generation: Atomic(u64),
-	wanted_generation: Atomic(u64),
+	wanted_generation:  Atomic(u64),
 
 	// Command queue (UI thread pushes, LPF worker pops)
 	mu:     sync.Mutex,
@@ -433,16 +433,16 @@ lpf_start :: proc(app: ^App) {
 
 lpf_generation_current :: proc(app: ^App, generation: u64) -> bool {
 	return generation == app.lpf.generation &&
-		(generation == 0 || generation != app.lpf.blocked_generation.load(.Acquire))
+	(generation == 0 || generation != app.lpf.blocked_generation.load(.Acquire))
 }
 
 lpf_configure :: proc(app: ^App, project: Lpf_Project_Decision = .Review, fingerprint: string = "", canonical_root: string = "") {
 	l := &app.lpf
 	if !l.started { return }
 	compiler := ""
-	view := l.project_view
+	view     := l.project_view
 	if view != nil && lpf_generation_current(app, view.generation) &&
-		view.root == canonical_root && view.fingerprint == fingerprint {
+	view.root == canonical_root && view.fingerprint == fingerprint {
 		compiler = view.compiler
 	}
 	l.generation += 1
@@ -454,15 +454,15 @@ lpf_configure :: proc(app: ^App, project: Lpf_Project_Decision = .Review, finger
 	lpf_symbols_clear(l)
 	lpf_refs_clear(l)
 	if l.stats.provider_path != "" { memory.free(l.stats.provider_path, os.heap_allocator()) }
-	l.stats   = {}
-	heap := os.heap_allocator()
-	prefs, _ := strings.clone(config.string_of(&app.prefs, LPF_PREF), heap)
-	folder, _ := strings.clone(l.project_folder, heap)
+	l.stats      = {}
+	heap        := os.heap_allocator()
+	prefs, _    := strings.clone(config.string_of(&app.prefs, LPF_PREF), heap)
+	folder, _   := strings.clone(l.project_folder, heap)
 	expected, _ := strings.clone(fingerprint, heap)
-	root, _ := strings.clone(canonical_root, heap)
+	root, _     := strings.clone(canonical_root, heap)
 	identity, _ := strings.clone(compiler, heap)
 	lpf_enqueue(app, {kind = .Configure, rev = l.generation, query = prefs, path = folder,
-		lang = expected, project = project, project_root = root, project_compiler = identity})
+			lang = expected, project = project, project_root = root, project_compiler = identity})
 
 	for d in collections.to_slice(&app.docs) {
 		if d.state == .Ready && d.version != nil && !d.results {
@@ -470,6 +470,7 @@ lpf_configure :: proc(app: ^App, project: Lpf_Project_Decision = .Review, finger
 			lpf_doc_open(app, d)
 		}
 	}
+
 	if l.entry.requested != 0 { lpf_entry_send(app) }
 }
 
@@ -497,11 +498,11 @@ lpf_doc_open :: proc(app: ^App, d: ^Doc) {
 	raw_path  := d.path != "" ?d.path: d.title
 	path_c, _ := strings.clone(raw_path, heap)
 	lpf_enqueue(app, Lpf_Cmd {
-			kind    = .Open_Doc,
-			doc_id  = d.id,
-			rev     = d.revision,
-			version = text.retain(d.version),
-			path    = path_c,
+			kind        = .Open_Doc,
+			doc_id      = d.id,
+			rev         = d.revision,
+			version     = text.retain(d.version),
+			path        = path_c,
 			entry_dirty = doc_edited(d),
 		})
 }
@@ -513,11 +514,11 @@ lpf_doc_sync :: proc(app: ^App, d: ^Doc) {
 	path_c, _ := strings.clone(raw_path, heap)
 	lpf_timing_begin(app, d)
 	lpf_enqueue(app, Lpf_Cmd {
-			kind    = .Sync_Doc,
-			doc_id  = d.id,
-			rev     = d.revision,
-			version = text.retain(d.version),
-			path    = path_c,
+			kind        = .Sync_Doc,
+			doc_id      = d.id,
+			rev         = d.revision,
+			version     = text.retain(d.version),
+			path        = path_c,
 			entry_dirty = doc_edited(d),
 		})
 }
@@ -659,12 +660,12 @@ lpf_refresh_diagnostics :: proc(app: ^App) {
 
 @(private = "file")
 Lpf_Diag_Item_Post :: struct {
-	start:    u32,
-	len:      u32,
-	severity: wire.Severity,
-	code:     string,
-	message:  string,
-	detail:   string,
+	start:       u32,
+	len:         u32,
+	severity:    wire.Severity,
+	code:        string,
+	message:     string,
+	detail:      string,
 	replacement: Maybe(string),
 }
 
@@ -1265,8 +1266,8 @@ Lpf_Worker :: struct {
 	action_list:    wire.Msg_Header,
 	action_pending: wire.Msg_Header,
 	action_targets: Lpf_Action_Targets,
-	action_review: ^Lpf_Action_Reply,
-	entry_blocked: bool,
+	action_review:  ^Lpf_Action_Reply,
+	entry_blocked:  bool,
 }
 
 @(private = "file")
@@ -1382,7 +1383,7 @@ worker_send_doc_full :: proc(w: ^Lpf_Worker, d: ^Lpf_Worker_Doc, kind: wire.Msg_
 	if err == .None {
 		w.tx_frames += 1
 		d.sent       = t0
-		d.action_synced = true
+		d.action_synced        = true
 		w.stats.last_submit_us = time.to_microseconds(time.monotonic_diff(t0, time.monotonic_now()))
 		buf: [96]u8
 		tag  := kind == .Doc_Open ?"Doc_Open": "Doc_Sync"
@@ -1722,11 +1723,11 @@ worker_process_cmd :: proc(w: ^Lpf_Worker, cmd: Lpf_Cmd) -> bool {
 		if d == nil { return true }
 		prev_rev := d.rev
 		if d.version != nil { text.release(d.version) }
-		d.version = text.retain(cmd.version)
-		d.rev     = cmd.rev
+		d.version   = text.retain(cmd.version)
+		d.rev       = cmd.rev
 		was_synced := d.action_synced
 		d.action_synced = false
-		sup      := &w.sup
+		sup := &w.sup
 		if sup == nil || sup.channel.ctrl == nil { return true }
 
 		// If base_rev matches the provider's revision, send tiny incremental UTF-8 byte diff!
@@ -1745,7 +1746,7 @@ worker_process_cmd :: proc(w: ^Lpf_Worker, cmd: Lpf_Cmd) -> bool {
 				if lpf_tr.host_push(&sup.channel, wire.Msg_Header { kind = .Doc_Edit, doc_id = d.lpf_id, rev = d.rev }, ep) == .None {
 					w.tx_frames += 1
 					d.sent       = t0
-					d.action_synced = true
+					d.action_synced        = true
 					w.stats.last_submit_us = time.to_microseconds(time.monotonic_diff(t0, time.monotonic_now()))
 					worker_post_telemetry(w, push_sub = true, sub_us = f32(w.stats.last_submit_us))
 					return true
@@ -1988,11 +1989,13 @@ lpf_worker_entry :: proc "contextless" (raw: rawptr) {
 		for c, i in collections.to_slice(&pending) {
 			if lpf_endpoint_stale(client) {
 				for later in collections.to_slice(&pending)[i:] { lpf_cmd_free(later) }
+
 				keep_running = false
 				break
 			}
 			if !worker_process_cmd(&w, c) {
 				for later in collections.to_slice(&pending)[i + 1:] { lpf_cmd_free(later) }
+
 				keep_running = false
 				break
 			}
@@ -2004,7 +2007,7 @@ lpf_worker_entry :: proc "contextless" (raw: rawptr) {
 		// 2. Check for unexpected provider crash (instant wakeup via monitor thread)
 		if w.sup.channel.ctrl != nil {
 			closed := client.project_root != "" &&
-				wire.Provider_State(w.sup.channel.ctrl.provider_state.load(.Acquire)) == .Closed
+			wire.Provider_State(w.sup.channel.ctrl.provider_state.load(.Acquire)) == .Closed
 			if closed || lpf_tr.supervisor_is_crashed(&w.sup) {
 				worker_handle_crash(&w, time.monotonic_now())
 				continue
@@ -2022,9 +2025,11 @@ lpf_worker_start :: proc(w: ^Lpf_Worker) -> bool {
 	if lpf_endpoint_stale(w.client) || !lpf_tr.supervisor_start(&w.sup) { return false }
 	if w.client.project_root == "" { return lpf_tr.supervisor_wait_ready(&w.sup, 2000) }
 	start := time.monotonic_now()
+
 	for !lpf_endpoint_stale(w.client) && !lpf_tr.supervisor_is_crashed(&w.sup) {
 		if lpf_tr.supervisor_wait_ready(&w.sup, 50) { return !lpf_endpoint_stale(w.client) }
 		if time.to_milliseconds(time.monotonic_diff(start, time.monotonic_now())) >= 5000 { return false }
 	}
+
 	return false
 }

@@ -18,36 +18,36 @@ Lpf_Endpoint :: struct {
 	binary:     string,
 	project_root, project_fingerprint: string,
 	analysis_root: string,
-	entry_id: u32,
-	disconnected: Atomic(bool),
-	ready:      Atomic(bool),
-	mu:         sync.Mutex,
-	cond:       sync.Cond,
-	waiting:    ^lpf_tr.Channel,
-	cmds:       collections.Array(Lpf_Cmd),
-	stop_flag:  Atomic(u32),
-	finished:   Atomic(bool),
-	worker:     threads.Thread,
+	entry_id:      u32,
+	disconnected:  Atomic(bool),
+	ready:         Atomic(bool),
+	mu:        sync.Mutex,
+	cond:      sync.Cond,
+	waiting:   ^lpf_tr.Channel,
+	cmds:      collections.Array(Lpf_Cmd),
+	stop_flag: Atomic(u32),
+	finished:  Atomic(bool),
+	worker:    threads.Thread,
 }
 
 Lpf_Route :: struct {
 	id:       u32,
 	endpoint: ^Lpf_Endpoint,
 	spelled, canonical: string,
-	row: ^Lpf_Association,
-	version: ^text.Version,
+	row:      ^Lpf_Association,
+	version:  ^text.Version,
 	revision: u64,
-	dirty: bool,
+	dirty:    bool,
 }
 
 Lpf_Router :: struct {
-	catalog:   ^Lpf_Catalog,
-	endpoints: collections.Array(^Lpf_Endpoint),
-	routes:    collections.Array(Lpf_Route),
-	project:   Lpf_Project,
+	catalog:      ^Lpf_Catalog,
+	endpoints:    collections.Array(^Lpf_Endpoint),
+	routes:       collections.Array(Lpf_Route),
+	project:      Lpf_Project,
 	project_lost: bool,
-	entry: Lpf_Entry_Route,
-	retiring: bool,
+	entry:        Lpf_Entry_Route,
+	retiring:     bool,
 }
 
 lpf_catalog_release :: proc(c: ^Lpf_Catalog) {
@@ -74,7 +74,7 @@ lpf_endpoint_stop :: proc(ep: ^Lpf_Endpoint) {
 
 lpf_endpoint_stale :: proc(ep: ^Lpf_Endpoint) -> bool {
 	return ep.stop_flag.load(.Acquire) != 0 ||
-		(ep.project_root != "" && ep.generation != ep.app.lpf.wanted_generation.load(.Acquire))
+	(ep.project_root != "" && ep.generation != ep.app.lpf.wanted_generation.load(.Acquire))
 }
 
 lpf_route_free :: proc(route: Lpf_Route) {
@@ -86,7 +86,9 @@ lpf_route_free :: proc(route: Lpf_Route) {
 
 lpf_endpoint_join :: proc(ep: ^Lpf_Endpoint) {
 	_ = threads.thread_join(&ep.worker)
+
 	for cmd in collections.to_slice(&ep.cmds) { lpf_cmd_free(cmd) }
+
 	collections.destroy(&ep.cmds)
 }
 
@@ -105,6 +107,7 @@ lpf_endpoint_run :: proc "contextless" (raw: rawptr) {
 lpf_router_reap :: proc(r: ^Lpf_Router) {
 	if !r.retiring { return }
 	r.retiring = false
+
 	for i := r.endpoints.count - 1; i >= 0; i -= 1 {
 		ep := r.endpoints.data[i]
 		if ep.stop_flag.load(.Acquire) == 0 { continue }
@@ -116,16 +119,19 @@ lpf_router_reap :: proc(r: ^Lpf_Router) {
 
 lpf_router_reset :: proc(r: ^Lpf_Router) {
 	for ep in collections.to_slice(&r.endpoints) { lpf_endpoint_stop(ep) }
+
 	for ep in collections.to_slice(&r.endpoints) { lpf_endpoint_free(ep) }
 
 	collections.clear(&r.endpoints)
 	r.retiring = false
+
 	for route in collections.to_slice(&r.routes) { lpf_route_free(route) }
+
 	collections.clear(&r.routes)
 	memory.free(r.entry.folder, os.heap_allocator())
 	r.entry = {}
 	memory.growing_arena_destroy(&r.project.arena)
-	r.project = {}
+	r.project      = {}
 	r.project_lost = false
 	lpf_catalog_release(r.catalog)
 	r.catalog = nil
@@ -154,15 +160,15 @@ lpf_endpoint :: proc(r: ^Lpf_Router, binary: string, root: string = "", fingerpr
 	analysis_root: string = "", entry_id: u32 = 0) -> ^Lpf_Endpoint {
 	for ep in collections.to_slice(&r.endpoints) {
 		if ep.stop_flag.load(.Acquire) == 0 && ep.binary == binary &&
-			ep.project_root == root && ep.analysis_root == analysis_root { return ep }
+		ep.project_root == root && ep.analysis_root == analysis_root {return ep}
 	}
 
 	heap  := os.heap_allocator()
 	ep, _ := memory.new(Lpf_Endpoint, heap)
-	ep.app, ep.generation, ep.binary = r.catalog.app, r.catalog.generation, binary
+	ep.app, ep.generation, ep.binary        = r.catalog.app, r.catalog.generation, binary
 	ep.project_root, ep.project_fingerprint = root, fingerprint
 	ep.analysis_root, _ = strings.clone(analysis_root, heap)
-	ep.entry_id = entry_id
+	ep.entry_id         = entry_id
 	ep.cmds = collections.array_make(Lpf_Cmd, 16, heap)
 	t, ok  := threads.thread_spawn(lpf_endpoint_run, ep)
 	if !ok {
@@ -190,6 +196,7 @@ lpf_route_index :: proc(r: ^Lpf_Router, id: u32) -> int {
 	for route, i in collections.to_slice(&r.routes) {
 		if route.id == id { return i }
 	}
+
 	return -1
 }
 
@@ -209,21 +216,21 @@ lpf_route_destination :: proc(r: ^Lpf_Router, route: ^Lpf_Route) -> (^Lpf_Endpoi
 
 lpf_route_full :: proc(route: ^Lpf_Route, kind: Lpf_Cmd_Kind) {
 	if route.endpoint == nil { return }
-	heap := os.heap_allocator()
+	heap    := os.heap_allocator()
 	path, _ := strings.clone(route.canonical if route.canonical != "" else route.spelled, heap)
 	lang, _ := strings.clone(route.row.language, heap)
 	lpf_dispatch(route.endpoint, {kind = kind, doc_id = route.id, rev = route.revision,
-		path = path, lang = lang, version = text.retain(route.version)})
+			path = path, lang = lang, version = text.retain(route.version)})
 }
 
 lpf_route_reassign :: proc(r: ^Lpf_Router, route: ^Lpf_Route) -> bool {
 	next, canonical := lpf_route_destination(r, route)
 	if next == route.endpoint && canonical == route.canonical { return false }
-	if route.endpoint != nil { lpf_dispatch(route.endpoint, {kind = .Close_Doc, doc_id = route.id}) }
+	if route.endpoint != nil { lpf_dispatch(route.endpoint, { kind = .Close_Doc, doc_id = route.id }) }
 	heap := os.heap_allocator()
 	memory.free(route.canonical, heap)
 	route.canonical, _ = strings.clone(canonical, heap)
-	route.endpoint = next
+	route.endpoint     = next
 	lpf_route_full(route, .Open_Doc)
 	return true
 }
@@ -237,6 +244,7 @@ lpf_route :: proc(r: ^Lpf_Router, request: Lpf_Cmd) {
 				lpf_dispatch(ep, {kind = .Restart_Provider})
 			}
 		}
+
 		lpf_cmd_free(cmd)
 		return
 	}
@@ -248,14 +256,14 @@ lpf_route :: proc(r: ^Lpf_Router, request: Lpf_Cmd) {
 			collections.append(&r.routes, {id = cmd.doc_id})
 		}
 		route := &r.routes.data[index]
-		heap := os.heap_allocator()
+		heap  := os.heap_allocator()
 		if route.version != nil { text.release(route.version) }
 		memory.free(route.spelled, heap)
 		route.version, route.revision, route.spelled = cmd.version, cmd.rev, cmd.path
 		route.dirty = cmd.entry_dirty
 		cmd.version, cmd.path = nil, ""
 		route.row = nil
-		ext := filepath.extension(route.spelled)
+		ext      := filepath.extension(route.spelled)
 		if len(ext) > 1 {
 			if row := lpf_lookup(r.catalog, ext[1:]); row != nil && !row.disabled && row.error == "" { route.row = row }
 		}
@@ -270,7 +278,7 @@ lpf_route :: proc(r: ^Lpf_Router, request: Lpf_Cmd) {
 		return
 	}
 	route := &r.routes.data[index]
-	ep := route.endpoint
+	ep    := route.endpoint
 	if cmd.kind == .Close_Doc {
 		lpf_route_free(route^)
 		_ = collections.unordered_remove(&r.routes, index)
@@ -297,6 +305,7 @@ lpf_route :: proc(r: ^Lpf_Router, request: Lpf_Cmd) {
 		}
 		if ep != nil && ep == r.entry.endpoint {
 			cmd.entry_blocked = !lpf_entry_complete(r)
+
 			for member in collections.to_slice(&r.routes) {
 				if member.endpoint == ep { cmd.entry_documents += 1 }
 			}
@@ -306,12 +315,12 @@ lpf_route :: proc(r: ^Lpf_Router, request: Lpf_Cmd) {
 }
 
 lpf_router_entry :: proc "contextless" (raw: rawptr) {
-	heap := os.heap_allocator()
-	context = Context {allocator = heap}
+	heap    := os.heap_allocator()
+	context  = Context {allocator = heap}
 	scratch := memory.growing_arena_make(heap)
-	context = Context {allocator = heap, temp_allocator = memory.growing_arena_allocator(&scratch)}
+	context  = Context {allocator = heap, temp_allocator = memory.growing_arena_allocator(&scratch)}
 	defer memory.growing_arena_destroy(&scratch)
-	l      := (^Lpf_Client)(raw)
+	l := (^Lpf_Client)(raw)
 	r: Lpf_Router
 	r.endpoints = collections.array_make(^Lpf_Endpoint, 4)
 	r.routes    = collections.array_make(Lpf_Route, 16)
@@ -340,6 +349,7 @@ lpf_router_entry :: proc "contextless" (raw: rawptr) {
 		for cmd, i in collections.to_slice(&pending) {
 			if cmd.kind == .Shutdown {
 				for later in collections.to_slice(&pending)[i + 1:] { lpf_cmd_free(later) }
+
 				return
 			}
 			if cmd.kind == .Configure && !cmd.entry_change { lpf_router_load(&r, l.app, cmd); continue }

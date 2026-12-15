@@ -41,7 +41,7 @@ lpf_actions_unsupported_provider :: proc(t: ^testing.T) {
 
 @(test)
 lpf_actions_inline_deletion :: proc(t: ^testing.T) {
-	path := write_file(t, "delete.fm", transmute([]u8) string("π;;"))
+	path   := write_file(t, "delete.fm", transmute([]u8) string("π;;"))
 	s, app := start(t, {{path = path}})
 	session.wait_until(s, app, doc_ready, "inline fix document")
 	d := current_doc(app)
@@ -49,7 +49,7 @@ lpf_actions_inline_deletion :: proc(t: ^testing.T) {
 	hint := Hint_Action {revision = d.revision, start = 3, length = 1}
 	collections.append(&d.hints, Hint {line = 0, col = 3, action = hint})
 	testing.expect(t, lpf_action_inline_at(d, doc_primary(d)) == nil, "absence creates no inline edit")
-	hint.replacement = ""
+	hint.replacement       = ""
 	d.hints.data[0].action = hint
 	ticket := action_test_ticket(app, .Listing)
 	ticket.inline_edit = lpf_action_inline_at(d, ticket.range)
@@ -61,7 +61,7 @@ lpf_actions_inline_deletion :: proc(t: ^testing.T) {
 	tx: [4096]u8
 	worker.sup.channel.ctrl = &control
 	worker.tx_buf = tx[:]
-	mirror := &worker.docs[0]
+	mirror       := &worker.docs[0]
 	mirror^ = {active = true, action_synced = true, lpf_id = wire.doc_id_make(0, 1),
 		plume_id = d.id, rev = d.revision, version = d.version, path = path}
 	worker_action_list(&worker)
@@ -176,7 +176,7 @@ lpf_actions_fields_and_cancel :: proc(t: ^testing.T) {
 	encoded_errors, encoded := wire.encode_action_result(buffer[:], nil, {{id = "name", message = "This name is in use"}})
 	if !testing.expect(t, encoded, "encode a field error") { lpf_action_drop_reply(errors, 0); return }
 	request := wire.Msg_Header {kind = .Resolve_Action, doc_id = wire.doc_id_make(0, 1), rev = ticket.revision, req_id = 4}
-	worker := Lpf_Worker {action_caps = LPF_ACTION_CAPS}
+	worker  := Lpf_Worker {action_caps = LPF_ACTION_CAPS}
 	testing.expect(t, lpf_action_prepare_preview(errors, request, encoded_errors, &worker) == .None, "copy the field error")
 	lpf_action_on_reply(errors, 0)
 	testing.expect_value(t, model.fields[1].problem, "This name is in use")
@@ -234,7 +234,7 @@ free_shipping :: proc(total: int) -> bool {
 		{id = "replace", label = "Replace all occurrences", kind = .Boolean},
 	}
 	items := []wire.Action_Spec {{handle = 1, owner = "test", id = "extract", title = "Extract constant", kind = .Refactor,
-		scopes = {.Occurrence}, parameters = parameters}}
+			scopes = {.Occurrence}, parameters = parameters}}
 	buffer: [4096]u8
 	payload, ok := wire.encode_actions_result(buffer[:], items)
 	if !testing.expect(t, ok, "encode extract constant") { return }
@@ -367,35 +367,38 @@ lpf_actions_workspace_history :: proc(t: ^testing.T) {
 	b_path := write_file(t, "checkout.fm", transmute([]u8) string(second))
 	s, app := start(t, {{path = a_path}, {path = b_path}}, {1040, 620})
 	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
-		if app.docs.count != 2 { return false }
-		for d in collections.to_slice(&app.docs) { if d.state != .Ready { return false } }
-		return true
-	}, "both workspace documents are ready")
+			if app.docs.count != 2 { return false }
+
+			for d in collections.to_slice(&app.docs) { if d.state != .Ready { return false } }
+
+			return true
+		}, "both workspace documents are ready")
 	a, b := doc_by_path(app, a_path), doc_by_path(app, b_path)
 	ui.dock_activate(&app.dock, a.id)
 	session.frames(s, 1)
 	doc_caret(a, {2, 0})
 	a.sels.data[0].anchor.col = len("shipping_limit")
-	sel := doc_primary(a)
+	sel    := doc_primary(a)
 	ticket := action_test_ticket(app, .Resolving)
 	app.lpf.actions.items = {{title = "Rename shipping_limit to free_shipping_minimum", kind = .Refactor}}
-	a_wire, b_wire := wire.doc_id_make(0, 9), wire.doc_id_make(1, 10)
+	a_wire, b_wire       := wire.doc_id_make(0, 9), wire.doc_id_make(1, 10)
 	request := wire.Msg_Header {kind = .Resolve_Action, doc_id = a_wire, rev = a.revision, req_id = 1}
-	worker := Lpf_Worker {action_caps = LPF_ACTION_CAPS}
+	worker  := Lpf_Worker {action_caps = LPF_ACTION_CAPS}
 	worker.docs[0] = {active = true, action_synced = true, plume_id = a.id, lpf_id = a_wire,
 		rev = a.revision, version = a.version, path = a_path}
 	worker.docs[1] = {active = true, action_synced = true, plume_id = b.id, lpf_id = b_wire,
 		rev = b.revision, version = b.version, path = b_path}
 	storage: [4096]u8
 	payload, ok := wire.encode_action_result(storage[:], {
-		{doc_id = b_wire, base_rev = b.revision, edits = {{start = u32(strings.index(second, "shipping_limit")),
-			old_len = len("shipping_limit"), new_text = "free_shipping_minimum"}}},
-		{doc_id = a_wire, base_rev = a.revision, edits = {{start = u32(strings.index(first, "shipping_limit")),
-			old_len = len("shipping_limit"), new_text = "free_shipping_minimum"}}},
-	}, nil)
+			{doc_id = b_wire, base_rev = b.revision, edits = {{start = u32(strings.index(second, "shipping_limit")),
+						old_len = len("shipping_limit"), new_text = "free_shipping_minimum"}}},
+			{doc_id = a_wire, base_rev = a.revision, edits = {{start = u32(strings.index(first, "shipping_limit")),
+						old_len = len("shipping_limit"), new_text = "free_shipping_minimum"}}},
+		}, nil)
 	if !testing.expect(t, ok, "encode a workspace rename") { return }
+
 	for limit in 0..<4 {
-		reply := lpf_action_reply_new(app, ticket)
+		reply    := lpf_action_reply_new(app, ticket)
 		expected := Lpf_Action_Failure.Invalid
 		switch limit {
 		case 0: worker.action_caps = wire.CAP_ACTIONS
@@ -406,8 +409,9 @@ lpf_actions_workspace_history :: proc(t: ^testing.T) {
 		testing.expect_value(t, lpf_action_prepare_preview(reply, request, payload, &worker), expected)
 		lpf_action_drop_reply(reply, 0)
 		worker.action_caps, worker.docs[1].lpf_id, worker.docs[1].path, worker.action_scope =
-			LPF_ACTION_CAPS, b_wire, b_path, .Occurrence
+		LPF_ACTION_CAPS, b_wire, b_path, .Occurrence
 	}
+
 	reply := lpf_action_reply_new(app, ticket)
 	if !testing.expect_value(t, lpf_action_prepare_preview(reply, request, payload, &worker), .None) {
 		lpf_action_drop_reply(reply, 0)

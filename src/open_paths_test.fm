@@ -17,15 +17,15 @@ text :: #import "text"
 @(test)
 folder_open_alone_draws_the_tree :: proc(t: ^testing.T) {
 	parent := testkit.temp_folder(t, "plume-cli-folder-only")
-	dir := path_join({parent, "Workspace"}, context.allocator)
+	dir    := path_join({parent, "Workspace"}, context.allocator)
 	defer memory.free(dir, context.allocator)
 	testing.expect_value(t, os.make_directory_all(dir), os.Error.None)
 	file := path_join({dir, "workspace.txt"}, context.temp_allocator)
-	testing.expect_value(t, os.write_entire_file(file, transmute([]u8)string("text in the workspace\n")), os.Error.None)
-	s, app := start(t, []Open_Request{parse_place(dir)})
+	testing.expect_value(t, os.write_entire_file(file, transmute([]u8) string("text in the workspace\n")), os.Error.None)
+	s, app := start(t, []Open_Request {parse_place(dir)})
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return files_shown(app) && session.find(s, "files") != nil && app.files.file_rows.count > 0
-	}, "the Files panel lists a file")
+			return files_shown(app) && session.find(s, "files") != nil && app.files.file_rows.count > 0
+		}, "the Files panel lists a file")
 	session.wait_text(s, "workspace.txt")
 	testing.expect_value(t, app.folder, path_clean(dir))
 	testing.expect_value(t, app.docs.count, 0)
@@ -36,66 +36,66 @@ folder_open_alone_draws_the_tree :: proc(t: ^testing.T) {
 
 @(test)
 folder_open_from_cli :: proc(t: ^testing.T) {
-	dir := testkit.temp_folder(t, "plume-cli-folder")
-	branch := path_join({dir, "branch"}, context.temp_allocator)
-	file := path_join({branch, "nested.txt"}, context.temp_allocator)
+	dir     := testkit.temp_folder(t, "plume-cli-folder")
+	branch  := path_join({dir, "branch"}, context.temp_allocator)
+	file    := path_join({branch, "nested.txt"}, context.temp_allocator)
 	another := path_join({dir, "another.txt"}, context.temp_allocator)
-	_ = os.make_directory_all(branch)
-	_ = os.write_entire_file(file, transmute([]u8)string("first\nsecond\n"))
-	_ = os.write_entire_file(another, transmute([]u8)string("other\n"))
+	_        = os.make_directory_all(branch)
+	_        = os.write_entire_file(file, transmute([]u8) string("first\nsecond\n"))
+	_        = os.write_entire_file(another, transmute([]u8) string("other\n"))
 	dot, relative: Open_Request
 	{
 		cwd, err := os.working_directory(context.temp_allocator)
 		if !testing.expect(t, err == .None && os.change_directory(dir) == .None, "enter the fixture directory") { return }
 		defer { testing.expect_value(t, os.change_directory(cwd), os.Error.None) }
-		dot = parse_place(".")
+		dot      = parse_place(".")
 		relative = parse_place("branch")
 	}
 	testing.expect(t, dot.directory && relative.directory, "both relative paths name folders")
 	testing.expect_value(t, dot.path, path_clean(dir))
 	testing.expect_value(t, parse_place(branch), relative)
-	s, app := start(t, []Open_Request{dot, parse_place(fmt.temp("{}:2:3", file)), relative, parse_place(another)})
+	s, app := start(t, []Open_Request {dot, parse_place(fmt.temp("{}:2:3", file)), relative, parse_place(another)})
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return app.first_text_frame > 0 && app.docs.count == 2 && app.docs.data[0].state == .Ready
-	}, "both files open in the first window")
+			return app.first_text_frame > 0 && app.docs.count == 2 && app.docs.data[0].state == .Ready
+		}, "both files open in the first window")
 	testing.expect_value(t, app.folder, path_clean(path_join({dir, "branch"}, context.temp_allocator)))
 	testing.expect(t, files_shown(app) && session.find(s, "files") != nil, "the Files view is visible")
 	testing.expect(t, strings.has_suffix(app.docs.data[0].path, "nested.txt") && strings.has_suffix(app.docs.data[1].path, "another.txt"), "file order is kept")
-	testing.expect_value(t, doc_primary(app.docs.data[0]).head, text.Pos{1, 2})
+	testing.expect_value(t, doc_primary(app.docs.data[0]).head, text.Pos {1, 2})
 }
 
 @(test)
 folder_open_from_instance_message :: proc(t: ^testing.T) {
-	first := write_file(t, "kept.txt", transmute([]u8)string("kept\n"))
-	second := write_file(t, "next.txt", transmute([]u8)string("one\ntwo\n"))
-	a := testkit.temp_folder(t, "plume-first-root")
-	b := testkit.temp_folder(t, "plume-last-root")
-	s, app := start(t, []Open_Request{{path = first}})
+	first  := write_file(t, "kept.txt", transmute([]u8) string("kept\n"))
+	second := write_file(t, "next.txt", transmute([]u8) string("one\ntwo\n"))
+	a      := testkit.temp_folder(t, "plume-first-root")
+	b      := testkit.temp_folder(t, "plume-last-root")
+	s, app := start(t, []Open_Request {{path = first}})
 	session.wait_until(s, app, doc_ready, "the first file")
 	d := current_doc(app)
 	insert_text(app, d, "unsaved ", .Insert)
 	version := d.version
-	message := app_message_make("", []Open_Request{
-		{path = path_clean(a), directory = true}, {path = path_clean(second), line = 2, col = 2}, {path = path_clean(b), directory = true},
-	}, false)
-	app_message(app, transmute([]u8)message)
+	message := app_message_make("", []Open_Request {
+			{path = path_clean(a), directory = true}, {path = path_clean(second), line = 2, col = 2}, {path = path_clean(b), directory = true},
+		}, false)
+	app_message(app, transmute([]u8) message)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return files_shown(app) && app.docs.count == 2 && doc_ready(s, app)
-	}, "the last folder and the second file")
+			return files_shown(app) && app.docs.count == 2 && doc_ready(s, app)
+		}, "the last folder and the second file")
 	testing.expect_value(t, app.folder, path_clean(b))
-	testing.expect_value(t, doc_primary(current_doc(app)).head, text.Pos{1, 1})
+	testing.expect_value(t, doc_primary(current_doc(app)).head, text.Pos {1, 1})
 	testing.expect(t, d.version == version && doc_edited(d), "the first tab keeps its unsaved text")
 	ui.view_close(&app.views, VIEW_FILES)
 	testing.expect(t, !files_shown(app), "Files is hidden before the next request")
-	message = app_message_make("", []Open_Request{{path = path_clean(b), directory = true}}, false)
-	app_message(app, transmute([]u8)message)
+	message = app_message_make("", []Open_Request {{path = path_clean(b), directory = true}}, false)
+	app_message(app, transmute([]u8) message)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return files_shown(app) }, "the same folder shows again")
 	testing.expect_value(t, app.docs.count, 2)
 }
 
 @(private = "file")
 inject_path_drop :: proc(t: ^testing.T, win: ^platform.Window, paths: []string) {
-	data := platform.Drag_Data{files = collections.array_make(string, len(paths), context.temp_allocator)}
+	data := platform.Drag_Data {files = collections.array_make(string, len(paths), context.temp_allocator)}
 	collections.append_slice(&data.files, paths)
 	testing.expect(t, platform.drop_inject(win, .Drop_Enter, {80, 120}, &data), "the drag enters the window")
 	testing.expect(t, platform.drop_inject(win, .Drop, {80, 120}), "the paths drop on the window")
@@ -103,21 +103,21 @@ inject_path_drop :: proc(t: ^testing.T, win: ^platform.Window, paths: []string) 
 
 @(test)
 folder_open_from_drop :: proc(t: ^testing.T) {
-	first := write_file(t, "kept.txt", transmute([]u8)string("kept\n"))
-	second := write_file(t, "second.txt", transmute([]u8)string("second\n"))
-	third := write_file(t, "third.txt", transmute([]u8)string("third\n"))
-	a := testkit.temp_folder(t, "plume-first-root")
-	b := testkit.temp_folder(t, "plume-last-root")
-	s, app := start(t, []Open_Request{{path = first}})
+	first  := write_file(t, "kept.txt", transmute([]u8) string("kept\n"))
+	second := write_file(t, "second.txt", transmute([]u8) string("second\n"))
+	third  := write_file(t, "third.txt", transmute([]u8) string("third\n"))
+	a      := testkit.temp_folder(t, "plume-first-root")
+	b      := testkit.temp_folder(t, "plume-last-root")
+	s, app := start(t, []Open_Request {{path = first}})
 	session.wait_until(s, app, doc_ready, "the first file")
 	d := current_doc(app)
 	insert_text(app, d, "unsaved ", .Insert)
 	version := d.version
-	before := trame_base.blocking_count_here()
+	before  := trame_base.blocking_count_here()
 	inject_path_drop(t, app.main.win, {a, second, b, third})
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return files_shown(app) && app.docs.count == 3 && doc_ready(s, app)
-	}, "files in tabs and the last folder in Files")
+			return files_shown(app) && app.docs.count == 3 && doc_ready(s, app)
+		}, "files in tabs and the last folder in Files")
 	testing.expect_value(t, app.folder, path_clean(b))
 	testing.expect_value(t, app.docs.data[1].path, path_clean(second))
 	testing.expect_value(t, app.docs.data[2].path, path_clean(third))
@@ -142,17 +142,17 @@ folder_open_from_drop :: proc(t: ^testing.T) {
 
 @(test)
 folder_open_from_detached_drop :: proc(t: ^testing.T) {
-	first := write_file(t, "kept.txt", transmute([]u8)string("kept\n"))
-	dir := testkit.temp_folder(t, "plume-detached-root")
-	s, app := start(t, []Open_Request{{path = first}})
+	first  := write_file(t, "kept.txt", transmute([]u8) string("kept\n"))
+	dir    := testkit.temp_folder(t, "plume-detached-root")
+	s, app := start(t, []Open_Request {{path = first}})
 	session.wait_until(s, app, doc_ready, "the first file")
 	d := current_doc(app)
 	insert_text(app, d, "unsaved ", .Insert)
 	version := d.version
 	document_drop(app, {kind = .New_Window, tab = u64(d.id), from = {window = app.main.win, bar = u64(app.dock.main)}})
 	session.wait_until(s, d, proc(s: ^session.Session, d: ^Doc) -> bool {
-		return d.window != nil && d.window.win != nil
-	}, "the document detaches")
+			return d.window != nil && d.window.win != nil
+		}, "the document detaches")
 	inject_path_drop(t, d.window.win, {dir})
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return files_shown(app) }, "Files in the main window")
 	testing.expect_value(t, app.folder, path_clean(dir))

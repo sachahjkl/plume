@@ -14,9 +14,9 @@ plume_update :: #import "update"
 
 updates_init :: proc(app: ^App) {
 	prefs_page.updates_start(&app.updates, {
-		product = plume_update.PRODUCT, repository = "sachahjkl/plume", version = APP_VERSION,
-		prefs = &app.prefs, install = &app.install, state = &app.main.state, window = app.main.win,
-	})
+			product = plume_update.PRODUCT, repository = "sachahjkl/plume", version = APP_VERSION,
+			prefs = &app.prefs, install = &app.install, state = &app.main.state, window = app.main.win,
+		})
 }
 
 // At each turn of the loop: what changed is said.

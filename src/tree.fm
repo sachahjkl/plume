@@ -16,7 +16,7 @@ lucide :: #import "trame:lucide"
 tasks :: #import "trame:tasks"
 #import "trame:ui"
 
-VIEW_FILES  :: "files"
+VIEW_FILES :: "files"
 // The dock space between the title bar and the status bar: the side panels' (the bars go across the whole window).
 BODY_SPACE :: "body"
 // The side panels' width, in ems.
@@ -24,18 +24,18 @@ SIDE_EM :: 17
 
 // Git's state of the folder's files: a letter per changed file, by its path relative to the repository's top.
 Git_Status :: struct {
-	letters: collections.Map(string, u8),   // (heap keys)
-	top:     string,                        // the repository's top (heap; "": none)
-	branch:  string,                        // its branch (heap; "": none, or not a repository)
+	letters: collections.Map(string, u8), // (heap keys)
+	top:     string, // the repository's top (heap; "": none)
+	branch:  string, // its branch (heap; "": none, or not a repository)
 	asked:   bool,
 	serial:  u64,
 }
 
 side_views_register :: proc(app: ^App) {
 	vs := &app.views
-	ui.view_register(vs, VIEW_FILES, files_view, ui.View_Options{title = "Files", icon = lucide.FOLDER_TREE, home = .Panel,
-		panel = {place = {space = BODY_SPACE, edge = .Right}, header = .Menu, extent_em = SIDE_EM, fold_below_em = 10},
-		dialog = {min_width_em = 10}})
+	ui.view_register(vs, VIEW_FILES, files_view, ui.View_Options {title = "Files", icon = lucide.FOLDER_TREE, home = .Panel,
+			panel = {place = {space = BODY_SPACE, edge = .Right}, header = .Menu, extent_em = SIDE_EM, fold_below_em = 10},
+			dialog = {min_width_em = 10}})
 	settings_view_register(app)
 }
 
@@ -48,9 +48,11 @@ side_destroy :: proc(app: ^App) {
 @(private = "file")
 git_status_clear :: proc(g: ^Git_Status) {
 	heap := os.heap_allocator()
+
 	for e in g.letters.entries {
 		if e.state == .Occupied { memory.free(e.key, heap) }
 	}
+
 	collections.clear(&g.letters)
 	memory.free(g.top, heap)
 	memory.free(g.branch, heap)
@@ -68,8 +70,8 @@ folder_set :: proc(app: ^App, path: string) {
 	ui.file_tree_set_root(&app.files, app.folder)
 	workspace_watch_set(app, app.folder)
 	app.palette_state.sources.files_due = true
-	app.files.type_filters = false
-	app.files.no_system_drops = true   // (app_input owns system drops)
+	app.files.type_filters    = false
+	app.files.no_system_drops = true // (app_input owns system drops)
 	files_show(app)
 	git_status_ask(app)
 	session_dirty(app)
@@ -120,11 +122,11 @@ side_act :: proc(id, icon, tip: string) -> bool {
 
 // The folder's files.
 files_view :: proc(v: ^ui.View, app: ^App) {
-	ui.view_title(v, app.folder != "" ? filepath.base_name(app.folder) : tr("Files"))
+	ui.view_title(v, app.folder != "" ?filepath.base_name(app.folder): tr("Files"))
 	t := &app.files
 	ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
 	if ui.column(id = "###files") {
-		if side_header("###files_head", app.folder != "" ? filepath.base_name(app.folder) : tr("Files")) && app.folder != "" {
+		if side_header("###files_head", app.folder != "" ?filepath.base_name(app.folder): tr("Files")) && app.folder != "" {
 			if side_act("files_new", lucide.FILE_PLUS, tr("New file")) { ui.file_tree_command_run(t, "file_tree.new_file") }
 			if side_act("files_new_folder", lucide.FOLDER_PLUS, tr("New folder")) { ui.file_tree_command_run(t, "file_tree.new_folder") }
 			if side_act("files_refresh", lucide.REFRESH_CW, tr("Read the folder again")) { ui.file_tree_refresh(t); git_status_ask(app) }
@@ -134,11 +136,11 @@ files_view :: proc(v: ^ui.View, app: ^App) {
 		side_header_end()
 		if app.folder == "" {
 			ui.next({width = ui.fill(), height = ui.fill()})
-			if ui.empty_state("###files_empty", {icon = lucide.FOLDER_TREE, title = tr("No folder"), actions = {{text = tr("Open a folder…"), icon = lucide.FOLDER_OPEN}}}) == 0 { folder_dialog(app) }
+			if ui.empty_state("###files_empty", { icon = lucide.FOLDER_TREE, title = tr("No folder"), actions = { { text = tr("Open a folder…"), icon = lucide.FOLDER_OPEN } } }) == 0 { folder_dialog(app) }
 			return
 		}
-		d := current_doc(app)
-		path := d != nil ? d.path : ""
+		d    := current_doc(app)
+		path := d != nil ?d.path: ""
 		if path != t.open_file {
 			ui.file_tree_set_open_file(t, path)
 			// Revealing every frame steals the tree cursor. A reveal also closes an active filter.
@@ -146,13 +148,13 @@ files_view :: proc(v: ^ui.View, app: ^App) {
 		}
 		ui.next({width = ui.fill(), height = ui.fill()})
 		if shown, ok := ui.file_tree("###tree", t); ok {
-			for i in shown.first ..< shown.last {
+			for i in shown.first..<shown.last {
 				letter, tag := git_letter(app, i)
 				ui.file_tree_row(t, i, {trailing = letter, trailing_tag = tag})
 			}
 		}
 		if t.chosen >= 0 {
-			if p := ui.file_tree_path(t, t.chosen); p != "" { p_c, _ := strings.clone(p, context.temp_allocator); open_request(app, {path = p_c}) }
+			if p := ui.file_tree_path(t, t.chosen); p != "" { p_c, _ := strings.clone(p, context.temp_allocator); open_request(app, { path = p_c }) }
 		}
 	}
 }
@@ -161,7 +163,7 @@ files_view :: proc(v: ^ui.View, app: ^App) {
 path_rel :: proc(base, target: string, allocator: Allocator = context.temp_allocator) -> (rel: string, ok: bool) {
 	b, _ := strings.replace_all(base, "\\", "/", context.temp_allocator)
 	t, _ := strings.replace_all(target, "\\", "/", context.temp_allocator)
-	b = strings.trim_right(b, "/")
+	b     = strings.trim_right(b, "/")
 	if !strings.has_prefix(t, b) { return "", false }
 	if len(t) == len(b) { return "", true }
 	if t[len(b)] != '/' { return "", false }
@@ -176,17 +178,17 @@ git_letter :: proc(app: ^App, i: int) -> (letter, tag: string) {
 	if g.letters.count == 0 || g.top == "" { return "", "" }
 	e := ui.file_tree_entry(&app.files, i)
 	if e.folder { return "", "" }
-	path := ui.file_tree_path(&app.files, i)
+	path        := ui.file_tree_path(&app.files, i)
 	rel, ok_rel := path_rel(g.top, path, context.temp_allocator)
 	if !ok_rel { return "", "" }
 	c, ok := collections.get(&g.letters, rel)
 	if !ok { return "", "" }
 	switch c {
-	case 'M':      return "M", "warn"
-	case 'A':      return "A", "good"
-	case '?':      return "U", "good"
-	case 'D':      return "D", "bad"
-	case 'R':      return "R", "warn"
+	case 'M': return "M", "warn"
+	case 'A': return "A", "good"
+	case '?': return "U", "good"
+	case 'D': return "D", "bad"
+	case 'R': return "R", "warn"
 	}
 	return "", ""
 }
@@ -208,7 +210,7 @@ git_status_ask :: proc(app: ^App) {
 	if app.folder == "" || app.hold_optional { return }
 	heap := os.heap_allocator()
 	app.git_status.serial += 1
-	j, _ := memory.new(Git_Status_Job, heap)
+	j, _        := memory.new(Git_Status_Job, heap)
 	folder_c, _ := strings.clone(app.folder, heap)
 	j^ = {app = app, serial = app.git_status.serial, folder = folder_c, letters = collections.map_make(string, u8, 0, heap)}
 	if !tasks.add(&app.bg, git_status_run, j) { git_status_job_free(j) }
@@ -217,9 +219,11 @@ git_status_ask :: proc(app: ^App) {
 @(private = "file")
 git_status_job_free :: proc(j: ^Git_Status_Job) {
 	heap := os.heap_allocator()
+
 	for e in j.letters.entries {
 		if e.state == .Occupied { memory.free(e.key, heap) }
 	}
+
 	collections.destroy(&j.letters)
 	memory.free(j.folder, heap)
 	memory.free(j.top, heap)
@@ -229,7 +233,7 @@ git_status_job_free :: proc(j: ^Git_Status_Job) {
 
 @(private = "file")
 git_status_run :: proc(data: rawptr) {
-	j := (^Git_Status_Job)(data)
+	j    := (^Git_Status_Job)(data)
 	heap := os.heap_allocator()
 	if out, ok := git_run_cmd(j.folder, "rev-parse", "--show-toplevel"); ok {
 		j.top, _ = strings.clone(strings.trim_space(out), heap)
@@ -238,13 +242,14 @@ git_status_run :: proc(data: rawptr) {
 		}
 		if out2, ok2 := git_run_cmd(j.top, "status", "--porcelain=v1", "-uall"); ok2 {
 			lines, _ := strings.split_lines(out2, context.temp_allocator)
+
 			for line in lines {
 				if len(line) < 4 { continue }
 				x, y := line[0], line[1]
 				path := line[3:]
 				if i := strings.index_string(path, " -> "); i >= 0 { path = path[i + 4:] }
 				path = strings.trim_prefix(strings.trim_suffix(path, "\""), "\"")
-				c := y != ' ' ? y : x
+				c   := y != ' ' ?y: x
 				if x == '?' { c = '?' } else if x == 'A' { c = 'A' } else if x == 'R' { c = 'R' }
 				path_c, _ := strings.clone(path, heap)
 				collections.set(&j.letters, path_c, c)
@@ -261,11 +266,13 @@ git_status_done :: proc(data: rawptr, _: u64) {
 	g := &j.app.git_status
 	if j.serial != g.serial { return }
 	git_status_clear(g)
-	g.top, j.top = j.top, ""
+	g.top, j.top       = j.top, ""
 	g.branch, j.branch = j.branch, ""
+
 	for e in j.letters.entries {
 		if e.state == .Occupied { collections.set(&g.letters, e.key, e.value) }
 	}
+
 	collections.clear(&j.letters)
 	host.host_settle(&j.app.main)
 }

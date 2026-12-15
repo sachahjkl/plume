@@ -15,9 +15,9 @@ prefs_page :: #import "trame:prefs_page"
 VIEW_SETTINGS :: "settings"
 
 settings_view_register :: proc(app: ^App) {
-	ui.view_register(&app.views, VIEW_SETTINGS, settings_dialog_view, ui.View_Options{title         = i18n.later("Settings"), icon          = lucide.SETTINGS, home          = .Dialog,
-		panel = {fold_below_em = 40, size_em = {64, 40}},
-		dialog = {resizable     = true, width_em      = 64, height_em     = 40, min_width_em  = 40, min_height_em = 24}})
+	ui.view_register(&app.views, VIEW_SETTINGS, settings_dialog_view, ui.View_Options {title = i18n.later("Settings"), icon = lucide.SETTINGS, home = .Dialog,
+			panel = {fold_below_em = 40, size_em = {64, 40}},
+			dialog = {resizable = true, width_em = 64, height_em = 40, min_width_em = 40, min_height_em = 24}})
 }
 
 settings_open :: proc(app: ^App) {
@@ -68,22 +68,22 @@ settings_dialog_view :: proc(v: ^ui.View, app: ^App) {
 // The pages, their order and their icons: each a group of the registry (a name's first segment). The toolkit adds its
 // own: the licence, the installation, What's new, the diagnostics.
 @(private = "file")
-SETTINGS_PAGES := [12]prefs_page.Page_Info{
-	{category = "general",    title = i18n.later("General"),          icon = lucide.SETTINGS},
-	{category = "editor",     title = i18n.later("Editor"),           icon = lucide.FILE_CODE},
-	{category = "languages",  title = i18n.later("Languages"),        icon = lucide.FILE_CODE},
-	{category = "files",      title = i18n.later("Files"),            icon = lucide.SAVE},
-	{category = "appearance", title = i18n.later("Appearance"),       icon = lucide.PALETTE},
-	{category = "window",     title = i18n.later("Window"),           icon = lucide.APP_WINDOW},
-	{category = "scrolling",  title = i18n.later("Scrolling"),        icon = lucide.MOUSE},
-	{category = "input",      title = i18n.later("Input"),            icon = lucide.KEYBOARD},
-	{category = "timing",     title = i18n.later("Delays and menus"), icon = lucide.TIMER},
-	{category = "keys",       title = i18n.later("Keys"),             icon = lucide.COMMAND},
-	{category = "update",     title = i18n.later("Updates"),          icon = lucide.DOWNLOAD},
-	{category = "rendering",  title = i18n.later("Rendering"),        icon = lucide.MONITOR},
+SETTINGS_PAGES := [12]prefs_page.Page_Info {
+	{category = "general", title = i18n.later("General"), icon = lucide.SETTINGS},
+	{category = "editor", title = i18n.later("Editor"), icon = lucide.FILE_CODE},
+	{category = "languages", title = i18n.later("Languages"), icon = lucide.FILE_CODE},
+	{category = "files", title = i18n.later("Files"), icon = lucide.SAVE},
+	{category = "appearance", title = i18n.later("Appearance"), icon = lucide.PALETTE},
+	{category = "window", title = i18n.later("Window"), icon = lucide.APP_WINDOW},
+	{category = "scrolling", title = i18n.later("Scrolling"), icon = lucide.MOUSE},
+	{category = "input", title = i18n.later("Input"), icon = lucide.KEYBOARD},
+	{category = "timing", title = i18n.later("Delays and menus"), icon = lucide.TIMER},
+	{category = "keys", title = i18n.later("Keys"), icon = lucide.COMMAND},
+	{category = "update", title = i18n.later("Updates"), icon = lucide.DOWNLOAD},
+	{category = "rendering", title = i18n.later("Rendering"), icon = lucide.MONITOR},
 }
 
-CUSTOM_PREFS := [2]string{RULERS_PREF, LPF_PREF}
+CUSTOM_PREFS := [2]string {RULERS_PREF, LPF_PREF}
 
 // The page, as large as the body.
 settings_build :: proc(app: ^App) {
@@ -99,7 +99,7 @@ settings_options :: proc(app: ^App) -> prefs_page.Page_Options {
 		custom_names = CUSTOM_PREFS[:], custom = settings_control,
 		updater = app.updates.updater, restart = proc(user: rawptr) { app_restart((^App)(user)) },
 		pages = SETTINGS_PAGES[:], icon_font = ui.lucide_icons(), search_icon = lucide.SEARCH, reset_icon = lucide.ROTATE_CCW,
-		file = app.prefs_path,
+		file    = app.prefs_path,
 		version = APP_TITLE + " " + APP_VERSION,
 		themes = collections.to_slice(&app.themes_file.all), themes_light = app.theme_shown.light, themes_file = &app.themes_file,
 		changelog = &app.changelog, licence = &app.licence, install = &app.install, diagnostics = prefs_page.diagnostics_of(&app.main),
@@ -117,10 +117,12 @@ settings_changed :: proc(user: rawptr, name: string) {
 
 // plume's values read again from the registry, and what follows them.
 settings_reread :: proc(app: ^App) {
-	heap := os.heap_allocator()   // (the settings are the App's, whoever calls: the page, a command)
+	heap := os.heap_allocator() // (the settings are the App's, whoever calls: the page, a command)
 	settings_free(&app.settings, heap)
 	app.settings = prefs_read(&app.prefs, heap)
+
 	for d in collections.to_slice(&app.docs) { d.view.dirty = true }
+
 	app.announcer.mode = announce_mode(app)
 	app_title_follow(app)
 }

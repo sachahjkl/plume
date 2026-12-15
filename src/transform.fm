@@ -20,17 +20,17 @@ text :: #import "text"
 Transform_Kind :: enum u8 { Sort, Indent_Spaces, Indent_Tabs, Matches, Format_Formula }
 
 Transform :: struct {
-	app:         ^App,
-	id:          u32,
-	kind:        Transform_Kind,
-	revision:    u64,
-	version:     ^text.Version,     // (held)
-	first, last: int,               // Sort: the lines
+	app:      ^App,
+	id:       u32,
+	kind:     Transform_Kind,
+	revision: u64,
+	version:  ^text.Version, // (held)
+	first, last: int, // Sort: the lines
 	tab:         int,
-	needle:      string,            // Matches (heap)
-	result:      ^text.Version,     // Sort, Indent, Format_Formula (held)
+	needle:      string, // Matches (heap)
+	result:      ^text.Version, // Sort, Indent, Format_Formula (held)
 	ranges:      collections.Array(text.Range),
-	failed:      bool,              // Format_Formula: formatter unavailable or failed
+	failed:      bool, // Format_Formula: formatter unavailable or failed
 }
 
 // Whether `d` holds Formula source (by detected language or `.fm` extension).
@@ -51,7 +51,7 @@ transform_ask :: proc(app: ^App, d: ^Doc, kind: Transform_Kind, first: int = 0, 
 		tab = d_tab(app, d), needle = needle_clone,
 		ranges = collections.array_make(text.Range, 0, heap),
 	}
-	if !tasks.add(&app.bg, transform_run, j, {urgent = true}) { transform_free(j) }
+	if !tasks.add(&app.bg, transform_run, j, { urgent = true }) { transform_free(j) }
 }
 
 @(private = "file")
@@ -71,14 +71,17 @@ transform_run :: proc(data: rawptr) {
 	switch j.kind {
 	case .Sort:
 		lines, _ := memory.make_slice(string, j.last - j.first + 1, context.temp_allocator)
-		for i in j.first ..= j.last { lines[i - j.first] = text.line(v, i) }
+
+		for i in j.first..=j.last { lines[i - j.first] = text.line(v, i) }
+
 		slice.sort(lines)
-		joined := strings.join(lines, "\n", context.temp_allocator) or_else ""
+		joined     := strings.join(lines, "\n", context.temp_allocator) or_else ""
 		j.result, _ = text.replace(v, {j.first, 0}, {j.last, len(text.line(v, j.last))}, joined)
 	case .Indent_Spaces, .Indent_Tabs:
 		edits := collections.array_make(text.Edit, 0, context.temp_allocator)
-		n := text.line_count(v)
-		for i in 0 ..< n {
+		n     := text.line_count(v)
+
+		for i in 0..<n {
 			l := text.line(v, i)
 			cells, bytes := text.indent_of(l, j.tab)
 			if bytes == 0 { continue }
@@ -86,12 +89,13 @@ transform_run :: proc(data: rawptr) {
 			if j.kind == .Indent_Spaces {
 				want, _ = strings.repeat(" ", cells, context.temp_allocator)
 			} else {
-				tabs, _ := strings.repeat("\t", cells / j.tab, context.temp_allocator)
+				tabs, _   := strings.repeat("\t", cells / j.tab, context.temp_allocator)
 				spaces, _ := strings.repeat(" ", cells % j.tab, context.temp_allocator)
-				want = strings.concatenate([]string{tabs, spaces}, context.temp_allocator) or_else ""
+				want       = strings.concatenate([]string {tabs, spaces}, context.temp_allocator) or_else ""
 			}
-			if want != l[:bytes] { collections.append(&edits, text.Edit{{i, 0}, {i, bytes}, want}) }
+			if want != l[:bytes] { collections.append(&edits, text.Edit { { i, 0 }, { i, bytes }, want }) }
 		}
+
 		if edits.count > 0 { j.result = text.replace_many(v, collections.to_slice(&edits)) }
 	case .Matches:
 		f, err := text.finder_make({needle = j.needle, match_case = true})
@@ -101,15 +105,15 @@ transform_run :: proc(data: rawptr) {
 		}
 	case .Format_Formula:
 		heap := os.heap_allocator()
-		src := text.whole_text(v, "\n", heap)
+		src  := text.whole_text(v, "\n", heap)
 		defer memory.free(src, heap)
-		tmp_dir := fsx.temp_dir(context.temp_allocator)
+		tmp_dir  := fsx.temp_dir(context.temp_allocator)
 		tmp_path := fmt.temp("{}/plume_fmt_{}_{}_{}.fm", tmp_dir, j.id, j.revision, uintptr(j))
-		if os.write_entire_file(tmp_path, transmute([]u8)src) != .None {
+		if os.write_entire_file(tmp_path, transmute([]u8) src) != .None {
 			j.failed = true
 		} else {
 			defer _ = os.remove(tmp_path)
-			ran := process.run([]string{"formula", "fmt", tmp_path}, {}, heap)
+			ran := process.run([]string {"formula", "fmt", tmp_path}, {}, heap)
 			defer memory.free(ran.stdout, heap)
 			defer memory.free(ran.stderr, heap)
 			if !ran.ok {
@@ -130,14 +134,14 @@ transform_done :: proc(data: rawptr, _: u64) {
 	j := (^Transform)(data)
 	defer transform_free(j)
 	app := j.app
-	d := doc_by_id(app, j.id)
+	d   := doc_by_id(app, j.id)
 	if d == nil { return }
 	if d.revision != j.revision { say(app, tr("The text changed meanwhile: nothing was done")); return }
 	switch j.kind {
 	case .Sort:
 		doc_take_version(d, j.result)
 		collections.clear(&d.sels)
-		collections.append(&d.sels, Sel{anchor = {j.first, 0}, head = {j.last, len(text.line(d.version, j.last))}, cells = -1})
+		collections.append(&d.sels, Sel {anchor = {j.first, 0}, head = {j.last, len(text.line(d.version, j.last))}, cells = -1})
 		d.primary = 0
 		after_command(app, d)
 	case .Indent_Spaces, .Indent_Tabs:
@@ -147,7 +151,9 @@ transform_done :: proc(data: rawptr, _: u64) {
 	case .Matches:
 		if j.ranges.count == 0 { return }
 		collections.clear(&d.sels)
-		for r in collections.to_slice(&j.ranges) { collections.append(&d.sels, Sel{anchor = r.from, head = r.to, cells = -1}) }
+
+		for r in collections.to_slice(&j.ranges) { collections.append(&d.sels, Sel { anchor = r.from, head = r.to, cells = -1 }) }
+
 		d.primary = 0
 		sels_normalize(d)
 		app.follow_caret = true

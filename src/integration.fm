@@ -28,7 +28,7 @@ prefs_page :: #import "trame:prefs_page"
 setup :: #import "trame:setup"
 #import "trame:ui"
 
-ICON_PNGS := [5]desktop.Icon{
+ICON_PNGS := [5]desktop.Icon {
 	{16, #load("../assets/logo_16.png")},
 	{32, #load("../assets/logo_32.png")},
 	{64, #load("../assets/logo_64.png")},
@@ -57,7 +57,7 @@ plume_identity :: proc() -> desktop.Identity {
 
 // The files plume opens: named always, whatever the boxes say (an install with the box off, and the uninstall, read
 // them to know what to take away).
-TEXT_TYPES := [13]desktop.Document_Type{
+TEXT_TYPES := [13]desktop.Document_Type {
 	{extension = ".txt", mime = "text/plain", description = "Text"},
 	{extension = ".md", mime = "text/markdown", description = "Markdown"},
 	{extension = ".log", mime = "text/x-log", description = "Log"},
@@ -76,7 +76,7 @@ TEXT_TYPES := [13]desktop.Document_Type{
 // plume's own parts of an install: the PATH (on Windows with plume.com, the console launcher the toolkit's build
 // embeds), and the text files it opens.
 plume_parts :: proc(o: ^desktop.Integration_Options) {
-	o.add_to_path = true
+	o.add_to_path    = true
 	o.document_types = TEXT_TYPES[:]
 	o.open_documents = true
 }
@@ -85,28 +85,28 @@ plume_parts :: proc(o: ^desktop.Integration_Options) {
 env_lookup :: proc(name: string) -> string { return os.get_env(name, context.temp_allocator) }
 
 setup_options :: proc() -> setup.Setup_Options {
-	return setup.Setup_Options{
+	return setup.Setup_Options {
 		identity = plume_identity(), version = APP_VERSION, icons = ICON_PNGS[:],
 		vendor_url = "https://froment.software",
 		choices = SETUP_CHOICES[:], square = true, running = app_running, quit = app_quit,
 		prepare = proc(o: ^desktop.Integration_Options, choices: []bool, user: rawptr) {
 			plume_parts(o)
 			if len(choices) == len(SETUP_CHOICES) {
-				o.add_to_path = choices[SETUP_PATH]
-				o.open_documents = choices[SETUP_OPEN_TEXT] || choices[SETUP_DEFAULT_TEXT]
+				o.add_to_path       = choices[SETUP_PATH]
+				o.open_documents    = choices[SETUP_OPEN_TEXT] || choices[SETUP_DEFAULT_TEXT]
 				o.default_documents = choices[SETUP_DEFAULT_TEXT]
 			}
-			desktop.roots_from_env(o, env_lookup)   // (a test's places: nothing of the person's)
+			desktop.roots_from_env(o, env_lookup) // (a test's places: nothing of the person's)
 		},
 	}
 }
 
-SETUP_PATH         :: 0
-SETUP_OPEN_TEXT    :: 1   // in the file managers' Open with
-SETUP_DEFAULT_TEXT :: 2   // the text files' application (Windows: its Default apps page opens, the person chooses there)
+SETUP_PATH :: 0
+SETUP_OPEN_TEXT :: 1 // in the file managers' Open with
+SETUP_DEFAULT_TEXT :: 2 // the text files' application (Windows: its Default apps page opens, the person chooses there)
 
 @(private = "file")
-SETUP_CHOICES := [3]setup.Choice{
+SETUP_CHOICES := [3]setup.Choice {
 	SETUP_PATH         = {label = i18n.later("Plume in the terminal (on the PATH)"), on = true, parts = {.Path}},
 	SETUP_OPEN_TEXT    = {label = i18n.later("Open text files with Plume (in Open with)"), on = true, parts = {.Documents}},
 	SETUP_DEFAULT_TEXT = {label = i18n.later("Plume opens text files by default"), on = false, parts = {.Default_Documents}},
@@ -126,40 +126,45 @@ APP_MESSAGE_TOKEN :: "\x01"
 APP_MESSAGE_SETUP :: "\x02"
 
 app_instance_name :: proc() -> string {
-	return instance.key(#config(DEBUG, false) ? "plume.dev" : "plume", platform.user_dir(.Config, "", context.temp_allocator))
+	return instance.key(#config(DEBUG, false) ?"plume.dev": "plume", platform.user_dir(.Config, "", context.temp_allocator))
 }
 
-app_running :: proc() -> bool { return instance.running({name = app_instance_name()}) }
-app_quit :: proc() -> bool { return instance.quit({name = app_instance_name()}) }
+app_running :: proc() -> bool { return instance.running({ name = app_instance_name() }) }
+
+app_quit :: proc() -> bool { return instance.quit({ name = app_instance_name() }) }
 
 app_message_make :: proc(token: string, paths: []Open_Request, setup_asked: bool) -> string {
 	b := strings.builder_make(0, context.temp_allocator)
 	if token != "" { strings.builder_write_string(&b, APP_MESSAGE_TOKEN); strings.builder_write_string(&b, token); strings.builder_write_byte(&b, '\n') }
 	if setup_asked { strings.builder_write_string(&b, APP_MESSAGE_SETUP); strings.builder_write_byte(&b, '\n') }
+
 	for p in paths {
-		fmt.write(&b, "{}\t{}\t{}\t{}\n", p.path, p.line, p.col, p.directory ? 1 : 0)
+		fmt.write(&b, "{}\t{}\t{}\t{}\n", p.path, p.line, p.col, p.directory ?1: 0)
 	}
+
 	return strings.to_string(&b)
 }
 
 app_message_read :: proc(text: string, allocator: Allocator = context.temp_allocator) -> (token: string, paths: []Open_Request, setup_asked: bool) {
-	out := collections.array_make(Open_Request, 0, allocator)
+	out      := collections.array_make(Open_Request, 0, allocator)
 	lines, _ := strings.split_lines(text, context.temp_allocator)
+
 	for line in lines {
 		switch {
 		case strings.has_prefix(line, APP_MESSAGE_TOKEN): token = line[len(APP_MESSAGE_TOKEN):]
-		case line == APP_MESSAGE_SETUP:                   setup_asked = true
+		case line == APP_MESSAGE_SETUP: setup_asked = true
 		case line != "":
 			parts, _ := strings.split(line, "\t", context.temp_allocator)
-			r := Open_Request{path = parts[0]}
+			r        := Open_Request {path = parts[0]}
 			if len(parts) == 4 {
-				r.line, _ = strconv.parse_int(parts[1])
-				r.col, _ = strconv.parse_int(parts[2])
+				r.line, _   = strconv.parse_int(parts[1])
+				r.col, _    = strconv.parse_int(parts[2])
 				r.directory = parts[3] == "1"
 			}
 			collections.append(&out, r)
 		}
 	}
+
 	return token, collections.to_slice(&out), setup_asked
 }
 
@@ -176,7 +181,7 @@ app_message :: proc(user: rawptr, message: []byte) {
 	heap := os.heap_allocator()
 	m, _ := memory.new(App_Message, heap)
 	t, _ := strings.clone(string(message), heap)
-	m^ = {app = app, text = t}
+	m^    = {app = app, text = t}
 	if !ui.post(&app.main.state, app_message_open, m) { app_message_free(m) }
 }
 

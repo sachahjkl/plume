@@ -11,12 +11,12 @@ toolbox :: #import "trame:toolbox"
 
 VERSION_MARK :: "{{version}}"
 
-SITE_DOWNLOADS := [2]tk_site.Download{
+SITE_DOWNLOADS := [2]tk_site.Download {
 	{os = "windows", label = "Windows", href = "https://github.com/sachahjkl/plume/releases/download/v{{version}}/plume-{{version}}-windows-x64.zip", detail = "v{{version}} · Windows 10 / 11 · x64 · .zip"},
 	{os = "linux", label = "Linux", href = "https://github.com/sachahjkl/plume/releases/download/v{{version}}/plume-{{version}}-linux-x64.tar.gz", detail = "v{{version}} · x64 · .tar.gz"},
 }
 
-SITE_LD := [3][2]string{
+SITE_LD := [3][2]string {
 	{"applicationCategory", "DeveloperApplication"},
 	{"operatingSystem", "Windows, Linux"},
 	{"license", "https://opensource.org/license/mit"},
@@ -24,7 +24,7 @@ SITE_LD := [3][2]string{
 
 site_meta :: proc() -> tk_site.Meta {
 	m := tk_site.meta_default(name = "Plume", url = "https://plume.froment.software/", repository = REPOSITORY, tagline = "Text editor", theme = "#111317", accent = "#6fa8f5")
-	m.ld_fields = SITE_LD[:]   // (global: the site command keeps the Meta as long as the tool runs)
+	m.ld_fields = SITE_LD[:] // (global: the site command keeps the Meta as long as the tool runs)
 	return m
 }
 
@@ -39,7 +39,7 @@ site_command :: proc() -> toolbox.Command {
 Site_System :: struct { name, agent, platform, data, button, other: string }
 
 @(private = "file")
-SITE_SYSTEMS := [3]Site_System{
+SITE_SYSTEMS := [3]Site_System {
 	{"Windows", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36", "Win32", "Windows", "-windows-x64.zip", "-linux-x64.tar.gz"},
 	{"Linux", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36", "Linux x86_64", "Linux", "-linux-x64.tar.gz", "-windows-x64.zip"},
 	{"Android", "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36", "Linux armv8l", "Android", "-windows-x64.zip", "-linux-x64.tar.gz"},
@@ -49,7 +49,7 @@ SITE_SYSTEMS := [3]Site_System{
 site_downloads :: proc(s: ^tk_site.Check) {
 	for sys in SITE_SYSTEMS {
 		tk_site.check_call(s, "Emulation.setUserAgentOverride", fmt.temp(`{{"userAgent":{},"platform":{},"userAgentMetadata":{{"platform":{},"platformVersion":"","architecture":"x86","model":"","mobile":false}}}}`,
-			(json.quote(sys.agent, context.temp_allocator) or_else `""`), (json.quote(sys.platform, context.temp_allocator) or_else `""`), (json.quote(sys.data, context.temp_allocator) or_else `""`)))
+				(json.quote(sys.agent, context.temp_allocator) or_else `""`), (json.quote(sys.platform, context.temp_allocator) or_else `""`), (json.quote(sys.data, context.temp_allocator) or_else `""`)))
 		if !tk_site.check_go(s, "index.html") { continue }
 		// (the button shown: the one with a box)
 		button :: `[...document.querySelectorAll('.hero [data-download-os]')].find((e) => e.getClientRects().length > 0)`
@@ -59,5 +59,6 @@ site_downloads :: proc(s: ^tk_site.Check) {
 		tk_site.check_expect(s, tk_site.check_true(s, fmt.temp(`{}.href.endsWith({})`, other, (json.quote(sys.other, context.temp_allocator) or_else `""`))),
 			fmt.temp("index.html, {}: the other is {} ({})", sys.name, sys.other, tk_site.check_text(s, other + ".href")))
 	}
-	tk_site.check_call(s, "Emulation.setUserAgentOverride", `{"userAgent":""}`)   // (the browser's own again)
+
+	tk_site.check_call(s, "Emulation.setUserAgentOverride", `{"userAgent":""}`) // (the browser's own again)
 }

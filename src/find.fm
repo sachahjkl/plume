@@ -17,28 +17,28 @@ tasks :: #import "trame:tasks"
 text :: #import "text"
 
 Find_Bar :: struct {
-	open:       bool,
-	replace:    bool,          // the replacement's row shown
-	needle:     ui.Line_Edit,
-	with:       ui.Line_Edit,
+	open:    bool,
+	replace: bool, // the replacement's row shown
+	needle:  ui.Line_Edit,
+	with:    ui.Line_Edit,
 	regex, match_case, whole_word, in_selection: bool,
-	scope:      collections.Array(text.Range),   // the selections when "inside the selection" was turned on
-	doc:        u32,           // the document the results are of
-	focus:      bool,          // the next build gives the needle the keyboard
-	asked:      string,        // the needle of the last find asked (heap)
+	scope:      collections.Array(text.Range), // the selections when "inside the selection" was turned on
+	doc:        u32, // the document the results are of
+	focus:      bool, // the next build gives the needle the keyboard
+	asked:      string, // the needle of the last find asked (heap)
 	asked_opts: [4]bool,
 	asked_rev:  u64,
-	error:      bool,          // the pattern does not compile
-	serial:     u64,           // the finds asked: an older answer is let go
+	error:      bool, // the pattern does not compile
+	serial:     u64, // the finds asked: an older answer is let go
 	stop:       ^Atomic(bool), // the find under way stops when set (heap, owned by its job)
 }
 
 Find_Result :: struct {
 	ranges:   collections.Array(text.Range),
-	revision: u64,    // the version the ranges are places of (a replace acts only on that one)
-	current:  int,    // -1: none
+	revision: u64, // the version the ranges are places of (a replace acts only on that one)
+	current:  int, // -1: none
 	busy:     bool,
-	full:     bool,   // text.FIND_MAX reached
+	full:     bool, // text.FIND_MAX reached
 }
 
 find_result_clear :: proc(r: ^Find_Result) {
@@ -63,7 +63,7 @@ find_open :: proc(app: ^App, replace: bool) {
 	if d == nil { return }
 	f := &app.find
 	f.open, f.focus = true, true
-	f.replace = f.replace || replace
+	f.replace       = f.replace || replace
 	if replace && !f.replace { f.replace = true }
 	p := doc_primary(d)
 	if !sel_empty(p) && sel_lo(p).line == sel_hi(p).line && sel_hi(p).col - sel_lo(p).col <= FIND_SEED_MAX {
@@ -74,7 +74,7 @@ find_open :: proc(app: ^App, replace: bool) {
 }
 
 find_close :: proc(app: ^App) {
-	f := &app.find
+	f     := &app.find
 	f.open = false
 	f.in_selection = false
 	if d := doc_by_id(app, f.doc); d != nil { find_result_clear(&d.find) }
@@ -86,7 +86,7 @@ find_refresh :: proc(app: ^App, d: ^Doc) {
 	f := &app.find
 	if !f.open || d == nil || d.version == nil { return }
 	needle := ui.line_edit_string(&f.needle)
-	opts := [4]bool{f.regex, f.match_case, f.whole_word, f.in_selection}
+	opts   := [4]bool {f.regex, f.match_case, f.whole_word, f.in_selection}
 	if f.doc == d.id && f.asked == needle && f.asked_opts == opts && f.asked_rev == d.revision { return }
 	if f.doc != d.id { if old := doc_by_id(app, f.doc); old != nil { find_result_clear(&old.find) } }
 	heap := os.heap_allocator()
@@ -94,26 +94,26 @@ find_refresh :: proc(app: ^App, d: ^Doc) {
 	f.asked, _ = strings.clone(needle, heap)
 	f.asked_opts, f.asked_rev, f.doc = opts, d.revision, d.id
 	if f.stop != nil { f.stop.store(true, .Release) }
-	f.stop = nil
+	f.stop    = nil
 	f.serial += 1
 	if needle == "" {
 		find_result_clear(&d.find)
 		f.error = false
 		return
 	}
-	j, _ := memory.new(Find_Job, heap)
+	j, _        := memory.new(Find_Job, heap)
 	needle_c, _ := strings.clone(needle, heap)
 	j^ = {
 		app = app, id = d.id, serial = f.serial, revision = d.revision, version = text.retain(d.version),
 		options = {needle = needle_c, regex = f.regex, match_case = f.match_case, whole_word = f.whole_word},
-		scope = collections.array_make(text.Range, 0, heap),
-		ranges = collections.array_make(text.Range, 0, heap),
+		scope   = collections.array_make(text.Range, 0, heap),
+		ranges  = collections.array_make(text.Range, 0, heap),
 	}
 	j.stop, _ = memory.new(Atomic(bool), heap)
-	f.stop = j.stop
+	f.stop    = j.stop
 	if f.in_selection { collections.append_slice(&j.scope, collections.to_slice(&f.scope)) }
 	d.find.busy = true
-	if !tasks.add(&app.bg, find_run, j, {urgent = true}) { find_job_free(j) }
+	if !tasks.add(&app.bg, find_run, j, { urgent = true }) { find_job_free(j) }
 }
 
 Find_Job :: struct {
@@ -122,9 +122,9 @@ Find_Job :: struct {
 	serial:   u64,
 	revision: u64,
 	version:  ^text.Version,
-	options:  text.Find_Options,   // (its needle: heap)
+	options:  text.Find_Options, // (its needle: heap)
 	scope:    collections.Array(text.Range),
-	stop:     ^Atomic(bool),       // (heap; freed with the job)
+	stop:     ^Atomic(bool), // (heap; freed with the job)
 	ranges:   collections.Array(text.Range),
 	error:    bool,
 }
@@ -142,7 +142,7 @@ find_job_free :: proc(j: ^Find_Job) {
 
 @(private = "file")
 find_run :: proc(data: rawptr) {
-	j := (^Find_Job)(data)
+	j      := (^Find_Job)(data)
 	f, err := text.finder_make(j.options)
 	if err != .None {
 		j.error = true
@@ -150,14 +150,18 @@ find_run :: proc(data: rawptr) {
 		text.find_all(j.version, &f, &j.ranges, j.stop)
 		text.finder_destroy(&f)
 		if j.scope.count > 0 {
-			rs := collections.to_slice(&j.ranges)
-			sc := collections.to_slice(&j.scope)
+			rs   := collections.to_slice(&j.ranges)
+			sc   := collections.to_slice(&j.scope)
 			kept := 0
+
 			for r in rs {
 				inside := false
+
 				for s in sc { if !text.pos_less(r.from, s.from) && !text.pos_less(s.to, r.to) { inside = true; break } }
+
 				if inside { rs[kept] = r; kept += 1 }
 			}
+
 			collections.resize(&j.ranges, kept)
 		}
 	}
@@ -169,24 +173,25 @@ find_done :: proc(data: rawptr, _: u64) {
 	j := (^Find_Job)(data)
 	defer find_job_free(j)
 	app := j.app
-	f := &app.find
+	f   := &app.find
 	if j.serial != f.serial { return }
 	if f.stop == j.stop { f.stop = nil }
 	d := doc_by_id(app, j.id)
 	if d == nil { return }
 	f.error = j.error
-	r := &d.find
+	r      := &d.find
 	if r.ranges.allocator.procedure == nil { r.ranges = collections.array_make(text.Range, 0, os.heap_allocator()) }
 	collections.clear(&r.ranges)
 	collections.append_slice(&r.ranges, collections.to_slice(&j.ranges))
-	r.busy = false
+	r.busy     = false
 	r.revision = j.revision
-	r.full = r.ranges.count >= text.FIND_MAX
+	r.full     = r.ranges.count >= text.FIND_MAX
 	// the current match: the first at or after the caret
 	r.current = -1
 	if r.ranges.count > 0 {
-		head := sel_lo(doc_primary(d))
+		head     := sel_lo(doc_primary(d))
 		r.current = 0
+
 		for m, i in collections.to_slice(&r.ranges) { if !text.pos_less(m.from, head) { r.current = i; break } }
 	}
 	host.host_settle(&app.main)
@@ -194,13 +199,15 @@ find_done :: proc(data: rawptr, _: u64) {
 
 // The first match on a line or after it (-1: none), for the rows drawn.
 find_first_on :: proc(d: ^Doc, line: int) -> int {
-	rs := collections.to_slice(&d.find.ranges)
+	rs     := collections.to_slice(&d.find.ranges)
 	lo, hi := 0, len(rs)
+
 	for lo < hi {
 		mid := (lo + hi) / 2
 		if rs[mid].to.line < line { lo = mid + 1 } else { hi = mid }
 	}
-	return lo < len(rs) ? lo : -1
+
+	return lo < len(rs) ?lo: -1
 }
 
 // F3, Shift+F3, Enter in the bar: the next match after the caret (or before it), selected and brought into view.
@@ -208,16 +215,18 @@ find_step :: proc(app: ^App, dir: int) {
 	d := current_doc(app)
 	if d == nil { return }
 	if !app.find.open { find_open(app, false); return }
-	r := &d.find
+	r  := &d.find
 	rs := collections.to_slice(&r.ranges)
 	if len(rs) == 0 { return }
 	p := doc_primary(d)
 	i := -1
 	if dir > 0 {
 		for m, k in rs { if text.pos_less(sel_lo(p), m.from) || (sel_empty(p) && m.from == p.head) { i = k; break } }
+
 		if i < 0 { i = 0 }
 	} else {
 		for k := len(rs) - 1; k >= 0; k -= 1 { if text.pos_less(rs[k].from, sel_lo(p)) { i = k; break } }
+
 		if i < 0 { i = len(rs) - 1 }
 	}
 	find_select(app, d, i)
@@ -228,12 +237,12 @@ find_select :: proc(app: ^App, d: ^Doc, i: int) {
 	r := &d.find
 	if i < 0 || i >= r.ranges.count { return }
 	r.current = i
-	m := r.ranges.data[i]
+	m        := r.ranges.data[i]
 	collections.clear(&d.sels)
-	collections.append(&d.sels, Sel{anchor = m.from, head = m.to, cells = -1})
+	collections.append(&d.sels, Sel {anchor = m.from, head = m.to, cells = -1})
 	d.primary = 0
-	d.go_to = m.from
-	d.center = true
+	d.go_to   = m.from
+	d.center  = true
 }
 
 // The current match replaced, then the next one selected.
@@ -250,8 +259,8 @@ find_replace_one :: proc(app: ^App) {
 	finder, err := text.finder_make({needle = ui.line_edit_string(&f.needle), regex = f.regex, match_case = f.match_case, whole_word = f.whole_word})
 	defer text.finder_destroy(&finder)
 	if err != .None { return }
-	with := text.replacement(&finder, text.line(d.version, m.from.line), m.from.col, m.to.col, ui.line_edit_string(&f.with), context.temp_allocator)
-	edits := [1]text.Edit{{m.from, m.to, with}}
+	with  := text.replacement(&finder, text.line(d.version, m.from.line), m.from.col, m.to.col, ui.line_edit_string(&f.with), context.temp_allocator)
+	edits := [1]text.Edit {{m.from, m.to, with}}
 	if doc_apply(d, edits[:], .Other) {
 		after_command(app, d)
 		d.find.current = i
@@ -264,18 +273,18 @@ find_replace_all :: proc(app: ^App) {
 	f := &app.find
 	if d == nil || d.find.ranges.count == 0 || !doc_writable(d) { return }
 	if d.find.revision != d.revision { say(app, tr("The matches are being found again: replace once they are")); return }
-	heap := os.heap_allocator()
-	j, _ := memory.new(Replace_Job, heap)
-	with_c, _ := strings.clone(ui.line_edit_string(&f.with), heap)
+	heap        := os.heap_allocator()
+	j, _        := memory.new(Replace_Job, heap)
+	with_c, _   := strings.clone(ui.line_edit_string(&f.with), heap)
 	needle_c, _ := strings.clone(ui.line_edit_string(&f.needle), heap)
 	j^ = {
 		app = app, id = d.id, revision = d.revision, version = text.retain(d.version),
-		with = with_c,
+		with    = with_c,
 		options = {needle = needle_c, regex = f.regex, match_case = f.match_case, whole_word = f.whole_word},
-		ranges = collections.array_make(text.Range, d.find.ranges.count, heap),
+		ranges  = collections.array_make(text.Range, d.find.ranges.count, heap),
 	}
 	collections.append_slice(&j.ranges, collections.to_slice(&d.find.ranges))
-	if !tasks.add(&app.bg, replace_run, j, {urgent = true}) { replace_job_free(j) }
+	if !tasks.add(&app.bg, replace_run, j, { urgent = true }) { replace_job_free(j) }
 }
 
 Replace_Job :: struct {
@@ -302,14 +311,16 @@ replace_job_free :: proc(j: ^Replace_Job) {
 
 @(private = "file")
 replace_run :: proc(data: rawptr) {
-	j := (^Replace_Job)(data)
+	j      := (^Replace_Job)(data)
 	f, err := text.finder_make(j.options)
 	if err == .None {
-		rs := collections.to_slice(&j.ranges)
+		rs       := collections.to_slice(&j.ranges)
 		edits, _ := memory.make_slice(text.Edit, len(rs), context.temp_allocator)
+
 		for r, i in rs {
 			edits[i] = {r.from, r.to, text.replacement(&f, text.line(j.version, r.from.line), r.from.col, r.to.col, j.with, context.temp_allocator)}
 		}
+
 		j.result = text.replace_many(j.version, edits)
 		text.finder_destroy(&f)
 	}
@@ -337,11 +348,11 @@ replace_done :: proc(data: rawptr, _: u64) {
 find_bar_build :: proc(app: ^App, d: ^Doc) {
 	f := &app.find
 	if !f.open { return }
-	em := ui.font_size()
+	em     := ui.font_size()
 	before := ui.line_edit_string(&f.needle)
-	h := ui.dense(em * 2.0)
-	btn := em * 1.7
-	lead := max(d.view.gutter_w + d.view.pad - btn - em * 0.25, em * 0.5)
+	h      := ui.dense(em * 2.0)
+	btn    := em * 1.7
+	lead   := max(d.view.gutter_w + d.view.pad - btn - em * 0.25, em * 0.5)
 	ui.next({width = ui.fill(), height = ui.children_sum(), bg = ui.color("background")})
 	if ui.column(id = "###find_bar") {
 		// (the field as wide as the pane leaves it beside the count and the arrows, 26 ems at most)
@@ -354,23 +365,23 @@ find_bar_build :: proc(app: ^App, d: ^Doc) {
 		if ui.row(.Center) {
 			ui.spacer(ui.px(lead), exact = true)
 			ui.next({width = ui.px(btn), height = ui.px(btn), radius = em * 0.3})
-			if ui.button("find_more", icon = f.replace ? lucide.CHEVRON_DOWN : lucide.CHEVRON_RIGHT, o = {face = .Ghost, tip = f.replace ? tr("Hide the replacement") : tr("Replace (Ctrl+H)"), icon_font = ui.lucide_icons()}).clicked { f.replace = !f.replace }
+			if ui.button("find_more", icon = f.replace ?lucide.CHEVRON_DOWN: lucide.CHEVRON_RIGHT, o = { face = .Ghost, tip = f.replace ?tr("Hide the replacement"): tr("Replace (Ctrl+H)"), icon_font = ui.lucide_icons() }).clicked { f.replace = !f.replace }
 			ui.spacer(ui.px(em * 0.25), exact = true)
 			ui.next({width = ui.px(field_w), height = ui.px(h), radius = em * 0.35})
 			if ui.input_frame("###find_frame") {
 				ui.spacer(ui.px(em * 0.4), exact = true)
 				ui.next({width = ui.fill(), height = ui.pct(1), text_align = .Left})
 				res: ui.Edit_Result
-				if ui.tags("bare") { res = ui.line_edit("###find_needle", &f.needle, {placeholder = tr("Find"), placeholder_focused = true}) }
+				if ui.tags("bare") { res = ui.line_edit("###find_needle", &f.needle, { placeholder = tr("Find"), placeholder_focused = true }) }
 				if f.focus { ui.set_focus(res.box.key); f.focus = false }
 				if ui.focus_key() == res.box.key {
 					if ui.key_press(.Return) { find_step(app, 1) }
-					if ui.key_press(.Return, {.Shift}) { find_step(app, -1) }
+					if ui.key_press(.Return, { .Shift }) { find_step(app, -1) }
 				}
 				toggle :: proc(id, icon, tip: string, on: ^bool) -> bool {
 					em := ui.font_size()
 					ui.next({width = ui.px(em * 1.6), height = ui.px(em * 1.6), radius = em * 0.25})
-					if ui.button(id, icon = icon, o = {face = .Ghost, tip = tip, icon_font = ui.lucide_icons(), lit = on^}).clicked { on^ = !on^; return true }
+					if ui.button(id, icon = icon, o = { face = .Ghost, tip = tip, icon_font = ui.lucide_icons(), lit = on^ }).clicked { on^ = !on^; return true }
 					return false
 				}
 				changed |= toggle("find_case", lucide.CASE_SENSITIVE, tr("Match the case (Alt+C)"), &f.match_case)
@@ -379,20 +390,20 @@ find_bar_build :: proc(app: ^App, d: ^Doc) {
 				if toggle("find_sel", lucide.SQUARE_DASHED_TEXT, tr("Inside the selection (Alt+L)"), &f.in_selection) { scope_take(app, d); changed = true }
 				ui.spacer(ui.px(em * 0.2), exact = true)
 			}
-			if ui.key_press(.C, {.Alt}) { f.match_case = !f.match_case; changed = true }
-			if ui.key_press(.W, {.Alt}) { f.whole_word = !f.whole_word; changed = true }
-			if ui.key_press(.R, {.Alt}) { f.regex = !f.regex; changed = true }
-			if ui.key_press(.L, {.Alt}) { f.in_selection = !f.in_selection; scope_take(app, d); changed = true }
+			if ui.key_press(.C, { .Alt }) { f.match_case = !f.match_case; changed = true }
+			if ui.key_press(.W, { .Alt }) { f.whole_word = !f.whole_word; changed = true }
+			if ui.key_press(.R, { .Alt }) { f.regex = !f.regex; changed = true }
+			if ui.key_press(.L, { .Alt }) { f.in_selection = !f.in_selection; scope_take(app, d); changed = true }
 			ui.space(ui.SPACE_2)
 			r := &d.find
 			count: string
 			tag := ""
 			switch {
-			case f.error:                          count, tag = tr("Not a pattern"), "bad"
+			case f.error: count, tag = tr("Not a pattern"), "bad"
 			case ui.line_edit_string(&f.needle) == "": count = ""
-			case r.busy && r.ranges.count == 0:    count, tag = "…", "weak"
-			case r.ranges.count == 0:              count, tag = tr("No results"), "warn"
-			case:                                  count = fmt.temp(tr("{} of {}{}"), r.current + 1, r.ranges.count, r.full ? "+" : "")
+			case r.busy && r.ranges.count == 0: count, tag = "…", "weak"
+			case r.ranges.count == 0: count, tag = tr("No results"), "warn"
+			case: count = fmt.temp(tr("{} of {}{}"), r.current + 1, r.ranges.count, r.full ?"+": "")
 			}
 			ui.next({width = ui.text_size(), height = ui.pct(1)})
 			if ui.tags(tag) { ui.label(fmt.temp("{}###find_count", count)) }
@@ -405,7 +416,7 @@ find_bar_build :: proc(app: ^App, d: ^Doc) {
 			if nav("find_prev", lucide.ARROW_UP, ui.command_tip(ACTIONS[.Find_Previous])) { find_step(app, -1) }
 			if nav("find_next", lucide.ARROW_DOWN, ui.command_tip(ACTIONS[.Find_Next])) { find_step(app, 1) }
 			ui.spacer(ui.fill())
-			if nav("find_close", lucide.X, ui.key_tip(tr("Close"), {.Escape, {}})) { find_close(app) }
+			if nav("find_close", lucide.X, ui.key_tip(tr("Close"), { .Escape, {} })) { find_close(app) }
 			ui.space(ui.SPACE_2)
 		}
 		if changed { f.asked_rev = 0 }
@@ -415,14 +426,14 @@ find_bar_build :: proc(app: ^App, d: ^Doc) {
 			if ui.row(.Center) {
 				ui.spacer(ui.px(lead + btn + em * 0.25), exact = true)
 				ui.next({width = ui.px(field_w), height = ui.px(h), radius = em * 0.35})
-				wres := ui.line_edit("###find_with", &f.with, {placeholder = f.regex ? tr("Replace with ($1 a group)") : tr("Replace with")})
+				wres := ui.line_edit("###find_with", &f.with, {placeholder = f.regex ?tr("Replace with ($1 a group)"): tr("Replace with")})
 				if ui.focus_key() == wres.box.key && ui.key_press(.Return) { find_replace_one(app) }
 				ui.space(ui.SPACE_2)
 				ui.next({height = ui.px(em * 1.7), radius = em * 0.3})
-				if ui.button("replace_one", tr("Replace"), o = {disabled = !doc_writable(d), tip = tr("The current match, then the next (Enter)")}).clicked { find_replace_one(app) }
+				if ui.button("replace_one", tr("Replace"), o = { disabled = !doc_writable(d), tip = tr("The current match, then the next (Enter)") }).clicked { find_replace_one(app) }
 				ui.space(ui.SPACE_1)
 				ui.next({height = ui.px(em * 1.7), radius = em * 0.3})
-				if ui.button("replace_all", tr("Replace all"), o = {disabled = !doc_writable(d), tip = tr("Every match, as one undo step")}).clicked { find_replace_all(app) }
+				if ui.button("replace_all", tr("Replace all"), o = { disabled = !doc_writable(d), tip = tr("Every match, as one undo step") }).clicked { find_replace_all(app) }
 			}
 		}
 		ui.space(ui.SPACE_1)
@@ -440,6 +451,8 @@ scope_take :: proc(app: ^App, d: ^Doc) {
 	if f.scope.allocator.procedure == nil { f.scope = collections.array_make(text.Range, 0, os.heap_allocator()) }
 	collections.clear(&f.scope)
 	if !f.in_selection { return }
-	for s in collections.to_slice(&d.sels) { if !sel_empty(s) { collections.append(&f.scope, text.Range{sel_lo(s), sel_hi(s)}) } }
+
+	for s in collections.to_slice(&d.sels) { if !sel_empty(s) { collections.append(&f.scope, text.Range { sel_lo(s), sel_hi(s) }) } }
+
 	if f.scope.count == 0 { f.in_selection = false }
 }

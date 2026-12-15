@@ -16,15 +16,15 @@ tasks :: #import "trame:tasks"
 #import "trame:ui"
 text :: #import "text"
 
-PANEL_OPENING  :: "Opening"
+PANEL_OPENING :: "Opening"
 PANEL_DOCUMENT :: "Document"
-PANEL_EDITOR   :: "Editor"
-PANEL_WORKERS  :: "Workers"
-PANEL_FIND     :: "Find"
-PANEL_GIT      :: "Git"
-PANEL_SESSION  :: "Session"
-PANEL_FOLDER   :: "Folder"
-PANEL_LPF      :: "LPF"
+PANEL_EDITOR :: "Editor"
+PANEL_WORKERS :: "Workers"
+PANEL_FIND :: "Find"
+PANEL_GIT :: "Git"
+PANEL_SESSION :: "Session"
+PANEL_FOLDER :: "Folder"
+PANEL_LPF :: "LPF"
 
 debug_panel_register :: proc(app: ^App) {
 	s := &app.main.state
@@ -59,7 +59,7 @@ panel_opening :: proc(app: ^App) {
 	steps_buf: [trame_base.START_STEPS_MAX]trame_base.Start_Step
 	steps := trame_base.start_steps(steps_buf[:])
 	first_text_ms, has_first := start_step_ms(steps, "plume: first text frame")
-	watch_val("first text frame (ms)", has_first ? first_text_ms : ms(app.first_text_frame))
+	watch_val("first text frame (ms)", has_first ?first_text_ms: ms(app.first_text_frame))
 	watch_val("first build (ms)", ms(app.first_build))
 	if debug.section("Steps (ms from the start)") {
 		for s in steps {
@@ -92,9 +92,9 @@ panel_document :: proc(app: ^App) {
 	ending := d.ending
 	if debug.choice("ending", &ending) { doc_set_ending(app, d, ending) }
 	debug.toggle("read-only", &d.read_only)
-	watch_val("language", d.has_language ? d.language.label : "")
+	watch_val("language", d.has_language ?d.language.label: "")
 	watch_val("selections", d.sels.count)
-	watch_val("undo / redo", [2]int{d.undo.count, d.redo.count})
+	watch_val("undo / redo", [2]int {d.undo.count, d.redo.count})
 	watch_val("read in (ms)", d.loaded_ms - d.opened_ms)
 	if debug.act("Read again") { load_ask(app, d) }
 	if d.path != "" && d.state == .Ready && debug.act("Save") { save_ask(app, d, d.path) }
@@ -110,7 +110,7 @@ panel_document :: proc(app: ^App) {
 // The editor's look, changed live for this run (the settings keep theirs), and the view's caches.
 @(private = "file")
 panel_editor :: proc(app: ^App) {
-	es := &app.settings.editor
+	es      := &app.settings.editor
 	changed := false
 	changed |= debug.number("font size", &es.font_size, lo = 6, hi = 72, step = 0.5)
 	changed |= debug.number("line height", &es.line_height, lo = 1, hi = 3, step = 0.05)
@@ -127,6 +127,7 @@ panel_editor :: proc(app: ^App) {
 	changed |= debug.toggle("scroll past the end", &es.scroll_past_end)
 	if changed {
 		for d in collections.to_slice(&app.docs) { d.view.dirty = true }
+
 		host.host_settle(&app.main)
 	}
 	d := current_doc(app)
@@ -146,7 +147,7 @@ panel_editor :: proc(app: ^App) {
 // A document's view emptied: its rows counted and its colours asked again.
 view_drop :: proc(d: ^Doc) {
 	view_destroy(&d.view)
-	d.view = {hover_mark = -1, peek_at = -1}
+	d.view      = {hover_mark = -1, peek_at = -1}
 	d.revision += 1
 }
 
@@ -169,9 +170,9 @@ panel_workers :: proc(app: ^App) {
 				if e.state != .Occupied { continue }
 				info := e.value
 				spans_free(info.spans)
-				info.spans = nil
+				info.spans       = nil
 				info.spans_stale = false
-				info.asked = false
+				info.asked       = false
 			}
 		}
 		host.host_settle(&app.main)
@@ -220,7 +221,7 @@ panel_git :: proc(app: ^App) {
 @(private = "file")
 panel_session :: proc(app: ^App) {
 	s := &app.session
-	watch_val("folder", s.dir != "" ? s.dir : state_path("session"))
+	watch_val("folder", s.dir != "" ?s.dir: state_path("session"))
 	watch_val("due", s.dirty)
 	watch_val("writing", s.writing)
 	watch_val("tabs still to read", s.lazy)
@@ -254,8 +255,8 @@ panel_folder :: proc(app: ^App) {
 
 @(private = "file")
 Ring_Bar_Data :: struct {
-	id: string,
-	tail: u64,
+	id:    string,
+	tail:  u64,
 	color: string,
 }
 
@@ -271,30 +272,30 @@ ring_bar :: proc(data: Ring_Bar_Data) {
 ring_bar_draw :: proc(box: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	rd := (^Ring_Bar_Data)(user)
 	if rd == nil || box.size.x <= 4 { return }
-	r := box.rect
-	bg := ui.color("well")
+	r      := box.rect
+	bg     := ui.color("well")
 	border := ui.color("border")
 	draw.rect(dc, r, bg)
 	draw.rect(dc, {{r.min.x, r.min.y}, {r.max.x, r.min.y + 1}}, border)
 	draw.rect(dc, {{r.min.x, r.max.y - 1}, {r.max.x, r.max.y}}, border)
 	// Wrap cursor position around a 4 KiB visual window so even small edits animate cleanly.
 	vis_cap := u64(4096)
-	w := r.max.x - r.min.x - 4
-	bar_w := max(f32(18), w * 0.08)
-	pos := f32(rd.tail % vis_cap) / f32(vis_cap) * max(w - bar_w, 1)
-	x0 := r.min.x + 2 + pos
+	w       := r.max.x - r.min.x - 4
+	bar_w   := max(f32(18), w * 0.08)
+	pos     := f32(rd.tail % vis_cap) / f32(vis_cap) * max(w - bar_w, 1)
+	x0      := r.min.x + 2 + pos
 	draw.rect(dc, {{x0, r.min.y + 2}, {x0 + bar_w, r.max.y - 2}}, ui.color(rd.color))
 }
 
 // Live LPF binary protocol, shared-memory rings, latency plots, wire log, and crash-injection controls.
 @(private = "file")
 panel_lpf :: proc(app: ^App) {
-	l := &app.lpf
+	l  := &app.lpf
 	st := lpf_current_stats(app)
 	watch_val("executable", st.provider_path)
 	if debug.toggle("Edit timeline", &l.show_timeline) {
 		if d := current_doc(app); d != nil {
-			d.lpf_timing = {}
+			d.lpf_timing  = {}
 			d.lpf_display = {}
 		}
 		host.host_settle(&app.main)
@@ -316,10 +317,10 @@ panel_lpf :: proc(app: ^App) {
 
 	if debug.section("Shared-memory SPSC rings (memfd)") {
 		watch_val("Ring_A TX", fmt.temp("{} B ({} frames)", st.ring_a_tail, st.tx_frames))
-		debug.widget(Ring_Bar_Data{"###lpf_ring_a", st.ring_a_tail, "accent"}, ring_bar)
+		debug.widget(Ring_Bar_Data {"###lpf_ring_a", st.ring_a_tail, "accent"}, ring_bar)
 
 		watch_val("Ring_B RX", fmt.temp("{} B ({} frames)", st.ring_b_tail, st.rx_frames))
-		debug.widget(Ring_Bar_Data{"###lpf_ring_b", st.ring_b_tail, "hue_green"}, ring_bar)
+		debug.widget(Ring_Bar_Data {"###lpf_ring_b", st.ring_b_tail, "hue_green"}, ring_bar)
 	}
 
 	if debug.section("Latency (us)") {
@@ -346,9 +347,10 @@ panel_lpf :: proc(app: ^App) {
 
 @(private = "file")
 lpf_event_rows :: proc(app: ^App) {
-	l := &app.lpf
-	em := ui.font_size()
+	l    := &app.lpf
+	em   := ui.font_size()
 	mono := editor_mono_face(&app.shared.fonts, &app.main.state, app.shared.font)
+
 	for i := l.log_count - 1; i >= 0; i -= 1 {
 		ev := l.log_entries[i]
 		fg := ui.color("weak text")

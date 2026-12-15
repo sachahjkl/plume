@@ -22,8 +22,8 @@ text :: #import "text"
 // the file's text is drawn all the same.
 @(test)
 the_text_shows_before_anything_optional :: proc(t: ^testing.T) {
-	path := write_file(t, "held.odin", transmute([]u8)string("package held\n\nmain :: proc() {}\n"))
-	s, app := start(t, []Open_Request{{path = path}})
+	path   := write_file(t, "held.odin", transmute([]u8) string("package held\n\nmain :: proc() {}\n"))
+	s, app := start(t, []Open_Request {{path = path}})
 	app.hold_optional = true
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return app.first_text_frame > 0 }, "a frame drew the text")
 	d := current_doc(app)
@@ -42,13 +42,15 @@ the_text_shows_before_anything_optional :: proc(t: ^testing.T) {
 @(test)
 a_large_file_shows_its_start_at_once :: proc(t: ^testing.T) {
 	b := strings.builder_make(0, context.temp_allocator)
-	for i in 0 ..< 400_000 { fmt.write(&b, "{} the quill writes and the ink dries on the page while the window waits\n", i) }
-	path := write_file(t, "large.txt", transmute([]u8)strings.to_string(&b))
-	s, app := start(t, []Open_Request{{path = path}})
+
+	for i in 0..<400_000 { fmt.write(&b, "{} the quill writes and the ink dries on the page while the window waits\n", i) }
+
+	path   := write_file(t, "large.txt", transmute([]u8) strings.to_string(&b))
+	s, app := start(t, []Open_Request {{path = path}})
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		d := current_doc(app)
-		return d != nil && d.version != nil
-	}, "the first screen")
+			d := current_doc(app)
+			return d != nil && d.version != nil
+		}, "the first screen")
 	d := current_doc(app)
 	testing.expect(t, d.state == .Partial || d.state == .Ready, "its start or the whole")
 	testing.expect_value(t, text.line(d.version, 0), "0 the quill writes and the ink dries on the page while the window waits")
@@ -71,17 +73,19 @@ a_large_file_shows_its_start_at_once :: proc(t: ^testing.T) {
 the_opening_is_within_its_budget :: proc(t: ^testing.T) {
 	if trame_base.perf_skip("the opening's time") { return }
 	body := SAMPLE_ODIN
-	path := write_file(t, "budget.odin", transmute([]u8)body)
-	app := app_open({paths = []Open_Request{{path = path}}, headless = true, size = {1100, 800}})
+	path := write_file(t, "budget.odin", transmute([]u8) body)
+	app  := app_open({paths = []Open_Request {{path = path}}, headless = true, size = {1100, 800}})
 	defer app_close(app)
 	deadline := time.monotonic_now()
+
 	for app.first_text_frame == 0 && time.monotonic_since(deadline) < 5 * time.Second {
 		app_step(app)
 		if app.first_text_frame == 0 { platform.precise_sleep(time.Millisecond / 2) }
 	}
-	ms := time.duration_milliseconds(app.first_text_frame)
+
+	ms     := time.duration_milliseconds(app.first_text_frame)
 	window := time.duration_milliseconds(app.phases[.Window] - app.phases[.Settings])
-	own := time.duration_milliseconds(app.phases[.Settings] + app.phases[.Ready] - app.phases[.Window] + app.first_build)
+	own    := time.duration_milliseconds(app.phases[.Settings] + app.phases[.Ready] - app.phases[.Window] + app.first_build)
 	fmt.println("opening: first text frame {:.1f} ms; the window and its renderer {:.1f} ms (the toolkit's); plume's own {:.1f} ms", ms, window, own)
 	testing.expect(t, ms > 0, "a frame drew the text")
 	// (plume's part is held to a tenth of the budget; the window's is the toolkit's, and on the software renderer of a
@@ -92,35 +96,35 @@ the_opening_is_within_its_budget :: proc(t: ^testing.T) {
 // A second start hands its files to the first: they open as tabs, the caret at the place asked.
 @(test)
 a_second_start_opens_its_files_here :: proc(t: ^testing.T) {
-	a := write_file(t, "a.txt", transmute([]u8)string("one\n"))
-	b := write_file(t, "b.txt", transmute([]u8)string("one\ntwo\nthree\n"))
-	s, app := start(t, []Open_Request{{path = a}})
+	a      := write_file(t, "a.txt", transmute([]u8) string("one\n"))
+	b      := write_file(t, "b.txt", transmute([]u8) string("one\ntwo\nthree\n"))
+	s, app := start(t, []Open_Request {{path = a}})
 	session.wait_until(s, app, doc_ready, "the first file")
-	message := app_message_make("", []Open_Request{{path = b, line = 3, col = 2}}, false)
-	app_message(app, transmute([]u8)message)
+	message := app_message_make("", []Open_Request {{path = b, line = 3, col = 2}}, false)
+	app_message(app, transmute([]u8) message)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return app.docs.count == 2 && doc_ready(s, app) }, "the second file, in a tab")
 	d := current_doc(app)
-	testing.expect_value(t, doc_primary(d).head, text.Pos{2, 1})
+	testing.expect_value(t, doc_primary(d).head, text.Pos {2, 1})
 }
 
 @(test)
 places_are_read_from_the_command_line :: proc(t: ^testing.T) {
 	c := context
-	c.allocator = context.temp_allocator   // (parse_place's absolute paths: the test's alone)
+	c.allocator = context.temp_allocator // (parse_place's absolute paths: the test's alone)
 	push_context c {
-		dir := testkit.temp_folder(t, "plume")
+		dir   := testkit.temp_folder(t, "plume")
 		plain := fmt.temp("{}/a.txt", dir)
-		odd := fmt.temp("{}/b:2", dir)
-		_ = os.write_entire_file(plain, transmute([]u8)string("x"))
-		_ = os.write_entire_file(odd, transmute([]u8)string("x"))
-		r := parse_place(fmt.temp("{}:12:5", plain))
+		odd   := fmt.temp("{}/b:2", dir)
+		_      = os.write_entire_file(plain, transmute([]u8) string("x"))
+		_      = os.write_entire_file(odd, transmute([]u8) string("x"))
+		r     := parse_place(fmt.temp("{}:12:5", plain))
 		testing.expect_value(t, r.path, path_clean(plain))
 		testing.expect_value(t, r.line, 12)
 		testing.expect_value(t, r.col, 5)
 		r = parse_place(fmt.temp("{}:7", plain))
 		testing.expect_value(t, r.line, 7)
 		r = parse_place(odd)
-		testing.expect_value(t, r.path, path_clean(odd))   // (a file whose name ends with ":2" is that file)
+		testing.expect_value(t, r.path, path_clean(odd)) // (a file whose name ends with ":2" is that file)
 		testing.expect_value(t, r.line, 0)
 		line, col, ok := parse_line_col(":120:5")
 		testing.expect(t, ok && line == 120 && col == 5, "the palette's place")
@@ -132,21 +136,23 @@ places_are_read_from_the_command_line :: proc(t: ^testing.T) {
 @(test)
 a_second_open_is_quick :: proc(t: ^testing.T) {
 	if trame_base.perf_skip("the second open's time") { return }
-	a := write_file(t, "first.odin", transmute([]u8)string("package first\n"))
-	b := write_file(t, "second.odin", transmute([]u8)string("package second\n"))
-	s, app := start(t, []Open_Request{{path = a}})
+	a      := write_file(t, "first.odin", transmute([]u8) string("package first\n"))
+	b      := write_file(t, "second.odin", transmute([]u8) string("package second\n"))
+	s, app := start(t, []Open_Request {{path = a}})
 	session.wait_until(s, app, doc_ready, "the first file")
 	name := instance.key(fmt.temp("plume.test.{}", i64(time.instant_to_unix_nanoseconds(time.instant_now()))), testkit.temp_folder(t, "instance"))
 	outcome, owner := instance.acquire({name = name}, nil)
 	testing.expect_value(t, outcome, instance.Outcome.First)
 	server := instance.serve_start(owner, app_message, app)
 	defer instance.serve_stop(server)
-	t0 := time.monotonic_now()
-	second, _ := instance.acquire({name = name}, transmute([]u8)app_message_make("", []Open_Request{{path = b}}, false))
-	handed := time.monotonic_since(t0)
+	t0        := time.monotonic_now()
+	second, _ := instance.acquire({name = name}, transmute([]u8) app_message_make("", []Open_Request {{path = b}}, false))
+	handed    := time.monotonic_since(t0)
 	testing.expect_value(t, second, instance.Outcome.Forwarded)
 	frames := 0
+
 	for !(app.docs.count == 2 && doc_ready(s, app)) && frames < 1000 { session.frames(s, 1); frames += 1 }
+
 	shown := time.monotonic_since(t0)
 	fmt.println("second open: handed over in {:.2f} ms, its text drawn {:.2f} ms after the second start ({} frames)", time.duration_milliseconds(handed), time.duration_milliseconds(shown), frames)
 	testing.expect(t, time.duration_milliseconds(shown) < OPENING_BUDGET_MS, "the second open is within the budget")
@@ -156,12 +162,12 @@ a_second_open_is_quick :: proc(t: ^testing.T) {
 // plume's steps (settings, file read, window, watch, ready, first frame, first text frame) in base.start_steps.
 @(test)
 start_steps_record_the_toolkit_and_plume :: proc(t: ^testing.T) {
-	path := write_file(t, "steps.odin", transmute([]u8)string("package steps\n\nmain :: proc() {}\n"))
-	s, app := start(t, []Open_Request{{path = path}})
+	path   := write_file(t, "steps.odin", transmute([]u8) string("package steps\n\nmain :: proc() {}\n"))
+	s, app := start(t, []Open_Request {{path = path}})
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return app.first_text_frame > 0 }, "a frame drew the text")
 	steps_buf: [trame_base.START_STEPS_MAX]trame_base.Start_Step
 	steps := trame_base.start_steps(steps_buf[:])
-	expected := []string{
+	expected := []string {
 		"render: device asked",
 		"host: window open",
 		"host: interface font",
@@ -174,13 +180,15 @@ start_steps_record_the_toolkit_and_plume :: proc(t: ^testing.T) {
 		"plume: first frame",
 		"plume: first text frame",
 	}
+
 	for name in expected {
 		ms, ok := start_step_ms(steps, name)
 		testing.expectf(t, ok, "start_steps includes {}", name)
 		testing.expectf(t, ms >= 0, "start_steps {} has non-negative time ({:.1f} ms)", name, ms)
 	}
-	renderer_ms, _ := start_step_ms(steps, "host: renderer")
-	ready_ms, _ := start_step_ms(steps, "plume: ready")
+
+	renderer_ms, _   := start_step_ms(steps, "host: renderer")
+	ready_ms, _      := start_step_ms(steps, "plume: ready")
 	first_text_ms, _ := start_step_ms(steps, "plume: first text frame")
 	testing.expectf(t, ready_ms >= renderer_ms, "ready ({:.1f} ms) after renderer ({:.1f} ms)", ready_ms, renderer_ms)
 	testing.expectf(t, first_text_ms >= ready_ms, "first text frame ({:.1f} ms) after ready ({:.1f} ms)", first_text_ms, ready_ms)
@@ -189,15 +197,15 @@ start_steps_record_the_toolkit_and_plume :: proc(t: ^testing.T) {
 // A path in two forms is one file: one tab (on Windows "C:\\a/b.txt" and "C:\\a\\b.txt", a test's folder and a listing).
 @(test)
 a_path_in_two_forms_is_one_tab :: proc(t: ^testing.T) {
-	path := write_file(t, "one.txt", transmute([]u8)string("one\n"))
-	dir := filepath.parent(path)
-	heap := os.heap_allocator()
-	other := strings.concatenate([]string{dir, "/./", "one.txt"}, heap) or_else ""
+	path  := write_file(t, "one.txt", transmute([]u8) string("one\n"))
+	dir   := filepath.parent(path)
+	heap  := os.heap_allocator()
+	other := strings.concatenate([]string {dir, "/./", "one.txt"}, heap) or_else ""
 	defer memory.free(other, heap)
-	s, app := start(t, []Open_Request{{path = path}})
+	s, app := start(t, []Open_Request {{path = path}})
 	session.wait_until(s, app, doc_ready, "the file")
 	open_request(app, {path = other})
-	#if target.OS == .Windows { upper, _ := strings.to_upper(path, context.temp_allocator); open_request(app, {path = upper}) }
+	#if target.OS == .Windows { upper, _ := strings.to_upper(path, context.temp_allocator); open_request(app, { path = upper }) }
 	session.frames(s, 2)
 	testing.expect_value(t, app.docs.count, 1)
 	testing.expect_value(t, current_doc(app).path, path_clean(path))

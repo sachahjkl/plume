@@ -16,22 +16,22 @@ i18n :: #import "trame:i18n"
 prefs_page :: #import "trame:prefs_page"
 #import "trame:ui"
 
-Wrap_Mode       :: enum u8 { Off, Window, Column }
-Numbers_Mode    :: enum u8 { Absolute, Relative, Off }
+Wrap_Mode :: enum u8 { Off, Window, Column }
+Numbers_Mode :: enum u8 { Absolute, Relative, Off }
 Whitespace_Mode :: enum u8 { Off, Selection, Trailing, All }
-Cursor_Style    :: enum u8 { Line, Block, Underline }
-Autosave_Mode   :: enum u8 { Off, Focus, Delay }
+Cursor_Style :: enum u8 { Line, Block, Underline }
+Autosave_Mode :: enum u8 { Off, Focus, Delay }
 
-WRAP_CHOICES       := [3]string{"off", "window", "column"}
-NUMBERS_CHOICES    := [3]string{"absolute", "relative", "off"}
-WHITESPACE_CHOICES := [4]string{"off", "selection", "trailing", "all"}
-CURSOR_CHOICES     := [3]string{"line", "block", "underline"}
-AUTOSAVE_CHOICES   := [3]string{"off", "focus", "delay"}
+WRAP_CHOICES       := [3]string {"off", "window", "column"}
+NUMBERS_CHOICES    := [3]string {"absolute", "relative", "off"}
+WHITESPACE_CHOICES := [4]string {"off", "selection", "trailing", "all"}
+CURSOR_CHOICES     := [3]string {"line", "block", "underline"}
+AUTOSAVE_CHOICES   := [3]string {"off", "focus", "delay"}
 
-FONT_SIZE_PREF   :: "editor.font_size"
-SCHEME_PREF      :: "editor.scheme"
-RULERS_PREF      :: "editor.rulers"
-RESTORE_PREF     :: "general.restore_session"
+FONT_SIZE_PREF :: "editor.font_size"
+SCHEME_PREF :: "editor.scheme"
+RULERS_PREF :: "editor.rulers"
+RESTORE_PREF :: "general.restore_session"
 
 // plume's identity in the standard settings: its theme and its name; the rest is the toolkit's.
 @(private = "file")
@@ -42,7 +42,7 @@ standard_defaults :: proc() -> prefs_page.Standard_Defaults {
 }
 
 // Registered in English before the language is known: the settings page translates them where it shows them.
-PREF_DEFS := [30]config.Def{
+PREF_DEFS := [30]config.Def {
 	{name = LPF_PREF, title = i18n.later("Language providers"), description = i18n.later("Choose which program handles each file extension. Installed LPF providers are detected automatically."), kind = .String, default = {s = ""}, tags = {"LPF", "completion", "language", "diagnostics", "provider"}},
 	{name = RESTORE_PREF, title = i18n.later("Restore the last session"), description = i18n.later("With no file given, Plume opens the tabs of the last session again, their unsaved text kept, the shown tab first."), kind = .Bool, default = {b = true}, tags = {"tabs", "start", "reopen", "session", "unsaved"}},
 	{name = FONT_SIZE_PREF, title = i18n.later("Text size"), description = i18n.later("The size of the text in the editor. Ctrl+wheel and Ctrl+= zoom one window's editors on top of it."), kind = .Float, default = {f = 14}, min = 6, max = 72, bounded = true, tags = {"font", "zoom", "bigger", "smaller"}},
@@ -77,54 +77,54 @@ PREF_DEFS := [30]config.Def{
 
 // What the editor draws by, copied out of the registry (prefs_read): a frame reads these, never the registry.
 Editor_Settings :: struct {
-	font_size:       f32,
-	line_height:     f32,
-	scheme:          string,   // owned
-	tab_width:       int,
-	insert_spaces:   bool,
-	detect_indent:   bool,
-	whitespace:      Whitespace_Mode,
-	indent_guides:   bool,
-	rulers:          collections.Array(int),
-	wrap:            Wrap_Mode,
-	preview_width:   int,
-	wrap_column:     int,
-	numbers:         Numbers_Mode,
-	current_line:    bool,
-	brackets:        bool,
-	minimap:         bool,
-	folding:         bool,
-	git_gutter:      bool,
-	cursor:          Cursor_Style,
-	cursor_blink:    bool,
+	font_size:     f32,
+	line_height:   f32,
+	scheme:        string, // owned
+	tab_width:     int,
+	insert_spaces: bool,
+	detect_indent: bool,
+	whitespace:    Whitespace_Mode,
+	indent_guides: bool,
+	rulers:        collections.Array(int),
+	wrap: Wrap_Mode,
+	preview_width: int,
+	wrap_column:   int,
+	numbers:       Numbers_Mode,
+	current_line:  bool,
+	brackets:      bool,
+	minimap:       bool,
+	folding:       bool,
+	git_gutter:    bool,
+	cursor:        Cursor_Style,
+	cursor_blink:  bool,
 	scroll_past_end: bool,
 }
 
 Settings :: struct {
-	editor:          Editor_Settings,
-	restore:         bool,
-	autosave:        Autosave_Mode,
-	autosave_ms:     int,
+	editor:      Editor_Settings,
+	restore:     bool,
+	autosave:    Autosave_Mode,
+	autosave_ms: int,
 	trim_whitespace: bool,
 	final_newline:   bool,
-	look:            prefs_page.Appearance,
-	size:            [2]int,
-	system_title:    bool,
-	messages:        ui.Announce_Mode,
-	find_context:    int,      // the lines around a match in the find's results
+	look:         prefs_page.Appearance,
+	size:         [2]int,
+	system_title: bool,
+	messages:     ui.Announce_Mode,
+	find_context: int, // the lines around a match in the find's results
 }
 
 prefs_file :: proc(allocator: Allocator = context.temp_allocator) -> string {
-	return strings.concatenate([]string{platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "/prefs"}, allocator) or_else ""
+	return strings.concatenate([]string {platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "/prefs"}, allocator) or_else ""
 }
 
 // The user's own themes, beside the preferences (prefs_page.Themes_File).
 themes_file :: proc(allocator: Allocator = context.temp_allocator) -> string {
-	return strings.concatenate([]string{platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "/themes.txt"}, allocator) or_else ""
+	return strings.concatenate([]string {platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "/themes.txt"}, allocator) or_else ""
 }
 
 state_path :: proc(name: string, allocator: Allocator = context.temp_allocator) -> string {
-	return strings.concatenate([]string{platform.user_dir(.State, APP_FOLDER, context.temp_allocator), "/", name}, allocator) or_else ""
+	return strings.concatenate([]string {platform.user_dir(.State, APP_FOLDER, context.temp_allocator), "/", name}, allocator) or_else ""
 }
 
 // The registry, the user's file read in unless "read_file" is false (the tests), then the arguments' --pref. Returns
@@ -133,7 +133,7 @@ prefs_open :: proc(p: ^config.Prefs, args: []string, read_file: bool = true, des
 	p^ = config.prefs_make()
 	prefs_page.standard_register(p, prefs_page.STANDARD_ALL, standard_defaults(), descriptions)
 	config.register(p, PREF_DEFS[:])
-	prefs_page.changelog_register(p)   // (the version last started: What's new after an update)
+	prefs_page.changelog_register(p) // (the version last started: What's new after an update)
 	file_problems: collections.Array(string)
 	if read_file { _, file_problems = config.load_file(p, prefs_file(), .User) }
 	_, problems = config.apply_args(p, args, context.temp_allocator)
@@ -148,47 +148,50 @@ ruler_column :: proc(part: string) -> int {
 
 prefs_read :: proc(p: ^config.Prefs, allocator: Allocator = context.allocator) -> (s: Settings) {
 	e := &s.editor
-	e.font_size = f32(config.float_of(p, FONT_SIZE_PREF))
-	e.line_height = f32(config.float_of(p, "editor.line_height"))
-	e.scheme, _ = strings.clone(config.string_of(p, SCHEME_PREF), allocator)
-	e.tab_width = int(config.int_of(p, "editor.tab_width"))
+	e.font_size     = f32(config.float_of(p, FONT_SIZE_PREF))
+	e.line_height   = f32(config.float_of(p, "editor.line_height"))
+	e.scheme, _     = strings.clone(config.string_of(p, SCHEME_PREF), allocator)
+	e.tab_width     = int(config.int_of(p, "editor.tab_width"))
 	e.insert_spaces = config.bool_of(p, "editor.insert_spaces")
 	e.detect_indent = config.bool_of(p, "editor.detect_indent")
-	e.whitespace = Whitespace_Mode(choice_index(config.string_of(p, "editor.whitespace"), WHITESPACE_CHOICES[:]))
+	e.whitespace    = Whitespace_Mode(choice_index(config.string_of(p, "editor.whitespace"), WHITESPACE_CHOICES[:]))
 	e.indent_guides = config.bool_of(p, "editor.indent_guides")
-	e.rulers = collections.array_make(int, 0, allocator)
+	e.rulers        = collections.array_make(int, 0, allocator)
 	ruler_parts, _ := strings.split(config.string_of(p, RULERS_PREF), ",", context.temp_allocator)
+
 	for part in ruler_parts {
 		if n := ruler_column(part); n > 0 { collections.append(&e.rulers, n) }
 	}
+
 	e.wrap = Wrap_Mode(choice_index(config.string_of(p, "editor.wrap"), WRAP_CHOICES[:]))
 	e.preview_width = int(config.int_of(p, "editor.preview_width"))
-	e.wrap_column = int(config.int_of(p, "editor.wrap_column"))
-	e.numbers = Numbers_Mode(choice_index(config.string_of(p, "editor.line_numbers"), NUMBERS_CHOICES[:]))
-	e.current_line = config.bool_of(p, "editor.current_line")
-	e.brackets = config.bool_of(p, "editor.brackets")
-	e.minimap = config.bool_of(p, "editor.minimap")
-	e.folding = config.bool_of(p, "editor.folding")
-	e.git_gutter = config.bool_of(p, "editor.git_gutter")
-	e.cursor = Cursor_Style(choice_index(config.string_of(p, "editor.cursor"), CURSOR_CHOICES[:]))
-	e.cursor_blink = config.bool_of(p, "editor.cursor_blink")
+	e.wrap_column   = int(config.int_of(p, "editor.wrap_column"))
+	e.numbers       = Numbers_Mode(choice_index(config.string_of(p, "editor.line_numbers"), NUMBERS_CHOICES[:]))
+	e.current_line  = config.bool_of(p, "editor.current_line")
+	e.brackets      = config.bool_of(p, "editor.brackets")
+	e.minimap       = config.bool_of(p, "editor.minimap")
+	e.folding       = config.bool_of(p, "editor.folding")
+	e.git_gutter    = config.bool_of(p, "editor.git_gutter")
+	e.cursor        = Cursor_Style(choice_index(config.string_of(p, "editor.cursor"), CURSOR_CHOICES[:]))
+	e.cursor_blink  = config.bool_of(p, "editor.cursor_blink")
 	e.scroll_past_end = config.bool_of(p, "editor.scroll_past_end")
-	s.restore = config.bool_of(p, RESTORE_PREF)
-	s.autosave = Autosave_Mode(choice_index(config.string_of(p, "files.autosave"), AUTOSAVE_CHOICES[:]))
-	s.autosave_ms = int(config.int_of(p, "files.autosave_delay"))
-	s.find_context = int(config.int_of(p, "find.context_lines"))
+	s.restore         = config.bool_of(p, RESTORE_PREF)
+	s.autosave        = Autosave_Mode(choice_index(config.string_of(p, "files.autosave"), AUTOSAVE_CHOICES[:]))
+	s.autosave_ms     = int(config.int_of(p, "files.autosave_delay"))
+	s.find_context    = int(config.int_of(p, "find.context_lines"))
 	s.trim_whitespace = config.bool_of(p, "files.trim_whitespace")
-	s.final_newline = config.bool_of(p, "files.final_newline")
-	s.look = prefs_page.appearance_read(p, allocator)
+	s.final_newline   = config.bool_of(p, "files.final_newline")
+	s.look         = prefs_page.appearance_read(p, allocator)
 	s.system_title = config.bool_of(p, prefs_page.SYSTEM_TITLE_PREF)
-	s.size = {int(config.int_of(p, "window.width")), int(config.int_of(p, "window.height"))}
-	s.messages = prefs_page.announce_mode(p)
+	s.size         = {int(config.int_of(p, "window.width")), int(config.int_of(p, "window.height"))}
+	s.messages     = prefs_page.announce_mode(p)
 	return
 }
 
 @(private = "file")
 choice_index :: proc(v: string, choices: []string) -> int {
 	for c, i in choices { if c == v { return i } }
+
 	return 0
 }
 

@@ -32,18 +32,18 @@ SEARCH_NUMBER_WIDTH :: 6
 SEARCH_LINE_MOST :: 400
 
 Search_Panel :: struct {
-	needle:   ui.Line_Edit,
+	needle: ui.Line_Edit,
 	regex, match_case, whole_word: bool,
 	serial:   u64,
 	stop:     ^Atomic(bool),
 	busy:     bool,
 	matches:  int,
-	files:    int,       // the files with a match
-	searched: int,       // the files read
+	files:    int, // the files with a match
+	searched: int, // the files read
 	error:    bool,
 	focus:    bool,
-	doc:      u32,       // the "Find results" document (0: none yet)
-	open:     bool,      // the bar is shown (above the status bar)
+	doc:      u32, // the "Find results" document (0: none yet)
+	open:     bool, // the bar is shown (above the status bar)
 }
 
 search_destroy :: proc(s: ^Search_Panel) {
@@ -79,7 +79,7 @@ results_doc :: proc(app: ^App) -> ^Doc {
 		heap := os.heap_allocator()
 		memory.free(d.title, heap)
 		d.title, _ = strings.clone(i18n.tr("Find results"), heap)
-		s.doc = d.id
+		s.doc      = d.id
 	}
 	empty := text.from_text("")
 	doc_set_version(d, empty, true)
@@ -92,16 +92,16 @@ results_doc :: proc(app: ^App) -> ^Doc {
 search_start :: proc(app: ^App) {
 	s := &app.search
 	if s.stop != nil { s.stop.store(true, .Release) }
-	s.stop = nil
+	s.stop    = nil
 	s.serial += 1
 	s.error, s.matches, s.files, s.searched = false, 0, 0, 0
 	needle := ui.line_edit_string(&s.needle)
 	if needle == "" || app.folder == "" { s.busy = false; return }
 	d := results_doc(app)
 	ui.dock_activate(&app.dock, d.id)
-	app.current = d.id
-	heap := os.heap_allocator()
-	j, _ := memory.new(Search_Job, heap)
+	app.current  = d.id
+	heap        := os.heap_allocator()
+	j, _        := memory.new(Search_Job, heap)
 	folder_c, _ := strings.clone(app.folder, heap)
 	needle_c, _ := strings.clone(needle, heap)
 	j^ = {
@@ -109,18 +109,18 @@ search_start :: proc(app: ^App) {
 		options = {needle = needle_c, regex = s.regex, match_case = s.match_case, whole_word = s.whole_word},
 	}
 	j.stop, _ = memory.new(Atomic(bool), heap)
-	s.stop = j.stop
-	s.busy = true
+	s.stop    = j.stop
+	s.busy    = true
 	if !tasks.add(&app.bg, search_run, j) { s.busy = false; search_job_free(j) }
 }
 
 Search_Job :: struct {
-	app:           ^App,
-	serial:        u64,
-	folder:        string,
+	app:    ^App,
+	serial: u64,
+	folder: string,
 	context_lines: int,
 	options:       text.Find_Options,
-	stop:          ^Atomic(bool),   // (heap: the job frees it)
+	stop: ^Atomic(bool), // (heap: the job frees it)
 }
 
 @(private = "file")
@@ -134,16 +134,16 @@ search_job_free :: proc(j: ^Search_Job) {
 
 // A piece of the results' text, its matches as places in it (lines from the piece's first) and in their files.
 Search_Batch :: struct {
-	app:                      ^App,
-	serial:                   u64,
-	body:                     strings.Builder,
-	lines:                    int,                              // the piece's line breaks
-	ranges:                   collections.Array(text.Range),    // in the piece
-	places:                   collections.Array(Found_Place),   // the matches in their files (paths owned by `arena`)
-	arena:                    memory.Growing_Arena,
+	app:    ^App,
+	serial: u64,
+	body:   strings.Builder,
+	lines:  int, // the piece's line breaks
+	ranges: collections.Array(text.Range), // in the piece
+	places: collections.Array(Found_Place), // the matches in their files (paths owned by `arena`)
+	arena:  memory.Growing_Arena,
 	matches, files, searched: int,
-	done:                     bool,
-	error:                    bool,
+	done:  bool,
+	error: bool,
 }
 
 @(private = "file")
@@ -179,15 +179,19 @@ batch_post :: proc(j: ^Search_Job, b: ^Search_Batch) {
 @(private = "file")
 write_line :: proc(b: ^Search_Batch, n: int, l: string, matched: bool) -> (text_at: int) {
 	num := fmt.temp("{}", n + 1)
-	for _ in len(num) ..< SEARCH_NUMBER_WIDTH { strings.builder_write_byte(&b.body, ' ') }
+
+	for _ in len(num)..<SEARCH_NUMBER_WIDTH { strings.builder_write_byte(&b.body, ' ') }
+
 	strings.builder_write_string(&b.body, num)
-	strings.builder_write_byte(&b.body, u8(matched ? ':' : ' '))
+	strings.builder_write_byte(&b.body, u8(matched ?':': ' '))
 	strings.builder_write_byte(&b.body, ' ')
 	text_at = max(len(num), SEARCH_NUMBER_WIDTH) + 2
-	shown := l
+	shown  := l
 	if len(shown) > SEARCH_LINE_MOST {
 		cut := SEARCH_LINE_MOST
+
 		for cut > 0 && (shown[cut] & 0xc0) == 0x80 { cut -= 1 }
+
 		shown = shown[:cut]
 	}
 	strings.builder_write_string(&b.body, shown)
@@ -199,7 +203,7 @@ write_line :: proc(b: ^Search_Batch, n: int, l: string, matched: bool) -> (text_
 
 @(private = "file")
 search_run :: proc(data: rawptr) {
-	j := (^Search_Job)(data)
+	j    := (^Search_Job)(data)
 	heap := os.heap_allocator()
 	defer search_job_free(j)
 	f, err := text.finder_make(j.options)
@@ -213,18 +217,20 @@ search_run :: proc(data: rawptr) {
 	files := search_files(j.folder)
 	defer {
 		for p in collections.to_slice(&files) { memory.free(p, heap) }
+
 		collections.destroy(&files)
 	}
 	b := batch_new(j)
 	fmt.write(&b.body, i18n.tr("Searching {} files for \"{}\""), files.count, j.options.needle)
 	strings.builder_write_byte(&b.body, '\n')
 	b.lines += 1
-	total := 0
-	found := collections.array_make(text.Range, 0, context.temp_allocator)
+	total   := 0
+	found   := collections.array_make(text.Range, 0, context.temp_allocator)
 	Matched :: struct { line: int, ranges: collections.Array(text.Range) }
+
 	for path in collections.to_slice(&files) {
 		if j.stop.load(.Acquire) { break }
-		b.searched += 1
+		b.searched  += 1
 		size, _, ok := fsx.stat(path)
 		if !ok || size > SEARCH_FILE_MAX || size == 0 { continue }
 		bytes, read_ok := fsx.read_all(path, context.temp_allocator)
@@ -233,17 +239,19 @@ search_run :: proc(data: rawptr) {
 		if derr != .None { continue }
 		// the lines of the file, then the matched ones
 		lines, _ := strings.split(decoded, "\n", context.temp_allocator)
-		matched := collections.array_make(Matched, 0, context.temp_allocator)
+		matched  := collections.array_make(Matched, 0, context.temp_allocator)
+
 		for l, n in lines {
 			collections.clear(&found)
 			text.find_in_line(&f, n, l, &found)
 			if found.count == 0 { continue }
-			m := Matched{line = n, ranges = collections.array_make(text.Range, found.count, context.temp_allocator)}
+			m := Matched {line = n, ranges = collections.array_make(text.Range, found.count, context.temp_allocator)}
 			collections.append_slice(&m.ranges, collections.to_slice(&found))
 			collections.append(&matched, m)
 			total += found.count
 			if total >= SEARCH_MATCH_MAX { break }
 		}
+
 		if matched.count > 0 {
 			rel, rok := path_rel(j.folder, path, context.temp_allocator)
 			if !rok { rel = path }
@@ -251,9 +259,10 @@ search_run :: proc(data: rawptr) {
 			b.lines += 2
 			b.files += 1
 			// each match with its lines around: runs closer than twice the context share their lines
-			ctx := max(j.context_lines, 0)
-			last := -1   // the last line written
-			ms := collections.to_slice(&matched)
+			ctx  := max(j.context_lines, 0)
+			last := -1 // the last line written
+			ms   := collections.to_slice(&matched)
+
 			for m, k in ms {
 				from := max(m.line - ctx, last + 1, 0)
 				if last >= 0 && from > last + 1 {
@@ -262,22 +271,27 @@ search_run :: proc(data: rawptr) {
 					strings.builder_write_string(&b.body, "..\n")
 					b.lines += 1
 				}
-				for n in from ..< m.line { write_line(b, n, lines[n], false) }
-				at := b.lines
+
+				for n in from..<m.line { write_line(b, n, lines[n], false) }
+
+				at      := b.lines
 				text_at := write_line(b, m.line, lines[m.line], true)
+
 				for r in collections.to_slice(&m.ranges) {
 					if r.from.col > SEARCH_LINE_MOST { continue }
 					to := min(r.to.col, SEARCH_LINE_MOST)
-					collections.append(&b.ranges, text.Range{from = {at, text_at + r.from.col}, to = {at, text_at + to}})
+					collections.append(&b.ranges, text.Range {from = {at, text_at + r.from.col}, to = {at, text_at + to}})
 					p_c, _ := strings.clone(path, memory.allocator(&b.arena))
-					collections.append(&b.places, Found_Place{path = p_c, line = m.line + 1, col = r.from.col + 1, kind = .Other})
+					collections.append(&b.places, Found_Place {path = p_c, line = m.line + 1, col = r.from.col + 1, kind = .Other})
 				}
+
 				b.matches += m.ranges.count
-				last = m.line
+				last       = m.line
 				// the lines after, up to the next match's own lines
-				next := k + 1 < len(ms) ? ms[k + 1].line - ctx : len(lines)
-				for n in m.line + 1 ..< min(m.line + 1 + ctx, len(lines), max(next, m.line + 1)) {
-					if n == len(lines) - 1 && lines[n] == "" { break }   // (the file's last line break)
+				next := k + 1 < len(ms) ?ms[k + 1].line - ctx: len(lines)
+
+				for n in m.line + 1..<min(m.line + 1 + ctx, len(lines), max(next, m.line + 1)) {
+					if n == len(lines) - 1 && lines[n] == "" { break } // (the file's last line break)
 					write_line(b, n, lines[n], false)
 					last = n
 				}
@@ -291,6 +305,7 @@ search_run :: proc(data: rawptr) {
 		}
 		if total >= SEARCH_MATCH_MAX { break }
 	}
+
 	b.done = true
 	batch_post(j, b)
 }
@@ -299,15 +314,17 @@ search_run :: proc(data: rawptr) {
 // (no repository, or git lists nothing) a walk that skips hidden folders. (heap)
 search_files :: proc(folder: string) -> collections.Array(string) {
 	heap := os.heap_allocator()
-	out := collections.array_make(string, 0, heap)
+	out  := collections.array_make(string, 0, heap)
 	if stdout, ok := git_run_cmd(folder, "ls-files", "-co", "--exclude-standard"); ok {
 		git_lines, _ := strings.split_lines(stdout, context.temp_allocator)
+
 		for line in git_lines {
 			// (git writes '/' on every system, and "\r\n" may end its lines on Windows: the path made the system's)
 			name := strings.trim_right(line, "\r")
 			if name == "" { continue }
 			collections.append(&out, path_join({folder, name}, heap))
 		}
+
 		// (no file at all: a repository above the folder that leaves it out, as a home folder kept in git with "*"
 		// ignored; the folder's own files are walked)
 		if out.count > 0 { return out }
@@ -317,14 +334,15 @@ search_files :: proc(folder: string) -> collections.Array(string) {
 		heap := os.heap_allocator()
 		entries, rerr := fsx.read_folder(dir, context.temp_allocator)
 		if rerr != .None { return }
+
 		for e in entries {
 			// (a name that starts with a dot is hidden on every system: Windows marks only by an attribute)
 			if e.hidden || strings.has_prefix(e.name, ".") || e.name == "node_modules" { continue }
 			path := path_join({dir, e.name}, heap)
 			#partial switch e.kind {
 			case .Directory: walk(path, out, depth + 1); memory.free(path, heap)
-			case .File:      collections.append(out, path)
-			case:            memory.free(path, heap)
+			case .File: collections.append(out, path)
+			case: memory.free(path, heap)
 			}
 		}
 	}
@@ -339,7 +357,7 @@ search_batch_done :: proc(data: rawptr, _: u64) {
 	b := (^Search_Batch)(data)
 	defer batch_free(b)
 	app := b.app
-	s := &app.search
+	s   := &app.search
 	if b.serial != s.serial { return }
 	d := doc_by_id(app, s.doc)
 	if b.done {
@@ -347,24 +365,26 @@ search_batch_done :: proc(data: rawptr, _: u64) {
 		files := s.files + b.files
 		strings.builder_write_byte(&b.body, '\n')
 		switch {
-		case b.error:    strings.builder_write_string(&b.body, i18n.tr("Not a pattern"))
+		case b.error: strings.builder_write_string(&b.body, i18n.tr("Not a pattern"))
 		case total == 0: strings.builder_write_string(&b.body, i18n.tr("No results"))
-		case:            fmt.write(&b.body, i18n.tr("{} matches in {} files"), total, files)
+		case: fmt.write(&b.body, i18n.tr("{} matches in {} files"), total, files)
 		}
 		strings.builder_write_byte(&b.body, '\n')
 		b.lines += 2
 	}
 	if d != nil && d.version != nil {
-		n := text.line_count(d.version)
-		base := n - 1   // (the text ends with a line break: its last line is empty, the batch starts there)
-		at := text.Pos{base, 0}
-		edits := [1]text.Edit{{from = at, to = at, text = strings.to_string(&b.body)}}
+		n     := text.line_count(d.version)
+		base  := n - 1 // (the text ends with a line break: its last line is empty, the batch starts there)
+		at    := text.Pos {base, 0}
+		edits := [1]text.Edit {{from = at, to = at, text = strings.to_string(&b.body)}}
 		afters: [1]text.Pos
 		v := text.replace_many(d.version, edits[:], afters[:])
 		doc_set_version(d, v, true)
 		text.release(v)
 		if d.find.ranges.allocator.procedure == nil { d.find.ranges = collections.array_make(text.Range, 0, os.heap_allocator()) }
-		for r in collections.to_slice(&b.ranges) { collections.append(&d.find.ranges, text.Range{from = {r.from.line + base, r.from.col}, to = {r.to.line + base, r.to.col}}) }
+
+		for r in collections.to_slice(&b.ranges) { collections.append(&d.find.ranges, text.Range { from = { r.from.line + base, r.from.col }, to = { r.to.line + base, r.to.col } }) }
+
 		d.find.revision = d.revision
 	}
 	// the places, the list F8 walks: a find's matches replace a recipe's errors
@@ -374,13 +394,15 @@ search_batch_done :: proc(data: rawptr, _: u64) {
 		collections.clear(&sh.places)
 		sh.place_at = -1
 	}
+
 	for p in collections.to_slice(&b.places) {
-		q := p
+		q        := p
 		q.path, _ = strings.clone(p.path, memory.allocator(&sh.places_arena))
 		collections.append(&sh.places, q)
 	}
-	s.matches += b.matches
-	s.files += b.files
+
+	s.matches  += b.matches
+	s.files    += b.files
 	s.searched += b.searched
 	if b.done { s.busy = false; s.stop = nil }
 	s.error = b.error
@@ -394,21 +416,27 @@ results_place :: proc(app: ^App, d: ^Doc, line: int) -> (r: Open_Request, ok: bo
 	l := text.line(d.version, line)
 	if len(l) == 0 || (l[0] != ' ' && (l[0] < '0' || l[0] > '9')) { return }
 	digits := strings.trim_left(l, " ")
-	end := 0
+	end    := 0
+
 	for end < len(digits) && digits[end] >= '0' && digits[end] <= '9' { end += 1 }
+
 	n, nok := strconv.parse_int(digits[:end])
 	if !nok { return }
+
 	for k := line - 1; k >= 0; k -= 1 {
 		h := text.line(d.version, k)
 		if len(h) == 0 || h[0] == ' ' || !strings.has_suffix(h, ":") { continue }
-		rel := h[:len(h) - 1]
+		rel  := h[:len(h) - 1]
 		path := rel
-		if !filepath.is_absolute(rel) { path = path_join({app.folder, rel}, context.temp_allocator) }
+		if !filepath.is_absolute(rel) { path = path_join({ app.folder, rel }, context.temp_allocator) }
 		// (the column of the first match of the line, when the line is a match's)
 		col := 1
+
 		for fr in collections.to_slice(&d.find.ranges) { if fr.from.line == line { col = fr.from.col - (len(l) - len(digits)) - end - 2 + 1; break } }
+
 		return {path = path_clean(path), line = n, col = max(col, 1)}, true
 	}
+
 	return
 }
 
@@ -430,7 +458,7 @@ search_bar_build :: proc(app: ^App, em: f32) {
 	if ui.row(.Center, id = "###search_bar") {
 		ui.space(ui.SPACE_2)
 		ui.next({width = ui.px(em * 1.2), height = ui.pct(1), font = ui.lucide_icons(), text_align = .Center})
-		if ui.tags("weak") { ui.build_box({.Draw_Text, .No_Text_Trunc}, lucide.FILE_SEARCH + "###search_icon") }
+		if ui.tags("weak") { ui.build_box({ .Draw_Text, .No_Text_Trunc }, lucide.FILE_SEARCH + "###search_icon") }
 		ui.space(ui.SPACE_1)
 		ui.next({width = ui.fill()})
 		res := ui.line_edit("###search_needle", &s.needle, {placeholder = tr("Find in the folder's files"), placeholder_focused = true})
@@ -440,7 +468,7 @@ search_bar_build :: proc(app: ^App, em: f32) {
 		// (the field takes Escape itself: it says so, and lets the keyboard go)
 		if res.cancelled { search_close(app) }
 		toggle :: proc(id, icon, tip: string, on: ^bool) -> bool {
-			if ui.button(id, icon = icon, o = {tip = tip, icon_font = ui.lucide_icons(), lit = on^}).clicked { on^ = !on^; return true }
+			if ui.button(id, icon = icon, o = { tip = tip, icon_font = ui.lucide_icons(), lit = on^ }).clicked { on^ = !on^; return true }
 			return false
 		}
 		if toggle("search_case", lucide.CASE_SENSITIVE, tr("Match the case"), &s.match_case) { search_start(app) }
@@ -449,25 +477,25 @@ search_bar_build :: proc(app: ^App, em: f32) {
 		ui.space(ui.SPACE_2)
 		words: string
 		switch {
-		case s.error:                 words = tr("Not a pattern")
-		case s.busy:                  words = fmt.temp(tr("{} found so far…"), s.matches)
-		case app.folder == "":        words = tr("No folder")
+		case s.error: words = tr("Not a pattern")
+		case s.busy: words = fmt.temp(tr("{} found so far…"), s.matches)
+		case app.folder == "": words = tr("No folder")
 		case s.matches == 0 && s.serial > 0 && ui.line_edit_string(&s.needle) != "": words = tr("No results")
-		case s.matches > 0:           words = fmt.temp(tr("{} in {} files"), s.matches, s.files)
-		case:                         words = filepath.base_name(app.folder)
+		case s.matches > 0: words = fmt.temp(tr("{} in {} files"), s.matches, s.files)
+		case: words = filepath.base_name(app.folder)
 		}
 		ui.next({width = ui.px(em * 9), text_align = .Right})
-		if ui.tags(s.error ? "bad" : "weak") { ui.label(fmt.temp("{}###search_count", words)) }
+		if ui.tags(s.error ?"bad": "weak") { ui.label(fmt.temp("{}###search_count", words)) }
 		ui.space(ui.SPACE_1)
-		if s.busy && ui.button("search_stop", icon = lucide.SQUARE, o = {face = .Ghost, tip = tr("Stop"), icon_font = ui.lucide_icons()}).clicked { search_stop(app) }
-		if ui.button("search_close", icon = lucide.X, o = {face = .Ghost, tip = tr("Close"), icon_font = ui.lucide_icons()}).clicked { search_close(app) }
+		if s.busy && ui.button("search_stop", icon = lucide.SQUARE, o = { face = .Ghost, tip = tr("Stop"), icon_font = ui.lucide_icons() }).clicked { search_stop(app) }
+		if ui.button("search_close", icon = lucide.X, o = { face = .Ghost, tip = tr("Close"), icon_font = ui.lucide_icons() }).clicked { search_close(app) }
 		ui.space(ui.SPACE_1)
 	}
 }
 
 // The bar closed; the keyboard back to the text.
 search_close :: proc(app: ^App) {
-	app.search.open = false
+	app.search.open  = false
 	app.focus_editor = true
 }
 
@@ -475,7 +503,7 @@ search_close :: proc(app: ^App) {
 search_stop :: proc(app: ^App) {
 	s := &app.search
 	if s.stop != nil { s.stop.store(true, .Release) }
-	s.stop = nil
-	s.busy = false
+	s.stop    = nil
+	s.busy    = false
 	s.serial += 1
 }

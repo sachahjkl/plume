@@ -24,22 +24,22 @@ Ending :: enum u8 {
 	Crlf,
 }
 
-ENCODING_NAMES := [Encoding]string{
-	.Utf8     = "UTF-8",
+ENCODING_NAMES := [Encoding]string {
+	.Utf8 = "UTF-8",
 	.Utf8_Bom = "UTF-8 BOM",
 	.Utf16_Le = "UTF-16 LE",
 	.Utf16_Be = "UTF-16 BE",
-	.Latin1   = "Latin-1",
+	.Latin1 = "Latin-1",
 }
 
-ENDING_NAMES := [Ending]string{.Lf = "LF", .Crlf = "CRLF"}
+ENDING_NAMES := [Ending]string {.Lf = "LF", .Crlf = "CRLF"}
 
-ending_text :: proc(e: Ending) -> string { return e == .Crlf ? "\r\n" : "\n" }
+ending_text :: proc(e: Ending) -> string { return e == .Crlf ?"\r\n": "\n" }
 
 Decode_Error :: enum u8 {
 	None,
-	Binary,    // a NUL byte: not a text
-	Invalid,   // UTF-16 that does not decode (an odd byte, a surrogate alone): written back, it would change
+	Binary, // a NUL byte: not a text
+	Invalid, // UTF-16 that does not decode (an odd byte, a surrogate alone): written back, it would change
 }
 
 // The bytes read in the first look for a NUL.
@@ -52,7 +52,7 @@ decode :: proc(data: []u8, allocator: Allocator = context.allocator, mixed: ^boo
 	utf8_text: []u8
 	switch {
 	case len(data) >= 3 && data[0] == 0xef && data[1] == 0xbb && data[2] == 0xbf:
-		enc = .Utf8_Bom
+		enc       = .Utf8_Bom
 		utf8_text = data[3:]
 	case len(data) >= 2 && data[0] == 0xff && data[1] == 0xfe:
 		enc = .Utf16_Le
@@ -64,29 +64,35 @@ decode :: proc(data: []u8, allocator: Allocator = context.allocator, mixed: ^boo
 		if utf8_text, ok = utf16_decode(data[2:], true, context.temp_allocator); !ok { return "", enc, .Lf, .Invalid }
 	case:
 		probe := data[:min(len(data), BINARY_PROBE)]
+
 		for b in probe { if b == 0 { return "", .Utf8, .Lf, .Binary } }
+
 		if utf8.is_valid(string(data)) {
-			enc = .Utf8
+			enc       = .Utf8
 			utf8_text = data
 		} else {
-			enc = .Latin1
+			enc       = .Latin1
 			utf8_text = latin1_decode(data, context.temp_allocator)
 		}
 	}
 	crlf, lf := 0, 0
+
 	for b, i in utf8_text {
 		if b != '\n' { continue }
 		if i > 0 && utf8_text[i - 1] == '\r' { crlf += 1 } else { lf += 1 }
 	}
-	ending = crlf > lf ? .Crlf : .Lf
+
+	ending = crlf > lf ? .Crlf: .Lf
 	if mixed != nil { mixed^ = crlf > 0 && lf > 0 }
 	out, _ := memory.make_slice(u8, len(utf8_text), allocator)
-	n := 0
+	n      := 0
+
 	for b, i in utf8_text {
 		if ending == .Crlf && b == '\r' && i + 1 < len(utf8_text) && utf8_text[i + 1] == '\n' { continue }
 		out[n] = b
-		n += 1
+		n     += 1
 	}
+
 	return string(out[:n]), enc, ending, .None
 }
 
@@ -106,8 +112,8 @@ encode :: proc(text: []u8, enc: Encoding, allocator: Allocator = context.allocat
 	case .Utf16_Le, .Utf16_Be:
 		big := enc == .Utf16_Be
 		buf := collections.array_make(u8, len(text) * 2 + 2, allocator)
-		collections.append(&buf, u8(big ? 0xfe : 0xff))
-		collections.append(&buf, u8(big ? 0xff : 0xfe))
+		collections.append(&buf, u8(big ?0xfe: 0xff))
+		collections.append(&buf, u8(big ?0xff: 0xfe))
 		put :: proc(out: ^collections.Array(u8), u: u16, big: bool) {
 			if big {
 				collections.append(out, u8(u >> 8))
@@ -118,25 +124,31 @@ encode :: proc(text: []u8, enc: Encoding, allocator: Allocator = context.allocat
 			}
 		}
 		exact = true
-		s := string(text)
-		pos := 0
+		s    := string(text)
+		pos  := 0
+
 		for pos < len(s) {
 			cp, size := utf8.decode_rune(s[pos:])
 			if size <= 0 { break }
 			// (a byte that is not UTF-8 decodes as U+FFFD with size != 3: written, it would not be the byte the text held)
 			if cp == utf8.REPLACEMENT_RUNE && size != 3 { exact = false }
 			units, ucount := utf16.encode_rune(cp)
-			for k in 0 ..< ucount { put(&buf, units[k], big) }
+
+			for k in 0..<ucount { put(&buf, units[k], big) }
+
 			pos += size
 		}
+
 		return collections.to_slice(&buf), exact
 	case .Latin1:
-		buf := collections.array_make(u8, len(text), allocator)
+		buf  := collections.array_make(u8, len(text), allocator)
 		exact = true
+
 		for r in string(text) {
 			if r >= 0x100 { exact = false; collections.append(&buf, u8('?')); continue }
 			collections.append(&buf, u8(r))
 		}
+
 		return collections.to_slice(&buf), exact
 	}
 	return nil, false
@@ -148,13 +160,16 @@ encode :: proc(text: []u8, enc: Encoding, allocator: Allocator = context.allocat
 utf16_decode :: proc(data: []u8, big: bool, allocator: Allocator = context.allocator) -> ([]u8, bool) {
 	if len(data) % 2 != 0 { return nil, false }
 	units, _ := memory.make_slice(u16, len(data) / 2, context.temp_allocator)
-	for i in 0 ..< len(units) {
-		a, b := u16(data[2 * i]), u16(data[2 * i + 1])
-		units[i] = big ? (a << 8) | b : (b << 8) | a
+
+	for i in 0..<len(units) {
+		a, b    := u16(data[2 * i]), u16(data[2 * i + 1])
+		units[i] = big ? (a << 8) | b: (b << 8) | a
 	}
+
 	out := collections.array_make(u8, len(units), allocator)
+
 	for i := 0; i < len(units); i += 1 {
-		u := u32(units[i])
+		u  := u32(units[i])
 		cp := u
 		if utf16.is_low_surrogate(u) { return nil, false }
 		if utf16.is_high_surrogate(u) {
@@ -165,16 +180,19 @@ utf16_decode :: proc(data: []u8, big: bool, allocator: Allocator = context.alloc
 		bytes, n := utf8.encode_rune(cp)
 		collections.append_slice(&out, bytes[:n])
 	}
+
 	return collections.to_slice(&out), true
 }
 
 @(private)
 latin1_decode :: proc(data: []u8, allocator: Allocator = context.allocator) -> []u8 {
 	out := collections.array_make(u8, len(data) + len(data) / 8, allocator)
+
 	for b in data {
 		if b < 0x80 { collections.append(&out, b); continue }
 		bytes, n := utf8.encode_rune(u32(b))
 		collections.append_slice(&out, bytes[:n])
 	}
+
 	return collections.to_slice(&out)
 }

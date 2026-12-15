@@ -23,6 +23,7 @@ open_batch_files :: proc(app: ^App, paths: []Open_Request) -> (folder: string) {
 	for r in paths {
 		if r.directory { folder = r.path } else { open_request(app, r) }
 	}
+
 	return
 }
 
@@ -43,7 +44,9 @@ Open_Batch :: struct {
 
 open_drop :: proc(app: ^App, paths: []string, raise_main: bool) {
 	requests, _ := memory.make_slice(Open_Request, len(paths), context.temp_allocator)
-	for path, i in paths { requests[i] = {path = path} }
+
+	for path, i in paths { requests[i] = { path = path } }
+
 	open_external(app, requests, drop = true, raise_main = raise_main)
 }
 
@@ -54,25 +57,30 @@ open_external :: proc(app: ^App, paths: []Open_Request, drop := false, raise_mai
 		open_batch_apply(app, paths, raise_main)
 		return
 	}
-	heap := os.heap_allocator()
-	b, _ := memory.new(Open_Batch, heap)
+	heap     := os.heap_allocator()
+	b, _     := memory.new(Open_Batch, heap)
 	owned, _ := memory.make_slice(Open_Request, len(paths), heap)
 	copy(owned, paths)
+
 	for &r in owned { r.path, _ = strings.clone(r.path, heap) }
-	b^ = {app = app, paths = owned, state = drop ? .Needs_Check : .Ready, raise_main = raise_main}
+
+	b^ = {app = app, paths = owned, state = drop ? .Needs_Check: .Ready, raise_main = raise_main}
 	collections.append(&app.open_batches, b)
 	open_batches_follow(app)
 }
 
 open_batch_free :: proc(b: ^Open_Batch) {
 	heap := os.heap_allocator()
+
 	for r in b.paths { memory.free(r.path, heap) }
+
 	memory.free(b.paths, heap)
 	memory.free(b, heap)
 }
 
 open_batches_follow :: proc(app: ^App) {
 	if app.session.reading { return }
+
 	for app.open_batches.count > 0 {
 		b := app.open_batches.data[0]
 		switch b.state {
@@ -81,7 +89,7 @@ open_batches_follow :: proc(app: ^App) {
 		case .Checking:
 			return
 		case .Needs_Check:
-			if tasks.add(&app.io, open_drop_run, b, {urgent = true}) {
+			if tasks.add(&app.io, open_drop_run, b, { urgent = true }) {
 				b.state = .Checking
 				return
 			}
@@ -93,8 +101,9 @@ open_batches_follow :: proc(app: ^App) {
 
 @(private = "file")
 open_drop_run :: proc(data: rawptr) {
-	b := (^Open_Batch)(data)
+	b    := (^Open_Batch)(data)
 	heap := os.heap_allocator()
+
 	for &r in b.paths {
 		r.directory = open_path_kind(r.path) == .Directory
 		if !r.directory { continue }
@@ -102,13 +111,14 @@ open_drop_run :: proc(data: rawptr) {
 		memory.free(r.path, heap)
 		r.path = clean
 	}
+
 	// The queue owns this batch until the answer arrives or the app joins the worker at shutdown.
 	ui.post(&b.app.main.state, open_drop_done, b)
 }
 
 @(private = "file")
 open_drop_done :: proc(data: rawptr, _: u64) {
-	b := (^Open_Batch)(data)
+	b      := (^Open_Batch)(data)
 	b.state = .Ready
 	open_batches_follow(b.app)
 }

@@ -10,7 +10,7 @@
 plume_recipes_are_read_with_their_options :: proc(t: ^testing.T) {
 	src := "# plume's recipes\nbuild   Build plume\n\todin run tools/plumetool -- build\n\ntest\n\tdir src\n\tenv PLUME_LOG=debug\n\techo one\n\techo two\n\t\n  stray\nempty\n"
 	list_arr, prob_arr := recipes_parse(src, context.temp_allocator)
-	list := collections.to_slice(&list_arr)
+	list     := collections.to_slice(&list_arr)
 	problems := collections.to_slice(&prob_arr)
 	testing.expect_value(t, len(list), 3)
 	if len(list) < 3 { return }
@@ -20,7 +20,7 @@ plume_recipes_are_read_with_their_options :: proc(t: ^testing.T) {
 	testing.expect_value(t, list[1].dir, "src")
 	testing.expect_value(t, len(list[1].env), 1)
 	testing.expect_value(t, list[1].env[0], "PLUME_LOG=debug")
-	testing.expect_value(t, len(list[1].commands), 3)   // (the stray line is the test's third command: it is indented)
+	testing.expect_value(t, len(list[1].commands), 3) // (the stray line is the test's third command: it is indented)
 	// (a recipe with no command is said, not dropped)
 	testing.expect_value(t, len(problems), 1)
 	bad_arr, bad_prob_arr := recipes_parse("\techo orphan\nx\n\techo a\n\tdir late\n", context.temp_allocator)
@@ -40,9 +40,11 @@ the_project_s_own_recipes_are_found :: proc(t: ^testing.T) {
 	if len(sl) == 2 { testing.expect_value(t, sl[0].name, "build"); testing.expect_value(t, sl[0].words, "Build it all"); testing.expect_value(t, sl[1].name, "test"); testing.expect_value(t, sl[0].commands[0], "just build") }
 	collections.clear(&out)
 	recipes_of_make("CC := gcc\n.PHONY: all clean\nall: app\napp: main.o\n\t$(CC) -o $@ $^\n%.o: %.c\n\t$(CC) -c $<\nbuild/out.txt: app\nclean:\n\trm -f app\n", &out, context.temp_allocator)
-	sl = collections.to_slice(&out)
+	sl     = collections.to_slice(&out)
 	names := collections.array_make(string, 0, context.temp_allocator)
+
 	for r in sl { collections.append(&names, r.name) }
+
 	joined := strings.join(collections.to_slice(&names), ", ", context.temp_allocator) or_else ""
 	testing.expectf(t, len(sl) == 3 && sl[0].name == "all" && sl[1].name == "app" && sl[2].name == "clean", "make: {}", joined)
 	collections.clear(&out)
@@ -60,7 +62,7 @@ the_project_s_own_recipes_are_found :: proc(t: ^testing.T) {
 @(test)
 places_are_read_from_compilers_rows :: proc(t: ^testing.T) {
 	Case :: struct { row, path: string, line, col: int, kind: Place_Kind }
-	cases := []Case{
+	cases := []Case {
 		{"/home/a/src/main.odin(12:5) Error: Undeclared name 'x'", "/home/a/src/main.odin", 12, 5, .Error},
 		{"src/main.odin(3:1) Syntax Error: Expected '}'", "src/main.odin", 3, 1, .Error},
 		{"main.c:12:5: error: expected ';' before '}' token", "main.c", 12, 5, .Error},
@@ -73,15 +75,17 @@ places_are_read_from_compilers_rows :: proc(t: ^testing.T) {
 		{"src/main.fm:9:3: error: this string has no end on its line", "src/main.fm", 9, 3, .Error},
 		{"C:\\work\\app\\main.odin(2:4) Error: x", "C:\\work\\app\\main.odin", 2, 4, .Error},
 	}
+
 	for c in cases {
 		ps := places_in_row(c.row)
 		testing.expectf(t, len(ps) == 1, "{:q}: {} places", c.row, len(ps))
 		if len(ps) != 1 { continue }
 		p := ps[0]
 		testing.expectf(t, p.path == c.path && p.line == c.line && p.col == c.col && p.kind == c.kind, "{:q}: {}:{}:{}", c.row, p.path, p.line, p.col)
-		testing.expectf(t, c.row[p.from:p.to] != "" && p.from <= 2 + (c.row[0] == ' ' ? 4 : 0), "{:q}: the link {}..{}", c.row, p.from, p.to)
+		testing.expectf(t, c.row[p.from:p.to] != "" && p.from <= 2 + (c.row[0] == ' ' ?4: 0), "{:q}: the link {}..{}", c.row, p.from, p.to)
 	}
-	for row in ([]string{"Finished 53 tests in 31.79s at 12:30:00.", "version 1.2.3: done", "see https://x.org:8080/a.b for more", "ratio 3.5:1"}) {
+
+	for row in ([]string { "Finished 53 tests in 31.79s at 12:30:00.", "version 1.2.3: done", "see https://x.org:8080/a.b for more", "ratio 3.5:1" }) {
 		testing.expectf(t, len(places_in_row(row)) == 0, "{:q}: no place", row)
 	}
 }
@@ -89,13 +93,13 @@ places_are_read_from_compilers_rows :: proc(t: ^testing.T) {
 @(test)
 a_project_s_finders_are_read_and_found :: proc(t: ^testing.T) {
 	list_arr, prob_arr := finders_parse("# mine\neslint  {file}:{line}:{col}: {kind} {message}\nbad     {line} only\nodd     {file}:{row}\nshell   In {file} line {line}:\n", context.temp_allocator)
-	list := collections.to_slice(&list_arr)
+	list     := collections.to_slice(&list_arr)
 	problems := collections.to_slice(&prob_arr)
 	testing.expect_value(t, len(list), 2)
 	testing.expect_value(t, len(problems), 2)
 	if len(problems) == 2 { testing.expect_value(t, problems[0].line, 3); testing.expect_value(t, problems[1].file, ".plume/finders") }
 	ready := finders_ready(list, context.temp_allocator)
-	ps := places_in_row_with("src/app.ts:12:5: warning Unexpected any. Specify a different type", ready)
+	ps    := places_in_row_with("src/app.ts:12:5: warning Unexpected any. Specify a different type", ready)
 	testing.expect_value(t, len(ps), 1)
 	if len(ps) == 1 {
 		p := ps[0]

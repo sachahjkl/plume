@@ -14,11 +14,11 @@ text :: #import "text"
 Place_Kind :: enum u8 { Other, Error, Warning, Note }
 
 Place :: struct {
-	path:      string,      // as written (a slice of the row)
-	line, col: int,         // from 1 (col 0: none said)
+	path:      string, // as written (a slice of the row)
+	line, col: int, // from 1 (col 0: none said)
 	kind:      Place_Kind,
-	message:   string,      // what follows the kind ("": none)
-	from, to:  int,         // the bytes of the row the link covers: the path and its numbers
+	message:   string, // what follows the kind ("": none)
+	from, to:  int, // the bytes of the row the link covers: the path and its numbers
 }
 
 // The places of `row`, in order (a slice of the caller's temporary memory).
@@ -31,16 +31,17 @@ places_in_row :: proc(row: string, allocator: Allocator = context.temp_allocator
 			path := row[start:start + q]
 			rest := row[start + q + 1:]
 			if strings.has_prefix(rest, ", line ") {
-				digits := rest[len(", line "):]
+				digits  := rest[len(", line "):]
 				n, used := leading_int(digits)
 				if used > 0 {
-					collections.append(&out, Place{path = path, line = n, kind = .Error, from = i, to = start + q + 1 + len(", line ") + used})
+					collections.append(&out, Place {path = path, line = n, kind = .Error, from = i, to = start + q + 1 + len(", line ") + used})
 					return collections.to_slice(&out)
 				}
 			}
 		}
 	}
 	i := 0
+
 	for i < len(row) {
 		// a path starts at the row's start, after a space, a quote, '[' or "--> "
 		if i > 0 && !strings.contains_rune(" \t\"'[(", rune(row[i - 1])) { i += 1; continue }
@@ -51,9 +52,10 @@ places_in_row :: proc(row: string, allocator: Allocator = context.temp_allocator
 		line, col, stop, ok := numbers_after(row, end)
 		if !ok { i = end; continue }
 		kind, message := kind_after(row[stop:])
-		collections.append(&out, Place{path = path, line = line, col = col, kind = kind, message = message, from = i, to = stop})
+		collections.append(&out, Place {path = path, line = line, col = col, kind = kind, message = message, from = i, to = stop})
 		i = stop
 	}
+
 	return collections.to_slice(&out)
 }
 
@@ -63,6 +65,7 @@ places_in_row :: proc(row: string, allocator: Allocator = context.temp_allocator
 path_end :: proc(row: string, i: int) -> int {
 	j := i
 	if j + 2 < len(row) && is_letter(row[j]) && row[j + 1] == ':' && (row[j + 2] == '\\' || row[j + 2] == '/') { j += 2 }
+
 	for j < len(row) {
 		c := row[j]
 		if c == ' ' || c == '\t' || c == '"' || c == '\'' || c == ')' || c == ',' { break }
@@ -71,6 +74,7 @@ path_end :: proc(row: string, i: int) -> int {
 		if c == ':' { break }
 		j += 1
 	}
+
 	return j
 }
 
@@ -97,7 +101,7 @@ numbers_after :: proc(row: string, i: int) -> (line, col, stop: int, ok: bool) {
 			c, cu := leading_int(row[j + 1:])
 			if cu == 0 { return }
 			col = c
-			j += 1 + cu
+			j  += 1 + cu
 		}
 		if j >= len(row) || row[j] != ')' { return }
 		return n, col, j + 1, true
@@ -107,8 +111,8 @@ numbers_after :: proc(row: string, i: int) -> (line, col, stop: int, ok: bool) {
 		j := i + 1 + used
 		if j + 1 < len(row) && row[j] == ':' && is_digit(row[j + 1]) {
 			c, cu := leading_int(row[j + 1:])
-			col = c
-			j += 1 + cu
+			col    = c
+			j     += 1 + cu
 		}
 		// (a time "12:30:00" has no path; a number glued to letters is no line)
 		if j < len(row) && is_letter(row[j]) { return }
@@ -120,10 +124,11 @@ numbers_after :: proc(row: string, i: int) -> (line, col, stop: int, ok: bool) {
 // The kind a compiler says after a place ("error:", "Error:", "warning", "note", "Syntax Error"), and its message.
 @(private = "file")
 kind_after :: proc(rest: string) -> (kind: Place_Kind, message: string) {
-	r := strings.trim_left(rest, " :\t")
+	r        := strings.trim_left(rest, " :\t")
 	lower, _ := strings.to_lower(r[:min(len(r), 24)], context.temp_allocator)
 	Word_Kind :: struct { w: string, k: Place_Kind }
-	words := [6]Word_Kind{{"syntax error", .Error}, {"fatal error", .Error}, {"error", .Error}, {"warning", .Warning}, {"note", .Note}, {"help", .Note}}
+	words := [6]Word_Kind {{"syntax error", .Error}, {"fatal error", .Error}, {"error", .Error}, {"warning", .Warning}, {"note", .Note}, {"help", .Note}}
+
 	for x in words {
 		if strings.has_prefix(lower, x.w) {
 			m := r[len(x.w):]
@@ -132,18 +137,21 @@ kind_after :: proc(rest: string) -> (kind: Place_Kind, message: string) {
 			return x.k, strings.trim_space(m)
 		}
 	}
+
 	return .Other, strings.trim_space(r)
 }
 
 @(private = "file")
 leading_int :: proc(s: string) -> (n, used: int) {
 	for used < len(s) && is_digit(s[used]) { used += 1 }
+
 	if used == 0 || used > 9 { return 0, 0 }
 	v, _ := strconv.parse_int(s[:used])
 	return v, used
 }
 
 @(private = "file") is_digit :: proc(c: u8) -> bool { return c >= '0' && c <= '9' }
+
 @(private = "file") is_letter :: proc(c: u8) -> bool { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
 
 // A finder made ready on the worker that reads an output: its regular expression compiled.
@@ -155,16 +163,19 @@ Finder_Ready :: struct {
 // The finders compiled (a pattern the regex engine refuses is left out: finders_parse checked its holes).
 finders_ready :: proc(list: []Finder, allocator: Allocator = context.allocator) -> []Finder_Ready {
 	out := collections.array_make(Finder_Ready, len(list), allocator)
+
 	for f in list {
 		re, ok := text.regex_compile(f.source, false, allocator)
 		if !ok { continue }
-		collections.append(&out, Finder_Ready{re = re, roles = f.roles})
+		collections.append(&out, Finder_Ready {re = re, roles = f.roles})
 	}
+
 	return collections.to_slice(&out)
 }
 
 finders_ready_destroy :: proc(list: []Finder_Ready, allocator: Allocator = context.allocator) {
 	for &f in list { text.regex_destroy(&f.re, allocator) }
+
 	memory.free(list, allocator)
 }
 
@@ -173,28 +184,31 @@ places_in_row_with :: proc(row: string, finders: []Finder_Ready, allocator: Allo
 	for &f in finders {
 		groups: [text.GROUPS][2]int
 		if !text.regex_find(&f.re, row, 0, &groups, context.temp_allocator) { continue }
-		p := Place{kind = .Error}
+		p        := Place {kind = .Error}
 		has_kind := false
+
 		for role, k in f.roles {
-			g := k + 1   // (group 0 is the whole match)
+			g := k + 1 // (group 0 is the whole match)
 			if g >= text.GROUPS { break }
 			lo, hi := groups[g][0], groups[g][1]
 			if lo < 0 || hi < lo || hi > len(row) { continue }
 			v := row[lo:hi]
 			switch role {
-			case .File:    p.path = v; p.from = lo; p.to = hi
-			case .Line:    p.line, _ = strconv.parse_int(v); p.to = max(p.to, hi)
-			case .Col:     p.col, _ = strconv.parse_int(v); p.to = max(p.to, hi)
-			case .Kind:    p.kind = finder_kind(v); has_kind = true
+			case .File: p.path = v; p.from = lo; p.to = hi
+			case .Line: p.line, _ = strconv.parse_int(v); p.to = max(p.to, hi)
+			case .Col: p.col, _ = strconv.parse_int(v); p.to = max(p.to, hi)
+			case .Kind: p.kind = finder_kind(v); has_kind = true
 			case .Message: p.message = strings.trim_space(v)
 			}
 		}
+
 		// (no {kind}: what a project's finder finds is a problem; say "note" in the row to make it one)
 		_ = has_kind
 		if p.path == "" || p.line <= 0 { continue }
 		out, _ := memory.make_slice(Place, 1, allocator)
-		out[0] = p
+		out[0]  = p
 		return out
 	}
+
 	return places_in_row(row, allocator)
 }

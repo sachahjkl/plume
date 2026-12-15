@@ -34,10 +34,10 @@ tasks :: #import "trame:tasks"
 text :: #import "text"
 
 // plume's own texts in each language it speaks besides English (the toolkit's are the toolkit's).
-PROGRAM_CATALOGUES := [1]i18n.Catalog{{"fr", #load("../i18n/fr.txt", string)}}
+PROGRAM_CATALOGUES := [1]i18n.Catalog {{"fr", #load("../i18n/fr.txt", string)}}
 CHANGELOG :: #load("../CHANGELOG.md", string)
 
-tr :: proc{i18n.tr_text, i18n.tr_context, i18n.tr_count}
+tr :: proc { i18n.tr_text, i18n.tr_context, i18n.tr_count }
 
 // The opening's budget: from the program's start to the first frame that drew a file's text, for a file of a usual
 // length, a release build (src/md/features/opening.md).
@@ -50,9 +50,9 @@ After_Save :: enum u8 { None, Close, Quit }
 
 // One-shot readiness signal: workers can post only if the window opened.
 Ready_Event :: struct {
-	mu:   sync.Mutex,
-	cond: sync.Cond,
-	done: bool,
+	mu:     sync.Mutex,
+	cond:   sync.Cond,
+	done:   bool,
 	opened: bool,
 }
 
@@ -66,31 +66,33 @@ ready_signal :: proc(e: ^Ready_Event, opened: bool) {
 ready_wait :: proc(e: ^Ready_Event) -> bool {
 	sync.mutex_lock(&e.mu)
 	defer sync.mutex_unlock(&e.mu)
+
 	for !e.done { sync.cond_wait(&e.cond, &e.mu) }
+
 	return e.opened
 }
 
 App :: struct {
-	shared:        host.Shared,
-	main:          host.Host,
-	headless:      bool,   // the tests: no window of the system, no system dialog, no file of the person's
-	quit:          bool,
-	launch_after:  string,   // the program started again once this one ends (an update, Restart); owned
-	exe:           string,
-	io:            tasks.Pool,   // files read and written, the session, the folder's tree
-	bg:            tasks.Pool,   // colours, git, finds
-	pool:          tasks.Pool,   // what waits on the system: launches
-	install:       prefs_page.Install,
-	opened:        collections.Array(string),   // headless: what a launch would have started (owned)
-	ready:         Ready_Event,   // the window is open: the first answers may be posted
-	hold_optional: bool,     // a test holds the colours, git and the tree back: the text shows without them
-	started:       time.Monotonic_Instant,   // when this App began opening (per-App relative times in tests)
-	shown_first:   f64,      // when the first text came (ui clock; 0: not yet)
-	first_text_frame: time.Duration,   // from app_open to the first frame that drew a file's text (0: not yet)
-	first_build:   time.Duration,   // the first frame's build alone (its draw is the renderer's)
-	build_ms:      ui.Value_History(120),   // each frame's build (the debug panel's plot)
-	last_build:    time.Duration,   // the last frame's build alone (the debug panel, the opt-in tests of large files)
-	phases:        [Phase]time.Duration,   // when each step of this App's opening ended, from app_open
+	shared:       host.Shared,
+	main:         host.Host,
+	headless:     bool, // the tests: no window of the system, no system dialog, no file of the person's
+	quit:         bool,
+	launch_after: string, // the program started again once this one ends (an update, Restart); owned
+	exe:     string,
+	io:      tasks.Pool, // files read and written, the session, the folder's tree
+	bg:      tasks.Pool, // colours, git, finds
+	pool:    tasks.Pool, // what waits on the system: launches
+	install: prefs_page.Install,
+	opened:  collections.Array(string), // headless: what a launch would have started (owned)
+	ready:   Ready_Event, // the window is open: the first answers may be posted
+	hold_optional: bool, // a test holds the colours, git and the tree back: the text shows without them
+	started:       time.Monotonic_Instant, // when this App began opening (per-App relative times in tests)
+	shown_first:   f64, // when the first text came (ui clock; 0: not yet)
+	first_text_frame: time.Duration, // from app_open to the first frame that drew a file's text (0: not yet)
+	first_build:      time.Duration, // the first frame's build alone (its draw is the renderer's)
+	build_ms:         ui.Value_History(120), // each frame's build (the debug panel's plot)
+	last_build:       time.Duration, // the last frame's build alone (the debug panel, the opt-in tests of large files)
+	phases: [Phase]time.Duration, // when each step of this App's opening ended, from app_open
 
 	// the settings and what follows them
 	prefs:         config.Prefs,
@@ -119,59 +121,59 @@ App :: struct {
 	crash_bar:     crash_bar.Bar,
 	devtools:      ^devtools.Server,
 	status:        ui.Status_Line,
-	zone:          ui.Zoom_Zone,   // the editors' zoom, this window's
+	zone: ui.Zoom_Zone, // the editors' zoom, this window's
 
 	// the documents and the panels
-	docs:          collections.Array(^Doc),
-	open_batches:  collections.Array(^Open_Batch),
-	closed:        collections.Array(Open_Request),   // the files of the tabs closed, the last at the end (Ctrl+Shift+T; paths owned)
-	navigation:    Navigation,
-	docs_gone:     collections.Array(^Doc),   // removed this frame, freed at the next step: the frame's draw still reads them
-	next_id:       u32,
-	current:       u32,          // the document the keys and the find act on (0: none)
-	dock:          ui.Dock,
-	tab_out:       ui.Tab_Out,
+	docs:         collections.Array(^Doc),
+	open_batches: collections.Array(^Open_Batch),
+	closed:       collections.Array(Open_Request), // the files of the tabs closed, the last at the end (Ctrl+Shift+T; paths owned)
+	navigation:   Navigation,
+	docs_gone:    collections.Array(^Doc), // removed this frame, freed at the next step: the frame's draw still reads them
+	next_id:      u32,
+	current:      u32, // the document the keys and the find act on (0: none)
+	dock:         ui.Dock,
+	tab_out:      ui.Tab_Out,
 	document_windows: collections.Array(^Document_Window),
-	folder:        string,       // the folder of the tree and of find in files (owned; "": none)
-	files:         ui.File_Tree,   // the folder's files
-	git_status:    Git_Status,     // the folder's git letters
-	search:        Search_Panel,
-	find:          Find_Bar,
-	doc_watch:     Doc_Watch,
-	workspace_watch: Workspace_Watch,
+	folder:     string, // the folder of the tree and of find in files (owned; "": none)
+	files:      ui.File_Tree, // the folder's files
+	git_status: Git_Status, // the folder's git letters
+	search:     Search_Panel,
+	find:       Find_Bar,
+	doc_watch:  Doc_Watch,
+	workspace_watch:        Workspace_Watch,
 	workspace_watch_events: u64,
-	memory:        Memory,
-	session:       Session,
-	editor_key:       ui.Key,    // the text box of the document built last
-	editor_doc:       u32,
-	row_pictures:     []Row_Picture,
-	status_lang_key:  ui.Key,    // status bar buttons that anchor the scoped document pickers
-	status_enc_key:   ui.Key,
-	status_eol_key:   ui.Key,
+	memory:       Memory,
+	session:      Session,
+	editor_key:   ui.Key, // the text box of the document built last
+	editor_doc:   u32,
+	row_pictures: []Row_Picture,
+	status_lang_key:   ui.Key, // status bar buttons that anchor the scoped document pickers
+	status_enc_key:    ui.Key,
+	status_eol_key:    ui.Key,
 	status_indent_key: ui.Key,
-	follow_caret:  bool,         // the view brings the caret in at the next build
+	follow_caret:      bool, // the view brings the caret in at the next build
 	click_ms:      f64,
 	click_at:      [2]f32,
 	clicks:        int,
 	column_from:   text.Pos,
-	clipboard:     string,       // what plume copied last (the tests read it; owned)
-	saving:        int,          // saves under way
+	clipboard:     string, // what plume copied last (the tests read it; owned)
+	saving:        int, // saves under way
 	after_save:    After_Save,
 	after_doc:     u32,
-	closing:       u32,          // the document whose close waits for an answer (0: none)
+	closing:       u32, // the document whose close waits for an answer (0: none)
 	menu_was_open: bool,
 	git_preview:   Git_Preview,
-	hint_hover:    Hint_Hover,   // the pointer on a hint
-	lpf:           Lpf_Client,   // LPF language provider client, worker, hover/completion, telemetry
-	shells:        Shells,       // the Terminal panel and the project's recipes
-	focus_editor:  bool,         // the next build gives the current document's text the keyboard
-	autosave_at:   f64,          // when the save by itself is due (ui clock; 0: none)
-	frames:        int,          // the frames built
-	restart_asked: bool,         // the quit asked is a restart
-	text_built:    bool,         // a frame built the current document's text (its draw follows in the same frame)
-	open_with:     ui.Open_With, // the applications that open the file, for the menus' "Open with"
-	watch_in_tests: bool,        // a test follows the files on the disk (no test does by default: no thread of its own)
-	writable:      proc(path: string) -> bool,   // a test gives whether a file can be written (nil: the system says, io.writable)
+	hint_hover:    Hint_Hover, // the pointer on a hint
+	lpf:    Lpf_Client, // LPF language provider client, worker, hover/completion, telemetry
+	shells: Shells, // the Terminal panel and the project's recipes
+	focus_editor:   bool, // the next build gives the current document's text the keyboard
+	autosave_at:    f64, // when the save by itself is due (ui clock; 0: none)
+	frames:         int, // the frames built
+	restart_asked:  bool, // the quit asked is a restart
+	text_built:     bool, // a frame built the current document's text (its draw follows in the same frame)
+	open_with:      ui.Open_With, // the applications that open the file, for the menus' "Open with"
+	watch_in_tests: bool, // a test follows the files on the disk (no test does by default: no thread of its own)
+	writable:       proc(path: string) -> bool, // a test gives whether a file can be written (nil: the system says, io.writable)
 }
 
 // The steps of the opening, measured (src/md/features/opening.md).
@@ -181,10 +183,10 @@ Phase :: enum u8 { Settings, Window, Watch, Ready, First_Frame }
 @(private = "file")
 open_phase_mark :: proc(p: Phase) -> string {
 	switch p {
-	case .Settings:    return "plume: settings"
-	case .Window:      return "plume: window"
-	case .Watch:       return "plume: watch"
-	case .Ready:       return "plume: ready"
+	case .Settings: return "plume: settings"
+	case .Window: return "plume: window"
+	case .Watch: return "plume: watch"
+	case .Ready: return "plume: ready"
 	case .First_Frame: return "plume: first frame"
 	}
 	return ""
@@ -201,18 +203,19 @@ start_step_ms :: proc(steps: []trame_base.Start_Step, what: string) -> (ms: f64,
 	for s in steps {
 		if s.what == what { return s.ms, true }
 	}
+
 	return 0, false
 }
 
 App_Options :: struct {
-	paths:      []Open_Request,   // files and folders to open at once
-	headless:   bool,
+	paths:        []Open_Request, // files and folders to open at once
+	headless:     bool,
 	headless_gpu: bool,
-	size:       [2]int,
-	pref_args:  []string,
-	zoom_path:  string,
-	session_dir: string,
-	last_crash: string,
+	size:         [2]int,
+	pref_args:    []string,
+	zoom_path:    string,
+	session_dir:  string,
+	last_crash:   string,
 }
 
 // An external path, with an optional caret position (line and column from 1; 0: none).
@@ -224,110 +227,112 @@ Open_Request :: struct {
 
 app_open :: proc(o: App_Options) -> ^App {
 	heap := os.heap_allocator()
-	c := context
+	c    := context
 	c.allocator = heap
 	push_context c {
-	app, _ := memory.new(App, heap)
-	app.headless = o.headless
-	app.started = time.monotonic_now()
-	app.next_id = DOC_FIRST_ID
-	app.opened = collections.array_make(string, 0, heap)
-	app.docs = collections.array_make(^Doc, 0, heap)
-	app.open_batches = collections.array_make(^Open_Batch, 0, heap)
-	app.document_windows = collections.array_make(^Document_Window, 0, heap)
-	app.closed = collections.array_make(Open_Request, 0, heap)
-	app.docs_gone = collections.array_make(^Doc, 0, heap)
-	app.exe, _ = strings.clone(process.executable_path(), heap)
-	lpf_init(app)
-	crash_bar.init(&app.crash_bar, o.last_crash)
-	// the workers first: the files asked are read while the window opens
-	tasks.start(&app.io, {threads = 2})
-	tasks.start(&app.bg, {threads = 2})
-	tasks.start(&app.pool, {threads = 1, grow = 2})
-	problems := prefs_open(&app.prefs, o.pref_args, read_file = !o.headless)
-	for p in collections.to_slice(&problems) { log.warnf("plume: {}", p) }
-	collections.destroy(&problems)
-	app.settings = prefs_read(&app.prefs)
-	phase(app, .Settings)
-	ui.dock_init(&app.dock)
-	folder := open_batch_files(app, o.paths)
-	app.session.dir, _ = strings.clone(o.session_dir, heap)
-	if app.docs.count == 0 && app.settings.restore && (!o.headless || o.session_dir != "") { session_read_ask(app) }
+		app, _      := memory.new(App, heap)
+		app.headless = o.headless
+		app.started  = time.monotonic_now()
+		app.next_id  = DOC_FIRST_ID
+		app.opened   = collections.array_make(string, 0, heap)
+		app.docs     = collections.array_make(^Doc, 0, heap)
+		app.open_batches     = collections.array_make(^Open_Batch, 0, heap)
+		app.document_windows = collections.array_make(^Document_Window, 0, heap)
+		app.closed    = collections.array_make(Open_Request, 0, heap)
+		app.docs_gone = collections.array_make(^Doc, 0, heap)
+		app.exe, _    = strings.clone(process.executable_path(), heap)
+		lpf_init(app)
+		crash_bar.init(&app.crash_bar, o.last_crash)
+		// the workers first: the files asked are read while the window opens
+		tasks.start(&app.io, {threads = 2})
+		tasks.start(&app.bg, {threads = 2})
+		tasks.start(&app.pool, {threads = 1, grow = 2})
+		problems := prefs_open(&app.prefs, o.pref_args, read_file = !o.headless)
 
-	if !o.headless {
-		prefs_page.language_start(&app.prefs, PROGRAM_CATALOGUES[:])
-		app.prefs_path = prefs_file(heap)
-		config.user_writer_start(&app.prefs_writer, &app.prefs, app.prefs_path)
-	}
-	prefs_page.themes_file_init(&app.themes_file, o.headless ? "" : themes_file(), themes())
-	prefs_page.install_init(&app.install, &app.prefs, setup_options(), &app.announcer)
-	memory_open(app, o.headless ? o.zoom_path : state_path("zoom.txt"))
-	if !o.headless { platform.set_app_id(APP_NAME) }
-	size := o.size != {} ? o.size : app.settings.size
-	if !host.host_open(&app.main, &app.shared, {
-		title = APP_TITLE, size = size, integrated_title = !o.headless && !app.settings.system_title,
-		headless = o.headless, headless_gpu = o.headless_gpu,
-	}, view_build, app) {
-		ready_signal(&app.ready, false)
-		tasks.stop(&app.io)
-		tasks.stop(&app.bg)
-		tasks.stop(&app.pool)
-		app_free(app)
-		return nil
-	}
-	h := &app.main
-	phase(app, .Window)
-	if r := config.ref_of(&app.prefs, prefs_page.SYSTEM_TITLE_PREF); r != config.NO_REF {
-		config.entry(&app.prefs, r).def.hidden = !platform.system_title_available(h.win)
-	}
-	prefs_page.install_vendor_mark(&app.install, &app.shared.r, VENDOR_MARK_PNG)
-	if !o.headless {
-		if path := config.string_of(&app.prefs, prefs_page.EMOJI_FONT_PREF); path != "" { font.set_emoji_source(&app.shared.fonts, path) }
-	}
-	ui.views_init(&app.views, o.headless ? {} : {path = state_path("views.txt")})
-	ui.set_views(&h.state, &app.views)
-	ui.views_set_windows(&app.views, host.view_windows(h.shared))
-	app.tab_out.renderer = &app.shared.r
-	app.tab_out.program = {
-		user = app, frame = document_drag_frame, ended = document_drop,
-		card = document_drag_card, card_surface = document_drag_card_surface,
-	}
-	side_views_register(app)
-	ui.keymap_known(&app.keymap, slice.enumerated_array(&ACTIONS))
-	ui.keymap_use(&h.state, &app.keymap)
-	app.announcer = {mode = announce_mode(app), window = h.win, state = &h.state}
-	// (the editor's own monospace face, compiled in: no font is looked for on the disk before the first frame; the
-	// person's family, when the settings name one, is loaded on a chore and replaces it)
-	mono, _ := font.load_embedded(&app.shared.fonts, font.FALLBACK_MONO_DATA)
-	prefs_page.standard_watch(&app.standard, &app.prefs, &h.state, {renderer = &app.shared.r, fonts = &app.shared.fonts, partial_redraw = &h.partial_redraw, pacer = &h.pacer, keymap = &app.keymap, faces = {.Interface = 0, .Mono = mono, .Prose = 0}})
-	phase(app, .Watch)
-	h.state.icon_font = ui.lucide_icons()
-	ui.set_logo(&h.state, {ICON_PNGS[0].png, ICON_PNGS[1].png, ICON_PNGS[2].png, ICON_PNGS[3].png, ICON_PNGS[4].png})
-	h.params = app_params
-	h.input = app_input
-	h.close_asked = proc(h: ^host.Host) { quit_asked((^App)(h.user)) }
-	licence_init(app)
-	app.changelog.english = CHANGELOG
-	if !o.headless {
-		ui.file_dialog_memory(&h.state, state_path("file_dialogs.txt"))
-		platform.drop_target_enable(h.win, true)
-		app.devtools = devtools.start_from_env(h.win, APP_NAME)
-		h.before_input = proc(h: ^host.Host) { app := (^App)(h.user); devtools.service(app.devtools, &h.state, &app.shared.r) }
-		prefs_page.placement_restore(&app.placement, &app.prefs, h.win)
-		prefs_page.changelog_after_update(&app.changelog, &app.prefs, APP_VERSION, &app.announcer, proc(user: rawptr) {
-			settings_open_whats_new((^App)(user))
-		}, app)
-	}
-	palette_init(app)
-	shells_register(app)
-	doc_watch_start(app)
-	workspace_watch_start(app)
-	debug_panel_register(app)
-	if folder != "" { folder_set(app, folder) }
-	// the answers of the workers may come now: the window is there
-	ready_signal(&app.ready, true)
-	phase(app, .Ready)
-	return app
+		for p in collections.to_slice(&problems) { log.warnf("plume: {}", p) }
+
+		collections.destroy(&problems)
+		app.settings = prefs_read(&app.prefs)
+		phase(app, .Settings)
+		ui.dock_init(&app.dock)
+		folder := open_batch_files(app, o.paths)
+		app.session.dir, _ = strings.clone(o.session_dir, heap)
+		if app.docs.count == 0 && app.settings.restore && (!o.headless || o.session_dir != "") { session_read_ask(app) }
+
+		if !o.headless {
+			prefs_page.language_start(&app.prefs, PROGRAM_CATALOGUES[:])
+			app.prefs_path = prefs_file(heap)
+			config.user_writer_start(&app.prefs_writer, &app.prefs, app.prefs_path)
+		}
+		prefs_page.themes_file_init(&app.themes_file, o.headless ?"": themes_file(), themes())
+		prefs_page.install_init(&app.install, &app.prefs, setup_options(), &app.announcer)
+		memory_open(app, o.headless ?o.zoom_path: state_path("zoom.txt"))
+		if !o.headless { platform.set_app_id(APP_NAME) }
+		size := o.size != {}?o.size: app.settings.size
+		if !host.host_open(&app.main, &app.shared, {
+				title = APP_TITLE, size = size, integrated_title = !o.headless && !app.settings.system_title,
+				headless = o.headless, headless_gpu = o.headless_gpu,
+			}, view_build, app) {
+			ready_signal(&app.ready, false)
+			tasks.stop(&app.io)
+			tasks.stop(&app.bg)
+			tasks.stop(&app.pool)
+			app_free(app)
+			return nil
+		}
+		h := &app.main
+		phase(app, .Window)
+		if r := config.ref_of(&app.prefs, prefs_page.SYSTEM_TITLE_PREF); r != config.NO_REF {
+			config.entry(&app.prefs, r).def.hidden = !platform.system_title_available(h.win)
+		}
+		prefs_page.install_vendor_mark(&app.install, &app.shared.r, VENDOR_MARK_PNG)
+		if !o.headless {
+			if path := config.string_of(&app.prefs, prefs_page.EMOJI_FONT_PREF); path != "" { font.set_emoji_source(&app.shared.fonts, path) }
+		}
+		ui.views_init(&app.views, o.headless ? {}: {path = state_path("views.txt")})
+		ui.set_views(&h.state, &app.views)
+		ui.views_set_windows(&app.views, host.view_windows(h.shared))
+		app.tab_out.renderer = &app.shared.r
+		app.tab_out.program = {
+			user = app, frame = document_drag_frame, ended = document_drop,
+			card = document_drag_card, card_surface = document_drag_card_surface,
+		}
+		side_views_register(app)
+		ui.keymap_known(&app.keymap, slice.enumerated_array(&ACTIONS))
+		ui.keymap_use(&h.state, &app.keymap)
+		app.announcer = {mode = announce_mode(app), window = h.win, state = &h.state}
+		// (the editor's own monospace face, compiled in: no font is looked for on the disk before the first frame; the
+		// person's family, when the settings name one, is loaded on a chore and replaces it)
+		mono, _ := font.load_embedded(&app.shared.fonts, font.FALLBACK_MONO_DATA)
+		prefs_page.standard_watch(&app.standard, &app.prefs, &h.state, {renderer = &app.shared.r, fonts = &app.shared.fonts, partial_redraw = &h.partial_redraw, pacer = &h.pacer, keymap = &app.keymap, faces = {.Interface = 0, .Mono = mono, .Prose = 0}})
+		phase(app, .Watch)
+		h.state.icon_font = ui.lucide_icons()
+		ui.set_logo(&h.state, {ICON_PNGS[0].png, ICON_PNGS[1].png, ICON_PNGS[2].png, ICON_PNGS[3].png, ICON_PNGS[4].png})
+		h.params      = app_params
+		h.input       = app_input
+		h.close_asked = proc(h: ^host.Host) { quit_asked((^App)(h.user)) }
+		licence_init(app)
+		app.changelog.english = CHANGELOG
+		if !o.headless {
+			ui.file_dialog_memory(&h.state, state_path("file_dialogs.txt"))
+			platform.drop_target_enable(h.win, true)
+			app.devtools   = devtools.start_from_env(h.win, APP_NAME)
+			h.before_input = proc(h: ^host.Host) { app := (^App)(h.user); devtools.service(app.devtools, &h.state, &app.shared.r) }
+			prefs_page.placement_restore(&app.placement, &app.prefs, h.win)
+			prefs_page.changelog_after_update(&app.changelog, &app.prefs, APP_VERSION, &app.announcer, proc(user: rawptr) {
+					settings_open_whats_new((^App)(user))
+				}, app)
+		}
+		palette_init(app)
+		shells_register(app)
+		doc_watch_start(app)
+		workspace_watch_start(app)
+		debug_panel_register(app)
+		if folder != "" { folder_set(app, folder) }
+		// the answers of the workers may come now: the window is there
+		ready_signal(&app.ready, true)
+		phase(app, .Ready)
+		return app
 	}
 }
 
@@ -387,46 +392,49 @@ docs_gone_free :: proc(app: ^App) {
 		view_destroy(&d.view)
 		doc_destroy(d)
 	}
+
 	collections.clear(&app.docs_gone)
 }
 
 app_close :: proc(app: ^App) {
 	heap := os.heap_allocator()
-	c := context
+	c    := context
 	c.allocator = heap
 	push_context c {
-	if !app.headless && app.main.win != nil { prefs_page.placement_keep(&app.placement, &app.prefs, app.main.win) }
-	session_write_now(app)
-	ui.post_close(&app.main.state)
-	lpf_destroy(app)
-	doc_watch_stop(app)
-	workspace_watch_stop(app)
-	tasks.stop(&app.io)
-	tasks.stop(&app.bg)
-	tasks.stop(&app.pool)
-	prefs_page.updates_stop(&app.updates)
-	devtools.stop(app.devtools)
-	ui.chores_stop()
-	prefs_page.install_end(&app.install)
-	setup.logo_destroy(&app.shared.r, &app.install.logo)
-	prefs_page.changelog_destroy(&app.changelog)
-	crash_bar.destroy(&app.crash_bar)
-	// (the terminals before the views and the window: a grid's box is the window's until its next build)
-	shells_destroy(app)
-	docs_gone_free(app)
-	for d in collections.to_slice(&app.docs) { document_window_destroy(app, d) }
-	ui.tab_out_destroy(&app.tab_out)
-	ui.views_destroy(&app.views)
-	row_pictures_destroy(app)
-	host.host_close(&app.main)
-	prefs_page.install_launch(&app.install)
-	launch := app.launch_after
-	app.launch_after = ""
-	app_free(app)
-	if launch != "" {
-		if !setup.launch(launch, nil) { log.errorf("plume: {} does not start", launch) }
-		memory.free(launch, heap)
-	}
+		if !app.headless && app.main.win != nil { prefs_page.placement_keep(&app.placement, &app.prefs, app.main.win) }
+		session_write_now(app)
+		ui.post_close(&app.main.state)
+		lpf_destroy(app)
+		doc_watch_stop(app)
+		workspace_watch_stop(app)
+		tasks.stop(&app.io)
+		tasks.stop(&app.bg)
+		tasks.stop(&app.pool)
+		prefs_page.updates_stop(&app.updates)
+		devtools.stop(app.devtools)
+		ui.chores_stop()
+		prefs_page.install_end(&app.install)
+		setup.logo_destroy(&app.shared.r, &app.install.logo)
+		prefs_page.changelog_destroy(&app.changelog)
+		crash_bar.destroy(&app.crash_bar)
+		// (the terminals before the views and the window: a grid's box is the window's until its next build)
+		shells_destroy(app)
+		docs_gone_free(app)
+
+		for d in collections.to_slice(&app.docs) { document_window_destroy(app, d) }
+
+		ui.tab_out_destroy(&app.tab_out)
+		ui.views_destroy(&app.views)
+		row_pictures_destroy(app)
+		host.host_close(&app.main)
+		prefs_page.install_launch(&app.install)
+		launch := app.launch_after
+		app.launch_after = ""
+		app_free(app)
+		if launch != "" {
+			if !setup.launch(launch, nil) { log.errorf("plume: {} does not start", launch) }
+			memory.free(launch, heap)
+		}
 	}
 }
 
@@ -435,14 +443,20 @@ app_free :: proc(app: ^App) {
 	heap := os.heap_allocator()
 	// (the peek first: closing it reaches its document)
 	git_preview_close(app)
+
 	for d in collections.to_slice(&app.docs) { view_destroy(&d.view); doc_destroy(d) }
+
 	collections.destroy(&app.docs)
 	docs_gone_free(app)
 	collections.destroy(&app.docs_gone)
 	collections.destroy(&app.document_windows)
+
 	for b in collections.to_slice(&app.open_batches) { open_batch_free(b) }
+
 	collections.destroy(&app.open_batches)
+
 	for r in collections.to_slice(&app.closed) { memory.free(r.path, heap) }
+
 	collections.destroy(&app.closed)
 	navigation_clear(&app.navigation.back)
 	navigation_clear(&app.navigation.forward)
@@ -454,7 +468,9 @@ app_free :: proc(app: ^App) {
 	memory.free(app.folder, heap)
 	memory.free(app.exe, heap)
 	memory.free(app.clipboard, heap)
+
 	for o in collections.to_slice(&app.opened) { memory.free(o, heap) }
+
 	collections.destroy(&app.opened)
 	memory_close(app)
 	ui.status_destroy(&app.status)
@@ -479,16 +495,16 @@ app_free :: proc(app: ^App) {
 // What each build is given: the theme of the settings and the base style.
 @(private = "file")
 app_params :: proc(h: ^host.Host, bp: ^ui.Build_Params) {
-	app := (^App)(h.user)
+	app    := (^App)(h.user)
 	choice := prefs_page.appearance_choice(app.settings.look)
 	if ui.theme_show(&app.shared.theme, collections.to_slice(&app.themes_file.all), choice, &app.theme_shown, render.blend_space(&app.shared.r)) {
 		platform.set_dark_title(h.win, !app.theme_shown.light)
 		h.background = ui.theme_lookup(&app.shared.theme, {}, "background")
 	}
-	bp.base = ui.Style{pref = {.X = ui.text_size(), .Y = ui.px(28)}, font = app.shared.font, font_size = app.settings.look.font_size, text_pad = 6, cursor = .Arrow}
+	bp.base = ui.Style {pref = {.X = ui.text_size(), .Y = ui.px(28)}, font = app.shared.font, font_size = app.settings.look.font_size, text_pad = 6, cursor = .Arrow}
 }
 
-announce_mode :: proc(app: ^App) -> ui.Announce_Mode { return app.headless ? .Window : app.settings.messages }
+announce_mode :: proc(app: ^App) -> ui.Announce_Mode { return app.headless ? .Window: app.settings.messages }
 
 app_title_follow :: proc(app: ^App) {
 	if !app.headless { platform.set_integrated_title(app.main.win, !app.settings.system_title) }
@@ -497,7 +513,7 @@ app_title_follow :: proc(app: ^App) {
 // A message of the status bar for a few seconds.
 say :: proc(app: ^App, format: string, args: ..any) {
 	c := context
-	c.allocator = os.heap_allocator()   // (the message is the App's, whoever calls)
+	c.allocator = os.heap_allocator() // (the message is the App's, whoever calls)
 	push_context c { ui.status_say(&app.status, format, ..args) }
 	host.host_settle(&app.main)
 }
@@ -507,6 +523,7 @@ say :: proc(app: ^App, format: string, args: ..any) {
 
 doc_by_id :: proc(app: ^App, id: u32) -> ^Doc {
 	for d in collections.to_slice(&app.docs) { if d.id == id { return d } }
+
 	return nil
 }
 
@@ -515,7 +532,9 @@ doc_by_id :: proc(app: ^App, id: u32) -> ^Doc {
 doc_by_path :: proc(app: ^App, path: string) -> ^Doc {
 	if path == "" { return nil }
 	p := path_clean(path)
+
 	for d in collections.to_slice(&app.docs) { if paths_same(d.path, p) { return d } }
+
 	return nil
 }
 
@@ -530,27 +549,31 @@ path_clean :: proc(p: string, allocator: Allocator = context.temp_allocator) -> 
 		sep: u8 = '/'
 	}
 	prefix := ""
-	rest := p
+	rest   := p
 	rooted := false
 	#if target.OS == .Windows {
 		if len(rest) >= 2 && rest[1] == ':' {
 			prefix = rest[:2]
-			rest = rest[2:]
+			rest   = rest[2:]
 		} else if len(rest) >= 2 && (rest[0] == '\\' || rest[0] == '/') && (rest[1] == '\\' || rest[1] == '/') {
 			prefix = "\\\\"
-			rest = rest[2:]
+			rest   = rest[2:]
 			rooted = true
 		}
 	}
 	if len(rest) > 0 && (rest[0] == '/' || (target.OS == .Windows && rest[0] == '\\')) {
 		rooted = true
+
 		for len(rest) > 0 && (rest[0] == '/' || (target.OS == .Windows && rest[0] == '\\')) { rest = rest[1:] }
 	}
 	parts := collections.array_make(string, 0, context.temp_allocator)
-	i := 0
+	i     := 0
+
 	for i < len(rest) {
 		j := i
+
 		for j < len(rest) && rest[j] != '/' && !(target.OS == .Windows && rest[j] == '\\') { j += 1 }
+
 		seg := rest[i:j]
 		if seg == "" || seg == "." {
 			// skip
@@ -565,14 +588,17 @@ path_clean :: proc(p: string, allocator: Allocator = context.temp_allocator) -> 
 		}
 		i = j + 1
 	}
+
 	b := strings.builder_make(0, allocator)
 	strings.builder_write_string(&b, prefix)
 	if rooted && prefix != "\\\\" { strings.builder_write_byte(&b, sep) }
 	sl := collections.to_slice(&parts)
+
 	for seg, k in sl {
 		if k > 0 { strings.builder_write_byte(&b, sep) }
 		strings.builder_write_string(&b, seg)
 	}
+
 	if len(strings.to_string(&b)) == 0 { strings.builder_write_byte(&b, '.') }
 	return strings.to_string(&b)
 }
@@ -581,28 +607,28 @@ current_doc :: proc(app: ^App) -> ^Doc { return doc_by_id(app, app.current) }
 
 // A new document in the dock, beside the current one (shown).
 doc_new :: proc(app: ^App, path: string) -> ^Doc {
-	heap := os.heap_allocator()
-	d, _ := memory.new(Doc, heap)
-	d.id = app.next_id
+	heap        := os.heap_allocator()
+	d, _        := memory.new(Doc, heap)
+	d.id         = app.next_id
 	app.next_id += 1
-	d.path = path_clean(path, heap)
-	d.sels = collections.array_make(Sel, 0, heap)
-	d.undo = collections.array_make(Step, 0, heap)
-	d.redo = collections.array_make(Step, 0, heap)
-	d.folds = collections.array_make(Fold, 0, heap)
-	d.hints = collections.array_make(Hint, 0, heap)
+	d.path       = path_clean(path, heap)
+	d.sels       = collections.array_make(Sel, 0, heap)
+	d.undo       = collections.array_make(Step, 0, heap)
+	d.redo       = collections.array_make(Step, 0, heap)
+	d.folds      = collections.array_make(Fold, 0, heap)
+	d.hints      = collections.array_make(Hint, 0, heap)
 	d.marks.runs = collections.array_make(Mark_Run, 0, heap)
-	d.find.ranges = collections.array_make(text.Range, 0, heap)
-	d.view.cache = collections.map_make(^text.Block, ^Block_Info, 0, heap)
-	d.view.prefix = collections.array_make(int, 0, heap)
-	d.view.folds = collections.array_make(Fold_Rows, 0, heap)
-	d.view.ticks = collections.array_make(Tick, 0, heap)
-	d.primary = 0
+	d.find.ranges     = collections.array_make(text.Range, 0, heap)
+	d.view.cache      = collections.map_make(^text.Block, ^Block_Info, 0, heap)
+	d.view.prefix     = collections.array_make(int, 0, heap)
+	d.view.folds      = collections.array_make(Fold_Rows, 0, heap)
+	d.view.ticks      = collections.array_make(Tick, 0, heap)
+	d.primary         = 0
 	d.view.hover_mark = -1
-	d.view.peek_at = -1
-	d.marks.line = -1
+	d.view.peek_at    = -1
+	d.marks.line      = -1
 	collections.append(&app.docs, d)
-	target := app.current != 0 && ui.dock_has(&app.dock, app.current) ? ui.dock_with(&app.dock, app.current) : ui.dock_with(&app.dock, 0)
+	target := app.current != 0 && ui.dock_has(&app.dock, app.current) ?ui.dock_with(&app.dock, app.current): ui.dock_with(&app.dock, 0)
 	ui.dock_add(&app.dock, d.id, target)
 	ui.dock_activate(&app.dock, d.id)
 	app.current = d.id
@@ -614,7 +640,7 @@ doc_new :: proc(app: ^App, path: string) -> ^Doc {
 doc_untitled :: proc(app: ^App) -> ^Doc {
 	d := doc_new(app, "")
 	doc_set_version(d, text.from_text(""), true)
-	text.release(d.version)   // (doc_set_version holds it twice: as shown and as saved; from_text's hold goes)
+	text.release(d.version) // (doc_set_version holds it twice: as shown and as saved; from_text's hold goes)
 	d.state = .Ready
 	d.encoding, d.ending = .Utf8, .Lf
 	return d
@@ -624,7 +650,7 @@ doc_untitled :: proc(app: ^App) -> ^Doc {
 // new tab; the caret at its line and column when they are given.
 open_request :: proc(app: ^App, r: Open_Request) {
 	abs := r.path
-	d := doc_by_path(app, abs)
+	d   := doc_by_path(app, abs)
 	if d == nil {
 		d = doc_new(app, abs)
 		load_ask(app, d)
@@ -634,7 +660,7 @@ open_request :: proc(app: ^App, r: Open_Request) {
 		if d.state == .Lazy { load_ask(app, d) }
 	}
 	if r.line > 0 {
-		d.go_to = text.Pos{r.line - 1, max(r.col - 1, 0)}
+		d.go_to  = text.Pos {r.line - 1, max(r.col - 1, 0)}
 		d.center = true
 		pending_caret(d, r.line - 1, max(r.col - 1, 0))
 	}
@@ -645,16 +671,17 @@ open_request :: proc(app: ^App, r: Open_Request) {
 // The caret at a line and column: now when the text is there, else when it comes (load_done keeps the selections).
 pending_caret :: proc(d: ^Doc, line, col: int) {
 	collections.clear(&d.sels)
-	collections.append(&d.sels, Sel{anchor = {line, col}, head = {line, col}, cells = -1})
+	collections.append(&d.sels, Sel {anchor = {line, col}, head = {line, col}, cells = -1})
 	d.primary = 0
-	if d.version != nil { doc_caret(d, {line, col}) }
+	if d.version != nil { doc_caret(d, { line, col }) }
 }
 
 // The tabs' names: a file's name, its folder's added when two tabs share it; "Untitled", numbered.
 doc_titles :: proc(app: ^App) {
-	heap := os.heap_allocator()
+	heap     := os.heap_allocator()
 	untitled := 0
-	docs := collections.to_slice(&app.docs)
+	docs     := collections.to_slice(&app.docs)
+
 	for d in docs {
 		memory.free(d.title, heap)
 		if d.path == "" {
@@ -666,9 +693,11 @@ doc_titles :: proc(app: ^App) {
 			}
 			continue
 		}
-		name := filepath.base_name(d.path)
+		name   := filepath.base_name(d.path)
 		shared := false
+
 		for o in docs { if o != d && o.path != "" && filepath.base_name(o.path) == name { shared = true } }
+
 		if shared {
 			d.title = fmt.to_string("{} · {}", name, filepath.base_name(filepath.parent(d.path)), allocator = heap)
 		} else {
@@ -700,11 +729,15 @@ doc_remove :: proc(app: ^App, d: ^Doc) {
 	if app.git_preview.open && app.git_preview.doc == d.id { git_preview_close(app) }
 	lpf_doc_close(app, d)
 	ui.dock_close(&app.dock, d.id)
+
 	for x, i in collections.to_slice(&app.docs) { if x == d { collections.ordered_remove(&app.docs, i); break } }
+
 	if app.current == d.id {
 		app.current = 0
-		docs := collections.to_slice(&app.docs)
+		docs       := collections.to_slice(&app.docs)
+
 		for x in docs { if ui.dock_shown(&app.dock, x.id) { app.current = x.id } }
+
 		if app.current == 0 {
 			for x in docs { if ui.dock_has(&app.dock, x.id) { app.current = x.id } }
 		}
@@ -716,9 +749,9 @@ doc_remove :: proc(app: ^App, d: ^Doc) {
 			memory.free(collections.to_slice(&app.closed)[0].path, heap)
 			collections.ordered_remove(&app.closed, 0)
 		}
-		head := doc_primary(d).head
+		head         := doc_primary(d).head
 		path_copy, _ := strings.clone(d.path, heap)
-		collections.append(&app.closed, Open_Request{path = path_copy, line = head.line + 1, col = head.col + 1})
+		collections.append(&app.closed, Open_Request {path = path_copy, line = head.line + 1, col = head.col + 1})
 	}
 	collections.append(&app.docs_gone, d)
 	doc_titles(app)
@@ -732,11 +765,13 @@ doc_uses_spaces :: proc(app: ^App, d: ^Doc) -> bool {
 	if app.settings.editor.detect_indent && d.version != nil {
 		n := min(text.line_count(d.version), 200)
 		tabs, spaces := 0, 0
-		for i in 0 ..< n {
+
+		for i in 0..<n {
 			l := text.line(d.version, i)
 			if len(l) == 0 { continue }
 			if l[0] == '\t' { tabs += 1 } else if l[0] == ' ' { spaces += 1 }
 		}
+
 		if tabs > spaces { return false }
 		if spaces > tabs { return true }
 	}
@@ -745,8 +780,8 @@ doc_uses_spaces :: proc(app: ^App, d: ^Doc) -> bool {
 
 // The keyboard to the current document's text.
 focus_editor :: proc(app: ^App) {
-	app.focus_editor = true
-	app.shells.focus = false
+	app.focus_editor         = true
+	app.shells.focus         = false
 	app.shells.group.focused = nil
 	host.host_settle(&app.main)
 }
@@ -756,16 +791,17 @@ focus_editor :: proc(app: ^App) {
 
 @(private = "file")
 app_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
-	app := (^App)(h.user)
+	app  := (^App)(h.user)
 	kept := collections.array_make(platform.Event, len(events), context.temp_allocator)
+
 	for e in events {
 		#partial switch e.kind {
 		case .Key_Press:
-			if e.char == 'ù' && e.mods == {.Ctrl} && !e.super && !e.repeat {
+			if e.char == 'ù' && e.mods == { .Ctrl } && !e.super && !e.repeat {
 				if _, bound := collections.get(&app.keymap.bindings, ACTIONS[.Toggle_Terminal].id); !bound {
 					// Layout characters have no release event. Complete the chord here.
-					collections.append(&kept, platform.Event{kind = .Key_Press, key = .Grave, mods = e.mods})
-					collections.append(&kept, platform.Event{kind = .Key_Release, key = .Grave, mods = e.mods})
+					collections.append(&kept, platform.Event {kind = .Key_Press, key = .Grave, mods = e.mods})
+					collections.append(&kept, platform.Event {kind = .Key_Release, key = .Grave, mods = e.mods})
 					continue
 				}
 			}
@@ -787,6 +823,7 @@ app_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
 		}
 		collections.append(&kept, e)
 	}
+
 	return shells_input(app, &h.state, collections.to_slice(&kept))
 }
 
@@ -798,7 +835,7 @@ autosave_all :: proc(app: ^App) {
 }
 
 // plume's own theme, first of the list: a deep ink and a paper light, the accent of a quill's blue.
-THEME_PLUME :: ui.Theme_Def{"Plume",
+THEME_PLUME :: ui.Theme_Def {"Plume",
 	{{0x111317ff, 0x16181dff, 0x1c1f25ff, 0x1c1f25ff, 0x24272fff, 0x2c3039ff}, {0x5a5f69ff, 0x8d929cff, 0xe4e1d9ff, 0xfbf9f4ff},
 		{0x6fa8f5ff, 0x74b5f0ff, 0xd08ae8ff, 0x9fcf7aff, 0xe7b86aff, 0xe0675cff, 0x7fd0d6ff, 0xe39aa5ff}},
 	{{0xf1efe8ff, 0xfbfaf6ff, 0xffffffff, 0xffffffff, 0xf3f1eaff, 0xe6e3daff}, {0xa4a29aff, 0x6c6a63ff, 0x24262bff, 0x000000ff},
@@ -838,10 +875,12 @@ path_join :: proc(parts: []string, allocator: Allocator = context.temp_allocator
 	} else {
 		sep: u8 = '/'
 	}
+
 	for p in parts {
 		if p == "" { continue }
 		if len(strings.to_string(&b)) > 0 { strings.builder_write_byte(&b, sep) }
 		strings.builder_write_string(&b, p)
 	}
+
 	return path_clean(strings.to_string(&b), allocator)
 }

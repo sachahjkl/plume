@@ -14,6 +14,7 @@ probe_scroll :: proc(paths: []Open_Request, prefs: []string) -> cli.Exit {
 	if app == nil { return .Failed }
 	defer app_close(app)
 	started := time.monotonic_now()
+
 	for time.monotonic_since(started) < 10 * time.Second {
 		app_step(app)
 		d := current_doc(app)
@@ -23,12 +24,13 @@ probe_scroll :: proc(paths: []Open_Request, prefs: []string) -> cli.Exit {
 		fmt.eprintln("Scrolling stopped. Use a longer file.")
 		return .Failed
 	}
+
 	fmt.eprintln("The editor did not finish loading the file in 10 seconds.")
 	return .Failed
 }
 
 scroll_frames :: proc(app: ^App) -> bool {
-	at := [2]f32{1920, 1080}
+	at := [2]f32 {1920, 1080}
 	// A faster frame must not scroll a shorter distance in the comparison.
 	ui.set_smooth_scroll(&app.main.state, .Off)
 	platform.inject_event(app.main.win, {kind = .Mouse_Move, pos = at})
@@ -39,24 +41,26 @@ scroll_frames :: proc(app: ^App) -> bool {
 	// Each frame resets the temporary allocator. Keep the samples on the stack.
 	N :: 120
 	frames, builds, draws, submits, gpu: [N]f64
-	key := ui.Key(current_doc(app).view.box_key)
+	key      := ui.Key(current_doc(app).view.box_key)
 	previous := ui.box_from_key(key).view_off.y
-	for i in 0 ..< N + 12 {
+
+	for i in 0..<N + 12 {
 		platform.inject_event(app.main.win, {kind = .Scroll, pos = at, delta = {0, 1}})
 		t0 := time.monotonic_now()
 		app_step(app)
 		elapsed := time.duration_milliseconds(time.monotonic_since(t0))
-		offset := ui.box_from_key(key).view_off.y
+		offset  := ui.box_from_key(key).view_off.y
 		if offset <= previous { return false }
 		previous = offset
 		if i >= 12 {
-			frames[i - 12] = elapsed
-			builds[i - 12] = time.duration_milliseconds(app.last_build)
-			draws[i - 12] = time.duration_milliseconds(app.main.times.draw)
+			frames[i - 12]  = elapsed
+			builds[i - 12]  = time.duration_milliseconds(app.last_build)
+			draws[i - 12]   = time.duration_milliseconds(app.main.times.draw)
 			submits[i - 12] = time.duration_milliseconds(app.main.times.present)
-			gpu[i - 12] = f64(render.gpu_ms(r))
+			gpu[i - 12]     = f64(render.gpu_ms(r))
 		}
 	}
+
 	slice.sort(frames[:])
 	slice.sort(builds[:])
 	slice.sort(draws[:])

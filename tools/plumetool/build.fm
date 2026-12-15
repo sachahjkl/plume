@@ -6,7 +6,7 @@ changelog :: #import "trame:changelog"
 toolbox :: #import "trame:toolbox"
 
 // The packages that have tests. One thread for the program's: its tests share one interface.
-TESTS := [2]toolbox.Test_Package{{path = "src", one_thread = true}, {path = "src/text"}}
+TESTS := [2]toolbox.Test_Package {{path = "src", one_thread = true}, {path = "src/text"}}
 
 build_options :: proc() -> toolbox.Build_Options {
 	p := project()

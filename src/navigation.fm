@@ -8,23 +8,24 @@ text :: #import "text"
 
 Navigation_Point :: struct {
 	doc_id: u32,
-	path: string,
-	sel: Sel,
+	path:   string,
+	sel:    Sel,
 }
 
 Navigation_Stack :: struct {
 	points: [128]Navigation_Point,
-	count: int,
+	count:  int,
 }
 
 Navigation :: struct {
 	back, forward: Navigation_Stack,
-	active: u32,
-	step_until: f64,
+	active:        u32,
+	step_until:    f64,
 }
 
 navigation_clear :: proc(stack: ^Navigation_Stack) {
 	for p in stack.points[:stack.count] { memory.free(p.path, os.heap_allocator()) }
+
 	stack.count = 0
 }
 
@@ -46,13 +47,13 @@ navigation_push :: proc(stack: ^Navigation_Stack, d: ^Doc, sel: Sel) {
 }
 
 navigation_leave :: proc(app: ^App, d: ^Doc, sel: Sel, step := false) {
-	n := &app.navigation
+	n   := &app.navigation
 	now := ui.now_ms()
 	if !step || n.active != d.id || now >= n.step_until {
 		navigation_push(&n.back, d, sel)
 		navigation_clear(&n.forward)
 	}
-	n.step_until = step ? now + 500 : 0
+	n.step_until = step ?now + 500: 0
 }
 
 // Tab clicks, keyboard shortcuts and asynchronous opens all converge on the active document.
@@ -62,15 +63,16 @@ navigation_follow :: proc(app: ^App) {
 	if old := doc_by_id(app, n.active); old != nil && app.current != 0 {
 		navigation_leave(app, old, doc_primary(old))
 	}
-	n.active = app.current
+	n.active     = app.current
 	n.step_until = 0
 }
 
 navigation_travel :: proc(app: ^App, forward: bool) {
-	n := &app.navigation
+	n        := &app.navigation
 	from, to := &n.back, &n.forward
 	if forward { from, to = to, from }
 	current := current_doc(app)
+
 	for from.count > 0 {
 		from.count -= 1
 		p := from.points[from.count]
@@ -88,10 +90,10 @@ navigation_travel :: proc(app: ^App, forward: bool) {
 			app.current = d.id
 		}
 		n.active, n.step_until = d.id, 0
-		d.definition_byte = nil
+		d.definition_byte      = nil
 		pending_caret(d, p.sel.head.line, p.sel.head.col)
-		d.sels.data[0].anchor = d.version == nil ? p.sel.anchor : text.clamp_pos(d.version, p.sel.anchor)
-		d.go_to = doc_primary(d).head
+		d.sels.data[0].anchor = d.version == nil ?p.sel.anchor: text.clamp_pos(d.version, p.sel.anchor)
+		d.go_to  = doc_primary(d).head
 		d.center = true
 		d.parameters.count = 0
 		doc_break_group(d)

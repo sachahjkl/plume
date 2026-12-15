@@ -20,10 +20,10 @@ Scheme :: struct {
 	dark, light: Scheme_Colors,
 }
 
-SCHEME_IDS    := [7]string{"theme", "plume", "ink", "harbour", "orchard", "ember", "contrast"}
-SCHEME_LABELS := [7]string{"Theme", "Plume", "Ink", "Harbour", "Orchard", "Ember", "High contrast"}
+SCHEME_IDS    := [7]string {"theme", "plume", "ink", "harbour", "orchard", "ember", "contrast"}
+SCHEME_LABELS := [7]string {"Theme", "Plume", "Ink", "Harbour", "Orchard", "Ember", "High contrast"}
 
-SCHEMES := [6]Scheme{
+SCHEMES := [6]Scheme {
 	{id = "plume", label = "Plume",
 		dark = {0x16181dff, 0xdcd7ccff, 0x6c7078ff, 0x1f2229ff, 0x2f4a6dcc, 0xf2c14eff,
 			0xd08ae8ff, 0x9fcf7aff, 0x7d838dff, 0x74b5f0ff, 0xe7b86aff,
@@ -83,18 +83,20 @@ SCHEMES := [6]Scheme{
 // The colours the editor draws with, linear: made from the scheme and the theme at each build (a few table reads).
 Palette :: struct {
 	background, text, gutter_text, current_line, selection, caret: ui.Color,
-	classes:      [6]ui.Color,   // by syntax.Class: plain, keyword, string, comment, call, type
+	classes: [6]ui.Color, // by syntax.Class: plain, keyword, string, comment, call, type
 	guide, whitespace, ruler, match, match_current, bracket: ui.Color,
 	added, changed, removed: ui.Color,
-	warning:      ui.Color,   // the theme's warn (palette of sets it; a hint of a warning: the hints module)
+	warning: ui.Color, // the theme's warn (palette of sets it; a hint of a warning: the hints module)
 }
 
 // The palette of the scheme "id" in the theme shown (light or dark). An unknown id is the first scheme.
 palette_of :: proc(id: string, light: bool) -> (p: Palette) {
 	if id == "theme" { return palette_of_theme() }
 	s := &SCHEMES[0]
+
 	for &x in SCHEMES { if x.id == id { s = &x } }
-	c := light ? s.light : s.dark
+
+	c := light ?s.light: s.dark
 	h := draw.hex
 	p.background, p.text, p.gutter_text, p.current_line, p.selection, p.caret = h(c.background), h(c.text), h(c.gutter_text), h(c.current_line), h(c.selection), h(c.caret)
 	p.classes = {h(c.text), h(c.keyword), h(c.str), h(c.comment), h(c.func), h(c.type_)}
@@ -107,22 +109,22 @@ palette_of :: proc(id: string, light: bool) -> (p: Palette) {
 // The window's theme's own colours of code (ui.code_color) and its surfaces.
 @(private = "file")
 palette_of_theme :: proc() -> (p: Palette) {
-	p.warning = ui.color("warn text")
-	p.background = ui.color("well")
-	p.text = ui.color("text")
-	p.gutter_text = ui.color("weak text")
+	p.warning      = ui.color("warn text")
+	p.background   = ui.color("well")
+	p.text         = ui.color("text")
+	p.gutter_text  = ui.color("weak text")
 	p.current_line = ui.color("hover")
-	p.selection = ui.color("selection")
-	p.caret = ui.color("accent")
-	p.classes = {ui.color("text"), ui.color("code_keyword"), ui.color("code_string"), ui.color("code_comment"), ui.color("code_func"), ui.color("code_type")}
-	p.guide = ui.color("border")
-	p.whitespace = ui.color("faint text")
-	p.ruler = ui.color("border")
-	p.match = ui.color("match_bg")
+	p.selection    = ui.color("selection")
+	p.caret        = ui.color("accent")
+	p.classes      = {ui.color("text"), ui.color("code_keyword"), ui.color("code_string"), ui.color("code_comment"), ui.color("code_func"), ui.color("code_type")}
+	p.guide        = ui.color("border")
+	p.whitespace   = ui.color("faint text")
+	p.ruler        = ui.color("border")
+	p.match        = ui.color("match_bg")
 	p.match_current = ui.color("accent")
-	p.bracket = ui.color("match_bg")
-	p.added = ui.color("hue_green")
-	p.changed = ui.color("hue_blue")
-	p.removed = ui.color("hue_red")
+	p.bracket       = ui.color("match_bg")
+	p.added         = ui.color("hue_green")
+	p.changed       = ui.color("hue_blue")
+	p.removed       = ui.color("hue_red")
 	return
 }

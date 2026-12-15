@@ -27,14 +27,14 @@ REPOSITORY :: "https://github.com/sachahjkl/plume"
 }
 
 @(private = "file")
-LINUX_DEFINES := [1]string{"THREADS_PTHREAD=true"}
+LINUX_DEFINES := [1]string {"THREADS_PTHREAD=true"}
 
 project :: proc() -> toolbox.Project {
 	return {
 		name = "plume", repository = REPOSITORY, changelog = "CHANGELOG.md",
 		version_file = "src/main.fm", version_line = "APP_VERSION :: ", program = PROGRAM,
 		linux_defines = LINUX_DEFINES[:],
-		systems = {.Windows, .Linux},
+		systems       = {.Windows, .Linux},
 		title = "Plume", description = "Text editor",
 		publisher = "Froment Software", copyright = "Copyright (c) 2026 sachahjkl",
 		// (only the icons plume names are compiled in; screen readers on Windows through AccessKit. No .Devtools: the
@@ -48,8 +48,8 @@ project :: proc() -> toolbox.Project {
 }
 
 // The "licence" and "paddle" commands: plume's licence (src/licence), its development pair, its Paddle catalogue.
-LICENCE_TOOL :: toolbox.Licence_Tool{
-	product  = plume_licence.PRODUCT,
+LICENCE_TOOL :: toolbox.Licence_Tool {
+	product = plume_licence.PRODUCT,
 	// (the development pair's private key, public on purpose: "plume-dev-licence-test-seed-01!!")
 	dev_seed = "cGx1bWUtZGV2LWxpY2VuY2UtdGVzdC1zZWVkLTAxISE",
 	hint     = "Open this file with Plume (Settings > General > Licence, Choose a file), or paste the key there.",
@@ -57,35 +57,35 @@ LICENCE_TOOL :: toolbox.Licence_Tool{
 }
 
 // plume's texts, from its code, into i18n/<language>.txt (the program embeds them: the main application module).
-I18N_DIRS := [1]string{"src"}
-I18N := toolbox.I18n_Catalogues{dirs = I18N_DIRS[:], folder = "i18n"}
+I18N_DIRS := [1]string {"src"}
+I18N      := toolbox.I18n_Catalogues {dirs = I18N_DIRS[:], folder = "i18n"}
 
 commands :: proc() -> []toolbox.Command {
-	p := project()
+	p     := project()
 	files := collections.array_make([2]string, 5, context.temp_allocator)
-	collections.append_slice(&files, [][2]string{
-		{"README.md", "README.md"}, {"LICENSE", "LICENSE"}, {"CHANGELOG.md", "CHANGELOG.md"},
-		{"THIRD-PARTY-NOTICES", "THIRD-PARTY-NOTICES"},
-		{fmt.temp("{}/src/lucide/LICENSE.txt", toolbox.toolkit_dir(p)), "LUCIDE-LICENSE.txt"},
-	})
-	b := toolbox.build_commands(build_options())
-	r := release.commands({project = p, dist = "build/dist", files = collections.to_slice(&files), check = proc() -> cli.Exit { return toolbox.ended(toolbox.program_check(build_options())) }, update = plume_update.PRODUCT})
-	l := toolbox.licence_commands(LICENCE_TOOL)
+	collections.append_slice(&files, [][2]string {
+			{"README.md", "README.md"}, {"LICENSE", "LICENSE"}, {"CHANGELOG.md", "CHANGELOG.md"},
+			{"THIRD-PARTY-NOTICES", "THIRD-PARTY-NOTICES"},
+			{fmt.temp("{}/src/lucide/LICENSE.txt", toolbox.toolkit_dir(p)), "LUCIDE-LICENSE.txt"},
+		})
+	b    := toolbox.build_commands(build_options())
+	r    := release.commands({ project = p, dist = "build/dist", files = collections.to_slice(&files), check = proc() -> cli.Exit { return toolbox.ended(toolbox.program_check(build_options())) }, update = plume_update.PRODUCT })
+	l    := toolbox.licence_commands(LICENCE_TOOL)
 	list := collections.array_make(toolbox.Command, 16, context.temp_allocator)
-	collections.append_slice(&list, []toolbox.Command{
-		b[0], b[1], b[2],
-		toolbox.Command{name = "shots", usage = "[--out folder] [--size WxH]: the pictures of the README and the site, the program's own frames, headless", run = run_shots},
-		toolbox.Command{name = "startup", usage = "[file] [runs]: the opening's times of the release build (--probe-start), their median", run = run_startup},
-		toolbox.Command{name = "scroll", usage = "[file]: measure 4K scrolling offscreen with the release build", run = run_scroll},
-		toolbox.logo_command(logo()),
-		r[0], r[1], r[2],
-		toolbox.Command{name = "update", usage = "keygen <file> | pubkey | manifest <program> <version> - <out> | verify <manifest> -: plume's update key and manifests", run = proc(args: []string) -> cli.Exit { return toolbox.update_command(plume_update.PRODUCT, args) }},
-		changelog.command(p),
-		toolbox.i18n_command(I18N),
-		toolbox.notices_command(p),
-		site_command(),
-		l[0], l[1],
-	})
+	collections.append_slice(&list, []toolbox.Command {
+			b[0], b[1], b[2],
+			toolbox.Command {name = "shots", usage = "[--out folder] [--size WxH]: the pictures of the README and the site, the program's own frames, headless", run = run_shots},
+			toolbox.Command {name = "startup", usage = "[file] [runs]: the opening's times of the release build (--probe-start), their median", run = run_startup},
+			toolbox.Command {name = "scroll", usage = "[file]: measure 4K scrolling offscreen with the release build", run = run_scroll},
+			toolbox.logo_command(logo()),
+			r[0], r[1], r[2],
+			toolbox.Command { name = "update", usage = "keygen <file> | pubkey | manifest <program> <version> - <out> | verify <manifest> -: plume's update key and manifests", run = proc(args: []string) -> cli.Exit { return toolbox.update_command(plume_update.PRODUCT, args) } },
+			changelog.command(p),
+			toolbox.i18n_command(I18N),
+			toolbox.notices_command(p),
+			site_command(),
+			l[0], l[1],
+		})
 	return collections.to_slice(&list)
 }
 

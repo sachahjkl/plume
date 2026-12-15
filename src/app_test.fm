@@ -16,24 +16,24 @@ session :: #import "trame:testkit/session"
 text :: #import "text"
 
 // The program on files, in a session that ends with the test.
-start :: proc(t: ^testing.T, paths: []Open_Request = nil, size := [2]int{900, 640}, prefs: []string = nil, loc := #caller_location) -> (s: ^session.Session, app: ^App) {
+start :: proc(t: ^testing.T, paths: []Open_Request = nil, size := [2]int { 900, 640 }, prefs: []string = nil, loc := #caller_location) -> (s: ^session.Session, app: ^App) {
 	heap := os.heap_allocator()
-	app = app_open({paths = paths, headless = true, size = size, pref_args = prefs})
+	app   = app_open({paths = paths, headless = true, size = size, pref_args = prefs})
 	if !testing.expect(t, app != nil, "plume opens", loc = loc) { session.stop_test(t, "no application", loc) }
 	testing.cleanup(t, proc(p: rawptr) { app_close((^App)(p)) }, app)
 	s = session.attach(t, {win = app.main.win, state = &app.main.state, renderer = &app.shared.r, user = app, allocator = heap,
-		frame = proc(user: rawptr) { app_step((^App)(user)) }}, loc)
+			frame = proc(user: rawptr) { app_step((^App)(user)) } }, loc)
 	return
 }
 
 // A file of the test's folder with these bytes.
 write_file :: proc(t: ^testing.T, name: string, bytes: []u8) -> string {
-	dir := testkit.temp_folder(t, "plume")
+	dir  := testkit.temp_folder(t, "plume")
 	heap := os.heap_allocator()
 	// (not the temporary allocator: each frame of the program empties it)
-	path := fmt.to_string("{}/{}", dir, name, allocator = heap)
+	path   := fmt.to_string("{}/{}", dir, name, allocator = heap)
 	box, _ := memory.new(string, heap)
-	box^ = path
+	box^    = path
 	testing.cleanup(t, proc(p: rawptr) { s := (^string)(p); memory.free(s^, os.heap_allocator()); memory.free(s, os.heap_allocator()) }, box)
 	testing.expect(t, os.write_entire_file(path, bytes) == .None, "the file is written")
 	return path
@@ -55,11 +55,11 @@ test_read_file :: proc(path: string, allocator: Allocator = context.temp_allocat
 
 @(test)
 a_file_opens_edits_saves_and_reopens :: proc(t: ^testing.T) {
-	path := write_file(t, "notes.odin", transmute([]u8)string("package notes\n\nmain :: proc() {\n}\n"))
-	s, app := start(t, []Open_Request{{path = path, line = 3, col = 17}})
+	path   := write_file(t, "notes.odin", transmute([]u8) string("package notes\n\nmain :: proc() {\n}\n"))
+	s, app := start(t, []Open_Request {{path = path, line = 3, col = 17}})
 	session.wait_until(s, app, doc_ready, "the file is read")
 	d := current_doc(app)
-	testing.expect_value(t, doc_primary(d).head, text.Pos{2, 16})
+	testing.expect_value(t, doc_primary(d).head, text.Pos {2, 16})
 	testing.expect(t, d.has_language && d.language.label == "Odin", "its language is known by its name")
 	session.type_text(s, "!")
 	session.key(s, .Return)
@@ -107,8 +107,8 @@ about_opens_a_modal_and_closes_with_escape :: proc(t: ^testing.T) {
 	session.frames(s, 2)
 	session.click(s, "about_whats_new")
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return !app.about_open && app.settings_open && ui.view_is_open(&app.views, VIEW_SETTINGS)
-	}, "What's new closes About and opens Settings")
+			return !app.about_open && app.settings_open && ui.view_is_open(&app.views, VIEW_SETTINGS)
+		}, "What's new closes About and opens Settings")
 	testing.expect_value(t, app.settings_page.current, prefs_page.CHANGELOG_PAGE)
 	session.wait_text(s, "What's new")
 }
@@ -117,8 +117,8 @@ about_opens_a_modal_and_closes_with_escape :: proc(t: ^testing.T) {
 first_open_shows_program_logo_not_lucide_icon :: proc(t: ^testing.T) {
 	s, app := start(t)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return ui.logo_ready(&app.main.state)
-	}, "program logo decodes")
+			return ui.logo_ready(&app.main.state)
+		}, "program logo decodes")
 	session.wait_box(s, "empty_logo")
 	testing.expect(t, session.find(s, "empty_icon") == nil, "first-open view must not draw a Lucide icon")
 	testing.expect(t, session.find(s, "empty_action0") != nil, "New text action is present")

@@ -19,28 +19,28 @@ tasks :: #import "trame:tasks"
 text :: #import "text"
 
 // A file past this size shows its first PARTIAL_BYTES before the rest is read.
-PARTIAL_FROM  :: 4 * 1024 * 1024
+PARTIAL_FROM :: 4 * 1024 * 1024
 PARTIAL_BYTES :: 256 * 1024
 // The bytes the language is guessed from, when the name does not say it.
 GUESS_BYTES :: 16 * 1024
 
 Load :: struct {
-	app:          ^App,
-	id:           u32,
-	path:         string,    // (heap)
-	restore:      string,    // the session's copy of the text, read instead of the file ("": none; heap)
+	app:     ^App,
+	id:      u32,
+	path:    string, // (heap)
+	restore: string, // the session's copy of the text, read instead of the file ("": none; heap)
 	// (with "restore": the encoding and the ending the text is written in, and the file's time when the session kept it)
-	encoding:     text.Encoding,
-	ending:       text.Ending,
-	kept_stamp:   i64,
+	encoding:   text.Encoding,
+	ending:     text.Ending,
+	kept_stamp: i64,
 	// the answer
 	version:      ^text.Version,
 	partial:      bool,
-	mixed:        bool,      // its lines end in both ways (written with the ending most have)
+	mixed:        bool, // its lines end in both ways (written with the ending most have)
 	read_only:    bool,
 	stamp:        i64,
 	size:         i64,
-	new_file:     bool,      // no file has the name: an empty text, the save makes it
+	new_file:     bool, // no file has the name: an empty text, the save makes it
 	failure:      Failure,
 	language:     syntax.Language,
 	has_language: bool,
@@ -48,14 +48,14 @@ Load :: struct {
 
 // The document's file asked of a worker.
 load_ask :: proc(app: ^App, d: ^Doc) {
-	heap := os.heap_allocator()
-	d.state = .Loading
-	d.opened_ms = ui.now_ms()
-	l, _ := memory.new(Load, heap)
-	path_c, _ := strings.clone(d.path, heap)
+	heap         := os.heap_allocator()
+	d.state       = .Loading
+	d.opened_ms   = ui.now_ms()
+	l, _         := memory.new(Load, heap)
+	path_c, _    := strings.clone(d.path, heap)
 	restore_c, _ := strings.clone(d.restore, heap)
 	l^ = {app = app, id = d.id, path = path_c, restore = restore_c, encoding = d.encoding, ending = d.ending, kept_stamp = d.stamp}
-	if !tasks.add(&app.io, load_run, l, {urgent = true}) { load_free(l) }
+	if !tasks.add(&app.io, load_run, l, { urgent = true }) { load_free(l) }
 }
 
 @(private = "file")
@@ -69,12 +69,12 @@ load_free :: proc(l: ^Load) {
 
 @(private = "file")
 load_run :: proc(data: rawptr) {
-	l := (^Load)(data)
+	l    := (^Load)(data)
 	heap := os.heap_allocator()
 	l.language, l.has_language = syntax.language_of_file(filepath.base_name(l.path))
 	if !l.has_language && is_markdown_path(l.path) { l.language, l.has_language = syntax.language("markdown") }
 	size, stamp, ok := fsx.stat(l.path)
-	l.stamp, l.size = stamp, size
+	l.stamp, l.size  = stamp, size
 	// (a name that is there but is no regular file, a pipe or a device: never read, never written over)
 	there := ok || (l.path != "" && os.exists(l.path))
 	if there && !ok {
@@ -99,7 +99,7 @@ load_run :: proc(data: rawptr) {
 	if !ok {
 		// (a name with no file: an empty text the save makes, as a terminal's "plume new.txt" asks)
 		l.new_file = true
-		l.version = text.from_text("")
+		l.version  = text.from_text("")
 		l.encoding, l.ending = .Utf8, .Lf
 		post_load(l)
 		return
@@ -107,11 +107,13 @@ load_run :: proc(data: rawptr) {
 	l.read_only = !can_write(l)
 	if size > PARTIAL_FROM {
 		// the first screen at once: the start of the file, cut at its last whole line
-		head, _ := memory.make_slice(u8, PARTIAL_BYTES, context.temp_allocator)
+		head, _    := memory.make_slice(u8, PARTIAL_BYTES, context.temp_allocator)
 		n, read_ok := fsx.read_at(l.path, 0, head)
 		if read_ok && n > 0 {
 			cut := n
+
 			for cut > 0 && head[cut - 1] != '\n' { cut -= 1 }
+
 			if cut == 0 { cut = n }
 			// (UTF-16 little endian: a line break is 0A 00, its second byte taken too)
 			if cut % 2 == 1 && cut < n && head[0] == 0xff && head[1] == 0xfe { cut += 1 }
@@ -120,8 +122,8 @@ load_run :: proc(data: rawptr) {
 			if err == .Binary { l.failure = .Binary; post_load(l); return }
 			// (UTF-16 cut inside a pair: no start shown, the whole file says whether it is whole)
 			if err == .None {
-				first, _ := memory.new(Load, heap)
-				first^ = l^
+				first, _     := memory.new(Load, heap)
+				first^        = l^
 				first.path, _ = strings.clone(l.path, heap)
 				first.restore = ""
 				first.version = text.from_text(decoded)
@@ -142,7 +144,7 @@ load_run :: proc(data: rawptr) {
 	defer memory.free(decoded, heap)
 	switch err {
 	case .None:
-	case .Binary:  l.failure = .Binary; post_load(l); return
+	case .Binary: l.failure = .Binary; post_load(l); return
 	case .Invalid: l.failure = .Not_Exact; post_load(l); return
 	}
 	l.version = text.from_text(decoded)
@@ -169,7 +171,7 @@ writable :: proc(path: string) -> bool {
 }
 
 @(private = "file")
-can_write :: proc(l: ^Load) -> bool { return l.app.writable != nil ? l.app.writable(l.path) : writable(l.path) }
+can_write :: proc(l: ^Load) -> bool { return l.app.writable != nil ?l.app.writable(l.path): writable(l.path) }
 
 // The answer posted once the window is there (a file asked on the command line is read while the window opens).
 @(private = "file")
@@ -184,10 +186,10 @@ load_done :: proc(data: rawptr, _: u64) {
 	l := (^Load)(data)
 	defer load_free(l)
 	app := l.app
-	d := doc_by_id(app, l.id)
+	d   := doc_by_id(app, l.id)
 	if d == nil { return }
 	if l.failure != .None {
-		d.definition_byte = nil
+		d.definition_byte  = nil
 		d.state, d.failure = .Failed, l.failure
 		host.host_settle(&app.main)
 		return
@@ -198,9 +200,9 @@ load_done :: proc(data: rawptr, _: u64) {
 	d.language, d.has_language = l.language, l.has_language
 	restored := l.restore != ""
 	doc_set_version(d, l.version, !restored)
-	hints_apply(l.app, d)   // (the last run's places in this file, if it named it)
+	hints_apply(l.app, d) // (the last run's places in this file, if it named it)
 	doc_clear_history(d)
-	d.state = l.partial ? .Partial : .Ready
+	d.state        = l.partial ? .Partial: .Ready
 	d.disk_changed = false
 	if restored {
 		// (the text the session kept is unsaved: the file's version is what is saved, read when it is asked)
@@ -239,27 +241,27 @@ load_done :: proc(data: rawptr, _: u64) {
 // What a save did.
 Save_Result :: enum u8 {
 	Written,
-	Failed,      // the system refused (no room, no right, no folder): the file is as it was
-	Not_Held,    // a character the encoding cannot hold: nothing written
-	Changed,     // another program wrote the file since it was read: nothing written, the person chooses
+	Failed, // the system refused (no room, no right, no folder): the file is as it was
+	Not_Held, // a character the encoding cannot hold: nothing written
+	Changed, // another program wrote the file since it was read: nothing written, the person chooses
 }
 
 Save :: struct {
 	app:      ^App,
 	id:       u32,
-	path:     string,   // (heap)
-	version:  ^text.Version,   // what is written (held)
+	path:     string, // (heap)
+	version:  ^text.Version, // what is written (held)
 	encoding: text.Encoding,
 	ending:   text.Ending,
-	trim:     bool,     // the lines' trailing spaces and tabs taken away
-	final:    bool,     // the text ends with a line break
-	expect:   i64,      // the file's time it must still have (0: none checked: a new name, or the person said write over it)
-	absent:   bool,     // the document's file was not there when it was opened: another program's file is not written over
-	quiet:    bool,     // an autosave: nothing said when it works
+	trim:     bool, // the lines' trailing spaces and tabs taken away
+	final:    bool, // the text ends with a line break
+	expect:   i64, // the file's time it must still have (0: none checked: a new name, or the person said write over it)
+	absent:   bool, // the document's file was not there when it was opened: another program's file is not written over
+	quiet:    bool, // an autosave: nothing said when it works
 	// the answer
-	written:  ^text.Version,   // the version written, after trim and final (held)
-	result:   Save_Result,
-	stamp:    i64,
+	written: ^text.Version, // the version written, after trim and final (held)
+	result:  Save_Result,
+	stamp:   i64,
 }
 
 // The document written to "path" by a worker. Its own file is checked first: a change another program made since it was
@@ -270,11 +272,11 @@ save_ask :: proc(app: ^App, d: ^Doc, path: string, quiet: bool = false, over: bo
 	mine := !over && paths_same(path_clean(path), d.path)
 	s^ = {
 		app = app, id = d.id, path = path_clean(path, heap), version = text.retain(d.version), encoding = d.encoding, ending = d.ending,
-		trim = app.settings.trim_whitespace, final = app.settings.final_newline, expect = mine ? d.stamp : 0, absent = mine && d.stamp == 0, quiet = quiet,
+		trim = app.settings.trim_whitespace, final = app.settings.final_newline, expect = mine ?d.stamp: 0, absent = mine && d.stamp == 0, quiet = quiet,
 	}
 	doc_break_group(d)
 	app.saving += 1
-	if !tasks.add(&app.io, save_run, s, {urgent = true}) { save_free(s) }
+	if !tasks.add(&app.io, save_run, s, { urgent = true }) { save_free(s) }
 }
 
 @(private = "file")
@@ -288,18 +290,22 @@ save_free :: proc(s: ^Save) {
 
 @(private = "file")
 save_run :: proc(data: rawptr) {
-	s := (^Save)(data)
+	s    := (^Save)(data)
 	heap := os.heap_allocator()
-	v := text.retain(s.version)
+	v    := text.retain(s.version)
 	if s.trim {
 		edits := collections.array_make(text.Edit, 0, context.temp_allocator)
-		n := text.line_count(v)
-		for i in 0 ..< n {
-			l := text.line(v, i)
+		n     := text.line_count(v)
+
+		for i in 0..<n {
+			l   := text.line(v, i)
 			end := len(l)
+
 			for end > 0 && (l[end - 1] == ' ' || l[end - 1] == '\t') { end -= 1 }
-			if end < len(l) { collections.append(&edits, text.Edit{{i, end}, {i, len(l)}, ""}) }
+
+			if end < len(l) { collections.append(&edits, text.Edit { { i, end }, { i, len(l) }, "" }) }
 		}
+
 		if edits.count > 0 {
 			w := text.replace_many(v, collections.to_slice(&edits))
 			text.release(v)
@@ -316,17 +322,17 @@ save_run :: proc(data: rawptr) {
 		}
 	}
 	s.written = v
-	joined := text.whole_text(v, text.ending_text(s.ending), heap)
+	joined   := text.whole_text(v, text.ending_text(s.ending), heap)
 	defer memory.free(joined, heap)
 	bytes, exact := text.encode(joined, s.encoding, heap)
 	defer memory.free(bytes, heap)
 	_, now, there := fsx.stat(s.path)
 	switch {
-	case !exact:                                    s.result = .Not_Held
+	case !exact: s.result = .Not_Held
 	case s.expect != 0 && there && now != s.expect: s.result = .Changed
-	case s.absent && there:                         s.result = .Changed
-	case write_keeping(s.path, bytes):              s.result = .Written
-	case:                                           s.result = .Failed
+	case s.absent && there: s.result = .Changed
+	case write_keeping(s.path, bytes): s.result = .Written
+	case: s.result = .Failed
 	}
 	_, s.stamp, _ = fsx.stat(s.path)
 	if !ui.post(&s.app.main.state, save_done, s) { save_free(s) }
@@ -342,7 +348,7 @@ write_keeping :: proc(path: string, bytes: []u8) -> bool {
 save_done :: proc(data: rawptr, _: u64) {
 	s := (^Save)(data)
 	defer save_free(s)
-	app := s.app
+	app        := s.app
 	app.saving -= 1
 	d := doc_by_id(app, s.id)
 	if d == nil { return }
@@ -371,7 +377,7 @@ save_done :: proc(data: rawptr, _: u64) {
 		lpf_doc_close(app, d)
 		lpf_remove_hints(d)
 		d.revision += 1
-		heap := os.heap_allocator()
+		heap       := os.heap_allocator()
 		memory.free(d.path, heap)
 		d.path, _ = strings.clone(s.path, heap)
 		doc_titles(app)
@@ -386,16 +392,17 @@ save_done :: proc(data: rawptr, _: u64) {
 	normalized := s.written != s.version && d.version == s.version
 	if normalized {
 		text.release(d.version)
-		d.version = text.retain(s.written)
+		d.version   = text.retain(s.written)
 		d.revision += 1
+
 		for &x in collections.to_slice(&d.sels) { x.anchor = text.clamp_pos(d.version, x.anchor); x.head = text.clamp_pos(d.version, x.head) }
 	}
 	if first_name { lpf_doc_open(app, d) }
 	else if normalized { lpf_doc_sync(app, d) }
 	text.release(d.saved)
-	d.saved = text.retain(s.written)
-	d.stamp = s.stamp
-	d.read_only = false
+	d.saved        = text.retain(s.written)
+	d.stamp        = s.stamp
+	d.read_only    = false
 	d.disk_changed = false
 	d.format_changed = false
 	doc_watch_follow(app)
@@ -410,40 +417,43 @@ save_done :: proc(data: rawptr, _: u64) {
 // Colours
 
 Highlight :: struct {
-	app:         ^App,
-	id:          u32,
-	version:     ^text.Version,   // (held: its blocks live while they are read)
-	first, last: int,             // the blocks
+	app:     ^App,
+	id:      u32,
+	version: ^text.Version, // (held: its blocks live while they are read)
+	first, last: int, // the blocks
 	language:    syntax.Language,
-	spans:       collections.Array([][]syntax.Span),   // per block, per line (heap)
+	spans:       collections.Array([][]syntax.Span), // per block, per line (heap)
 }
 
 // The blocks of lines [first, last] that have no colours yet, coloured by a worker. Held back in a test that checks
 // the text shows without them (App.hold_optional).
 highlight_ask :: proc(app: ^App, d: ^Doc, first, last: int) {
 	if !d.has_language || !d.language.highlight || app.hold_optional || d.version == nil { return }
-	v := &d.view
-	ver := d.version
-	bf, _ := text.block_of(ver, first)
-	bl, _ := text.block_of(ver, last)
+	v      := &d.view
+	ver    := d.version
+	bf, _  := text.block_of(ver, first)
+	bl, _  := text.block_of(ver, last)
 	lo, hi := -1, -1
-	for b in bf ..= bl {
+
+	for b in bf..=bl {
 		info := info_of(v, ver.blocks[b])
 		if (info.spans != nil && !info.spans_stale) || info.asked { continue }
 		info.asked = true
 		if lo < 0 { lo = b }
 		hi = b
 	}
+
 	if lo < 0 { return }
 	heap := os.heap_allocator()
 	h, _ := memory.new(Highlight, heap)
-	h^ = {app = app, id = d.id, version = text.retain(ver), first = lo, last = hi, language = d.language, spans = collections.array_make([][]syntax.Span, hi - lo + 1, heap)}
-	if !tasks.add(&app.bg, highlight_run, h, {urgent = true}) { highlight_free(h) }
+	h^    = {app = app, id = d.id, version = text.retain(ver), first = lo, last = hi, language = d.language, spans = collections.array_make([][]syntax.Span, hi - lo + 1, heap)}
+	if !tasks.add(&app.bg, highlight_run, h, { urgent = true }) { highlight_free(h) }
 }
 
 @(private = "file")
 highlight_free :: proc(h: ^Highlight) {
 	for s in collections.to_slice(&h.spans) { spans_free(s) }
+
 	collections.destroy(&h.spans)
 	text.release(h.version)
 	memory.free(h, os.heap_allocator())
@@ -451,23 +461,27 @@ highlight_free :: proc(h: ^Highlight) {
 
 @(private = "file")
 highlight_run :: proc(data: rawptr) {
-	h := (^Highlight)(data)
+	h    := (^Highlight)(data)
 	heap := os.heap_allocator()
-	out := collections.array_make(syntax.Span, 0, context.temp_allocator)
-	for b in h.first ..= h.last {
-		blk := h.version.blocks[b]
+	out  := collections.array_make(syntax.Span, 0, context.temp_allocator)
+
+	for b in h.first..=h.last {
+		blk      := h.version.blocks[b]
 		lines, _ := memory.make_slice([]syntax.Span, len(blk.starts), heap)
-		for k in 0 ..< len(blk.starts) {
+
+		for k in 0..<len(blk.starts) {
 			collections.clear(&out)
 			syntax.spans(text.block_line(blk, k), h.language, &out)
-			sl := collections.to_slice(&out)
+			sl         := collections.to_slice(&out)
 			lines[k], _ = memory.make_slice(syntax.Span, len(sl), heap)
 			copy(lines[k], sl)
 		}
+
 		collections.append(&h.spans, lines)
 		memory.free_all(context.temp_allocator)
 		out = collections.array_make(syntax.Span, 0, context.temp_allocator)
 	}
+
 	if !ui.post(&h.app.main.state, highlight_done, h) { highlight_free(h) }
 }
 
@@ -477,19 +491,21 @@ highlight_done :: proc(data: rawptr, _: u64) {
 	defer highlight_free(h)
 	d := doc_by_id(h.app, h.id)
 	if d == nil { return }
-	label := d.has_language ? d.language.label : ""
+	label := d.has_language ?d.language.label: ""
 	if label != h.language.label { return }
-	for b in h.first ..= h.last {
-		blk := h.version.blocks[b]
+
+	for b in h.first..=h.last {
+		blk      := h.version.blocks[b]
 		info, ok := collections.get(&d.view.cache, blk)
 		if !ok || info.serial != blk.serial { continue }
 		spans_free(info.spans)
-		info.spans = h.spans.data[b - h.first]
+		info.spans         = h.spans.data[b - h.first]
 		info.span_revision = d.view.colours + 1
 		h.spans.data[b - h.first] = nil
 		info.spans_stale = false
-		info.asked = false
+		info.asked       = false
 	}
+
 	d.view.colours += 1
 	host.host_settle(&h.app.main)
 }

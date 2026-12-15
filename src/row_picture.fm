@@ -12,20 +12,21 @@ Row_Key :: struct {
 	doc: u32,
 	block, colours: u64,
 	line, first, last, base, tab: int,
-	face: font.Font_Id,
+	face:  font.Font_Id,
 	epoch: u32,
 	size, cell, pad, x, left, right: f32,
 	classes: [6]ui.Color,
 }
 
 Row_Picture :: struct {
-	key: Row_Key,
-	frame: u64,
+	key:     Row_Key,
+	frame:   u64,
 	picture: draw.Picture,
 }
 
 row_pictures_destroy :: proc(app: ^App) {
 	for &row in app.row_pictures { draw.picture_destroy(&row.picture) }
+
 	memory.free(app.row_pictures, os.heap_allocator())
 }
 
@@ -38,14 +39,14 @@ paint_row_text :: proc(dc: ^draw.Context, e: ^Editor_Draw, vrow: int, l: string,
 	}
 	app := e.app
 	if app.row_pictures == nil { app.row_pictures = memory.make_slice(Row_Picture, 256, os.heap_allocator()) or_else nil }
-	row := len(app.row_pictures) > 0 ? &app.row_pictures[vrow % len(app.row_pictures)] : nil
+	row := len(app.row_pictures) > 0 ? & app.row_pictures[vrow % len(app.row_pictures)]: nil
 	if row == nil || row.frame == dc.frame_no {
 		draw_row_text(dc, e, dc.fonts, l, rv.av, rv.zv, base, rv.cells_av, at, spans, vx0, vx1)
 		return
 	}
 	row.frame = dc.frame_no
-	d := e.d
-	key := Row_Key{d.id, block, colours, index, rv.av, rv.zv, base, d.view.tab,
+	d        := e.d
+	key := Row_Key {d.id, block, colours, index, rv.av, rv.zv, base, d.view.tab,
 		e.mono, font.word_epoch(dc.fonts), e.size, e.cell, e.pad, at.x, vx0, vx1, e.pal.classes}
 	move := draw.affine_translate({0, math.round(at.y)})
 	if row.key == key && draw.replay(dc, &row.picture, move, compare = true) != .Stale { return }

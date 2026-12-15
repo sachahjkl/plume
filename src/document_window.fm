@@ -14,12 +14,12 @@ DOCUMENT_VIEW :: "document"
 
 // A document window has no saved presentation. A previous reattach must never turn the next opening into a dialog.
 Document_Window :: struct {
-	app: ^App,
-	doc: ^Doc,
-	views: ui.Views,
-	win: ^platform.Window,
-	home: ui.Dock_Target,
-	at: Maybe([2]int),
+	app:        ^App,
+	doc:        ^Doc,
+	views:      ui.Views,
+	win:        ^platform.Window,
+	home:       ui.Dock_Target,
+	at:         Maybe([2]int),
 	editor_key: ui.Key,
 	focus, follow: bool,
 }
@@ -38,9 +38,10 @@ document_drag_out :: proc(app: ^App) {
 	p := ui.mouse_pos()
 	if p.x >= 0 && p.y >= 0 && p.x < s.window_size.x && p.y < s.window_size.y { return }
 	if ui.active_key() != dr.key && s.released_key[.Left] != dr.key { return }
-	b := ui.box_from_key(dr.key)
+	b    := ui.box_from_key(dr.key)
 	leaf := ui.dock_leaf_of(&app.dock, dr.panel)
 	if b == nil || leaf == ui.DOCK_NONE { return }
+
 	for id, i in ui.dock_tabs(&app.dock, leaf) {
 		if id == dr.panel && ui.tab_out_press(&app.tab_out, app.main.win, u64(leaf), i, u64(id), b.rect, dr.from) {
 			dr^ = {}
@@ -58,6 +59,7 @@ document_check_press :: proc(m: ^ui.Tab_Out, key: ui.Key) {
 
 document_drag_frame :: proc(user: rawptr) {
 	app := (^App)(user)
+
 	for h := app.shared.hosts; h != nil; h = h.next {
 		if h == &app.main || h.win == app.tab_out.from.window { host.host_frame(h, inner = true) }
 	}
@@ -76,7 +78,7 @@ document_drag_card_surface :: proc(user: rawptr, tab: u64) -> ui.Tab_Surface {
 
 document_drag_card :: proc(user: rawptr, tab: u64) {
 	app := (^App)(user)
-	d := doc_by_id(app, u32(tab))
+	d   := doc_by_id(app, u32(tab))
 	if d == nil { return }
 	em := ui.font_size()
 	ui.spacer(ui.px(math.round(em * ui.DOCK_TAB_PAD_EM)))
@@ -96,7 +98,7 @@ document_bar :: proc(app: ^App, bar: ^ui.Box) {
 
 document_tab :: proc(user: rawptr, tab: ui.Dock_Tab) {
 	app := (^App)(user)
-	d := doc_by_id(app, tab.panel)
+	d   := doc_by_id(app, tab.panel)
 	if d == nil { return }
 	em := ui.font_size()
 	if !tab.active { ui.push_tags("weak") }
@@ -137,7 +139,7 @@ document_add_button :: proc(user: rawptr, dock: ^ui.Dock, leaf: i32, grab: ^ui.B
 			if shift + grab.size.y > grab.size.x { return }
 			ui.spacer(ui.px(shift), exact = true)
 		}
-		if ui.button("add_tab", icon = lucide.PLUS, o = {face = .Ghost, icon_font = ui.lucide_icons(), tip = ui.command_tip(ACTIONS[.New])}).clicked {
+		if ui.button("add_tab", icon = lucide.PLUS, o = { face = .Ghost, icon_font = ui.lucide_icons(), tip = ui.command_tip(ACTIONS[.New]) }).clicked {
 			action_run(app, .New)
 		}
 	}
@@ -146,11 +148,11 @@ document_add_button :: proc(user: rawptr, dock: ^ui.Dock, leaf: i32, grab: ^ui.B
 document_tab_face :: proc(app: ^App, id: u32, r: ui.Rect, active, ghost: bool) {
 	pos := r.min - ui.parent_box().rect.min
 	ui.next({fixed_x = pos.x, fixed_y = pos.y, fixed_w = r.max.x - r.min.x, fixed_h = r.max.y - r.min.y})
-	b := ui.build_box({}, ghost ? "###tab_out_marker" : fmt.temp("###shifted_tab_{}", id))
+	b := ui.build_box({}, ghost ?"###tab_out_marker": fmt.temp("###shifted_tab_{}", id))
 	ui.tab_face(b, active, preview = ghost)
 	if ui.parent(b) { if ui.tab_body() {
-		document_tab(app, {panel = id, active = active, box = b})
-	} }
+			document_tab(app, {panel = id, active = active, box = b})
+		}}
 }
 
 document_marker :: proc(app: ^App, win: ^platform.Window, bar: u64) {
@@ -167,16 +169,19 @@ document_strip :: proc(user: rawptr, dock: ^ui.Dock, leaf: i32) {
 	}
 	m := &app.tab_out
 	if app.document_windows.count == 0 && m.phase == .Idle { return }
-	tabs := ui.dock_tabs(dock, leaf)
+	tabs  := ui.dock_tabs(dock, leaf)
 	edges := memory.make_slice(f32, len(tabs) + 1, context.temp_allocator) or_else nil
+
 	for id, i in tabs {
 		b := ui.box_from_key(ui.dock_tab_key(dock, leaf, id))
 		if b == nil { return }
 		edges[i], edges[i + 1] = b.rect.min.x, b.rect.max.x
 	}
+
 	win, bar := app.main.win, u64(leaf)
 	ui.tab_out_bar(m, win, bar, ui.parent_box().rect, edges)
 	if m.phase != .Lifted { return }
+
 	for id, i in tabs {
 		b := ui.box_from_key(ui.dock_tab_key(dock, leaf, id))
 		if ui.tab_out_lifted(m, win, bar, i) {
@@ -185,12 +190,13 @@ document_strip :: proc(user: rawptr, dock: ^ui.Dock, leaf: i32) {
 			shift := ui.tab_out_shift(m, win, bar, i)
 			if shift == 0 { continue }
 			b.transparency = 1
-			r := b.rect
+			r       := b.rect
 			r.min.x += shift
 			r.max.x += shift
 			document_tab_face(app, id, r, ui.dock_shown(dock, id), false)
 		}
 	}
+
 	document_marker(app, win, bar)
 }
 
@@ -199,15 +205,15 @@ document_empty_strip :: proc(app: ^App) {
 	ui.next({width = ui.fill(), height = ui.pct(1)})
 	if ui.row(id = "###empty_strip") {
 		bar := ui.parent_box()
-		id := u64(app.dock.main)
-		ui.tab_out_bar(&app.tab_out, app.main.win, id, bar.rect, []f32{bar.rect.min.x})
+		id  := u64(app.dock.main)
+		ui.tab_out_bar(&app.tab_out, app.main.win, id, bar.rect, []f32 {bar.rect.min.x})
 		document_marker(app, app.main.win, id)
 	}
 }
 
 document_drop :: proc(user: rawptr, e: ui.Tab_Out_End) {
 	app := (^App)(user)
-	d := doc_by_id(app, u32(e.tab))
+	d   := doc_by_id(app, u32(e.tab))
 	if d == nil || app.quit { return }
 	switch e.kind {
 	case .Cancelled, .Taken: return
@@ -215,20 +221,20 @@ document_drop :: proc(user: rawptr, e: ui.Tab_Out_End) {
 		if e.from.window != app.main.win || d.window != nil || !ui.dock_has(&app.dock, d.id) { return }
 		w, _ := memory.new(Document_Window, os.heap_allocator())
 		w.app, w.doc, w.focus, w.at = app, d, true, e.at
-		w.home = {place = .Tab, node = i32(e.from.bar), index = e.from.gap}
+		w.home   = {place = .Tab, node = i32(e.from.bar), index = e.from.gap}
 		d.window = w
 		collections.append(&app.document_windows, w)
 		ui.views_init(&w.views, {}, os.heap_allocator())
 		ui.views_set_windows(&w.views, app.views.windows)
 		ui.view_register(&w.views, DOCUMENT_VIEW, document_window_build, {
-			external_strip_em = DOCUMENT_BAR_EM,
-			title = APP_TITLE, home = .Dialog, first = .External, dialog = {width_em = 60, height_em = 40},
-		})
+				external_strip_em = DOCUMENT_BAR_EM,
+				title = APP_TITLE, home = .Dialog, first = .External, dialog = {width_em = 60, height_em = 40},
+			})
 		ui.view_open(&w.views, DOCUMENT_VIEW, w, owner = &app.main.state)
 		host.host_settle(&app.main)
 	case .Moved:
 		if e.to.window != app.main.win || !ui.dock_is_leaf(&app.dock, i32(e.to.bar)) { return }
-		target := ui.Dock_Target{place = .Tab, node = i32(e.to.bar), index = e.to.gap}
+		target := ui.Dock_Target {place = .Tab, node = i32(e.to.bar), index = e.to.gap}
 		if d.window != nil && e.from.window == d.window.win {
 			document_return(app, d, target)
 		} else if e.from.window == app.main.win && ui.dock_has(&app.dock, d.id) {
@@ -241,9 +247,11 @@ document_window_destroy :: proc(app: ^App, d: ^Doc) {
 	w := d.window
 	if w == nil { return }
 	if w.win != nil { ui.tab_out_window_gone(&app.tab_out, w.win) }
+
 	for window, i in collections.to_slice(&app.document_windows) {
 		if window == w { collections.unordered_remove(&app.document_windows, i); break }
 	}
+
 	ui.views_destroy(&w.views)
 	d.window = nil
 	memory.free(w, os.heap_allocator())
@@ -269,7 +277,7 @@ document_windows_step :: proc(app: ^App) {
 		d := w.doc
 		if app.docs_gone.count > 0 && doc_by_id(app, d.id) == nil { continue }
 		info, open := ui.view_info(&w.views, DOCUMENT_VIEW)
-		st := ui.view_window_state(&w.views, DOCUMENT_VIEW)
+		st         := ui.view_window_state(&w.views, DOCUMENT_VIEW)
 		// A main-window request for an already open file brings its existing editor back.
 		if (w.win != nil && app.current == d.id) || !open || info.presentation != .External || st == nil {
 			document_return(app, d, w.home)
@@ -284,14 +292,17 @@ document_windows_step :: proc(app: ^App) {
 		d.restore_scroll = true
 		if app.current == d.id {
 			app.current = 0
+
 			for other in collections.to_slice(&app.docs) {
 				if ui.dock_shown(&app.dock, other.id) { app.current = other.id; break }
 			}
+
 			app.focus_editor = app.current != 0
 		}
 		session_dirty(app)
 		host.host_settle(&app.main)
 	}
+
 	ui.tab_out_run(&app.tab_out)
 }
 
@@ -313,14 +324,14 @@ document_window_build :: proc(v: ^ui.View, w: ^Document_Window) {
 			sig := ui.signal(tab)
 			ui.a11y_set(tab, {role = .Tab, name = title})
 			if ui.parent(tab) { if ui.tab_body() {
-				document_tab(app, {panel = d.id, active = true, box = tab})
-				if ui.dock_tab_close(ui.command_tip(ACTIONS[.Close_Tab])) || sig.middle_clicked {
-					close_tab(app, d)
-				}
-			} }
+					document_tab(app, {panel = d.id, active = true, box = tab})
+					if ui.dock_tab_close(ui.command_tip(ACTIONS[.Close_Tab])) || sig.middle_clicked {
+						close_tab(app, d)
+					}
+				}}
 			ui.tab_out_signal(&app.tab_out, w.win, 0, 0, u64(d.id), sig)
 			if app.tab_out.from.window == w.win { document_check_press(&app.tab_out, tab.key) }
-			ui.tab_out_bar(&app.tab_out, w.win, 0, bar.rect, []f32{tab.rect.min.x, tab.rect.max.x})
+			ui.tab_out_bar(&app.tab_out, w.win, 0, bar.rect, []f32 {tab.rect.min.x, tab.rect.max.x})
 			if ui.tab_out_lifted(&app.tab_out, w.win, 0, 0) { tab.transparency = DOCUMENT_TAB_FADE }
 			document_marker(app, w.win, 0)
 		}
@@ -328,7 +339,7 @@ document_window_build :: proc(v: ^ui.View, w: ^Document_Window) {
 
 	// Commands read the current document. Scope it and the keyboard state to this build, even during hidden layouts.
 	current, key, editor := app.current, app.editor_key, app.editor_doc
-	focus, follow := app.focus_editor, app.follow_caret
+	focus, follow        := app.focus_editor, app.follow_caret
 	app.current, app.editor_key, app.editor_doc = d.id, w.editor_key, d.id
 	app.focus_editor, app.follow_caret = w.focus && v.shown, w.follow
 	defer {
@@ -339,7 +350,7 @@ document_window_build :: proc(v: ^ui.View, w: ^Document_Window) {
 	}
 	if v.shown {
 		if w.editor_key != 0 && ui.focus_key() == w.editor_key { actions_keys(app) }
-		if ui.key_press(.S, {.Ctrl}) { save_doc(app, d, false) }
+		if ui.key_press(.S, { .Ctrl }) { save_doc(app, d, false) }
 		confirms_follow(app)
 	}
 	doc_build(app, d, em)

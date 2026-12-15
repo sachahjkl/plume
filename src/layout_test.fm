@@ -12,31 +12,32 @@ text :: #import "text"
 
 @(private = "file")
 test_doc_make :: proc() -> ^Doc {
-	heap := os.heap_allocator()
-	d, _ := memory.new(Doc, heap)
-	d.sels = collections.array_make(Sel, 0, heap)
-	d.undo = collections.array_make(Step, 0, heap)
-	d.redo = collections.array_make(Step, 0, heap)
-	d.folds = collections.array_make(Fold, 0, heap)
-	d.hints = collections.array_make(Hint, 0, heap)
-	d.marks.runs = collections.array_make(Mark_Run, 0, heap)
+	heap         := os.heap_allocator()
+	d, _         := memory.new(Doc, heap)
+	d.sels        = collections.array_make(Sel, 0, heap)
+	d.undo        = collections.array_make(Step, 0, heap)
+	d.redo        = collections.array_make(Step, 0, heap)
+	d.folds       = collections.array_make(Fold, 0, heap)
+	d.hints       = collections.array_make(Hint, 0, heap)
+	d.marks.runs  = collections.array_make(Mark_Run, 0, heap)
 	d.find.ranges = collections.array_make(text.Range, 0, heap)
-	d.view.cache = collections.map_make(^text.Block, ^Block_Info, 0, heap)
+	d.view.cache  = collections.map_make(^text.Block, ^Block_Info, 0, heap)
 	d.view.prefix = collections.array_make(int, 0, heap)
-	d.view.folds = collections.array_make(Fold_Rows, 0, heap)
-	d.view.ticks = collections.array_make(Tick, 0, heap)
+	d.view.folds  = collections.array_make(Fold_Rows, 0, heap)
+	d.view.ticks  = collections.array_make(Tick, 0, heap)
 	return d
 }
 
 // A folded line's dots sit inside their box, centred in it, whatever the font's size.
 @(test)
 the_fold_marker_centres_its_dots :: proc(t: ^testing.T) {
-	for size in ([]f32{10, 13, 16, 24}) {
-		cell, lh := size * 0.6, math.round(size * 1.5)
+	for size in ([]f32 { 10, 13, 16, 24 }) {
+		cell, lh  := size * 0.6, math.round(size * 1.5)
 		box, dots := fold_marker(100, 40, cell, lh, size)
-		box_mid := (box.min + box.max) * 0.5
-		dots_mid := (dots[0].min + dots[2].max) * 0.5
+		box_mid   := (box.min + box.max) * 0.5
+		dots_mid  := (dots[0].min + dots[2].max) * 0.5
 		testing.expectf(t, abs(dots_mid.x - box_mid.x) <= 1 && abs(dots_mid.y - box_mid.y) <= 1, "size {:.1f}: the dots at ({:.1f}, {:.1f}), the box's middle at ({:.1f}, {:.1f})", size, dots_mid.x, dots_mid.y, box_mid.x, box_mid.y)
+
 		for d in dots {
 			testing.expectf(t, d.min.x >= box.min.x && d.max.x <= box.max.x && d.min.y >= box.min.y && d.max.y <= box.max.y, "size {:.1f}: a dot ({:.1f}..{:.1f}, {:.1f}..{:.1f}) in the box ({:.1f}..{:.1f}, {:.1f}..{:.1f})", size, d.min.x, d.max.x, d.min.y, d.max.y, box.min.x, box.max.x, box.min.y, box.max.y)
 		}
@@ -55,7 +56,9 @@ rows_follow_a_version_that_grows :: proc(t: ^testing.T) {
 	view_prepare(d, 0, 4)
 
 	b := strings.builder_make(0, context.temp_allocator)
-	for _ in 0 ..< 20_000 { strings.builder_write_string(&b, "a line of text that fills the blocks\n") }
+
+	for _ in 0..<20_000 { strings.builder_write_string(&b, "a line of text that fills the blocks\n") }
+
 	large := text.from_text(strings.to_string(&b))
 	doc_set_version(d, large, true)
 	text.release(large)
@@ -82,7 +85,9 @@ a_line_s_row_follows_a_version_that_grows :: proc(t: ^testing.T) {
 	view_prepare(d, 0, 4)
 
 	b := strings.builder_make(0, context.temp_allocator)
-	for _ in 0 ..< 20_000 { strings.builder_write_string(&b, "a line of text that fills the blocks\n") }
+
+	for _ in 0..<20_000 { strings.builder_write_string(&b, "a line of text that fills the blocks\n") }
+
 	large := text.from_text(strings.to_string(&b))
 	doc_set_version(d, large, true)
 	text.release(large)

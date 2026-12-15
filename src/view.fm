@@ -16,11 +16,11 @@ prefs_page :: #import "trame:prefs_page"
 text :: #import "text"
 
 DOCUMENT_BAR_EM :: 2.5
-STATUS_EM    :: 1.9
+STATUS_EM :: 1.9
 
 view_build :: proc(h: ^host.Host, size: host.Vec2) {
-	app := (^App)(h.user)
-	app.frames += 1
+	app         := (^App)(h.user)
+	app.frames  += 1
 	build_start := time.monotonic_now()
 	defer {
 		app.last_build = time.monotonic_since(build_start)
@@ -66,6 +66,7 @@ first_frames :: proc(app: ^App) {
 		for d in collections.to_slice(&app.docs) {
 			if (d.state == .Ready || d.state == .Partial) && d.version != nil && d.id == app.current { app.text_built = true }
 		}
+
 		if app.frames == 2 && app.docs.count == 0 { app_after_first_frame(app) }
 	}
 	session_lazy_follow(app)
@@ -86,7 +87,7 @@ build_page :: proc(app: ^App, em: f32) {
 	crash_bar.bar(&app.crash_bar, {name = APP_TITLE, version = APP_VERSION, repository = "sachahjkl/plume"})
 	// (the side panels' space: its centre the documents; settings opens in a modal over it so changes show live behind)
 	ui.next({width = ui.fill(), height = ui.fill()})
-	if ui.views_dock(&app.views, BODY_SPACE, {content = true, bottom_span = .Content}) {
+	if ui.views_dock(&app.views, BODY_SPACE, { content = true, bottom_span = .Content }) {
 		ui.next({width = ui.fill(), height = ui.fill()})
 		if ui.row(id = "###body") { dock_build(app, em, slot) }
 	}
@@ -97,7 +98,7 @@ build_page :: proc(app: ^App, em: f32) {
 }
 
 glyph :: proc(g: string, width: f32, fg: Maybe(ui.Color) = nil, size: f32 = 0) {
-	ui.next({width = ui.px(width), height = ui.pct(1), font = ui.lucide_icons(), font_size = size > 0 ? size : ui.font_size(), text_align = .Center, fg = fg})
+	ui.next({width = ui.px(width), height = ui.pct(1), font = ui.lucide_icons(), font_size = size > 0 ?size: ui.font_size(), text_align = .Center, fg = fg})
 	ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###g{}", g, ui.parent_box().child_count))
 }
 
@@ -150,7 +151,7 @@ build_title :: proc(app: ^App, em: f32) -> ui.Key {
 dock_build :: proc(app: ^App, em: f32, slot: ui.Key) {
 	document_drag_out(app)
 	if app.docs.count == 0 || (app.document_windows.count > 0 && app.dock.floats.count == 0 &&
-	    ui.dock_is_leaf(&app.dock, app.dock.main) && ui.dock_tab_count(&app.dock, app.dock.main) == 0) {
+		ui.dock_is_leaf(&app.dock, app.dock.main) && ui.dock_tab_count(&app.dock, app.dock.main) == 0) {
 		ui.next({width = ui.fill(), height = ui.fill()})
 		if ui.column() {
 			empty_view(app)
@@ -159,21 +160,23 @@ dock_build :: proc(app: ^App, em: f32, slot: ui.Key) {
 	}
 	ui.next({width = ui.fill(), height = ui.fill()})
 	ui.dock_begin(&app.dock, "###dock", {
-		title = dock_title, user = app, close_buttons = true, tab = document_tab, surface = document_surface,
-		main_strip = slot, tab_height = math.round(em * DOCUMENT_BAR_EM), tab_style = .Folder,
-		strip_end = document_strip, strip_space = document_add_button,
-		on_save = proc(user: rawptr, d: ^ui.Dock) { session_dirty((^App)(user)) },
-	})
+			title = dock_title, user = app, close_buttons = true, tab = document_tab, surface = document_surface,
+			main_strip = slot, tab_height = math.round(em * DOCUMENT_BAR_EM), tab_style = .Folder,
+			strip_end = document_strip, strip_space = document_add_button,
+			on_save = proc(user: rawptr, d: ^ui.Dock) { session_dirty((^App)(user)) },
+		})
+
 	for d in collections.to_slice(&app.docs) {
 		if ui.dock_panel(&app.dock, d.id) { doc_build(app, d, em) }
 	}
+
 	res := ui.dock_end(&app.dock)
 	// (a key showed another panel of the current document's stack, Ctrl+Tab or Alt+2: that document becomes the current
 	// one, and its text takes the keyboard)
 	if d := doc_by_id(app, app.current); d != nil && !ui.dock_shown(&app.dock, d.id) {
 		if leaf := ui.dock_leaf_of(&app.dock, d.id); leaf != ui.DOCK_NONE {
 			if shown := app.dock.nodes.data[leaf].active; shown != d.id && doc_by_id(app, shown) != nil {
-				app.current = shown
+				app.current      = shown
 				app.focus_editor = true
 			}
 		}
@@ -182,7 +185,7 @@ dock_build :: proc(app: ^App, em: f32, slot: ui.Key) {
 		// (the dock let the tab go: a document with edits comes back and asks first)
 		if d := doc_by_id(app, res.closed); d != nil {
 			if doc_edited(d) {
-				ui.dock_add(&app.dock, d.id, ui.dock_with(&app.dock, app.current != d.id ? app.current : 0))
+				ui.dock_add(&app.dock, d.id, ui.dock_with(&app.dock, app.current != d.id ?app.current: 0))
 				ui.dock_activate(&app.dock, d.id)
 				close_tab(app, d)
 			} else {
@@ -217,7 +220,7 @@ doc_build :: proc(app: ^App, d: ^Doc, em: f32) {
 		switch {
 		case d.version != nil:
 			markdown_doc_build(app, d)
-			focus_key := d.preview.mode == .Preview ? ui.Key(d.preview.scroll_key) : app.editor_key
+			focus_key := d.preview.mode == .Preview ?ui.Key(d.preview.scroll_key): app.editor_key
 			if app.focus_editor && app.current == d.id {
 				ui.set_focus(focus_key)
 				app.focus_editor = false
@@ -225,7 +228,7 @@ doc_build :: proc(app: ^App, d: ^Doc, em: f32) {
 			if ui.focus_key() == focus_key && focus_key != 0 { app.current = d.id }
 		case d.state == .Failed:
 			ui.next({width = ui.fill(), height = ui.fill()})
-			if ui.empty_state(fmt.temp("###failed{}", d.id), {icon = lucide.FILE_X, title = fmt.temp(tr("{} cannot be opened"), d.title), note = failure_text(d.failure)}) == 0 {}
+			if ui.empty_state(fmt.temp("###failed{}", d.id), { icon = lucide.FILE_X, title = fmt.temp(tr("{} cannot be opened"), d.title), note = failure_text(d.failure) }) == 0 {}
 		case:
 			ui.spacer(ui.fill())
 		}
@@ -234,11 +237,11 @@ doc_build :: proc(app: ^App, d: ^Doc, em: f32) {
 
 failure_text :: proc(f: Failure) -> string {
 	switch f {
-	case .None:       return ""
+	case .None: return ""
 	case .Unreadable: return tr("The file cannot be read.")
-	case .Binary:     return tr("It is not text: it holds bytes no text has.")
-	case .Not_Exact:  return tr("Its bytes are not whole UTF-16: written back, they would change.")
-	case .Not_File:   return tr("It is not a file: a folder, a pipe or a device.")
+	case .Binary: return tr("It is not text: it holds bytes no text has.")
+	case .Not_Exact: return tr("Its bytes are not whole UTF-16: written back, they would change.")
+	case .Not_File: return tr("It is not a file: a folder, a pipe or a device.")
 	}
 	return ""
 }
@@ -246,7 +249,7 @@ failure_text :: proc(f: Failure) -> string {
 @(private = "file")
 empty_view :: proc(app: ^App) {
 	em := ui.font_size()
-	actions := [3]ui.Empty_Action{
+	actions := [3]ui.Empty_Action {
 		{text = tr("New text"), icon = lucide.FILE_PLUS, intent = .Primary},
 		{text = tr("Open a file…"), icon = lucide.FOLDER_OPEN},
 		{text = tr("Open a folder…"), icon = lucide.FOLDER_TREE},
@@ -267,10 +270,12 @@ empty_view :: proc(app: ^App) {
 		ui.next({width = ui.children_sum(), height = ui.px(ui.dense(em * 2.2))})
 		if ui.row(.Center, {}, "###empty_actions") {
 			clicked := -1
+
 			for a, i in actions {
 				if i > 0 { ui.spacer(ui.px(em * 0.6)) }
-				if ui.button(fmt.temp("empty_action{}", i), a.text, a.icon, {icon_font = ui.lucide_icons(), intent = a.intent}).clicked { clicked = i }
+				if ui.button(fmt.temp("empty_action{}", i), a.text, a.icon, { icon_font = ui.lucide_icons(), intent = a.intent }).clicked { clicked = i }
 			}
+
 			switch clicked {
 			case 0: action_run(app, .New)
 			case 1: action_run(app, .Open)
@@ -296,14 +301,14 @@ build_status :: proc(app: ^App, em: f32) {
 		if b := prefs_page.update_badge(app.updates.updater, proc(user: rawptr) { app_restart((^App)(user)) }, app); b != nil {
 			ui.space(ui.CONTROL_GAP)
 		}
-		if ui.style({font_size = em * 0.85}) {
+		if ui.style({ font_size = em * 0.85 }) {
 			d := current_doc(app)
 			if app.git_status.branch != "" {
 				status_item(app, "st_branch", lucide.GIT_BRANCH, app.git_status.branch, .Files, h)
 			}
 			if app.lpf.started {
 				lpf_label := "LPF"
-				stats := lpf_current_stats(app)
+				stats     := lpf_current_stats(app)
 				switch stats.state {
 				case .Ready:
 					if stats.diag_count > 0 {
@@ -311,9 +316,9 @@ build_status :: proc(app: ^App, em: f32) {
 					} else {
 						lpf_label = fmt.temp("LPF · PID {}", stats.provider_pid)
 					}
-				case .Crashed:    lpf_label = "LPF · crashed"
+				case .Crashed: lpf_label = "LPF · crashed"
 				case .Recovering: lpf_label = "LPF · recovering"
-				case .Failed:     lpf_label = "LPF · failed"
+				case .Failed: lpf_label = "LPF · failed"
 				case .Starting, .Handshaking: lpf_label = "LPF · starting"
 				case .Stopped, .Draining: lpf_label = "LPF · off"
 				}
@@ -323,7 +328,7 @@ build_status :: proc(app: ^App, em: f32) {
 			if msg == "" && d != nil {
 				switch d.state {
 				case .Loading, .Lazy: msg = fmt.temp(tr("Reading {}…"), d.title)
-				case .Partial:        msg = fmt.temp(tr("Reading the rest of {}…"), d.title)
+				case .Partial: msg = fmt.temp(tr("Reading the rest of {}…"), d.title)
 				case .Failed, .Ready:
 				}
 			}
@@ -331,7 +336,7 @@ build_status :: proc(app: ^App, em: f32) {
 			ui.next({width = ui.fill(), flags = {.Selectable}})
 			if ui.tags("weak") { ui.label(fmt.temp("{}###status", msg)) }
 			if d != nil && d.version != nil {
-				p := doc_primary(d)
+				p     := doc_primary(d)
 				place := fmt.temp(tr("Ln {}, Col {}"), p.head.line + 1, text.cells_at(text.line(d.version, p.head.line), p.head.col, d_tab(app, d)) + 1)
 				if d.sels.count > 1 { place = fmt.temp(tr("{} · {} selections"), place, d.sels.count) }
 				if d.read_only {
@@ -340,13 +345,13 @@ build_status :: proc(app: ^App, em: f32) {
 				}
 				status_item(app, "st_place", "", place, .Go_To_Line, h)
 				status_rule(h)
-				app.status_indent_key = status_item(app, "st_indent", "", doc_uses_spaces(app, d) ? fmt.temp(tr("Spaces: {}"), d_tab(app, d)) : fmt.temp(tr("Tabs: {}"), d_tab(app, d)), .Indentation, h)
+				app.status_indent_key = status_item(app, "st_indent", "", doc_uses_spaces(app, d) ?fmt.temp(tr("Spaces: {}"), d_tab(app, d)): fmt.temp(tr("Tabs: {}"), d_tab(app, d)), .Indentation, h)
 				status_rule(h)
 				app.status_enc_key = status_item(app, "st_enc", "", text.ENCODING_NAMES[d.encoding], .Encoding, h)
 				status_rule(h)
 				app.status_eol_key = status_item(app, "st_eol", "", text.ENDING_NAMES[d.ending], .Line_Ending, h)
 				status_rule(h)
-				app.status_lang_key = status_item(app, "st_lang", "", d.has_language ? d.language.label : tr("Plain text"), .Language, h)
+				app.status_lang_key = status_item(app, "st_lang", "", d.has_language ?d.language.label: tr("Plain text"), .Language, h)
 			}
 		}
 		ui.space(ui.SPACE_1)
@@ -359,7 +364,7 @@ build_status :: proc(app: ^App, em: f32) {
 status_item :: proc(app: ^App, id, icon, words: string, a: Action, h: f32) -> ui.Key {
 	em := ui.font_size()
 	ui.next({height = ui.px(h - 2), radius = em * 0.25, text_pad = em * 0.55})
-	sig := ui.button(id, words, icon = icon, o = {face = .Ghost, tip = ui.command_tip(ACTIONS[a]), icon_font = icon != "" ? ui.lucide_icons() : {}})
+	sig := ui.button(id, words, icon = icon, o = {face = .Ghost, tip = ui.command_tip(ACTIONS[a]), icon_font = icon != "" ?ui.lucide_icons(): {}})
 	if sig.clicked { action_run(app, a) }
 	return sig.box.key
 }
@@ -368,8 +373,8 @@ status_item :: proc(app: ^App, id, icon, words: string, a: Action, h: f32) -> ui
 @(private = "file")
 status_rule :: proc(h: f32) {
 	line := max(1, ui.scale()) / ui.scale()
-	c := ui.color("weak text")
-	c.a *= 0.45
+	c    := ui.color("weak text")
+	c.a  *= 0.45
 	ui.next({width = ui.px(line), height = ui.px(h * 0.55), bg = c})
 	ui.build_box({.Draw_Background}, "")
 }

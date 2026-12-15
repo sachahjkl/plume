@@ -15,12 +15,12 @@ SCROLL_TEST_BOUND :: 3 * time.Second
 @(test)
 terminal_tabs_keep_independent_scroll_positions :: proc(t: ^testing.T) {
 	s, app := start(t)
-	first := scroll_test_shell(s, app, "First terminal")
+	first  := scroll_test_shell(s, app, "First terminal")
 	session.key(s, .Page_Up, {.Shift})
 	before, ok := term.scrollbar(terminal.view(first.t))
 	if !testing.expect(t, ok && before.offset + before.len < before.total, "the first grid is scrolled back") { return }
 
-	second := scroll_test_shell(s, app, "Second terminal")
+	second     := scroll_test_shell(s, app, "Second terminal")
 	bottom, ok := term.scrollbar(terminal.view(second.t))
 	testing.expect(t, ok && bottom.offset + bottom.len == bottom.total, "the second grid is at the bottom")
 
@@ -45,24 +45,26 @@ terminal_tabs_keep_independent_scroll_positions :: proc(t: ^testing.T) {
 @(private = "file")
 scroll_test_shell :: proc(s: ^session.Session, app: ^App, title: string) -> ^Shell {
 	sh := shell_open(app, title, {"/bin/sh", "-i"}, "", {
-		"ENV=", "PROMPT_COMMAND=", "PS1=" + SCROLL_TEST_PROMPT + " ", "PS2=",
-	}, false)
+			"ENV=", "PROMPT_COMMAND=", "PS1=" + SCROLL_TEST_PROMPT + " ", "PS2=",
+		}, false)
 	session.wait_until(s, sh, proc(s: ^session.Session, sh: ^Shell) -> bool {
-		return terminal.state(sh.t) == .Running && scroll_test_grid_ready(s, sh)
-	}, "the shell and its resized grid", SCROLL_TEST_BOUND)
+			return terminal.state(sh.t) == .Running && scroll_test_grid_ready(s, sh)
+		}, "the shell and its resized grid", SCROLL_TEST_BOUND)
 	terminal.write(sh.t, "seq 100; printf 'FILLED_%s\\n' GRID\n")
 	session.wait_until(s, sh, proc(s: ^session.Session, sh: ^Shell) -> bool {
-		if !scroll_test_grid_ready(s, sh) { return false }
-		v := terminal.view(sh.t)
-		bar, ok := term.scrollbar(v)
-		if !ok || bar.total <= bar.len * 3 { return false }
-		// The output marker can arrive in an earlier PTY read than the next prompt.
-		for row in 1 ..< v.rows {
-			if strings.trim_space(terminal.row_text(sh.t, row - 1)) == SCROLL_TEST_END &&
-				strings.trim_space(terminal.row_text(sh.t, row)) == SCROLL_TEST_PROMPT { return true }
-		}
-		return false
-	}, "the prompt after several pages of terminal output", SCROLL_TEST_BOUND)
+			if !scroll_test_grid_ready(s, sh) { return false }
+			v       := terminal.view(sh.t)
+			bar, ok := term.scrollbar(v)
+			if !ok || bar.total <= bar.len * 3 { return false }
+
+			// The output marker can arrive in an earlier PTY read than the next prompt.
+			for row in 1..<v.rows {
+				if strings.trim_space(terminal.row_text(sh.t, row - 1)) == SCROLL_TEST_END &&
+				strings.trim_space(terminal.row_text(sh.t, row)) == SCROLL_TEST_PROMPT {return true}
+			}
+
+			return false
+		}, "the prompt after several pages of terminal output", SCROLL_TEST_BOUND)
 	return sh
 }
 
@@ -72,7 +74,7 @@ scroll_test_grid_ready :: proc(s: ^session.Session, sh: ^Shell) -> bool {
 	if !v.group_shown || !v.fitted || v.metrics.cell_w <= 0 || v.metrics.cell_h <= 0 { return false }
 	box := ui.box_of(s.state, v.box)
 	if box == nil || v.rect != box.rect { return false }
-	room := box.rect.max - box.rect.min - [2]f32{2 * v.style.pad, 2 * v.style.pad}
+	room := box.rect.max - box.rect.min - [2]f32 {2 * v.style.pad, 2 * v.style.pad}
 	cols := int(clamp(room.x / v.metrics.cell_w, 2, 1000))
 	rows := int(clamp(room.y / v.metrics.cell_h, 2, 1000))
 	return v.cols == cols && v.rows == rows
@@ -82,9 +84,11 @@ scroll_test_grid_ready :: proc(s: ^session.Session, sh: ^Shell) -> bool {
 terminal_add_button_stays_reachable_with_overflowing_tabs :: proc(t: ^testing.T) {
 	s, app := start(t)
 	count :: 16
-	for _ in 0 ..< count { action_run(app, .New_Terminal) }
+
+	for _ in 0..<count { action_run(app, .New_Terminal) }
+
 	app.shells.active = 0
-	_ = session.wait_box(s, "terminal_tabs")
+	_      = session.wait_box(s, "terminal_tabs")
 	arrow := session.find(s, "strip_right")
 	if !testing.expect(t, arrow != nil && ui.Box_Flag.Clickable in arrow.flags, "more tabs lie beyond the right edge") { return }
 	session.move(s, {0, 0})
@@ -101,13 +105,15 @@ terminal_add_button_stays_reachable_with_overflowing_tabs :: proc(t: ^testing.T)
 expect_terminal_header_line :: proc(t: ^testing.T, s: ^session.Session) {
 	header := session.get(s, "terminal_header")
 	button := session.get(s, "terminal_tab_new")
-	img := session.capture(s)
-	y := int(header.rect.max.y) - 1
-	edge := int(header.rect.max.x) - 1
-	mid := int((header.rect.min.x + header.rect.max.x) / 2)
-	line := session.pixel(img, mid, y)
-	for x in int(button.rect.min.x) - 1 ..= edge {
+	img    := session.capture(s)
+	y      := int(header.rect.max.y) - 1
+	edge   := int(header.rect.max.x) - 1
+	mid    := int((header.rect.min.x + header.rect.max.x) / 2)
+	line   := session.pixel(img, mid, y)
+
+	for x in int(button.rect.min.x) - 1..=edge {
 		if !testing.expectf(t, session.pixel(img, x, y) == line, "separator pixel at x={} matches the tab strip", x) { return }
 	}
+
 	testing.expect(t, session.pixel(img, edge, y - 1) != line, "the separator is one physical pixel thick")
 }

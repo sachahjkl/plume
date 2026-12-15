@@ -18,7 +18,7 @@ text :: #import "text"
 SHOTS :: #config(PLUME_SHOTS, "")
 
 @(private = "file")
-SHOT_SIZE := [2]int{#config(PLUME_SHOT_W, 1280), #config(PLUME_SHOT_H, 800)}
+SHOT_SIZE := [2]int {#config(PLUME_SHOT_W, 1280), #config(PLUME_SHOT_H, 800)}
 
 @(private = "file")
 save :: proc(s: ^session.Session, name: string) {
@@ -45,17 +45,17 @@ shot_project :: proc(t: ^testing.T) -> (dir, main_path: string) {
 	dir = fmt.temp("{}/Inkwell", testkit.temp_folder(t, "plume-shots"))
 	write :: proc(dir, name, body: string) -> string {
 		path := fmt.temp("{}/{}", dir, name)
-		_ = os.write_entire_file(path, transmute([]u8)body)
+		_     = os.write_entire_file(path, transmute([]u8) body)
 		return path
 	}
-	_ = os.make_directory_all(fmt.temp("{}/src", dir))
+	_         = os.make_directory_all(fmt.temp("{}/src", dir))
 	main_path = write(dir, "src/editor.odin", SAMPLE_ODIN)
 	write(dir, "README.md", SAMPLE_MD)
 	write(dir, "src/words.py", SAMPLE_PY)
 	write(dir, "notes.txt", "Things to try:\n\t- wrap the long lines\n\t- fold the blocks\n")
 	git :: proc(dir: string, args: ..string) {
 		cmd := collections.array_make(string, 8, context.temp_allocator)
-		collections.append_slice(&cmd, []string{"git", "-C", dir})
+		collections.append_slice(&cmd, []string {"git", "-C", dir})
 		collections.append_slice(&cmd, args)
 		_ = process.run(collections.to_slice(&cmd), {}, context.temp_allocator)
 	}
@@ -64,7 +64,7 @@ shot_project :: proc(t: ^testing.T) -> (dir, main_path: string) {
 	git(dir, "-c", "user.name=plume", "-c", "user.email=plume@example.invalid", "commit", "-qm", "first")
 	// (a change since the commit: lines changed, added and removed)
 	changed := SAMPLE_ODIN_CHANGED
-	_ = os.write_entire_file(main_path, transmute([]u8)changed)
+	_        = os.write_entire_file(main_path, transmute([]u8) changed)
 	return
 }
 
@@ -73,7 +73,7 @@ shots :: proc(t: ^testing.T) {
 	#if SHOTS == "" { return }
 	dir, main_path := shot_project(t)
 	{
-		s, app := start(t, []Open_Request{{path = main_path, line = 14, col = 9}}, SHOT_SIZE)
+		s, app := start(t, []Open_Request {{path = main_path, line = 14, col = 9}}, SHOT_SIZE)
 		folder_set(app, dir)
 		session.wait_until(s, app, coloured, "the text is coloured")
 		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return current_doc(app).marks.runs.count > 0 }, "the changes are marked")
@@ -140,9 +140,9 @@ shots :: proc(t: ^testing.T) {
 		session.wait_until(s, app, doc_ready, "README.md ready")
 		action_run(app, .Markdown_Side_By_Side)
 		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-			doc := current_doc(app)
-			return doc.preview.doc != nil && doc.preview.parsed_rev == doc.revision
-		}, "markdown preview ready")
+				doc := current_doc(app)
+				return doc.preview.doc != nil && doc.preview.parsed_rev == doc.revision
+			}, "markdown preview ready")
 		save(s, "markdown_side_by_side.png")
 		action_run(app, .Markdown_Side_By_Side)
 
@@ -161,29 +161,32 @@ shots :: proc(t: ^testing.T) {
 		save(s, "about_modal.png")
 	}
 	{
-		s, app := start(t, []Open_Request{{path = main_path, line = 30}}, SHOT_SIZE, []string{"--pref", "appearance.mode=light", "--pref", "editor.scheme=harbour"})
+		s, app := start(t, []Open_Request {{path = main_path, line = 30}}, SHOT_SIZE, []string {"--pref", "appearance.mode=light", "--pref", "editor.scheme=harbour"})
 		folder_set(app, dir)
 		session.wait_until(s, app, coloured, "the text is coloured, light")
 		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return app.files.file_rows.count > 2 }, "the folder is read")
 		save(s, "light.png")
-		for name in ([]string{"README.md", "notes.txt", "src/words.py"}) {
+
+		for name in ([]string { "README.md", "notes.txt", "src/words.py" }) {
 			open_request(app, {path = fmt.temp("{}/{}", dir, name)})
 			session.wait_until(s, app, doc_ready, "the next tab is ready")
 			if name == "notes.txt" { session.type_text(s, "Draft: ") }
 		}
+
 		session.wait_until(s, app, coloured, "the Python file is coloured")
 		session.type_text(s, "# Word frequency")
 		session.key(s, .Return)
 		save(s, "tabs.png")
 		app.tab_out.transport_set = .Window
-		d := current_doc(app)
+		d   := current_doc(app)
 		tab := session.get(s, fmt.temp("dock_tab_{}", d.id))
-		session.drag(s, tab.rect.min + [2]f32{12, 12}, {100, -90})
+		session.drag(s, tab.rect.min + [2]f32 {12, 12}, {100, -90})
 		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-			if app.document_windows.count != 1 { return false }
-			child := session.view_window(s, &app.document_windows.data[0].views, DOCUMENT_VIEW)
-			return session.window_shown(child) && child.win.active && ui.logo_ready(child.state) && session.find(child, "document_tab") != nil
-		}, "the detached tab has a header")
+				if app.document_windows.count != 1 { return false }
+				child := session.view_window(s, &app.document_windows.data[0].views, DOCUMENT_VIEW)
+				return session.window_shown(child) && child.win.active && ui.logo_ready(child.state) && session.find(child, "document_tab") != nil
+			}, "the detached tab has a header")
+
 		// Headless windows share one render target. Draw the child last for this capture.
 		for h := app.shared.hosts; h != nil; h = h.next {
 			if h.win != d.window.win { continue }
@@ -201,7 +204,7 @@ shots :: proc(t: ^testing.T) {
 		save(s, "empty.png")
 	}
 	_ = ui.now_ms
-	_ = text.Pos{}
+	_ = text.Pos {}
 }
 
 SAMPLE_ODIN :: `package inkwell
@@ -285,23 +288,23 @@ main :: proc() {
 `
 
 SAMPLE_MD :: "# Inkwell\n\n" +
-	"A small program that counts the words of a text and prints the most frequent ones.\n\n" +
-	"> Runs in milliseconds on megabytes of prose, with **zero** external dependencies.\n\n" +
-	"## Features\n\n" +
-	"- Counts ASCII and UTF-8 words with punctuation trimmed\n" +
-	"- Keeps the top `n` results sorted by frequency\n" +
-	"- Works from standard input or a file path\n\n" +
-	"## Example\n\n" +
-	"```odin\n" +
-	"counts := count_words(\"the quill writes, the ink dries, the page waits\")\n" +
-	"for c in top(counts, 3) {\n" +
-	"    fmt.printf(\"%s: %d\\n\", c.word, c.times)\n" +
-	"}\n" +
-	"```\n\n" +
-	"| Flag | Meaning | Default |\n" +
-	"| :--- | :--- | ---: |\n" +
-	"| `-n` | Number of words to show | 10 |\n" +
-	"| `-i` | Ignore case | true |\n"
+"A small program that counts the words of a text and prints the most frequent ones.\n\n" +
+"> Runs in milliseconds on megabytes of prose, with **zero** external dependencies.\n\n" +
+"## Features\n\n" +
+"- Counts ASCII and UTF-8 words with punctuation trimmed\n" +
+"- Keeps the top `n` results sorted by frequency\n" +
+"- Works from standard input or a file path\n\n" +
+"## Example\n\n" +
+"```odin\n" +
+"counts := count_words(\"the quill writes, the ink dries, the page waits\")\n" +
+"for c in top(counts, 3) {\n" +
+"    fmt.printf(\"%s: %d\\n\", c.word, c.times)\n" +
+"}\n" +
+"```\n\n" +
+"| Flag | Meaning | Default |\n" +
+"| :--- | :--- | ---: |\n" +
+"| `-n` | Number of words to show | 10 |\n" +
+"| `-i` | Ignore case | true |\n"
 
 SAMPLE_PY :: `"""Count the words of a text, the most frequent first."""
 

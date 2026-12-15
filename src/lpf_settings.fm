@@ -23,6 +23,7 @@ lpf_controls_destroy :: proc(f: ^Lpf_Controls) {
 lpf_update_status :: proc(l: ^Lpf_Client, stats: Lpf_Telemetry) {
 	if l.catalog == nil { return }
 	rows := collections.to_slice(&l.catalog.rows)
+
 	for row, i in rows {
 		if row.binary != stats.provider_path { continue }
 		rows[i].stats = stats
@@ -36,9 +37,9 @@ lpf_current_stats :: proc(app: ^App) -> Lpf_Telemetry {
 	d := current_doc(app)
 	if d == nil { return {} }
 	if d.lpf_generation != app.lpf.generation {
-		d.lpf_generation = app.lpf.generation
+		d.lpf_generation  = app.lpf.generation
 		d.lpf_association = nil
-		ext := filepath.extension(d.path != "" ? d.path : d.title)
+		ext := filepath.extension(d.path != "" ?d.path: d.title)
 		if len(ext) > 1 { d.lpf_association = lpf_lookup(app.lpf.catalog, ext[1:]) }
 	}
 	if d.lpf_association == nil { return {} }
@@ -48,13 +49,15 @@ lpf_current_stats :: proc(app: ^App) -> Lpf_Telemetry {
 }
 
 lpf_save_rule :: proc(app: ^App, ext, rule: string) {
-	old := config.string_of(&app.prefs, LPF_PREF)
+	old      := config.string_of(&app.prefs, LPF_PREF)
 	parts, _ := strings.split(old, ";", context.temp_allocator)
-	out := collections.array_make(string, 0, context.temp_allocator)
+	out      := collections.array_make(string, 0, context.temp_allocator)
+
 	for part in parts {
 		if strings.trim_space(part) == "" || strings.ascii_equal_fold(lpf_override(part).extension, ext) { continue }
 		collections.append(&out, part)
 	}
+
 	if rule != "" { collections.append(&out, rule) }
 	value := strings.join(collections.to_slice(&out), ";", context.temp_allocator) or { return }
 	pref_set_string(app, LPF_PREF, value)
@@ -78,28 +81,28 @@ lpf_status_label :: proc(row: Lpf_Association) -> string {
 settings_control :: proc(user: rawptr, name: string, em: f32) {
 	if name == RULERS_PREF { ruler_control(user, name, em); return }
 	app := (^App)(user)
-	f := &app.lpf.controls
-	c := app.lpf.catalog
+	f   := &app.lpf.controls
+	c   := app.lpf.catalog
 	ui.next({width = ui.fill(), height = ui.children_sum(), gap = {0, em * 0.5}})
 	if ui.column(id = "###language_providers") {
 		if c != nil && c.generation == app.lpf.generation {
 			for row, i in collections.to_slice(&c.rows) {
 				ui.next({width = ui.fill(), height = ui.children_sum(), gap = {em * 0.5, 0}})
 				if ui.row(.Center, id = fmt.temp("###provider{}", i)) {
-					title := row.name != "" ? row.name : row.language
+					title := row.name != "" ?row.name: row.language
 					ui.label(fmt.temp(".{}   {} {}", row.extension, title, row.version))
 					ui.label(lpf_status_label(row))
 					ui.spacer(ui.fill())
-					if ui.button("edit", tr("Edit"), o = {face = .Ghost}).clicked {
+					if ui.button("edit", tr("Edit"), o = { face = .Ghost }).clicked {
 						ui.line_edit_set(&f.extension, row.extension)
 						ui.line_edit_set(&f.language, row.language)
 						ui.line_edit_set(&f.binary, row.binary)
 						f.error = ""
 					}
-					if row.manual && ui.button("reset", tr("Reset"), o = {face = .Ghost}).clicked {
+					if row.manual && ui.button("reset", tr("Reset"), o = { face = .Ghost }).clicked {
 						lpf_save_rule(app, row.extension, "")
 					}
-					if !row.disabled && ui.button("disable", tr("Disable"), o = {face = .Ghost}).clicked {
+					if !row.disabled && ui.button("disable", tr("Disable"), o = { face = .Ghost }).clicked {
 						lpf_save_rule(app, row.extension, fmt.temp("{}=off", row.extension))
 					}
 					if row.stats.state != .Stopped && ui.button("restart", tr("Restart")).clicked {
@@ -112,6 +115,7 @@ settings_control :: proc(user: rawptr, name: string, em: f32) {
 					if ui.tags("weak") { ui.label(row.binary) }
 				}
 			}
+
 			for issue in collections.to_slice(&c.issues) { ui.label(issue) }
 		}
 		ui.hline(ui.fill())
@@ -126,9 +130,9 @@ settings_control :: proc(user: rawptr, name: string, em: f32) {
 		_ = ui.line_edit("###binary", &f.binary, {placeholder = tr("Absolute path or executable on PATH")})
 		ui.next({width = ui.fill(), height = ui.children_sum()})
 		if ui.row(.Center, id = "###provider_actions") {
-			if ui.button("save", tr("Save association"), o = {intent = .Primary}).clicked {
-				ext := strings.trim_space(ui.line_edit_string(&f.extension))
-				lang := strings.trim_space(ui.line_edit_string(&f.language))
+			if ui.button("save", tr("Save association"), o = { intent = .Primary }).clicked {
+				ext    := strings.trim_space(ui.line_edit_string(&f.extension))
+				lang   := strings.trim_space(ui.line_edit_string(&f.language))
 				binary := strings.trim_space(ui.line_edit_string(&f.binary))
 				if !lpf_identifier(ext) || !lpf_identifier(lang) || !lpf_command_valid(binary) || strings.contains_any(binary, ";") {
 					f.error = i18n.later("Enter an extension, a language ID and an executable.")

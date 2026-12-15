@@ -12,18 +12,18 @@ RECENT_KEPT :: 50
 EDITOR_ZOOM_MAX :: 32
 
 Memory :: struct {
-	files:   store.Store,
+	files:     store.Store,
 	zoom_file: store.Store,
-	zoom: ui.Zoom_Memory,
-	recent:  store.Recent,
-	version: u64,
+	zoom:      ui.Zoom_Memory,
+	recent:    store.Recent,
+	version:   u64,
 }
 
 memory_open :: proc(app: ^App, zoom_path: string) {
 	c := context
 	c.allocator = os.heap_allocator()
 	push_context c {
-		store.open(&app.memory.files, app.headless ? "" : state_path("recent.txt"))
+		store.open(&app.memory.files, app.headless ?"": state_path("recent.txt"))
 		store.recent_load(&app.memory.recent, &app.memory.files, RECENT_KEPT)
 		store.open(&app.memory.zoom_file, zoom_path)
 		app.memory.zoom.min = ui.ZOOM_ZONE_MIN

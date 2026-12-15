@@ -53,9 +53,9 @@ run_frame :: proc(len: u32) -> u32 {
 
 @(test)
 lpf_timeline_holds_a_burst :: proc(t: ^testing.T) {
-	display := Lpf_Display{latest = {phase = .Complete, revision = 7}}
-	_ = lpf_display_update(&display, 0)
-	display.selected = {2, 1, 2}
+	display := Lpf_Display {latest = {phase = .Complete, revision = 7}}
+	_        = lpf_display_update(&display, 0)
+	display.selected        = {2, 1, 2}
 	display.latest.revision = 8
 	testing.expect(t, lpf_display_update(&display, 100) > 0, "the reader gets time to read the first result")
 	display.latest.revision = 9
@@ -69,12 +69,12 @@ lpf_timeline_holds_a_burst :: proc(t: ^testing.T) {
 
 @(test)
 lpf_timeline_stage_selection :: proc(t: ^testing.T) {
-	path := write_file(t, "edit.fm", transmute([]u8)string("#module edit\n"))
-	s, app := start(t, []Open_Request{{path = path}})
+	path   := write_file(t, "edit.fm", transmute([]u8) string("#module edit\n"))
+	s, app := start(t, []Open_Request {{path = path}})
 	session.wait_until(s, app, doc_ready, "edit.fm loaded")
 	app.lpf.show_timeline = true
-	app.lpf.stats.state = .Ready
-	display := &current_doc(app).lpf_display
+	app.lpf.stats.state   = .Ready
+	display       := &current_doc(app).lpf_display
 	display.latest = {phase = .Complete, revision = 7, queue = 1, check = 2_500_000, frame = 7_500_000}
 	session.frames(s, 2)
 	session.click(s, "interval_2")
@@ -88,24 +88,24 @@ lpf_timeline_stage_selection :: proc(t: ^testing.T) {
 
 @(private = "file")
 post_empty_diagnostics :: proc(app: ^App, d: ^Doc, revision: u64) {
-	m, _ := memory.new(Lpf_Diag_Post, os.heap_allocator())
+	m, _    := memory.new(Lpf_Diag_Post, os.heap_allocator())
 	started := d.lpf_timing.queued
-	m^ = {app = app, doc_id = d.id, rev = revision, sent = started, received = started}
+	m^       = {app = app, doc_id = d.id, rev = revision, sent = started, received = started}
 	lpf_post_diagnostics(m)
 }
 
 @(test)
 lpf_draw_budget_and_other_document :: proc(t: ^testing.T) {
 	s, app := start(t)
-	other := doc_untitled(app)
-	d := doc_untitled(app)
+	other  := doc_untitled(app)
+	d      := doc_untitled(app)
 	session.frames(s, 2)
 	l := &app.lpf
 	ui.post_queue_init(&l.diagnostics, LPF_DRAW_BATCH_LIMIT + 2, allocator = os.heap_allocator())
 	l.started = true
 	defer l.started = false
 	l.show_timeline = true
-	l.stats.state = .Ready
+	l.stats.state   = .Ready
 	lpf_timing_begin(app, d)
 	post_empty_diagnostics(app, other, other.revision)
 	post_empty_diagnostics(app, d, d.revision)
@@ -119,10 +119,12 @@ lpf_draw_budget_and_other_document :: proc(t: ^testing.T) {
 
 	app.main.after_build = proc(h: ^host.Host) {
 		h.after_build = nil
-		a := (^App)(h.user)
+		a   := (^App)(h.user)
 		doc := current_doc(a)
 		lpf_timing_begin(a, doc)
-		for _ in 0 ..< LPF_DRAW_BATCH_LIMIT { post_empty_diagnostics(a, doc, doc.revision - 1) }
+
+		for _ in 0..<LPF_DRAW_BATCH_LIMIT { post_empty_diagnostics(a, doc, doc.revision - 1) }
+
 		post_empty_diagnostics(a, doc, doc.revision)
 	}
 	session.frames(s, 1)
@@ -136,24 +138,24 @@ lpf_draw_budget_and_other_document :: proc(t: ^testing.T) {
 
 @(test)
 lpf_reply_during_status_draw :: proc(t: ^testing.T) {
-	path := write_file(t, "edit.fm", transmute([]u8)string("#module edit\n"))
-	s, app := start(t, []Open_Request{{path = path}})
+	path   := write_file(t, "edit.fm", transmute([]u8) string("#module edit\n"))
+	s, app := start(t, []Open_Request {{path = path}})
 	session.wait_until(s, app, doc_ready, "edit.fm loaded")
 	d := current_doc(app)
 	ui.post_queue_init(&app.lpf.diagnostics, 2, allocator = os.heap_allocator())
 	app.lpf.started = true
 	defer app.lpf.started = false
 	app.lpf.show_timeline = true
-	app.lpf.stats.state = .Ready
+	app.lpf.stats.state   = .Ready
 	// The status bar follows the editor. An ordinary editor draw misses this reply.
 	app.main.after_build = proc(h: ^host.Host) {
 		h.after_build = nil
-		a := (^App)(h.user)
+		a   := (^App)(h.user)
 		doc := current_doc(a)
 		lpf_timing_begin(a, doc)
 		_ = ui.post(&h.state, proc(p: rawptr, _: u64) {
-			(^App)(p).lpf.stats.diag_count = 1
-		}, a)
+				(^App)(p).lpf.stats.diag_count = 1
+			}, a)
 		status := ui.box_of(&h.state, a.status_lang_key)
 		if status == nil { return }
 		status.custom_user = a
@@ -192,27 +194,28 @@ main :: proc() {
     draw(hz)
 }
 `
-	path := write_file(t, "refresh.fm", transmute([]u8)source)
-	s, app := start(t, []Open_Request{{path = path}}, {1024, 682})
+	path   := write_file(t, "refresh.fm", transmute([]u8) source)
+	s, app := start(t, []Open_Request {{path = path}}, {1024, 682})
 	session.wait_until(s, app, doc_ready, "refresh.fm loaded")
 	d := current_doc(app)
 	focus_editor(app)
 	session.frames(s, 2)
 	lpf_start(app)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return app.lpf.stats.state == .Ready && app.lpf.stats.provider_pid != 0
-	}, "Formula LPF connected")
+			return app.lpf.stats.state == .Ready && app.lpf.stats.provider_pid != 0
+		}, "Formula LPF connected")
 	app.lpf.show_timeline = true
-	for i in 0 ..< 12 {
+
+	for i in 0..<12 {
 		doc_caret(d, {10, 14})
 		d.sels.data[0].anchor.col = 13
 		rev := d.revision
-		session.type_text(s, i % 2 == 0 ? "2" : "1")
+		session.type_text(s, i % 2 == 0 ?"2": "1")
 		testing.expect_value(t, d.revision, rev + 1)
 		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-			doc := current_doc(app)
-			return doc.lpf_timing.phase == .Complete && doc.lpf_timing.revision == doc.revision
-		}, "the editor drew this revision's diagnostics")
+				doc := current_doc(app)
+				return doc.lpf_timing.phase == .Complete && doc.lpf_timing.revision == doc.revision
+			}, "the editor drew this revision's diagnostics")
 		testing.expect(t, (d.hints.count > 0) == (i % 2 == 0), "the edit toggles the type error")
 		m := d.lpf_timing
 		if testing.expect(t, m.cutoff != nil, "the edit frame checked for a reply") {
@@ -225,25 +228,27 @@ main :: proc() {
 
 @(private = "file")
 completion_example :: proc(t: ^testing.T, body, typed, wanted: string) -> (^session.Session, ^App, ^Doc) {
-	path := write_file(t, "demo.fm", transmute([]u8)body)
-	s, app := start(t, []Open_Request{{path = path}})
+	path   := write_file(t, "demo.fm", transmute([]u8) body)
+	s, app := start(t, []Open_Request {{path = path}})
 	session.wait_until(s, app, doc_ready, "demo.fm opened")
 	lpf_start(app)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return lpf_current_stats(app).state == .Ready
-	}, "Formula connected")
-	d := current_doc(app)
+			return lpf_current_stats(app).state == .Ready
+		}, "Formula connected")
+	d    := current_doc(app)
 	line := text.line_count(d.version) - 3
 	doc_caret(d, {line, len(text.line(d.version, line))})
 	session.type_text(s, typed)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return app.lpf.comp.open && app.lpf.comp.rev == current_doc(app).revision
-	}, "completion at the current revision")
+			return app.lpf.comp.open && app.lpf.comp.rev == current_doc(app).revision
+		}, "completion at the current revision")
 	c := &app.lpf.comp
-	for _ in 0 ..< c.items.count {
+
+	for _ in 0..<c.items.count {
 		if c.items.data[c.selected].label == wanted { return s, app, d }
 		session.key(s, .Down)
 	}
+
 	testing.fail_now(t, "missing completion")
 	return s, app, d
 }
@@ -251,14 +256,16 @@ completion_example :: proc(t: ^testing.T, body, typed, wanted: string) -> (^sess
 @(test)
 lpf_receiver_parameters :: proc(t: ^testing.T) {
 	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" { return }
-	body := "#module demo\n\nPoint :: struct { x, y: int }\nmove :: proc(point: ^Point, dx, dy: int) {}\n\nmain :: proc() {\n    point: Point\n    point\n}\n"
+	body      := "#module demo\n\nPoint :: struct { x, y: int }\nmove :: proc(point: ^Point, dx, dy: int) {}\n\nmain :: proc() {\n    point: Point\n    point\n}\n"
 	s, app, d := completion_example(t, body, ".", "move")
-	x, y := false, false
+	x, y      := false, false
+
 	for it in collections.to_slice(&app.lpf.comp.items) {
 		if it.label == "x" { x = true }
 		if it.label == "y" { y = true }
 		testing.expect(t, it.label != "main", "an unrelated procedure is absent")
 	}
+
 	testing.expect(t, x && y, "the receiver supplies both fields")
 	session.frames(s, 2)
 	session.save_png(s, "receiver.png")
@@ -278,11 +285,11 @@ lpf_receiver_parameters :: proc(t: ^testing.T) {
 @(test)
 lpf_chained_field_beyond_first_page :: proc(t: ^testing.T) {
 	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" { return }
-	body := "#module demo\nPoint :: struct { a, b, c, d, e, f, g, h, i, j: int }\nBox :: struct { point: Point }\nmain :: proc() {\n    box: Box\n    box.point\n}\n"
+	body      := "#module demo\nPoint :: struct { a, b, c, d, e, f, g, h, i, j: int }\nBox :: struct { point: Point }\nmain :: proc() {\n    box: Box\n    box.point\n}\n"
 	s, app, d := completion_example(t, body, ".", "j")
-	index := app.lpf.comp.selected
+	index     := app.lpf.comp.selected
 	testing.expect(t, index >= 8, "the selected field starts below the visible rows")
-	row := session.wait_box(s, fmt.temp("lpf_cmp_{}", index)).rect
+	row  := session.wait_box(s, fmt.temp("lpf_cmp_{}", index)).rect
 	menu := session.get(s, "lpf_comp_menu").rect
 	testing.expect(t, row.min.y >= menu.min.y && row.max.y <= menu.max.y, "the selected row is visible")
 	testing.expect(t, row.min.x - menu.min.x <= 1 && menu.max.x - row.max.x <= 1, "the highlight reaches both borders")
@@ -293,7 +300,7 @@ lpf_chained_field_beyond_first_page :: proc(t: ^testing.T) {
 @(test)
 lpf_import_and_call_undo :: proc(t: ^testing.T) {
 	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" { return }
-	body := "#module demo\n\nmain :: proc() {\n    message: string\n    message\n}\n"
+	body    := "#module demo\n\nmain :: proc() {\n    message: string\n    message\n}\n"
 	s, _, d := completion_example(t, body, ".cont", "contains")
 	session.frames(s, 2)
 	session.save_png(s, "import.png")
@@ -310,61 +317,65 @@ lpf_import_and_call_undo :: proc(t: ^testing.T) {
 lpf_standard_module_definition :: proc(t: ^testing.T) {
 	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" { return }
 	source := "#module demo\nfmt :: #import \"std:format\"\nshow :: proc() { fmt.print(\"ok\") }\n"
-	path := write_file(t, "demo.fm", transmute([]u8)source)
-	s, app := start(t, []Open_Request{{path = path}})
+	path   := write_file(t, "demo.fm", transmute([]u8) source)
+	s, app := start(t, []Open_Request {{path = path}})
 	session.wait_until(s, app, doc_ready, "demo.fm loaded")
 	lpf_start(app)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return lpf_current_stats(app).state == .Ready
-	}, "Formula connected")
+			return lpf_current_stats(app).state == .Ready
+		}, "Formula connected")
 	d := current_doc(app)
 	doc_caret(d, {2, strings.index(text.line(d.version, 2), "print") + 1})
 	action_run(app, .Go_To_Definition)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return doc_ready(s, app) && app.lpf.def_flash_doc == current_doc(app).id
-	}, "F12 reached the standard library")
+			return doc_ready(s, app) && app.lpf.def_flash_doc == current_doc(app).id
+		}, "F12 reached the standard library")
 	target := current_doc(app)
 	testing.expect(t, strings.has_prefix(text.line(target.version, doc_primary(target).head.line), "print ::"), "caret on print")
 	// An empty hint list before the first reply proves nothing.
 	app.lpf.show_timeline = true
 	lpf_doc_sync(app, target)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return current_doc(app).lpf_timing.phase == .Complete
-	}, "standard module diagnostics received")
+			return current_doc(app).lpf_timing.phase == .Complete
+		}, "standard module diagnostics received")
+
 	for h in collections.to_slice(&target.hints) {
 		if h.recipe == LPF_RECIPE_TAG && h.kind == .Error { testing.expect(t, false, h.message); return }
 	}
-	for line in 0 ..< text.line_count(target.version) {
+
+	for line in 0..<text.line_count(target.version) {
 		col := strings.index(text.line(target.version, line), "format_template_to_writer(")
 		if col < 0 { continue }
 		// Exercise the in-memory override even when the package lives in a read-only store.
 		locked := target.read_only
 		target.read_only = false
-		pos := text.Pos{line, col}
-		changed := doc_apply(target, []text.Edit{{from = pos, to = pos, text = "missing_"}}, .Insert)
+		pos     := text.Pos {line, col}
+		changed := doc_apply(target, []text.Edit {{from = pos, to = pos, text = "missing_"}}, .Insert)
 		if !testing.expect(t, changed, "the test edit reached the buffer") { return }
 		lpf_doc_sync(app, target)
 		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-			for h in collections.to_slice(&current_doc(app).hints) {
-				if h.recipe == LPF_RECIPE_TAG && h.kind == .Error && strings.index(h.message, "missing_format_template_to_writer") >= 0 { return true }
-			}
-			return false
-		}, "the provider reports the unsaved typo")
+				for h in collections.to_slice(&current_doc(app).hints) {
+					if h.recipe == LPF_RECIPE_TAG && h.kind == .Error && strings.index(h.message, "missing_format_template_to_writer") >= 0 { return true }
+				}
+
+				return false
+			}, "the provider reports the unsaved typo")
 		testing.expect(t, doc_undo(target), "undo the test edit")
 		target.read_only = locked
 		lpf_doc_sync(app, target)
 		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-			d := current_doc(app)
-			return d.lpf_timing.phase == .Complete && d.lpf_timing.revision == d.revision && d.lpf_count == 0
-		}, "undo cleared the diagnostic")
+				d := current_doc(app)
+				return d.lpf_timing.phase == .Complete && d.lpf_timing.revision == d.revision && d.lpf_count == 0
+			}, "undo cleared the diagnostic")
 		doc_caret(target, {line, col + 2})
 		action_run(app, .Go_To_Definition)
 		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-			doc := current_doc(app)
-			return doc_ready(s, app) && app.lpf.def_flash_doc == doc.id && strings.has_prefix(text.line(doc.version, doc_primary(doc).head.line), "format_template_to_writer ::")
-		}, "F12 reached the sibling declaration")
+				doc := current_doc(app)
+				return doc_ready(s, app) && app.lpf.def_flash_doc == doc.id && strings.has_prefix(text.line(doc.version, doc_primary(doc).head.line), "format_template_to_writer ::")
+			}, "F12 reached the sibling declaration")
 		return
 	}
+
 	testing.expect(t, false, "missing call in std:format")
 }
 
@@ -372,28 +383,28 @@ lpf_standard_module_definition :: proc(t: ^testing.T) {
 lpf_formula_import_definition :: proc(t: ^testing.T) {
 	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" { return }
 	source := "#module demo\ns :: #import \"std:strings\"\ncheck :: proc() -> bool { return s.contains(\"abc\", \"a\") }\n"
-	path := write_file(t, "demo.fm", transmute([]u8)source)
-	s, app := start(t, []Open_Request{{path = path}})
+	path   := write_file(t, "demo.fm", transmute([]u8) source)
+	s, app := start(t, []Open_Request {{path = path}})
 	session.wait_until(s, app, doc_ready, "demo.fm loaded")
 	d := current_doc(app)
 	lpf_start(app)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return app.lpf.stats.state == .Ready && app.lpf.stats.provider_pid != 0
-	}, "Formula LPF connected")
+			return app.lpf.stats.state == .Ready && app.lpf.stats.provider_pid != 0
+		}, "Formula LPF connected")
 	doc_caret(d, {2, strings.index(text.line(d.version, 2), "contains") + 2})
 	lpf_show_hover_at_caret(app, d)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return app.lpf.hover.open && app.lpf.hover.has_def
-	}, "imported function has a definition")
+			return app.lpf.hover.open && app.lpf.hover.has_def
+		}, "imported function has a definition")
 	hv := &app.lpf.hover
 	testing.expect(t, hv.def_doc_id == 0 && hv.def_path != "" && hv.def_start > 0, "external hover target")
 	caller := doc_primary(d).head
 	session.key(s, .F12)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return doc_ready(s, app) && app.lpf.def_flash_doc == current_doc(app).id
-	}, "F12 reached the imported declaration")
+			return doc_ready(s, app) && app.lpf.def_flash_doc == current_doc(app).id
+		}, "F12 reached the imported declaration")
 	target := current_doc(app)
-	pos := doc_primary(target).head
+	pos    := doc_primary(target).head
 	testing.expect(t, target != d && pos.line > 0 && strings.has_prefix(text.line(target.version, pos.line), "contains ::"), "caret on strings.contains")
 	session.key(s, .Left, {.Alt})
 	testing.expect(t, current_doc(app) == d && doc_primary(d).head == caller, "Alt+Left restores the caller")
@@ -409,20 +420,20 @@ lpf_formula_import_definition :: proc(t: ^testing.T) {
 lpf_formula_module_hover :: proc(t: ^testing.T) {
 	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" { return }
 	source := "#module demo\nFormer :: #import \"std:format\"\nshow :: proc() { Former.print(\"ok\") }\n"
-	path := write_file(t, "demo.fm", transmute([]u8)source)
-	s, app := start(t, []Open_Request{{path = path}})
+	path   := write_file(t, "demo.fm", transmute([]u8) source)
+	s, app := start(t, []Open_Request {{path = path}})
 	session.wait_until(s, app, doc_ready, "demo.fm loaded")
 	d := current_doc(app)
 	lpf_start(app)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return lpf_current_stats(app).state == .Ready
-	}, "Formula connected")
-	box := ui.box_from_key(app.editor_key)
+			return lpf_current_stats(app).state == .Ready
+		}, "Formula connected")
+	box    := ui.box_from_key(app.editor_key)
 	row, x := caret_place(d, {2, 19})
-	session.move(s, box.rect.min + [2]f32{x, d.view.pad + (f32(row) + 0.5) * d.view.line_h})
+	session.move(s, box.rect.min + [2]f32 {x, d.view.pad + (f32(row) + 0.5) * d.view.line_h})
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return app.lpf.hover.open
-	}, "module hover opens")
+			return app.lpf.hover.open
+		}, "module hover opens")
 	h := &app.lpf.hover
 	testing.expect(t, h.symbol_kind == .Module && h.name == "Former" && h.has_def, "module identity and definition")
 	testing.expect_value(t, h.signature, text.line(d.version, 1))
@@ -435,79 +446,86 @@ lpf_formula_module_hover :: proc(t: ^testing.T) {
 lpf_formula_variable_hover :: proc(t: ^testing.T) {
 	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" { return }
 	source := "#module demo\nvalue :: 123\ncheck :: proc(arg: string) -> string {\n    value := arg\n    return value\n}\n"
-	path := write_file(t, "demo.fm", transmute([]u8)source)
-	s, app := start(t, []Open_Request{{path = path}})
+	path   := write_file(t, "demo.fm", transmute([]u8) source)
+	s, app := start(t, []Open_Request {{path = path}})
 	session.wait_until(s, app, doc_ready, "demo.fm loaded")
 	d := current_doc(app)
 	lpf_start(app)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return app.lpf.stats.state == .Ready && app.lpf.stats.provider_pid != 0
-	}, "Formula LPF connected")
-	for pos, i in ([]text.Pos{{2, 15}, {3, 14}, {3, 5}}) {
+			return app.lpf.stats.state == .Ready && app.lpf.stats.provider_pid != 0
+		}, "Formula LPF connected")
+
+	for pos, i in ([]text.Pos { { 2, 15 }, { 3, 14 }, { 3, 5 } }) {
 		lpf_hover_clear(&app.lpf)
 		doc_caret(d, pos)
 		lpf_show_hover_at_caret(app, d)
 		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-			return app.lpf.hover.open
-		}, "variable hover opens")
-		testing.expect_value(t, app.lpf.hover.signature, i < 2 ? "arg: string" : "value: string")
+				return app.lpf.hover.open
+			}, "variable hover opens")
+		testing.expect_value(t, app.lpf.hover.signature, i < 2 ?"arg: string": "value: string")
 	}
+
 	lpf_hover_clear(&app.lpf)
 	doc_caret(d, {4, 12})
 	session.frames(s, 2)
-	box := ui.box_from_key(app.editor_key)
+	box    := ui.box_from_key(app.editor_key)
 	row, x := caret_place(d, doc_primary(d).head)
-	point := box.rect.min + [2]f32{x, d.view.pad + (f32(row) + 0.5) * d.view.line_h}
-	for _ in 0 ..< 2 {
+	point  := box.rect.min + [2]f32 {x, d.view.pad + (f32(row) + 0.5) * d.view.line_h}
+
+	for _ in 0..<2 {
 		session.move(s, point)
 		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-			return app.lpf.hover.open
-		}, "pointer hover opens on the same variable again")
+				return app.lpf.hover.open
+			}, "pointer hover opens on the same variable again")
 		testing.expect_value(t, app.lpf.hover.signature, "value: string")
 		session.move(s, {1, 1})
 		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-			return !app.lpf.hover.open
-		}, "leaving the word closes the hover")
+				return !app.lpf.hover.open
+			}, "leaving the word closes the hover")
 	}
+
 	action_run(app, .Go_To_Definition)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return doc_primary(current_doc(app)).head == text.Pos{3, 4}
-	}, "F12 selects the shadowing local")
+			return doc_primary(current_doc(app)).head == text.Pos {3, 4}
+		}, "F12 selects the shadowing local")
 }
 
 @(test)
 lpf_formula_diagnostic_after_edit :: proc(t: ^testing.T) {
 	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" { return }
-	path := write_file(t, "demo.fm", transmute([]u8)string("#module demo\nanswer :: proc() -> u32 {\n\treturn 64\n}\n"))
-	s, app := start(t, []Open_Request{{path = path}})
+	path   := write_file(t, "demo.fm", transmute([]u8) string("#module demo\nanswer :: proc() -> u32 {\n\treturn 64\n}\n"))
+	s, app := start(t, []Open_Request {{path = path}})
 	session.wait_until(s, app, doc_ready, "demo.fm loaded")
 	d := current_doc(app)
 	focus_editor(app)
 	session.frames(s, 2)
 	lpf_start(app)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return app.lpf.stats.state == .Ready && app.lpf.stats.provider_pid != 0
-	}, "Formula LPF connected")
+			return app.lpf.stats.state == .Ready && app.lpf.stats.provider_pid != 0
+		}, "Formula LPF connected")
 	testing.expect_value(t, debug.set(&app.main.state, PANEL_LPF + "/Edit timeline", "true"), "")
 	doc_caret(d, {2, 10})
 	session.key(s, .Backspace)
 	session.key(s, .Backspace)
 	session.type_text(s, "\"wrong\"")
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		for h in collections.to_slice(&current_doc(app).hints) {
-			if h.recipe == LPF_RECIPE_TAG && h.line == 2 && h.kind == .Error && strings.contains(h.message, "string") { return true }
-		}
-		return false
-	}, "Formula reports a type error on the edited line")
+			for h in collections.to_slice(&current_doc(app).hints) {
+				if h.recipe == LPF_RECIPE_TAG && h.line == 2 && h.kind == .Error && strings.contains(h.message, "string") { return true }
+			}
+
+			return false
+		}, "Formula reports a type error on the edited line")
 	testing.expect(t, d.lpf_timing.phase == .Complete && d.lpf_timing.revision == d.revision, "the submitted frame includes the error for this revision")
 	error_revision := d.revision
 	session.key(s, .End)
-	for _ in 0 ..< 7 { session.key(s, .Backspace) }
+
+	for _ in 0..<7 { session.key(s, .Backspace) }
+
 	session.type_text(s, "64")
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		doc := current_doc(app)
-		return app.lpf.stats.diag_count == 0 && doc.hints.count == 0 && doc.lpf_timing.phase == .Complete && doc.lpf_timing.revision == doc.revision
-	}, "Formula clears the diagnostic after the fix")
+			doc := current_doc(app)
+			return app.lpf.stats.diag_count == 0 && doc.hints.count == 0 && doc.lpf_timing.phase == .Complete && doc.lpf_timing.revision == doc.revision
+		}, "Formula clears the diagnostic after the fix")
 	testing.expect(t, d.lpf_timing.revision != error_revision, "the corrected revision has its own sample")
 	testing.expect_value(t, debug.set(&app.main.state, PANEL_LPF + "/Edit timeline", "false"), "")
 	testing.expect(t, d.lpf_timing.phase == .Idle, "closing the timeline clears the sample")
@@ -517,8 +535,8 @@ lpf_formula_diagnostic_after_edit :: proc(t: ^testing.T) {
 lpf_live_diagnostics_hover_completion_and_crash_recovery :: proc(t: ^testing.T) {
 	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" { return }
 
-	path := write_file(t, "ring_demo.fm", transmute([]u8)string(LPF_SAMPLE))
-	s, app := start(t, []Open_Request{{path = path, line = 24, col = 2}}, {1280, 760})
+	path   := write_file(t, "ring_demo.fm", transmute([]u8) string(LPF_SAMPLE))
+	s, app := start(t, []Open_Request {{path = path, line = 24, col = 2}}, {1280, 760})
 	session.wait_until(s, app, doc_ready, "file loaded")
 	session.frames(s, 2)
 	focus_editor(app)
@@ -526,29 +544,29 @@ lpf_live_diagnostics_hover_completion_and_crash_recovery :: proc(t: ^testing.T) 
 
 	lpf_start(app)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return app.lpf.stats.state == .Ready && app.lpf.stats.provider_pid != 0
-	}, "lpf provider ready")
+			return app.lpf.stats.state == .Ready && app.lpf.stats.provider_pid != 0
+		}, "lpf provider ready")
 	pid1 := app.lpf.stats.provider_pid
 
 	// 1. Live diagnostics: type unclosed string -> error appears, close quote -> clears
 	d := current_doc(app)
 	session.type_text(s, "_ = \"broken")
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return current_doc(app).hints.count > 0
-	}, "live diagnostic arrives")
+			return current_doc(app).hints.count > 0
+		}, "live diagnostic arrives")
 	testing.expect(t, d.hints.data[0].recipe == LPF_RECIPE_TAG && d.hints.data[0].kind == .Error, "Compiler reports the open string")
 
 	session.type_text(s, "\"")
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return current_doc(app).hints.count == 0
-	}, "diagnostic clears after closing quote")
+			return current_doc(app).hints.count == 0
+		}, "diagnostic clears after closing quote")
 
 	// 2. Live completion popup + Tab accept
 	session.key(s, .Return)
 	session.type_text(s, "stride := comp")
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return app.lpf.comp.open && app.lpf.comp.items.count >= 3
-	}, "completion popup opens with 3 matches")
+			return app.lpf.comp.open && app.lpf.comp.items.count >= 3
+		}, "completion popup opens with 3 matches")
 	session.key(s, .Tab)
 	session.frames(s, 3)
 	testing.expect(t, !app.lpf.comp.open, "completion accepted and closed")
@@ -559,29 +577,29 @@ lpf_live_diagnostics_hover_completion_and_crash_recovery :: proc(t: ^testing.T) 
 	session.frames(s, 3)
 	// Place caret inside `compute_stride`
 	cur_line := doc_primary(d).head.line
-	col := strings.index(text.line(d.version, cur_line), "compute_stride") + 3
+	col      := strings.index(text.line(d.version, cur_line), "compute_stride") + 3
 	doc_caret(d, {cur_line, col})
 	session.frames(s, 2)
 	lpf_show_hover_at_caret(app, d)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return app.lpf.hover.open && app.lpf.hover.has_def
-	}, "rich hover card opens with definition link")
+			return app.lpf.hover.open && app.lpf.hover.has_def
+		}, "rich hover card opens with definition link")
 	testing.expect_value(t, app.lpf.hover.name, "compute_stride")
 	testing.expect(t, strings.contains(app.lpf.hover.doc, "32-byte Pad header"), "multi-line doc preserved")
 
 	// Jump to definition via F12 action
 	action_run(app, .Go_To_Definition)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return doc_primary(current_doc(app)).head.line == 6
-	}, "jumped to compute_stride declaration")
+			return doc_primary(current_doc(app)).head.line == 6
+		}, "jumped to compute_stride declaration")
 
 	// 4. LPF Debug Panel + mid-session SIGKILL crash recovery
 	debug_open_lpf(app)
 	session.frames(s, 4)
 	testing.expect_value(t, debug.press(&app.main.state, PANEL_LPF + "/Kill provider (SIGKILL)"), "")
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return app.lpf.stats.restarts >= 1 && app.lpf.stats.state == .Ready && app.lpf.stats.provider_pid != 0
-	}, "provider recovered after SIGKILL")
+			return app.lpf.stats.restarts >= 1 && app.lpf.stats.state == .Ready && app.lpf.stats.provider_pid != 0
+		}, "provider recovered after SIGKILL")
 	testing.expect(t, app.lpf.stats.provider_pid != pid1, "restarted child has new PID")
 
 	// Confirm recovered provider still produces live diagnostics
@@ -591,16 +609,16 @@ lpf_live_diagnostics_hover_completion_and_crash_recovery :: proc(t: ^testing.T) 
 	session.key(s, .Return)
 	session.type_text(s, "bad := (")
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return current_doc(app).hints.count > 0
-	}, "recovered provider reports E002")
+			return current_doc(app).hints.count > 0
+		}, "recovered provider reports E002")
 }
 
 @(test)
 lpf_signature_symbols_and_references :: proc(t: ^testing.T) {
 	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" { return }
 
-	path := write_file(t, "ring_demo.fm", transmute([]u8)string(LPF_SAMPLE))
-	s, app := start(t, []Open_Request{{path = path, line = 24, col = 2}}, {1280, 760})
+	path   := write_file(t, "ring_demo.fm", transmute([]u8) string(LPF_SAMPLE))
+	s, app := start(t, []Open_Request {{path = path, line = 24, col = 2}}, {1280, 760})
 	session.wait_until(s, app, doc_ready, "file loaded")
 	session.frames(s, 2)
 	focus_editor(app)
@@ -608,8 +626,8 @@ lpf_signature_symbols_and_references :: proc(t: ^testing.T) {
 
 	lpf_start(app)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return app.lpf.stats.state == .Ready && app.lpf.stats.provider_pid != 0
-	}, "lpf provider ready")
+			return app.lpf.stats.state == .Ready && app.lpf.stats.provider_pid != 0
+		}, "lpf provider ready")
 
 	d := current_doc(app)
 
@@ -620,8 +638,8 @@ lpf_signature_symbols_and_references :: proc(t: ^testing.T) {
 	session.frames(s, 2)
 	lpf_query_signature(app, d, doc_primary(d).head)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return app.lpf.sig.open && strings.contains(app.lpf.sig.label, "compute_stride")
-	}, "signature help opens for compute_stride")
+			return app.lpf.sig.open && strings.contains(app.lpf.sig.label, "compute_stride")
+		}, "signature help opens for compute_stride")
 	testing.expect_value(t, app.lpf.sig.active_param, u16(0))
 	testing.expect_value(t, app.lpf.sig.param_count, u8(1))
 	testing.expect(t, strings.contains(app.lpf.sig.label, "payload_len"), "signature label contains payload_len")
@@ -640,8 +658,8 @@ lpf_signature_symbols_and_references :: proc(t: ^testing.T) {
 	session.frames(s, 2)
 	lpf_query_signature(app, d, doc_primary(d).head)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return app.lpf.sig.open && strings.contains(app.lpf.sig.label, "complete_frame") && app.lpf.sig.active_param == 1
-	}, "signature help opens for complete_frame second param")
+			return app.lpf.sig.open && strings.contains(app.lpf.sig.label, "complete_frame") && app.lpf.sig.active_param == 1
+		}, "signature help opens for complete_frame second param")
 	testing.expect_value(t, app.lpf.sig.param_count, u8(2))
 	testing.expect_value(t, app.lpf.sig.active_param, u16(1))
 	session.key(s, .Escape)
@@ -651,15 +669,17 @@ lpf_signature_symbols_and_references :: proc(t: ^testing.T) {
 	// 2. Document symbols: lists all four top-level procedures
 	lpf_query_symbols(app, d)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return app.lpf.symbols.open && app.lpf.symbols.items.count >= 4
-	}, "document symbols arrive")
+			return app.lpf.symbols.open && app.lpf.symbols.items.count >= 4
+		}, "document symbols arrive")
 	has_stride, has_checksum, has_complete, has_run := false, false, false, false
+
 	for it in collections.to_slice(&app.lpf.symbols.items) {
 		if it.name == "compute_stride" { has_stride = true }
 		if it.name == "compute_checksum" { has_checksum = true }
 		if it.name == "complete_frame" { has_complete = true }
 		if it.name == "run_frame" { has_run = true }
 	}
+
 	testing.expect(t, has_stride, "symbols includes compute_stride")
 	testing.expect(t, has_checksum, "symbols includes compute_checksum")
 	testing.expect(t, has_complete, "symbols includes complete_frame")
@@ -674,13 +694,15 @@ lpf_signature_symbols_and_references :: proc(t: ^testing.T) {
 	session.frames(s, 2)
 	lpf_query_references(app, d, doc_primary(d).head)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return app.lpf.refs.open && app.lpf.refs.items.count >= 2
-	}, "references arrive for compute_stride")
+			return app.lpf.refs.open && app.lpf.refs.items.count >= 2
+		}, "references arrive for compute_stride")
 	has_decl, has_call := false, false
+
 	for it in collections.to_slice(&app.lpf.refs.items) {
 		if it.pos.line == 6 { has_decl = true }
 		if it.pos.line == call_line { has_call = true }
 	}
+
 	testing.expect(t, has_decl, "references includes declaration line")
 	testing.expect(t, has_call, "references includes call site line")
 	session.key(s, .Escape)
@@ -696,8 +718,8 @@ lpf_plume_video_capture :: proc(t: ^testing.T) {
 	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" { return }
 
 	// Set up a crisp 1280x760 Plume window with all lines visible from the top.
-	path := write_file(t, "ring_demo.fm", transmute([]u8)string(LPF_SAMPLE))
-	s, app := start(t, []Open_Request{{path = path, line = 1, col = 1}}, {1280, 760})
+	path   := write_file(t, "ring_demo.fm", transmute([]u8) string(LPF_SAMPLE))
+	s, app := start(t, []Open_Request {{path = path, line = 1, col = 1}}, {1280, 760})
 	session.wait_until(s, app, doc_ready, "file loaded")
 	session.frames(s, 2)
 	// Set syntax language explicitly so Plume highlights Formula cleanly
@@ -718,8 +740,10 @@ lpf_plume_video_capture :: proc(t: ^testing.T) {
 	write_frame :: proc(f: os.File, s: ^session.Session, repeat: int = 1) {
 		px := render.read_pixels(s.renderer, context.temp_allocator)
 		if px == nil { return }
-		for _ in 0 ..< repeat {
+
+		for _ in 0..<repeat {
 			off := 0
+
 			for off < len(px) {
 				n, err := os.write(f, px[off:])
 				if err != .None || n <= 0 { break }
@@ -729,7 +753,7 @@ lpf_plume_video_capture :: proc(t: ^testing.T) {
 	}
 
 	step_and_rec :: proc(f: os.File, s: ^session.Session, n: int = 1) {
-		for _ in 0 ..< n {
+		for _ in 0..<n {
 			session.frames(s, 1)
 			write_frame(f, s, 1)
 		}
@@ -738,8 +762,8 @@ lpf_plume_video_capture :: proc(t: ^testing.T) {
 	// Open Plume's real Debug Panel on the right showing the live Formula LPF panel!
 	lpf_start(app)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return app.lpf.stats.state == .Ready && app.lpf.stats.provider_pid != 0
-	}, "provider ready")
+			return app.lpf.stats.state == .Ready && app.lpf.stats.provider_pid != 0
+		}, "provider ready")
 	debug_open_lpf(app)
 	session.frames(s, 4)
 	focus_editor(app)
@@ -749,40 +773,47 @@ lpf_plume_video_capture :: proc(t: ^testing.T) {
 
 	// Scene 1: Real Formula type-checker diagnostic (type mismatch u32 vs string) -> fix -> clears!
 	err_text := "bad: u32 = \"wrong\""
-	for i in 0 ..< len(err_text) {
-		session.type_text(s, err_text[i : i + 1])
+
+	for i in 0..<len(err_text) {
+		session.type_text(s, err_text[i:i + 1])
 		step_and_rec(f, s, 2)
 	}
+
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return current_doc(app).hints.count > 0
-	}, "real type error shown")
+			return current_doc(app).hints.count > 0
+		}, "real type error shown")
 	step_and_rec(f, s, 40) // hold so viewer reads Formula's real type mismatch diagnostic
 
 	// Backspace `"wrong"` and replace with valid u32 `64`
-	for _ in 0 ..< 7 {
+	for _ in 0..<7 {
 		session.key(s, .Backspace)
 		step_and_rec(f, s, 1)
 	}
+
 	fix_text := "64"
-	for i in 0 ..< len(fix_text) {
-		session.type_text(s, fix_text[i : i + 1])
+
+	for i in 0..<len(fix_text) {
+		session.type_text(s, fix_text[i:i + 1])
 		step_and_rec(f, s, 2)
 	}
+
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return current_doc(app).hints.count == 0
-	}, "type error cleared")
+			return current_doc(app).hints.count == 0
+		}, "type error cleared")
 	step_and_rec(f, s, 18)
 
 	// Scene 2: Live completion popup + arrow selection + Tab accept (3.5s)
 	session.key(s, .Return)
 	comp_text := "stride := comp"
-	for i in 0 ..< len(comp_text) {
-		session.type_text(s, comp_text[i : i + 1])
+
+	for i in 0..<len(comp_text) {
+		session.type_text(s, comp_text[i:i + 1])
 		step_and_rec(f, s, 2)
 	}
+
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return app.lpf.comp.open && app.lpf.comp.items.count >= 3
-	}, "completions open")
+			return app.lpf.comp.open && app.lpf.comp.items.count >= 3
+		}, "completions open")
 	step_and_rec(f, s, 20)
 	session.key(s, .Down)
 	step_and_rec(f, s, 14)
@@ -791,21 +822,23 @@ lpf_plume_video_capture :: proc(t: ^testing.T) {
 	session.key(s, .Tab)
 	step_and_rec(f, s, 8)
 	after_text := "(len)"
-	for i in 0 ..< len(after_text) {
-		session.type_text(s, after_text[i : i + 1])
+
+	for i in 0..<len(after_text) {
+		session.type_text(s, after_text[i:i + 1])
 		step_and_rec(f, s, 2)
 	}
+
 	step_and_rec(f, s, 12)
 
 	// Scene 3: Rich VS Code-style clickable hover card + click "Go to definition"! (4.5s)
 	cur_line := doc_primary(d).head.line
-	col := strings.index(text.line(d.version, cur_line), "compute_stride") + 3
+	col      := strings.index(text.line(d.version, cur_line), "compute_stride") + 3
 	doc_caret(d, {cur_line, col})
 	step_and_rec(f, s, 6)
 	lpf_show_hover_at_caret(app, d)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return app.lpf.hover.open && app.lpf.hover.has_def
-	}, "rich hover card opens")
+			return app.lpf.hover.open && app.lpf.hover.has_def
+		}, "rich hover card opens")
 	step_and_rec(f, s, 55) // let viewer read signature, multi-line docs, clickable buttons!
 
 	// Move mouse over the real "Go to definition" button inside the hover popover and click it!
@@ -828,33 +861,37 @@ lpf_plume_video_capture :: proc(t: ^testing.T) {
 	session.key(s, .Return)
 	step_and_rec(f, s, 6)
 	burst := "// typing live during provider SIGKILL!"
-	for i in 0 ..< len(burst) {
+
+	for i in 0..<len(burst) {
 		if i == 12 {
 			// Inject REAL SIGKILL via the LPF Debug Panel button mid-typing!
 			_ = debug.press(&app.main.state, PANEL_LPF + "/Kill provider (SIGKILL)")
 		}
-		session.type_text(s, burst[i : i + 1])
+		session.type_text(s, burst[i:i + 1])
 		step_and_rec(f, s, 2)
 	}
+
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return app.lpf.stats.restarts >= 1 && app.lpf.stats.state == .Ready
-	}, "recovered after SIGKILL")
+			return app.lpf.stats.restarts >= 1 && app.lpf.stats.state == .Ready
+		}, "recovered after SIGKILL")
 	step_and_rec(f, s, 24)
 
 	// Prove restarted provider is live: type unclosed `(` -> E002 -> close `)` -> 0 errors!
 	session.key(s, .Return)
 	check_str := "check := compute_stride(len"
-	for i in 0 ..< len(check_str) {
-		session.type_text(s, check_str[i : i + 1])
+
+	for i in 0..<len(check_str) {
+		session.type_text(s, check_str[i:i + 1])
 		step_and_rec(f, s, 2)
 	}
+
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return current_doc(app).hints.count > 0
-	}, "recovered E002 shown")
+			return current_doc(app).hints.count > 0
+		}, "recovered E002 shown")
 	step_and_rec(f, s, 30)
 	session.type_text(s, ")")
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return current_doc(app).hints.count == 0
-	}, "recovered E002 cleared")
+			return current_doc(app).hints.count == 0
+		}, "recovered E002 cleared")
 	step_and_rec(f, s, 45) // final clean hold
 }

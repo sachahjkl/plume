@@ -17,9 +17,9 @@ prefs_page :: #import "trame:prefs_page"
 setup :: #import "trame:setup"
 
 APP_VERSION :: "0.17.0"
-APP_NAME    :: "plume"
-APP_TITLE   :: "Plume"
-APP_FOLDER  :: "FromentSoftware" + platform.USER_DIR_SEPARATOR + APP_TITLE
+APP_NAME :: "plume"
+APP_TITLE :: "Plume"
+APP_FOLDER :: "FromentSoftware" + platform.USER_DIR_SEPARATOR + APP_TITLE
 
 main :: proc() {
 	_ = trame_base.start_mark("plume: main")
@@ -46,12 +46,13 @@ USAGE :: `plume: text editor
 run :: proc(given: []string) -> cli.Exit {
 	cmd, args_arr := setup.command_of(given)
 	if setup.command_alone(cmd) { return setup.command_run(cmd, setup_options(), process.console_write) }
-	args := collections.to_slice(&args_arr)
+	args        := collections.to_slice(&args_arr)
 	setup_asked := cmd == .Setup
-	paths := collections.array_make(Open_Request, 0, context.temp_allocator)
-	prefs := collections.array_make(string, 0, context.temp_allocator)
-	probe := ""
-	next_line := 0
+	paths       := collections.array_make(Open_Request, 0, context.temp_allocator)
+	prefs       := collections.array_make(string, 0, context.temp_allocator)
+	probe       := ""
+	next_line   := 0
+
 	for i := 0; i < len(args); i += 1 {
 		a := args[i]
 		switch {
@@ -84,21 +85,22 @@ run :: proc(given: []string) -> cli.Exit {
 		next_line = 0
 		collections.append(&paths, r)
 	}
+
 	path_slice := collections.to_slice(&paths)
 	pref_slice := collections.to_slice(&prefs)
 	if probe == "--probe-start" { return probe_start(path_slice, pref_slice) }
 	if probe == "--probe-scroll" { return probe_scroll(path_slice, pref_slice) }
 
 	// A second start hands its paths to the running instance and ends.
-	message := app_message_make(platform.activation_token_from_env(context.temp_allocator), path_slice, setup_asked)
-	outcome, owner := instance.acquire({name = app_instance_name()}, transmute([]u8)message)
+	message        := app_message_make(platform.activation_token_from_env(context.temp_allocator), path_slice, setup_asked)
+	outcome, owner := instance.acquire({name = app_instance_name()}, transmute([]u8) message)
 	if outcome == .Forwarded { return .Done }
 
 	// (host.program_start restricts DLL search and preloads the graphics device on a thread: src/md/features/opening.md)
-	p := host.program_start({name = APP_NAME, folder = APP_FOLDER, version = APP_VERSION})
-	ctx := context
+	p         := host.program_start({name = APP_NAME, folder = APP_FOLDER, version = APP_VERSION})
+	ctx       := context
 	ctx.logger = p.logger
-	context = ctx
+	context    = ctx
 	defer host.program_end(&p)
 
 	app := app_open({paths = path_slice, pref_args = pref_slice, last_crash = p.last_crash})
@@ -112,10 +114,12 @@ run :: proc(given: []string) -> cli.Exit {
 	platform.show_window(app.main.win)
 	prefs_page.install_offer(&app.install, &app.main.state, offer = SETUP_AT_START && !setup_asked)
 	if setup_asked { prefs_page.install_open(&app.install) }
+
 	for !app.quit && !platform.is_closed(app.main.win) {
 		host.hosts_wait({&app.main})
 		app_step(app)
 	}
+
 	instance.serve_stop(server)
 	app_close(app)
 	return .Done
@@ -124,21 +128,23 @@ run :: proc(given: []string) -> cli.Exit {
 // Take an existing path whole before trying a caret suffix. Resolve the name here because the receiving instance
 // can run in another directory.
 parse_place :: proc(a: string) -> Open_Request {
-	r := Open_Request{path = a}
+	r    := Open_Request {path = a}
 	kind := open_path_kind(a)
 	if kind == .Absent {
 		rest := a
 		nums: [2]int
 		count := 0
+
 		for count < 2 {
 			i := strings.last_index_byte(rest, ':')
 			if i <= 0 { break }
 			n, ok := strconv.parse_int(rest[i + 1:])
 			if !ok || n <= 0 { break }
 			nums[count] = n
-			count += 1
-			rest = rest[:i]
+			count      += 1
+			rest        = rest[:i]
 		}
+
 		switch count {
 		case 1: r.path, r.line = rest, nums[0]
 		case 2: r.path, r.line, r.col = rest, nums[1], nums[0]
@@ -159,16 +165,18 @@ probe_start :: proc(paths: []Open_Request, prefs: []string) -> cli.Exit {
 	app := app_open({paths = paths, pref_args = prefs, headless = true, size = {1100, 800}})
 	if app == nil { _ = os.write_standard_error("plume: no window could be opened\n"); return .Failed }
 	want_text := app.docs.count > 0
-	deadline := time.monotonic_now()
-	for (want_text ? app.first_text_frame == 0 : app.phases[.First_Frame] == 0) && time.monotonic_since(deadline) < 10 * time.Second {
+	deadline  := time.monotonic_now()
+
+	for (want_text ?app.first_text_frame == 0: app.phases[.First_Frame] == 0) && time.monotonic_since(deadline) < 10 * time.Second {
 		app_step(app)
-		if want_text ? app.first_text_frame == 0 : app.phases[.First_Frame] == 0 { platform.precise_sleep(time.Millisecond / 2) }
+		if want_text ?app.first_text_frame == 0: app.phases[.First_Frame] == 0 { platform.precise_sleep(time.Millisecond / 2) }
 	}
+
 	steps_buf: [trame_base.START_STEPS_MAX]trame_base.Start_Step
 	steps := trame_base.start_steps(steps_buf[:])
 	window_ms, has_window := start_step_ms(steps, "host: renderer")
 	if !has_window { window_ms, _ = start_step_ms(steps, "plume: window") }
-	first_ms, _ := start_step_ms(steps, want_text ? "plume: first text frame" : "plume: first frame")
+	first_ms, _ := start_step_ms(steps, want_text ?"plume: first text frame": "plume: first frame")
 	fmt.println("window {:.1f} ms, first text frame {:.1f} ms", window_ms, first_ms)
 	trame_base.start_print()
 	fmt.eprintln("  the first frame's build: {:.1f} ms, frames {}",

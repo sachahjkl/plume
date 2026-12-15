@@ -17,21 +17,21 @@ text :: #import "text"
 // Ctrl+P finds a file of the folder by its name, a typo forgiven, and Enter opens it.
 @(test)
 ctrl_p_opens_a_file_of_the_folder :: proc(t: ^testing.T) {
-	dir := testkit.temp_folder(t, "plume-goto")
-	_ = os.make_directory_all(fmt.temp("{}/models", dir))
-	_ = os.write_entire_file(fmt.temp("{}/models/schema.odin", dir), transmute([]u8)string("package models\n"))
-	_ = os.write_entire_file(fmt.temp("{}/readme.md", dir), transmute([]u8)string("# readme\n"))
-	s, app := start(t)
+	dir      := testkit.temp_folder(t, "plume-goto")
+	_         = os.make_directory_all(fmt.temp("{}/models", dir))
+	_         = os.write_entire_file(fmt.temp("{}/models/schema.odin", dir), transmute([]u8) string("package models\n"))
+	_         = os.write_entire_file(fmt.temp("{}/readme.md", dir), transmute([]u8) string("# readme\n"))
+	s, app   := start(t)
 	dir_c, _ := strings.clone(dir, context.temp_allocator)
 	folder_set(app, dir_c)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		f := &app.palette_state.sources.files
-		return !f.opening && f.index != 0
-	}, "the folder's index")
+			f := &app.palette_state.sources.files
+			return !f.opening && f.index != 0
+		}, "the folder's index")
 	ui.file_tree_reveal(&app.files, fmt.temp("{}/readme.md", dir))
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return strings.has_suffix(ui.file_tree_path(&app.files, app.files.sel), "readme.md")
-	}, "the tree initially selects readme.md")
+			return strings.has_suffix(ui.file_tree_path(&app.files, app.files.sel), "readme.md")
+		}, "the tree initially selects readme.md")
 	session.key(s, .P, {.Ctrl})
 	testing.expect(t, ui.palette_is_open(&app.palette), "Ctrl+P opens the palette")
 	session.type_text(s, "shcema")
@@ -42,18 +42,18 @@ ctrl_p_opens_a_file_of_the_folder :: proc(t: ^testing.T) {
 	session.wait_until(s, app, doc_ready, "the file opens")
 	testing.expect(t, strings.has_suffix(current_doc(app).path, "schema.odin"), "schema.odin is the tab shown")
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return strings.has_suffix(ui.file_tree_path(&app.files, app.files.sel), "schema.odin")
-	}, "the tree follows Ctrl+P into the models folder")
+			return strings.has_suffix(ui.file_tree_path(&app.files, app.files.sel), "schema.odin")
+		}, "the tree follows Ctrl+P into the models folder")
 }
 
 // The side panels open at the right of the documents, inside the window's body: under the title bar (its window
 // buttons stay alone at its end) and over the status bar.
 @(test)
 the_side_panel_opens_at_the_right_of_the_body :: proc(t: ^testing.T) {
-	dir := testkit.temp_folder(t, "plume-side")
-	path := fmt.temp("{}/a.txt", dir)
-	_ = os.write_entire_file(path, transmute([]u8)string("a\n"))
-	s, app := start(t, []Open_Request{{path = path}})
+	dir    := testkit.temp_folder(t, "plume-side")
+	path   := fmt.temp("{}/a.txt", dir)
+	_       = os.write_entire_file(path, transmute([]u8) string("a\n"))
+	s, app := start(t, []Open_Request {{path = path}})
 	session.wait_until(s, app, doc_ready, "the file")
 	dir_c, _ := strings.clone(dir, context.temp_allocator)
 	folder_set(app, dir_c)
@@ -65,13 +65,13 @@ the_side_panel_opens_at_the_right_of_the_body :: proc(t: ^testing.T) {
 
 @(test)
 find_in_files_lists_each_match :: proc(t: ^testing.T) {
-	dir := testkit.temp_folder(t, "plume-folder")
-	_ = os.make_directory_all(fmt.temp("{}/sub", dir))
-	_ = os.make_directory_all(fmt.temp("{}/.hidden", dir))
-	_ = os.write_entire_file(fmt.temp("{}/a.txt", dir), transmute([]u8)string("a needle\nnothing\nneedle again\n"))
-	_ = os.write_entire_file(fmt.temp("{}/sub/b.md", dir), transmute([]u8)string("# Needle\n"))
-	_ = os.write_entire_file(fmt.temp("{}/.hidden/c.txt", dir), transmute([]u8)string("needle\n"))
-	s, app := start(t)
+	dir      := testkit.temp_folder(t, "plume-folder")
+	_         = os.make_directory_all(fmt.temp("{}/sub", dir))
+	_         = os.make_directory_all(fmt.temp("{}/.hidden", dir))
+	_         = os.write_entire_file(fmt.temp("{}/a.txt", dir), transmute([]u8) string("a needle\nnothing\nneedle again\n"))
+	_         = os.write_entire_file(fmt.temp("{}/sub/b.md", dir), transmute([]u8) string("# Needle\n"))
+	_         = os.write_entire_file(fmt.temp("{}/.hidden/c.txt", dir), transmute([]u8) string("needle\n"))
+	s, app   := start(t)
 	dir_c, _ := strings.clone(dir, context.temp_allocator)
 	folder_set(app, dir_c)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return app.files.file_rows.count >= 2 }, "the tree")
@@ -96,7 +96,9 @@ find_in_files_lists_each_match :: proc(t: ^testing.T) {
 	// a line of the results opens its file at its line
 	at := -1
 	body_lines, _ := strings.split_lines(body, context.temp_allocator)
+
 	for l, i in body_lines { if strings.has_suffix(l, "needle again") { at = i } }
+
 	testing.expect(t, results_go(app, r, at), "the line names a place")
 	session.wait_until(s, app, doc_ready, "the file opens")
 	testing.expect_value(t, doc_primary(current_doc(app)).head.line, 2)
@@ -111,14 +113,14 @@ find_in_files_lists_each_match :: proc(t: ^testing.T) {
 
 @(test)
 the_margin_marks_what_changed_since_the_commit :: proc(t: ^testing.T) {
-	dir := testkit.temp_folder(t, "plume-git")
+	dir  := testkit.temp_folder(t, "plume-git")
 	heap := os.heap_allocator()
 	path := fmt.to_string("{}/f.txt", dir, allocator = heap)
 	defer memory.free(path, heap)
-	_ = os.write_entire_file(path, transmute([]u8)string("one\ntwo\nthree\nfour\n"))
+	_ = os.write_entire_file(path, transmute([]u8) string("one\ntwo\nthree\nfour\n"))
 	git :: proc(dir: string, args: ..string) -> bool {
 		cmd := collections.array_make(string, 8, context.temp_allocator)
-		collections.append_slice(&cmd, []string{"git", "-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid"})
+		collections.append_slice(&cmd, []string {"git", "-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid"})
 		collections.append_slice(&cmd, args)
 		ran := process.run(collections.to_slice(&cmd), {}, context.temp_allocator)
 		return ran.started && ran.code == 0
@@ -126,8 +128,8 @@ the_margin_marks_what_changed_since_the_commit :: proc(t: ^testing.T) {
 	if !git(dir, "init", "-q") { testing.fail_now(t, "git is needed for this test") }
 	git(dir, "add", ".")
 	git(dir, "commit", "-qm", "c")
-	_ = os.write_entire_file(path, transmute([]u8)string("one\nTWO\nthree\nadded\n"))
-	s, app := start(t, []Open_Request{{path = path}})
+	_       = os.write_entire_file(path, transmute([]u8) string("one\nTWO\nthree\nadded\n"))
+	s, app := start(t, []Open_Request {{path = path}})
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { d := current_doc(app); return d != nil && d.marks.runs.count > 0 }, "the marks")
 	d := current_doc(app)
 	testing.expect_value(t, git_mark_at(d, 1), Mark_Kind.Changed)
@@ -175,8 +177,8 @@ recent_files_track_order_and_forget :: proc(t: ^testing.T) {
 	testing.expect(t, action_enabled(app, .Recent), "recent action enabled after add")
 	session.key(s, .O, {.Ctrl, .Shift})
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return ui.palette_is_open(&app.palette) && ui.palette_row_count(&app.palette) >= 2
-	}, "recent palette lists added files")
+			return ui.palette_is_open(&app.palette) && ui.palette_row_count(&app.palette) >= 2
+		}, "recent palette lists added files")
 	src, id, _ := ui.palette_row(&app.palette, 0)
 	testing.expect(t, src == &app.palette_state.sources.recent && id == "/tmp/first.txt", "most recent file is first")
 	session.key(s, .Escape)
@@ -190,19 +192,19 @@ recent_files_track_order_and_forget :: proc(t: ^testing.T) {
 
 @(test)
 workspace_watch_refreshes_on_external_file_creation :: proc(t: ^testing.T) {
-	dir := testkit.temp_folder(t, "plume-watch")
-	_ = os.write_entire_file(fmt.temp("{}/initial.txt", dir), transmute([]u8)string("hello\n"))
+	dir    := testkit.temp_folder(t, "plume-watch")
+	_       = os.write_entire_file(fmt.temp("{}/initial.txt", dir), transmute([]u8) string("hello\n"))
 	s, app := start(t)
 	app.watch_in_tests = true
 	workspace_watch_start(app)
 	folder_set(app, dir)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return app.workspace_watch.armed_gen.load(.Acquire) > 0
-	}, "workspace watcher armed")
+			return app.workspace_watch.armed_gen.load(.Acquire) > 0
+		}, "workspace watcher armed")
 
-	_ = os.write_entire_file(fmt.temp("{}/external_new.txt", dir), transmute([]u8)string("created\n"))
+	_ = os.write_entire_file(fmt.temp("{}/external_new.txt", dir), transmute([]u8) string("created\n"))
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return app.workspace_watch_events > 0
-	}, "workspace watch noticed external file creation")
+			return app.workspace_watch_events > 0
+		}, "workspace watch noticed external file creation")
 	testing.expect(t, app.workspace_watch_events > 0, "workspace watch posted refresh event")
 }

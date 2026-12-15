@@ -10,7 +10,7 @@ i18n :: #import "trame:i18n"
 #import "trame:ui"
 
 Ruler_Field :: struct {
-	field: ui.Token_Field,
+	field:  ui.Token_Field,
 	parent: ui.Key,
 	build, version, generation: u64,
 	saved: string,
@@ -32,6 +32,7 @@ ruler_clear :: proc(f: ^Ruler_Field) {
 
 ruler_cancel :: proc(f: ^Ruler_Field) -> bool {
 	if f.parent == 0 || !ui.key_pressed_peek(.Escape) { return false }
+
 	for b := ui.box_from_key(ui.focus_key()); b != nil; b = b.parent {
 		if b.key == f.parent {
 			ruler_clear(f)
@@ -39,6 +40,7 @@ ruler_cancel :: proc(f: ^Ruler_Field) -> bool {
 			return ui.key_press(.Escape)
 		}
 	}
+
 	return false
 }
 
@@ -46,51 +48,54 @@ ruler_sync :: proc(app: ^App, own_write: bool) {
 	f := &app.ruler_field
 	if f.version == app.prefs.version && f.build != 0 { return }
 	f.version = app.prefs.version
-	raw := config.string_of(&app.prefs, RULERS_PREF)
+	raw      := config.string_of(&app.prefs, RULERS_PREF)
 	if raw == f.saved { return }
 	if !own_write { ruler_clear(f) }
 	heap := os.heap_allocator()
 	collections.destroy(&f.items)
 	memory.free(f.saved, heap)
 	f.saved, _ = strings.clone(raw, heap)
-	parts, _ := strings.split(f.saved, ",", context.temp_allocator)
-	f.items = collections.array_make(ui.Token_Item, 0, heap)
+	parts, _  := strings.split(f.saved, ",", context.temp_allocator)
+	f.items    = collections.array_make(ui.Token_Item, 0, heap)
+
 	for part, i in parts {
 		if ruler_column(part) > 0 {
-			collections.append(&f.items, ui.Token_Item{id = u64(i + 1), text = strings.trim_space(part)})
+			collections.append(&f.items, ui.Token_Item {id = u64(i + 1), text = strings.trim_space(part)})
 		}
 	}
 }
 
 ruler_control :: proc(user: rawptr, name: string, em: f32) {
-	app := (^App)(user)
-	f := &app.ruler_field
+	app   := (^App)(user)
+	f     := &app.ruler_field
 	build := ui.current_state().build_index
 	if f.build + 1 < build { ruler_clear(f) }
 	ruler_sync(app, false)
 	f.parent, f.build = ui.parent_box().key, build
 	result := ui.token_field(fmt.temp("###rulers-{}", f.generation), &f.field, collections.to_slice(&f.items), {
-		name = i18n.tr("Ruler column"),
-		remove_label = i18n.tr("Remove ruler at column"),
-		overflow_label = i18n.tr("Enter up to 128 columns and 8192 bytes at a time."),
-		validate = proc(text: string) -> string {
-			if ruler_column(text) == 0 { return i18n.tr("Enter a positive integer.") }
-			return ""
-		},
-	})
+			name         = i18n.tr("Ruler column"),
+			remove_label = i18n.tr("Remove ruler at column"),
+			overflow_label = i18n.tr("Enter up to 128 columns and 8192 bytes at a time."),
+			validate = proc(text: string) -> string {
+				if ruler_column(text) == 0 { return i18n.tr("Enter a positive integer.") }
+				return ""
+			},
+		})
 	if result.remove == 0 && len(result.candidates) == 0 { return }
 
 	// The ID indexes the original parts, including ignored ones. Remove only this occurrence.
 	parts, _ := strings.split(f.saved, ",", context.temp_allocator)
-	out := collections.array_make(string, 0, context.temp_allocator)
+	out      := collections.array_make(string, 0, context.temp_allocator)
 	if f.saved != "" {
 		for part, i in parts {
 			if u64(i + 1) != result.remove { collections.append(&out, part) }
 		}
 	}
+
 	for item in result.candidates {
 		if item.reason == "" { collections.append(&out, item.text) }
 	}
+
 	value := strings.join(collections.to_slice(&out), ",", context.temp_allocator) or { return }
 	if value != f.saved {
 		pref_set_string(app, name, value)

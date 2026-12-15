@@ -5,11 +5,11 @@
 
 licence :: #import "trame:licence"
 
-PRODUCT :: licence.Product{
-	name           = "plume",
-	title          = "Plume",
-	version_tag    = "PLUME1",
-	sign_context   = "plume-licence-v1\n",
+PRODUCT :: licence.Product {
+	name         = "plume",
+	title        = "Plume",
+	version_tag  = "PLUME1",
+	sign_context = "plume-licence-v1\n",
 	file_extension = ".plumelicence",
 	public_key     = "knAh4L4O-6ztaVjqgXNx4fLq3H__CLL1oIGg0AMHTKs",
 	// (the development pair: its seed is public on purpose, plumetool's dev_seed)

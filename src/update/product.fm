@@ -5,7 +5,7 @@
 
 update :: #import "trame:update"
 
-PRODUCT :: update.Product{
+PRODUCT :: update.Product {
 	name         = "plume",
 	sign_context = "plume-update-v1\n",
 	public_key   = "6KFjdY-d0PrkD3CYmEmg2-FjQv1IoyQGJpVKSQbzUeE",

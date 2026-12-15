@@ -20,11 +20,11 @@ text :: #import "text"
 
 @(test)
 a_recipe_runs_and_its_error_opens :: proc(t: ^testing.T) {
-	dir := testkit.temp_folder(t, "plume-recipes")
-	_ = os.make_directory_all(fmt.temp("{}/.plume", dir))
-	_ = os.make_directory_all(fmt.temp("{}/src", dir))
-	_ = os.write_entire_file(fmt.temp("{}/src/main.odin", dir), transmute([]u8)string("package main\n\nmain :: proc() {\n\tx := y\n}\n"))
-	_ = os.write_entire_file(fmt.temp("{}/.plume/recipes", dir), transmute([]u8)string("check   An error, as Odin says it\n\techo 'src/main.odin(4:7) Error: Undeclared name: y'\n\texit 1\n"))
+	dir    := testkit.temp_folder(t, "plume-recipes")
+	_       = os.make_directory_all(fmt.temp("{}/.plume", dir))
+	_       = os.make_directory_all(fmt.temp("{}/src", dir))
+	_       = os.write_entire_file(fmt.temp("{}/src/main.odin", dir), transmute([]u8) string("package main\n\nmain :: proc() {\n\tx := y\n}\n"))
+	_       = os.write_entire_file(fmt.temp("{}/.plume/recipes", dir), transmute([]u8) string("check   An error, as Odin says it\n\techo 'src/main.odin(4:7) Error: Undeclared name: y'\n\texit 1\n"))
 	s, app := start(t)
 	dir_clone, _ := strings.clone(dir, context.temp_allocator)
 	folder_set(app, dir_clone)
@@ -45,14 +45,16 @@ a_recipe_runs_and_its_error_opens :: proc(t: ^testing.T) {
 	close_tab(app, d)
 	session.frames(s, 2)
 	sh_list := collections.to_slice(&app.shells.list)
-	sh := sh_list[len(sh_list) - 1]
-	v := terminal.view(sh.t)
-	row := -1
-	for y in 0 ..< v.rows { if strings.contains(terminal.row_text(sh.t, y), "main.odin(4:7)") { row = y } }
+	sh      := sh_list[len(sh_list) - 1]
+	v       := terminal.view(sh.t)
+	row     := -1
+
+	for y in 0..<v.rows { if strings.contains(terminal.row_text(sh.t, y), "main.odin(4:7)") { row = y } }
+
 	testing.expect(t, row >= 0, "the row of the error is shown")
 	if row < 0 { return }
 	col := strings.index_string(terminal.row_text(sh.t, row), "main.odin")
-	at := v.origin + {(f32(col) + 2.5) * v.metrics.cell_w, (f32(row) + 0.5) * v.metrics.cell_h}
+	at  := v.origin + {(f32(col) + 2.5) * v.metrics.cell_w, (f32(row) + 0.5) * v.metrics.cell_h}
 	session.event(s, {kind = .Mouse_Press, button = .Left, pos = at, mods = {.Ctrl}, buttons = {.Left}})
 	session.event(s, {kind = .Mouse_Release, button = .Left, pos = at, mods = {.Ctrl}})
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { d := current_doc(app); return d != nil && strings.has_suffix(d.path, "main.odin") && doc_ready(s, app) }, "Ctrl and a click open the file")
@@ -66,16 +68,16 @@ a_recipe_runs_and_its_error_opens :: proc(t: ^testing.T) {
 @(test)
 a_run_s_error_is_a_hint_in_its_file :: proc(t: ^testing.T) {
 	dir := testkit.temp_folder(t, "plume-hints")
-	_ = os.make_directory_all(fmt.temp("{}/.plume", dir))
-	_ = os.make_directory_all(fmt.temp("{}/src", dir))
+	_    = os.make_directory_all(fmt.temp("{}/.plume", dir))
+	_    = os.make_directory_all(fmt.temp("{}/src", dir))
 	main_path := fmt.temp("{}/src/main.odin", dir)
-	_ = os.write_entire_file(main_path, transmute([]u8)string("package main\n\nmain :: proc() {\n\tx := nmae\n}\n"))
+	_ = os.write_entire_file(main_path, transmute([]u8) string("package main\n\nmain :: proc() {\n\tx := nmae\n}\n"))
 	// (the compiler's output from a file: cmd.exe's echo keeps quotes and reads ^ as an escape, so the recipe prints it
 	// with the system's own command)
-	_ = os.write_entire_file(fmt.temp("{}/out.txt", dir), transmute([]u8)string("src/main.odin(4:7) Error: Undeclared name: nmae\n\tx := nmae\n\t     ^~~~\n"))
-	show := target.OS == .Windows ? "type out.txt" : "cat out.txt"
-	_ = os.write_entire_file(fmt.temp("{}/.plume/recipes", dir), transmute([]u8)fmt.temp("check\n\t{}\n\texit 1\n", show))
-	s, app := start(t, []Open_Request{{path = main_path}})
+	_       = os.write_entire_file(fmt.temp("{}/out.txt", dir), transmute([]u8) string("src/main.odin(4:7) Error: Undeclared name: nmae\n\tx := nmae\n\t     ^~~~\n"))
+	show   := target.OS == .Windows ?"type out.txt": "cat out.txt"
+	_       = os.write_entire_file(fmt.temp("{}/.plume/recipes", dir), transmute([]u8) fmt.temp("check\n\t{}\n\texit 1\n", show))
+	s, app := start(t, []Open_Request {{path = main_path}})
 	session.wait_until(s, app, doc_ready, "the file")
 	dir_clone, _ := strings.clone(dir, context.temp_allocator)
 	folder_set(app, dir_clone)
@@ -93,26 +95,26 @@ a_run_s_error_is_a_hint_in_its_file :: proc(t: ^testing.T) {
 	ui.use(&app.main.state)
 	c := ui.box_from_key(app.editor_key)
 	if !testing.expect(t, c != nil, "the text's box") { return }
-	v := &d.view
-	l := text.line(d.version, 3)
+	v  := &d.view
+	l  := text.line(d.version, 3)
 	at := c.rect.min + {v.pad + (f32(text.cells_at(l, 7, v.tab)) + 0.5) * v.cell, v.pad + (f32(vrow_of_line(d, 3)) + 0.5) * v.line_h}
 	session.move(s, at)
 	session.advance(s, HINT_TIP_MS + 100)
 	testing.expect(t, session.find(s, "hint_tip") != nil, "the hint's tooltip")
 	// an edit above moves it; an edit on its line takes it away
 	// (through doc_apply, every edit's way: the run's terminal may hold the keyboard)
-	above := [1]text.Edit{{from = {1, 0}, to = {1, 0}, text = "\n"}}
+	above := [1]text.Edit {{from = {1, 0}, to = {1, 0}, text = "\n"}}
 	testing.expect(t, doc_apply(d, above[:], .Insert), "an edit above")
 	testing.expect_value(t, collections.to_slice(&d.hints)[0].line, 4)
-	on_line := [1]text.Edit{{from = {4, 1}, to = {4, 1}, text = "y"}}
+	on_line := [1]text.Edit {{from = {4, 1}, to = {4, 1}, text = "y"}}
 	testing.expect(t, doc_apply(d, on_line[:], .Insert), "an edit on its line")
 	testing.expect_value(t, d.hints.count, 0)
 }
 
 @(test)
 terminal_below_editor :: proc(t: ^testing.T) {
-	path := write_file(t, "terminal.fm", transmute([]u8)string("main :: proc() {}\n"))
-	s, app := start(t, []Open_Request{{path = path}})
+	path   := write_file(t, "terminal.fm", transmute([]u8) string("main :: proc() {}\n"))
+	s, app := start(t, []Open_Request {{path = path}})
 	session.wait_until(s, app, doc_ready, "editor ready")
 	d := current_doc(app)
 	files_show(app)
@@ -121,8 +123,8 @@ terminal_below_editor :: proc(t: ^testing.T) {
 	session.event(s, {kind = .Key_Press, char = 'ù', mods = {.Ctrl}})
 	session.frames(s, 5)
 	if !terminal_is_open(app) { testing.expect(t, false, "Ctrl+ù opens the terminal"); return }
-	files := session.get(s, "files")
-	grid := session.get(s, "term_box")
+	files  := session.get(s, "files")
+	grid   := session.get(s, "term_box")
 	editor := session.get(s, "text100")
 	testing.expect(t, files.rect.max.y >= grid.rect.max.y && files.rect.min.x >= grid.rect.max.x, "the terminal leaves the file tree full height")
 	testing.expect(t, editor.rect.max.y <= grid.rect.min.y, "terminal below the editor")
@@ -142,34 +144,34 @@ terminal_below_editor :: proc(t: ^testing.T) {
 @(test)
 terminal_tabs_keep_processes_while_hidden :: proc(t: ^testing.T) {
 	if target.OS != .Linux { return }
-	path := write_file(t, "terminal.fm", transmute([]u8)string("main :: proc() {\n\t// Run a command in the terminal below.\n}\n"))
-	s, app := start(t, []Open_Request{{path = path}})
+	path   := write_file(t, "terminal.fm", transmute([]u8) string("main :: proc() {\n\t// Run a command in the terminal below.\n}\n"))
+	s, app := start(t, []Open_Request {{path = path}})
 	session.wait_until(s, app, doc_ready, "the file")
 	folder_set(app, filepath.parent(current_doc(app).path))
 
 	session.key(s, .Grave, {.Ctrl})
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return app.shells.list.count == 1 && app.shells.group.focused == app.shells.list.data[0].t &&
+			return app.shells.list.count == 1 && app.shells.group.focused == app.shells.list.data[0].t &&
 			terminal.state(app.shells.list.data[0].t) == .Running
-	}, "the first shell")
-	first := app.shells.list.data[0]
+		}, "the first shell")
+	first     := app.shells.list.data[0]
 	first_pid := terminal.pid(first.t)
 	terminal.write(first.t, "cd /; printf 'FIRST_%s\\n' READY\n")
 	session.wait_until(s, first, proc(s: ^session.Session, sh: ^Shell) -> bool {
-		return strings.contains(terminal.text(sh.t), "FIRST_READY")
-	}, "output from the first shell")
+			return strings.contains(terminal.text(sh.t), "FIRST_READY")
+		}, "output from the first shell")
 
 	session.click(s, "terminal_tab_new")
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return app.shells.list.count == 2 && app.shells.active == 1 && terminal.state(app.shells.list.data[1].t) == .Running
-	}, "the second shell from the + button")
-	second := app.shells.list.data[1]
+			return app.shells.list.count == 2 && app.shells.active == 1 && terminal.state(app.shells.list.data[1].t) == .Running
+		}, "the second shell from the + button")
+	second     := app.shells.list.data[1]
 	second_pid := terminal.pid(second.t)
 	testing.expect(t, first_pid != second_pid, "the tabs have separate processes")
 	terminal.write(second.t, "printf 'SECOND_%s\\n' READY\n")
 	session.wait_until(s, second, proc(s: ^session.Session, sh: ^Shell) -> bool {
-		return strings.contains(terminal.text(sh.t), "SECOND_READY")
-	}, "output from the second shell")
+			return strings.contains(terminal.text(sh.t), "SECOND_READY")
+		}, "output from the second shell")
 
 	session.click_text(s, first.title)
 	testing.expect_value(t, app.shells.active, 0)
@@ -181,13 +183,13 @@ terminal_tabs_keep_processes_while_hidden :: proc(t: ^testing.T) {
 	testing.expect_value(t, app.main.state.focus_key, app.editor_key)
 	terminal.write(first.t, "seq 30; printf 'CWD:<%s>\\n' \"$PWD\"\n")
 	session.wait_until(s, first, proc(s: ^session.Session, sh: ^Shell) -> bool {
-		return strings.contains(terminal.text(sh.t), "CWD:</>")
-	}, "the first shell keeps running in its changed directory while hidden")
+			return strings.contains(terminal.text(sh.t), "CWD:</>")
+		}, "the first shell keeps running in its changed directory while hidden")
 
 	session.event(s, {kind = .Key_Press, char = 'ù', mods = {.Ctrl}})
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return terminal_is_open(app) && app.shells.group.focused == app.shells.list.data[0].t
-	}, "Ctrl+ù opens and focuses the same tab")
+			return terminal_is_open(app) && app.shells.group.focused == app.shells.list.data[0].t
+		}, "Ctrl+ù opens and focuses the same tab")
 	testing.expect_value(t, app.shells.active, 0)
 	testing.expect_value(t, terminal.pid(first.t), first_pid)
 	testing.expect_value(t, terminal.pid(second.t), second_pid)
@@ -202,8 +204,8 @@ terminal_tabs_keep_processes_while_hidden :: proc(t: ^testing.T) {
 	testing.expect(t, terminal_is_open(app) && app.shells.group.focused == first.t, "Focus Terminal reopens the same tab")
 	action_run(app, .New_Terminal)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return app.shells.list.count == 3 && app.shells.active == 2 && terminal.state(app.shells.list.data[2].t) == .Running
-	}, "the new terminal command")
+			return app.shells.list.count == 3 && app.shells.active == 2 && terminal.state(app.shells.list.data[2].t) == .Running
+		}, "the new terminal command")
 
 	session.click(s, "terminal_tab_close")
 	testing.expect_value(t, app.shells.list.count, 2)
@@ -212,22 +214,22 @@ terminal_tabs_keep_processes_while_hidden :: proc(t: ^testing.T) {
 	testing.expect_value(t, app.shells.list.count, 1)
 	testing.expect(t, app.shells.group.focused == first.t, "the remaining terminal takes focus")
 	session.wait_until(s, second_pid, proc(s: ^session.Session, pid: int) -> bool {
-		return !os.exists(fmt.temp("/proc/{}", pid))
-	}, "the explicitly closed second shell exits")
+			return !os.exists(fmt.temp("/proc/{}", pid))
+		}, "the explicitly closed second shell exits")
 	session.click(s, "terminal_tab_close")
 	testing.expect_value(t, app.shells.list.count, 0)
 	testing.expect(t, !terminal_is_open(app), "closing the last tab hides the panel")
 	testing.expect_value(t, app.main.state.focus_key, app.editor_key)
 	session.wait_until(s, first_pid, proc(s: ^session.Session, pid: int) -> bool {
-		return !os.exists(fmt.temp("/proc/{}", pid))
-	}, "the explicitly closed first shell exits")
+			return !os.exists(fmt.temp("/proc/{}", pid))
+		}, "the explicitly closed first shell exits")
 }
 
 // Explicit Focus Terminal (Ctrl+Shift+`), Focus Editor, Toggle Terminal, and mouse clicks between editor and terminal.
 @(test)
 focus_terminal_focus_editor_toggle_and_clicks :: proc(t: ^testing.T) {
-	path := write_file(t, "focus_cmd.c", transmute([]u8)string("abc\n"))
-	s, app := start(t, []Open_Request{{path = path}})
+	path   := write_file(t, "focus_cmd.c", transmute([]u8) string("abc\n"))
+	s, app := start(t, []Open_Request {{path = path}})
 	session.wait_until(s, app, doc_ready, "the file")
 	session.frames(s, 3)
 
@@ -275,8 +277,8 @@ focus_terminal_focus_editor_toggle_and_clicks :: proc(t: ^testing.T) {
 	testing.expect(t, ui.focus_key() == app.editor_key, "Focus Editor focuses editor")
 
 	// Clicking inside the terminal focuses the terminal again.
-	sh := collections.to_slice(&app.shells.list)[0]
-	tv := terminal.view(sh.t)
+	sh      := collections.to_slice(&app.shells.list)[0]
+	tv      := terminal.view(sh.t)
 	term_pt := (tv.rect.min + tv.rect.max) * 0.5
 	session.event(s, {kind = .Mouse_Press, button = .Left, pos = term_pt, buttons = {.Left}})
 	session.event(s, {kind = .Mouse_Release, button = .Left, pos = term_pt})

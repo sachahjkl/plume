@@ -17,22 +17,24 @@ text :: #import "text"
 @(private = "file")
 step_until :: proc(app: ^App, done: proc(app: ^App) -> bool) -> bool {
 	start_tick := time.monotonic_now()
+
 	for !done(app) {
 		if time.monotonic_since(start_tick) > 10 * time.Second { return false }
 		app_step(app)
 		platform.precise_sleep(time.Millisecond)
 	}
+
 	return true
 }
 
 @(test)
 folder_open_restores_unsaved_tabs :: proc(t: ^testing.T) {
-	saved := testkit.temp_folder(t, "plume-saved-root")
-	explicit := testkit.temp_folder(t, "plume-explicit-root")
-	dir := testkit.temp_folder(t, "plume-folder-session")
-	file := write_file(t, "arrived.txt", transmute([]u8)string("one\ntwo\n"))
+	saved     := testkit.temp_folder(t, "plume-saved-root")
+	explicit  := testkit.temp_folder(t, "plume-explicit-root")
+	dir       := testkit.temp_folder(t, "plume-folder-session")
+	file      := write_file(t, "arrived.txt", transmute([]u8) string("one\ntwo\n"))
 	workspace := parse_place(explicit)
-	incoming := parse_place(fmt.temp("{}:2:2", file))
+	incoming  := parse_place(fmt.temp("{}:2:2", file))
 	{
 		app := app_open({headless = true, session_dir = dir})
 		if !testing.expect(t, app != nil, "the fixture window opens") { return }
@@ -42,37 +44,37 @@ folder_open_restores_unsaved_tabs :: proc(t: ^testing.T) {
 		doc := doc_untitled(app)
 		insert_text(app, doc, "unsaved draft", .Insert)
 	}
-	app := app_open({paths = []Open_Request{workspace}, headless = true, session_dir = dir})
+	app := app_open({paths = []Open_Request {workspace}, headless = true, session_dir = dir})
 	if !testing.expect(t, app != nil, "the folder opens") { return }
 	defer app_close(app)
 	testing.expect(t, app.session.reading && files_shown(app), "the explicit folder opens while the session is read")
-	message := app_message_make("", []Open_Request{incoming}, false)
-	app_message(app, transmute([]u8)message)
+	message := app_message_make("", []Open_Request {incoming}, false)
+	app_message(app, transmute([]u8) message)
 	if !testing.expect(t, step_until(app, proc(app: ^App) -> bool {
-		return !app.session.reading && app.docs.count == 2 &&
-			app.docs.data[0].state == .Ready && app.docs.data[1].state == .Ready
-	}), "the session and the incoming file are ready") { return }
+				return !app.session.reading && app.docs.count == 2 &&
+				app.docs.data[0].state == .Ready && app.docs.data[1].state == .Ready
+			}), "the session and the incoming file are ready") {return}
 	testing.expect_value(t, app.folder, path_clean(explicit))
 	restored, opened := app.docs.data[0], app.docs.data[1]
 	testing.expect(t, restored.path == "" && doc_edited(restored), "the untitled tab keeps its edits")
 	testing.expect_value(t, whole(restored), "unsaved draft")
 	testing.expect_value(t, opened.path, path_clean(file))
-	testing.expect_value(t, doc_primary(opened).head, text.Pos{1, 1})
+	testing.expect_value(t, doc_primary(opened).head, text.Pos {1, 1})
 }
 
 @(test)
 the_session_keeps_the_tabs_and_their_unsaved_text :: proc(t: ^testing.T) {
-	saved := write_file(t, "saved.txt", transmute([]u8)string("first line\nsecond line\n"))
-	edited := write_file(t, "edited.txt", transmute([]u8)string("as on the disk\n"))
-	dir := testkit.temp_folder(t, "plume-session")
-	heap := os.heap_allocator()
+	saved  := write_file(t, "saved.txt", transmute([]u8) string("first line\nsecond line\n"))
+	edited := write_file(t, "edited.txt", transmute([]u8) string("as on the disk\n"))
+	dir    := testkit.temp_folder(t, "plume-session")
+	heap   := os.heap_allocator()
 	{
-		app := app_open({paths = []Open_Request{{path = saved, line = 2, col = 3}, {path = edited}}, headless = true, size = {900, 640}})
+		app := app_open({paths = []Open_Request {{path = saved, line = 2, col = 3}, {path = edited}}, headless = true, size = {900, 640}})
 		app.session.dir, _ = strings.clone(dir, heap)
 		ok := step_until(app, proc(app: ^App) -> bool {
-			docs := collections.to_slice(&app.docs)
-			return len(docs) == 2 && docs[0].state == .Ready && docs[1].state == .Ready
-		})
+				docs := collections.to_slice(&app.docs)
+				return len(docs) == 2 && docs[0].state == .Ready && docs[1].state == .Ready
+			})
 		testing.expect(t, ok, "both files are read")
 		e := doc_by_path(app, edited)
 		insert_text(app, e, "typed, never saved ", .Insert)
@@ -90,22 +92,26 @@ the_session_keeps_the_tabs_and_their_unsaved_text :: proc(t: ^testing.T) {
 	session_read_ask(app)
 	testing.cleanup(t, proc(p: rawptr) { app_close((^App)(p)) }, app)
 	s := session.attach(t, {win = app.main.win, state = &app.main.state, renderer = &app.shared.r, user = app, allocator = heap,
-		frame = proc(user: rawptr) { app_step((^App)(user)) }})
+			frame = proc(user: rawptr) { app_step((^App)(user)) } })
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		docs := collections.to_slice(&app.docs)
-		if len(docs) != 3 { return false }
-		for d in docs { if d.state != .Ready { return false } }
-		return true
-	}, "the three tabs, read")
+			docs := collections.to_slice(&app.docs)
+			if len(docs) != 3 { return false }
+
+			for d in docs { if d.state != .Ready { return false } }
+
+			return true
+		}, "the three tabs, read")
 	e := doc_by_path(app, edited)
 	testing.expect(t, e != nil && doc_edited(e), "the edited tab holds its edits")
 	if e != nil { testing.expect_value(t, text.line(e.version, 0), "typed, never saved as on the disk") }
 	var_u: ^Doc
+
 	for d in collections.to_slice(&app.docs) { if d.path == "" { var_u = d } }
+
 	testing.expect(t, var_u != nil && text.line(var_u.version, 0) == "a text with no file", "the text with no file is back")
 	sv := doc_by_path(app, saved)
 	testing.expect(t, sv != nil && !doc_edited(sv), "the saved tab is as its file")
-	if sv != nil { testing.expect_value(t, doc_primary(sv).head, text.Pos{1, 2}) }
+	if sv != nil { testing.expect_value(t, doc_primary(sv).head, text.Pos { 1, 2 }) }
 }
 
 // A first run on these files, an edit in each and in a new text, then its end (the session written); the next start
@@ -117,9 +123,10 @@ two_runs :: proc(t: ^testing.T, dir: string, paths: []Open_Request, edit: proc(a
 		app := app_open({paths = paths, headless = true, size = {900, 640}})
 		app.session.dir, _ = strings.clone(dir, heap)
 		ok := step_until(app, proc(app: ^App) -> bool {
-			for d in collections.to_slice(&app.docs) { if d.state != .Ready { return false } }
-			return true
-		})
+				for d in collections.to_slice(&app.docs) { if d.state != .Ready { return false } }
+
+				return true
+			})
 		testing.expect(t, ok, "the files are read")
 		edit(app)
 		app_close(app)
@@ -130,13 +137,15 @@ two_runs :: proc(t: ^testing.T, dir: string, paths: []Open_Request, edit: proc(a
 	session_read_ask(app)
 	testing.cleanup(t, proc(p: rawptr) { app_close((^App)(p)) }, app)
 	s := session.attach(t, {win = app.main.win, state = &app.main.state, renderer = &app.shared.r, user = app, allocator = heap,
-		frame = proc(user: rawptr) { app_step((^App)(user)) }})
+			frame = proc(user: rawptr) { app_step((^App)(user)) } })
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		docs := collections.to_slice(&app.docs)
-		if len(docs) == 0 { return false }
-		for d in docs { if d.state != .Ready { return false } }
-		return true
-	}, "the tabs, read")
+			docs := collections.to_slice(&app.docs)
+			if len(docs) == 0 { return false }
+
+			for d in docs { if d.state != .Ready { return false } }
+
+			return true
+		}, "the tabs, read")
 	return s, app
 }
 
@@ -144,20 +153,25 @@ two_runs :: proc(t: ^testing.T, dir: string, paths: []Open_Request, edit: proc(a
 the_session_keeps_every_byte_and_the_encoding :: proc(t: ^testing.T) {
 	// UTF-8 with a character across the 16 KB a start is guessed from; Latin-1 whose start is ASCII alone
 	b := strings.builder_make(0, context.temp_allocator)
-	for _ in 0 ..< 16383 { strings.builder_write_byte(&b, 'a') }
+
+	for _ in 0..<16383 { strings.builder_write_byte(&b, 'a') }
+
 	strings.builder_write_string(&b, "é\nend\n")
-	utf := write_file(t, "utf.txt", transmute([]u8)strings.to_string(&b))
+	utf := write_file(t, "utf.txt", transmute([]u8) strings.to_string(&b))
 	strings.clear(&b)
-	for _ in 0 ..< 16500 { strings.builder_write_byte(&b, 'b') }
+
+	for _ in 0..<16500 { strings.builder_write_byte(&b, 'b') }
+
 	strings.builder_write_string(&b, "\ncaf\xe9\n")
-	latin := write_file(t, "latin.txt", transmute([]u8)strings.to_string(&b))
-	dir := testkit.temp_folder(t, "plume-session-bytes")
-	s, app := two_runs(t, dir, []Open_Request{{path = utf}, {path = latin}}, proc(app: ^App) {
-		for d in collections.to_slice(&app.docs) { insert_text(app, d, "x", .Insert) }
-		u := doc_untitled(app)
-		insert_text(app, u, "a nul \x00 and \xff kept", .Insert)
-	})
-	_ = s
+	latin := write_file(t, "latin.txt", transmute([]u8) strings.to_string(&b))
+	dir   := testkit.temp_folder(t, "plume-session-bytes")
+	s, app := two_runs(t, dir, []Open_Request { { path = utf }, { path = latin } }, proc(app: ^App) {
+			for d in collections.to_slice(&app.docs) { insert_text(app, d, "x", .Insert) }
+
+			u := doc_untitled(app)
+			insert_text(app, u, "a nul \x00 and \xff kept", .Insert)
+		})
+	_     = s
 	u, l := doc_by_path(app, utf), doc_by_path(app, latin)
 	if !testing.expect(t, u != nil && l != nil, "both files are back") { return }
 	testing.expect_value(t, u.encoding, text.Encoding.Utf8)
@@ -165,7 +179,9 @@ the_session_keeps_every_byte_and_the_encoding :: proc(t: ^testing.T) {
 	testing.expect_value(t, text.line(u.version, 0)[16384:], "é")
 	testing.expect_value(t, text.line(l.version, 1), "café")
 	n: ^Doc
+
 	for d in collections.to_slice(&app.docs) { if d.path == "" { n = d } }
+
 	testing.expect(t, n != nil && text.line(n.version, 0) == "a nul \x00 and \xff kept", "the new text, every byte")
 }
 
@@ -174,15 +190,15 @@ session_test_shared_path: string
 
 @(test)
 a_file_changed_since_the_session_is_not_written_over :: proc(t: ^testing.T) {
-	path := write_file(t, "f.txt", transmute([]u8)string("first\n"))
+	path := write_file(t, "f.txt", transmute([]u8) string("first\n"))
 	session_test_shared_path = path
 	dir := testkit.temp_folder(t, "plume-session-changed")
-	s, app := two_runs(t, dir, []Open_Request{{path = path}}, proc(app: ^App) {
-		insert_text(app, collections.to_slice(&app.docs)[0], "mine ", .Insert)
-	}, proc(t: ^testing.T) {
-		testing.expect(t, os.write_entire_file(session_test_shared_path, transmute([]u8)string("theirs\n")) == .None, "another program writes it")
-		_ = test_bump_mtime(session_test_shared_path, 10)
-	})
+	s, app := two_runs(t, dir, []Open_Request { { path = path } }, proc(app: ^App) {
+			insert_text(app, collections.to_slice(&app.docs)[0], "mine ", .Insert)
+		}, proc(t: ^testing.T) {
+			testing.expect(t, os.write_entire_file(session_test_shared_path, transmute([]u8) string("theirs\n")) == .None, "another program writes it")
+			_ = test_bump_mtime(session_test_shared_path, 10)
+		})
 	d := doc_by_path(app, path)
 	if !testing.expect(t, d != nil, "the tab is back") { return }
 	testing.expect(t, d.disk_changed, "the person is told")

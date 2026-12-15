@@ -11,13 +11,13 @@ syntax :: #import "trame:syntax"
 #import "trame:ui"
 text :: #import "text"
 
-TEXT_MENU        :: "plume_text_menu"
-OPEN_WITH_MENU   :: "plume_open_with_menu"
-LANGUAGE_MENU    :: "plume_language_menu"
-ENCODING_MENU    :: "plume_encoding_menu"
+TEXT_MENU :: "plume_text_menu"
+OPEN_WITH_MENU :: "plume_open_with_menu"
+LANGUAGE_MENU :: "plume_language_menu"
+ENCODING_MENU :: "plume_encoding_menu"
 LINE_ENDING_MENU :: "plume_line_ending_menu"
 INDENTATION_MENU :: "plume_indentation_menu"
-MENU_WIDTH_EM    :: 17
+MENU_WIDTH_EM :: 17
 
 // Opens a dedicated scoped picker anchored above its status bar button (toggles closed if already open).
 picker_open :: proc(app: ^App, menu_id: string, anchor_key: ui.Key) {
@@ -73,6 +73,7 @@ picker_menus_build :: proc(app: ^App, em: f32) {
 			d.has_language = false
 			focus_editor(app)
 		}
+
 		for l in syntax.LANGUAGES {
 			if !l.highlight && l.label != "Markdown" { continue }
 			if ui.menu_item(l.label, checked = d.has_language && d.language.label == l.label).clicked {
@@ -83,6 +84,7 @@ picker_menus_build :: proc(app: ^App, em: f32) {
 	}
 	if ui.menu(ENCODING_MENU, em * 14) {
 		ui.menu_heading(i18n.tr("Encoding"))
+
 		for name, e in text.ENCODING_NAMES {
 			if ui.menu_item(name, checked = d.encoding == e).clicked {
 				doc_set_encoding(app, d, e)
@@ -92,6 +94,7 @@ picker_menus_build :: proc(app: ^App, em: f32) {
 	}
 	if ui.menu(LINE_ENDING_MENU, em * 11) {
 		ui.menu_heading(i18n.tr("Line ending"))
+
 		for name, e in text.ENDING_NAMES {
 			if ui.menu_item(name, checked = d.ending == e).clicked {
 				doc_set_ending(app, d, e)
@@ -115,14 +118,16 @@ picker_menus_build :: proc(app: ^App, em: f32) {
 		ui.menu_separator()
 		ui.menu_heading(i18n.tr("Tab width"))
 		cur_w := d_tab(app, d)
-		for w in ([3]int{2, 4, 8}) {
+
+		for w in ([3]int { 2, 4, 8 }) {
 			if ui.menu_item(fmt.temp(i18n.tr("Tab width: {}"), w), checked = cur_w == w).clicked {
-				d.tab_width = w
+				d.tab_width  = w
 				d.view.dirty = true
 				pref_set_string(app, "editor.tab_width", fmt.temp("{}", w))
 				focus_editor(app)
 			}
 		}
+
 		ui.menu_separator()
 		if ui.menu_item(i18n.tr("Convert indentation to spaces")).clicked {
 			convert_indentation(app, d, true)
@@ -136,7 +141,7 @@ picker_menus_build :: proc(app: ^App, em: f32) {
 }
 
 item :: proc(app: ^App, a: Action) {
-	c := ACTIONS[a]
+	c   := ACTIONS[a]
 	sig := ui.menu_item(i18n.tr(c.label), ui.command_shortcut(c), disabled = !action_enabled(app, a), icon = c.icon)
 	ui.act_command(sig.box, c.id)
 	if sig.clicked { action_run(app, a) }
@@ -150,8 +155,8 @@ clip_item :: proc(app: ^App, label, id: string, cut: bool) {
 	sig := ui.menu_item(label, "", disabled = cut && !doc_writable(d))
 	if !sig.clicked { return }
 	switch id {
-	case "cut":   copy_selection(app, d, true)
-	case "copy":  copy_selection(app, d, false)
+	case "cut": copy_selection(app, d, true)
+	case "copy": copy_selection(app, d, false)
 	case "paste": ui.paste_request(app.editor_key)
 	}
 }
@@ -164,7 +169,7 @@ open_with_items :: proc(app: ^App) {
 
 // One button leaves room for document tabs even in a narrow caption.
 menus_bar :: proc(app: ^App, em: f32) {
-	id := "###application_menu"
+	id  := "###application_menu"
 	sig := ui.button("main_menu", icon = lucide.MENU, o = {face = .Ghost, icon_font = ui.lucide_icons(), tip = i18n.tr("Menu")})
 	if sig.clicked { ui.menu_open(id, sig.box.rect, sig.box.key) }
 	if ui.menu(id, em * MENU_WIDTH_EM) { menu_groups(app) }

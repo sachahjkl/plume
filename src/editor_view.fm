@@ -19,7 +19,7 @@ syntax :: #import "trame:syntax"
 text :: #import "text"
 
 // The minimap's width in logical pixels, and the height of a row in it.
-MINIMAP_W   :: 96
+MINIMAP_W :: 96
 MINIMAP_ROW :: 2
 // The rows built beyond the view, for a glide that comes.
 ROWS_AHEAD :: 4
@@ -29,19 +29,19 @@ COUNT_AHEAD_LINES :: 400
 // Where the margin's parts are, from its left edge (logical pixels).
 Gutter_Layout :: struct {
 	size:      f32,
-	lead:      f32,   // the room before the numbers
-	num_right: f32,   // the numbers end here
-	mark_x:    f32,   // a change's bar
+	lead:      f32, // the room before the numbers
+	num_right: f32, // the numbers end here
+	mark_x:    f32, // a change's bar
 	mark_w:    f32,
-	fold_x:    f32,   // the fold's chevron
+	fold_x:    f32, // the fold's chevron
 	fold_w:    f32,
 }
 
 // What a build hands its draws: the document, its metrics and its colours (frame memory).
 Editor_Draw :: struct {
 	hint_rows: []Hint_Row,
-	gutter: ^ui.Box,
-	origin_x: f32,
+	gutter:    ^ui.Box,
+	origin_x:  f32,
 	app:       ^App,
 	d:         ^Doc,
 	mono:      font.Font_Id,
@@ -53,16 +53,16 @@ Editor_Draw :: struct {
 	pal:       Palette,
 	focused:   bool,
 	caret_on:  bool,
-	now:       f64,       // the build's time: the caret's glide reads it
-	feel:      ui.Feel,   // the window's caret motion (none when it does not animate)
+	now:       f64, // the build's time: the caret's glide reads it
+	feel:      ui.Feel, // the window's caret motion (none when it does not animate)
 	gutter_w:  f32,
 	digits:    int,
 	g:         Gutter_Layout,
-	margin_hot: bool,
-	map_hot:    bool,   // the pointer on the minimap: the view's place shown on it (as VS Code's slider on mouse over)
-	bracket:   [2]text.Pos,
+	margin_hot:  bool,
+	map_hot:     bool, // the pointer on the minimap: the view's place shown on it (as VS Code's slider on mouse over)
+	bracket:     [2]text.Pos,
 	has_bracket: bool,
-	scroll:    ^ui.Box,   // the text's scroll box (its offset)
+	scroll:      ^ui.Box, // the text's scroll box (its offset)
 }
 
 // The monospace face for the fixed-cell editor grid: Paper Mono's default features enable duospace letters (ss02: m/w
@@ -73,34 +73,36 @@ editor_mono_face :: proc(fonts: ^font.State, state: ^ui.State, fallback: font.Fo
 	mono := ui.state_text_face(state, .Mono)
 	if mono == 0 { mono = fallback }
 	if mono == 0 || font.family_of(fonts, mono) != font.PAPER_MONO_FAMILY { return mono }
-	plain := font.features_base(fonts, mono)
+	plain        := font.features_base(fonts, mono)
 	spec, chosen := ui.text_features(state, .Mono)
 	if !chosen { return font.with_features(fonts, plain, font.PAPER_MONO_GRID_FEATURES[:]) }
 	parsed := font.features_parse(spec, context.temp_allocator)
-	feats := collections.array_make(font.Feature, len(parsed) + 2, context.temp_allocator)
+	feats  := collections.array_make(font.Feature, len(parsed) + 2, context.temp_allocator)
+
 	for f in parsed {
-		if f.tag == {'s', 's', '0', '2'} || f.tag == {'s', 's', '0', '3'} { continue }
+		if f.tag == { 's', 's', '0', '2' } || f.tag == { 's', 's', '0', '3' } { continue }
 		collections.append(&feats, f)
 	}
-	collections.append(&feats, font.Feature{tag = {'s', 's', '0', '2'}, value = 0})
-	collections.append(&feats, font.Feature{tag = {'s', 's', '0', '3'}, value = 0})
+
+	collections.append(&feats, font.Feature {tag = {'s', 's', '0', '2'}, value = 0})
+	collections.append(&feats, font.Feature {tag = {'s', 's', '0', '3'}, value = 0})
 	return font.with_features(fonts, plain, collections.to_slice(&feats))
 }
 
 // The editor of "d", filling its parent. Returns its text's box (the keyboard's).
 editor_build :: proc(app: ^App, d: ^Doc) {
-	es := &app.settings.editor
-	zoom := ui.zoom_zone(&app.zone, "editor")
+	es    := &app.settings.editor
+	zoom  := ui.zoom_zone(&app.zone, "editor")
 	fonts := &app.shared.fonts
-	mono := editor_mono_face(fonts, &app.main.state, app.shared.font)
-	size := math.round(es.font_size * zoom * ui.scale()) / ui.scale()
-	cell := font.text_width(fonts, mono, size, "0")
+	mono  := editor_mono_face(fonts, &app.main.state, app.shared.font)
+	size  := math.round(es.font_size * zoom * ui.scale()) / ui.scale()
+	cell  := font.text_width(fonts, mono, size, "0")
 	if cell <= 0 { cell = size * 0.6 }
 	lh := math.round(size * es.line_height)
-	m := font.metrics(fonts, mono, size)
+	m  := font.metrics(fonts, mono, size)
 	margin_size := min(size, ui.font_size() * 2)
-	pad := math.round(margin_size * 0.5)
-	v := &d.view
+	pad         := math.round(margin_size * 0.5)
+	v        := &d.view
 	rescaled := v.cell > 0 && (v.cell != cell || v.line_h != lh)
 	if rescaled { v.glide.set = false }
 	v.cell, v.line_h, v.pad = cell, lh, pad
@@ -108,7 +110,7 @@ editor_build :: proc(app: ^App, d: ^Doc) {
 	// the wrap: the view's width as the last layout found it, or the column
 	tab := d_tab(app, d)
 	// (the minimap lies over the text's right edge: the text keeps clear of it)
-	mm_w := f32(es.minimap ? MINIMAP_W : 0)
+	mm_w := f32(es.minimap ?MINIMAP_W: 0)
 	wrap := 0
 	switch es.wrap {
 	case .Off:
@@ -131,17 +133,17 @@ editor_build :: proc(app: ^App, d: ^Doc) {
 	// the margin, left to right: a little room, the numbers right-aligned, a change's thin bar with room on both sides,
 	// the fold's chevron; then the text's own padding. Each part only when it is shown: no space kept for nothing.
 	digits := max(len(fmt.temp("{}", text.line_count(d.version))), 2)
-	nsize := math.round(margin_size * 0.9)
-	ncell := font.text_width(fonts, mono, nsize, "0")
-	g := &draw_data.g
-	g.size = margin_size
-	g.lead = math.round(g.size * 0.9)
-	g.num_right = es.numbers == .Off ? 0 : g.lead + f32(digits) * ncell
-	g.mark_x = g.num_right + math.round(g.size * 0.45)
-	g.mark_w = es.git_gutter ? max(2, math.round(2.5 * ui.scale()) / ui.scale()) : 0
-	g.fold_x = g.mark_x + g.mark_w + (es.git_gutter ? math.round(g.size * 0.3) : 0)
-	g.fold_w = es.folding ? math.round(g.size * 1.1) : 0
-	gutter := g.fold_x + g.fold_w
+	nsize  := math.round(margin_size * 0.9)
+	ncell  := font.text_width(fonts, mono, nsize, "0")
+	g      := &draw_data.g
+	g.size  = margin_size
+	g.lead  = math.round(g.size * 0.9)
+	g.num_right = es.numbers == .Off ?0: g.lead + f32(digits) * ncell
+	g.mark_x    = g.num_right + math.round(g.size * 0.45)
+	g.mark_w    = es.git_gutter ?max(2, math.round(2.5 * ui.scale()) / ui.scale()): 0
+	g.fold_x    = g.mark_x + g.mark_w + (es.git_gutter ?math.round(g.size * 0.3): 0)
+	g.fold_w    = es.folding ?math.round(g.size * 1.1): 0
+	gutter     := g.fold_x + g.fold_w
 	draw_data.gutter_w, draw_data.digits = gutter, digits
 	v.gutter_w = gutter
 
@@ -153,32 +155,32 @@ editor_build :: proc(app: ^App, d: ^Doc) {
 		gutter_input(app, d, gb, draw_data)
 
 		ui.next({width = ui.fill(), height = ui.fill(), bg = draw_data.pal.background})
-		flags := ui.Box_Flags{.Clip, .View_Scroll_Y, .View_Clamp_Y, .Allow_Overflow_Y, .Scrollbar_Reserve, .Draw_Background}
-		if wrap == 0 || es.wrap == .Column { flags += {.View_Scroll_X, .View_Clamp_X, .Allow_Overflow_X} }
+		flags := ui.Box_Flags {.Clip, .View_Scroll_Y, .View_Clamp_Y, .Allow_Overflow_Y, .Scrollbar_Reserve, .Draw_Background}
+		if wrap == 0 || es.wrap == .Column { flags += { .View_Scroll_X, .View_Clamp_X, .Allow_Overflow_X } }
 		sb := ui.build_box(flags, fmt.temp("###text{}", d.id))
 		draw_data.scroll = sb
-		v.box_key = u64(sb.key)
+		v.box_key        = u64(sb.key)
 		if d.restore_scroll {
 			sb.view_off, sb.view_target = d.scroll, d.scroll
 			d.restore_scroll = false
 		}
-		_ = ui.signal(sb)
-		view := [2]f32{sb.size.x - mm_w, sb.size.y}
-		if view.x <= 0 { view = {800, 600} }
+		_     = ui.signal(sb)
+		view := [2]f32 {sb.size.x - mm_w, sb.size.y}
+		if view.x <= 0 { view = { 800, 600 } }
 		editor_follow(app, d, sb, view, rescaled)
 		d.scroll = sb.view_off
 		if ui.parent(sb) {
-			past := es.scroll_past_end ? max(view.y - lh * 2, 0) : 0
-			w := view.x + mm_w
+			past := es.scroll_past_end ?max(view.y - lh * 2, 0): 0
+			w    := view.x + mm_w
 			if wrap == 0 || es.wrap == .Column {
-				cells := wrap == 0 ? v.max_cells + 4 : min(v.max_cells, wrap)
-				w = max(view.x + mm_w - ui.scrollbar_room(sb, .Y), 2 * pad + f32(cells) * cell + mm_w)
+				cells := wrap == 0 ?v.max_cells + 4: min(v.max_cells, wrap)
+				w      = max(view.x + mm_w - ui.scrollbar_room(sb, .Y), 2 * pad + f32(cells) * cell + mm_w)
 			}
 			h := f32(v.visible) * lh + 2 * pad + past
 			ui.next({width = ui.px(w), height = ui.px(h)})
-			c := ui.custom(fmt.temp("###content{}", d.id), content_draw, draw_data, {.Clickable, .Focusable, .Text_Input})
+			c       := ui.custom(fmt.temp("###content{}", d.id), content_draw, draw_data, {.Clickable, .Focusable, .Text_Input})
 			c.cursor = .Text
-			if ui.a11y_wanted() { ui.a11y_set(c, {role = .Document, name = doc_title(d)}) }
+			if ui.a11y_wanted() { ui.a11y_set(c, { role = .Document, name = doc_title(d) }) }
 			editor_input(app, d, c, sb, draw_data)
 			hints_hover(app, d, c, gb, draw_data)
 			lpf_hover_build(app, d, c, draw_data)
@@ -187,8 +189,8 @@ editor_build :: proc(app: ^App, d: ^Doc) {
 			lpf_symbols_build(app, d, c, draw_data)
 			lpf_refs_build(app, d, c, draw_data)
 			draw_data.focused = ui.focus_key() == c.key
-			app.editor_key = c.key
-			app.editor_doc = d.id
+			app.editor_key    = c.key
+			app.editor_doc    = d.id
 			if v.peek_rows > 0 && app.git_preview.open && app.git_preview.doc == d.id {
 				if ui.parent(c) { peek_header(app, d, sb, view, draw_data) }
 			}
@@ -201,7 +203,7 @@ editor_build :: proc(app: ^App, d: ^Doc) {
 		// (the minimap inside the editor, as in VS Code: over the text's right edge, left of the scroll bar, on the
 		// text's ground; not a lane of its own beside the bar)
 		if es.minimap && sb.size.x > MINIMAP_W {
-			row := ui.parent_box()
+			row   := ui.parent_box()
 			bar_x := ui.scrollbar_room(sb, .Y)
 			bar_y := ui.scrollbar_room(sb, .X)
 			ui.next({fixed_x = sb.rect.max.x - row.rect.min.x - bar_x - MINIMAP_W, fixed_y = sb.rect.min.y - row.rect.min.y, width = ui.px(MINIMAP_W), height = ui.px(max(sb.size.y - bar_y, 0))})
@@ -218,7 +220,7 @@ editor_build :: proc(app: ^App, d: ^Doc) {
 	editor_ask(app, d, draw_data)
 	// Wrapped row counts arrive after layout. Place the caret again against the new prefix.
 	if (reflow || rescaled) && wrap > 0 && v.dirty && d.go_to == nil {
-		d.go_to = doc_primary(d).head
+		d.go_to  = doc_primary(d).head
 		d.center = true
 	}
 }
@@ -226,7 +228,7 @@ editor_build :: proc(app: ^App, d: ^Doc) {
 // The bracket at the caret and its pair, brackets in strings and comments left out (by the colours, where a line has
 // them). Found when the text, the caret or the colours change, not at each frame: a scan reads up to text.SCAN_BYTES.
 doc_bracket :: proc(d: ^Doc) -> (at, pair: text.Pos, ok: bool) {
-	b := &d.view.bracket
+	b    := &d.view.bracket
 	head := doc_primary(d).head
 	if b.revision != d.revision || b.head != head || b.colours != d.view.colours {
 		b.at, b.pair, b.ok = text.match_bracket(d.version, head, in_string_or_comment, d)
@@ -238,12 +240,14 @@ doc_bracket :: proc(d: ^Doc) -> (at, pair: text.Pos, ok: bool) {
 // Whether a byte of a line is in a string or a comment, by the line's colours (a line not coloured yet: code).
 @(private = "file")
 in_string_or_comment :: proc(user: rawptr, line, col: int) -> bool {
-	spans := line_spans((^Doc)(user), line)
+	spans  := line_spans((^Doc)(user), line)
 	lo, hi := 0, len(spans)
+
 	for lo < hi {
 		mid := (lo + hi) / 2
 		if spans[mid].end <= col { lo = mid + 1 } else { hi = mid }
 	}
+
 	return lo < len(spans) && spans[lo].start <= col && (spans[lo].class == .Str || spans[lo].class == .Comment)
 }
 
@@ -262,7 +266,7 @@ d_tab :: proc(app: ^App, d: ^Doc) -> int {
 caret_glide_follow :: proc(d: ^Doc, e: ^Editor_Draw) {
 	v := &d.view
 	e.now, e.feel = ui.now_ms(), ui.caret_feel(ui.current_state())
-	head := doc_primary(d).head
+	head         := doc_primary(d).head
 	if v.gliding || head != v.glide_seen { ui.keep_animating() }
 	v.glide_seen = head
 }
@@ -274,10 +278,10 @@ caret_blink :: proc(app: ^App, d: ^Doc, e: ^Editor_Draw) {
 	if !e.focused || !app.settings.editor.cursor_blink { return }
 	t := ui.now_ms() - d.view.blink_from
 	if t < 500 { ui.wake_within(&app.main.state, int(501 - t)); return }
-	elapsed := t - 500
-	phase := elapsed - math.floor(elapsed / 1060) * 1060
+	elapsed   := t - 500
+	phase     := elapsed - math.floor(elapsed / 1060) * 1060
 	e.caret_on = phase >= 530
-	rem := phase - math.floor(phase / 530) * 530
+	rem       := phase - math.floor(phase / 530) * 530
 	ui.wake_within(&app.main.state, int(530 - rem) + 1)
 }
 
@@ -286,14 +290,14 @@ caret_blink :: proc(app: ^App, d: ^Doc, e: ^Editor_Draw) {
 editor_ask :: proc(app: ^App, d: ^Doc, e: ^Editor_Draw) {
 	sb := e.scroll
 	if sb == nil { return }
-	first_v := max(int(sb.view_off.y / e.lh) - ROWS_AHEAD, 0)
-	last_v := first_v + int(max(sb.size.y, 600) / e.lh) + 2 * ROWS_AHEAD
+	first_v  := max(int(sb.view_off.y / e.lh) - ROWS_AHEAD, 0)
+	last_v   := first_v + int(max(sb.size.y, 600) / e.lh) + 2 * ROWS_AHEAD
 	first, _ := line_of_vrow(d, first_v)
-	last, _ := line_of_vrow(d, last_v)
-	n := text.line_count(d.version)
+	last, _  := line_of_vrow(d, last_v)
+	n        := text.line_count(d.version)
 	if view_count_blocks(d, first, min(last + COUNT_AHEAD_LINES, n - 1)) { host.host_settle(&app.main) }
 	if d.view.wrap == 0 || app.settings.editor.wrap == .Column { view_measure_blocks(d, first, min(last, n - 1)) }
-	minimap_lines := app.settings.editor.minimap ? int(max(sb.size.y, 600) / MINIMAP_ROW) : 0
+	minimap_lines := app.settings.editor.minimap ?int(max(sb.size.y, 600) / MINIMAP_ROW): 0
 	highlight_ask(app, d, max(first - minimap_lines / 2, 0), min(last + minimap_lines, n - 1))
 }
 
@@ -303,10 +307,10 @@ editor_follow :: proc(app: ^App, d: ^Doc, sb: ^ui.Box, view: [2]f32, rescaled: b
 	v := &d.view
 	target: text.Pos
 	center := false
-	jump := false
+	jump   := false
 	if p, ok := d.go_to.?; ok {
 		target, center, jump = text.clamp_pos(d.version, p), d.center, true
-		d.go_to = nil
+		d.go_to  = nil
 		d.center = false
 		if line_hidden(d, target.line) { folds_open_at(d, target.line); view_prepare(d, v.wrap, v.tab) }
 	} else if app.follow_caret || rescaled {
@@ -316,8 +320,8 @@ editor_follow :: proc(app: ^App, d: ^Doc, sb: ^ui.Box, view: [2]f32, rescaled: b
 	}
 	app.follow_caret = false
 	row, x := caret_place(d, target)
-	y := f32(row) * v.line_h + v.pad
-	off := sb.view_target
+	y      := f32(row) * v.line_h + v.pad
+	off    := sb.view_target
 	height := max(1, view.y - ui.scrollbar_room(sb, .X))
 	if center || rescaled || v.line_h >= height {
 		off.y = max(y + (v.line_h - height) * 0.5, 0)
@@ -328,7 +332,7 @@ editor_follow :: proc(app: ^App, d: ^Doc, sb: ^ui.Box, view: [2]f32, rescaled: b
 	}
 	if v.wrap == 0 || app.settings.editor.wrap == .Column {
 		width := max(1, view.x - ui.scrollbar_gutter())
-		mx := min(v.cell * 4, width * 0.5)
+		mx    := min(v.cell * 4, width * 0.5)
 		if x - mx < off.x { off.x = max(x - mx, 0) }
 		right := max(mx, min(v.cell, width))
 		if x + right > off.x + width { off.x = max(0, x + right - width) }
@@ -340,12 +344,13 @@ editor_follow :: proc(app: ^App, d: ^Doc, sb: ^ui.Box, view: [2]f32, rescaled: b
 
 // The row shown of a place, and its x in the content (pixels from the content's left).
 caret_place :: proc(d: ^Doc, p: text.Pos) -> (row: int, x: f32) {
-	v := &d.view
-	l := text.line(d.version, p.line)
-	row = vrow_of_line(d, p.line)
+	v     := &d.view
+	l     := text.line(d.version, p.line)
+	row    = vrow_of_line(d, p.line)
 	start := 0
 	if v.wrap > 0 {
 		starts := row_starts(d, l)
+
 		for s, i in starts {
 			if s <= p.col && (i == len(starts) - 1 || p.col < starts[i + 1]) { row += i; start = s; break }
 		}
@@ -356,19 +361,19 @@ caret_place :: proc(d: ^Doc, p: text.Pos) -> (row: int, x: f32) {
 
 // The place under a point of the content (pixels from its top left), and whether the point is past its line's end.
 place_at :: proc(d: ^Doc, p: [2]f32) -> (pos: text.Pos, past: bool) {
-	v := &d.view
-	vrow := max(int((p.y - v.pad) / v.line_h), 0)
+	v         := &d.view
+	vrow      := max(int((p.y - v.pad) / v.line_h), 0)
 	line, sub := line_of_vrow(d, min(vrow, v.visible - 1))
-	l := text.line(d.version, line)
-	starts := row_starts(d, l)
-	sub = min(sub, len(starts) - 1)
-	a := starts[sub]
-	b := sub + 1 < len(starts) ? starts[sub + 1] : len(l)
-	base := text.cells_at(l, a, v.tab)
-	cells := int(math.round((p.x - v.pad) / v.cell)) + base
+	l         := text.line(d.version, line)
+	starts    := row_starts(d, l)
+	sub        = min(sub, len(starts) - 1)
+	a         := starts[sub]
+	b         := sub + 1 < len(starts) ?starts[sub + 1]: len(l)
+	base      := text.cells_at(l, a, v.tab)
+	cells     := int(math.round((p.x - v.pad) / v.cell)) + base
 	col, beyond := text.col_at_cells(l, max(cells, base), v.tab)
 	if col > b || (col == b && sub + 1 < len(starts)) {
-		col = sub + 1 < len(starts) ? max(b - 1, a) : b
+		col    = sub + 1 < len(starts) ?max(b - 1, a): b
 		beyond = true
 	}
 	return {line, col}, beyond
@@ -379,56 +384,59 @@ place_at :: proc(d: ^Doc, p: [2]f32) -> (pos: text.Pos, past: bool) {
 
 @(private = "file")
 content_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
-	e := (^Editor_Draw)(user)
-	d := e.d
-	v := &d.view
+	e  := (^Editor_Draw)(user)
+	d  := e.d
+	v  := &d.view
 	sb := e.scroll
 	if sb == nil || d.version == nil { return }
 	view_sync(d)
-	es := &e.app.settings.editor
+	es    := &e.app.settings.editor
 	fonts := &e.app.shared.fonts
-	clip := sb.rect
+	clip  := sb.rect
 	draw.push_clip(dc, clip)
 	defer draw.pop_clip(dc)
-	origin := b.rect.min
-	first_v := max(int((clip.min.y - origin.y - e.pad) / e.lh) - 1, 0)
-	last_v := min(int((clip.max.y - origin.y - e.pad) / e.lh) + 1, v.visible - 1)
+	origin   := b.rect.min
+	first_v  := max(int((clip.min.y - origin.y - e.pad) / e.lh) - 1, 0)
+	last_v   := min(int((clip.max.y - origin.y - e.pad) / e.lh) + 1, v.visible - 1)
 	vx0, vx1 := clip.min.x, clip.max.x
 
 	// rulers, under the text
 	for col in collections.to_slice(&es.rulers) {
 		x := math.round(origin.x + e.pad + f32(col) * e.cell)
-		if x > vx0 && x < vx1 { draw.rect(dc, {{x, clip.min.y}, {x + 1, clip.max.y}}, e.pal.ruler) }
+		if x > vx0 && x < vx1 { draw.rect(dc, { { x, clip.min.y }, { x + 1, clip.max.y } }, e.pal.ruler) }
 	}
+
 	if first_v > last_v { return }
-	primary := doc_primary(d)
+	primary   := doc_primary(d)
 	line, sub := line_of_vrow(d, first_v)
-	n := text.line_count(d.version)
-	matches := find_first_on(d, line)
-	ranges := collections.to_slice(&d.find.ranges)
-	sels := collections.to_slice(&d.sels)
+	n         := text.line_count(d.version)
+	matches   := find_first_on(d, line)
+	ranges    := collections.to_slice(&d.find.ranges)
+	sels      := collections.to_slice(&d.sels)
 	rows: []Hint_Row
 	if e.app.lpf.started || d.hints.count > 0 {
-		rows, _ = memory.make_slice(Hint_Row, last_v - first_v + 1, ui.frame_allocator())
+		rows, _    = memory.make_slice(Hint_Row, last_v - first_v + 1, ui.frame_allocator())
 		e.origin_x = origin.x
 	}
 	count := 0
-	vrow := first_v
+	vrow  := first_v
 	if v.peek_rows > 0 && first_v >= v.peek_v && first_v < v.peek_v + v.peek_rows { line, sub, vrow = v.peek_at, 0, v.peek_v }
-	for ; vrow <= last_v && line < n; {
-		l := text.line(d.version, line)
+
+	for; vrow <= last_v && line < n; {
+		l      := text.line(d.version, line)
 		starts := row_starts(d, l)
-		for ; sub < len(starts) && vrow <= last_v; sub += 1 {
+
+		for; sub < len(starts) && vrow <= last_v; sub += 1 {
 			if sub == 0 && v.peek_rows > 0 && line == v.peek_at && vrow == v.peek_v {
 				peek_draw(dc, e, clip, origin, origin.y + e.pad + f32(vrow) * e.lh)
 				vrow += v.peek_rows
 				if vrow > last_v { break }
 			}
-			y := origin.y + e.pad + f32(vrow) * e.lh
-			a := starts[sub]
-			z := sub + 1 < len(starts) ? starts[sub + 1] : len(l)
+			y        := origin.y + e.pad + f32(vrow) * e.lh
+			a        := starts[sub]
+			z        := sub + 1 < len(starts) ?starts[sub + 1]: len(l)
 			last_row := sub == len(starts) - 1
-			base := text.cells_at(l, a, v.tab)
+			base     := text.cells_at(l, a, v.tab)
 			// (the row's bytes in view: a line of megabytes is read as far as the view's right edge, and nothing left of
 			// the view is drawn: millions of marks there were past what a frame's buffer holds)
 			rv := row_view(e, l, a, z, base, origin.x, vx0, vx1)
@@ -439,16 +447,18 @@ content_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 			}
 			// Go to live-peek highlight band
 			if peek := &e.app.palette_state.sources.peek; peek.active && peek.doc_id == d.id && peek.peek_line == line {
-				band := e.pal.match_current
+				band  := e.pal.match_current
 				band.a = 0.16
 				draw.rect(dc, {{clip.min.x, y}, {clip.max.x, y + e.lh}}, band)
-				edge := e.pal.match_current
+				edge  := e.pal.match_current
 				edge.a = 0.7
 				draw.rect(dc, {{clip.min.x, y}, {clip.max.x, y + 1}}, edge)
 				draw.rect(dc, {{clip.min.x, y + e.lh - 1}, {clip.max.x, y + e.lh}}, edge)
 			}
+
 			// the find's matches
 			for matches >= 0 && matches < len(ranges) && ranges[matches].to.line < line { matches += 1 }
+
 			for i := matches; i >= 0 && i < len(ranges); i += 1 {
 				m := ranges[i]
 				if m.from.line > line || (m.from.line == line && m.from.col > zv) { break }
@@ -457,26 +467,28 @@ content_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 				// (a light tint under the letters and an edge around them: the text keeps its own colour and reads on it;
 				// the current match has a stronger edge)
 				x0, x1 := x_of(e, l, c0, base, origin.x, rv), x_of(e, l, c1, base, origin.x, rv)
-				r := ui.Rect{{x0, y + 1}, {max(x1, x0 + 2), y + e.lh - 1}}
+				r      := ui.Rect {{x0, y + 1}, {max(x1, x0 + 2), y + e.lh - 1}}
 				draw.rect(dc, r, e.pal.match, radius = 2)
 				edge := e.pal.match_current
 				if i != d.find.current { edge.a *= 0.55 }
-				draw.rect(dc, r, edge, radius = 2, border = i == d.find.current ? 2 : 1)
+				draw.rect(dc, r, edge, radius = 2, border = i == d.find.current ?2: 1)
 			}
+
 			// the selections (from the first that reaches this line: 200 000 carets cost the ones on it)
 			for k := sels_from_line(d, line); k < len(sels); k += 1 {
-				s := sels[k]
+				s      := sels[k]
 				lo, hi := sel_lo(s), sel_hi(s)
 				if lo.line > line { break }
 				if sel_empty(s) || line > hi.line { continue }
-				c0 := line == lo.line ? lo.col : 0
-				c1 := line == hi.line ? hi.col : len(l)
+				c0    := line == lo.line ?lo.col: 0
+				c1    := line == hi.line ?hi.col: len(l)
 				c0, c1 = max(c0, a), min(c1, z)
 				if c1 < c0 { continue }
 				x0, x1 := x_of(e, l, c0, base, origin.x, rv), x_of(e, l, c1, base, origin.x, rv)
-				if hi.line > line && last_row { x1 += e.cell * 0.5 }   // (the line break, selected)
+				if hi.line > line && last_row { x1 += e.cell * 0.5 } // (the line break, selected)
 				draw.rect(dc, {{x0, y}, {x1, y + e.lh}}, e.pal.selection)
 			}
+
 			// the bracket and its pair
 			if e.has_bracket {
 				for p in e.bracket {
@@ -492,6 +504,7 @@ content_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 				// (the stops in view only: a line indented by a million spaces is one more row)
 				k0 := max(int((vx0 - origin.x - e.pad) / e.cell) / v.tab * v.tab, v.tab)
 				k1 := min(ind, int((vx1 - origin.x - e.pad) / e.cell) + 1)
+
 				for k := k0; k < k1; k += v.tab {
 					x := math.round(origin.x + e.pad + f32(k) * e.cell)
 					draw.rect(dc, {{x, y}, {x + 1, y + e.lh}}, e.pal.guide)
@@ -500,17 +513,18 @@ content_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 			// the text, its colours
 			spans, block, index, colours := row_spans(d, line)
 			paint_row_text(dc, e, vrow, l, rv, base, {origin.x, y + e.baseline}, spans, block, index, colours, vx0, vx1)
-			if es.whitespace != .Off { draw_whitespace(dc, e, fonts, l, line, rv.av, zv, base, rv.cells_av, {origin.x, y + e.baseline}) }
+			if es.whitespace != .Off { draw_whitespace(dc, e, fonts, l, line, rv.av, zv, base, rv.cells_av, { origin.x, y + e.baseline }) }
 			// a fold's mark at its line's end
 			if last_row && fold_at(d, line) >= 0 {
-				x := x_of(e, l, len(l), base, origin.x, rv) + e.cell
+				x         := x_of(e, l, len(l), base, origin.x, rv) + e.cell
 				box, dots := fold_marker(x, y, e.cell, e.lh, e.size)
 				draw.rect(dc, box, e.pal.guide, radius = 3)
+
 				for r in dots { draw.rect(dc, r, e.pal.gutter_text, radius = (r.max.x - r.min.x) * 0.5) }
 			}
 			if count < len(rows) {
 				rows[count] = {line, a, z, base, y, rv, last_row}
-				count += 1
+				count      += 1
 			}
 			// the carets
 			if e.caret_on || v.gliding {
@@ -519,27 +533,31 @@ content_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 					if sel_lo(s).line > line { break }
 					h := s.head
 					if h.line != line || h.col < max(a, rv.av) || h.col > min(z, zv) || (h.col == z && !last_row) { continue }
-					x := x_of(e, l, h.col, base, origin.x, rv)
+					x    := x_of(e, l, h.col, base, origin.x, rv)
 					r, c := caret_rect(e, x, y, l, h.col)
 					if len(sels) == 1 {
 						// (in the content's coordinates: a scroll moves the origin, not the caret's place)
 						shape, moving := ui.caret_glide(&v.glide, {r.min - origin, r.max - origin}, e.now, e.feel)
-						v.gliding = moving
+						v.gliding      = moving
 						ui.caret_draw(dc, shape, origin, c)
 					} else {
-						v.glide.set, v.gliding = false, false   // (several jump; a single one again starts where it is)
+						v.glide.set, v.gliding = false, false // (several jump; a single one again starts where it is)
 						draw.rect(dc, r, c)
 					}
 				}
 			}
 			vrow += 1
 		}
+
 		if vrow > last_v { break }
 		// the next line shown (a fold's lines skipped)
 		line += 1
+
 		for line < n && line_hidden(d, line) { line += 1 }
+
 		sub = 0
 	}
+
 	// (a peek after the last line)
 	if v.peek_rows > 0 && v.peek_at >= n && vrow == v.peek_v && vrow <= last_v { peek_draw(dc, e, clip, origin, origin.y + e.pad + f32(vrow) * e.lh) }
 	e.hint_rows = rows[:count]
@@ -556,8 +574,8 @@ x_of :: proc(e: ^Editor_Draw, l: string, col, base: int, x0: f32, rv: Row_View) 
 
 Hint_Row :: struct {
 	line, a, z, base: int,
-	y: f32,
-	rv: Row_View,
+	y:    f32,
+	rv:   Row_View,
 	last: bool,
 }
 
@@ -569,22 +587,23 @@ editor_hints_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	lpf_before_paint(e.app, d)
 	hints := collections.to_slice(&d.hints)
 	if len(hints) == 0 { return }
-	clip := e.scroll.rect
+	clip       := e.scroll.rect
 	clip.max.x -= ui.scrollbar_room(e.scroll, .Y)
 	clip.max.y -= ui.scrollbar_room(e.scroll, .X)
+
 	for row in e.hint_rows {
 		k := hint_at(d, row.line)
 		if k < 0 { continue }
 		h := hints[k]
 		if row.a == 0 {
 			draw.push_clip(dc, e.gutter.rect)
-			r := math.round(min(e.lh * 0.16, e.g.size * 0.25))
+			r      := math.round(min(e.lh * 0.16, e.g.size * 0.25))
 			cx, cy := e.gutter.rect.min.x + math.round(e.g.size * 0.55), row.y + math.round(e.lh * 0.5)
 			draw.rect(dc, {{cx - r, cy - r}, {cx + r, cy + r}}, hint_colour(e.pal, h.kind), radius = r)
 			draw.pop_clip(dc)
 		}
 		draw.push_clip(dc, clip)
-		l := text.line(d.version, row.line)
+		l        := text.line(d.version, row.line)
 		from, to := hint_span(l, h.col)
 		if to > row.a && from < row.z || (from == row.z && row.last) {
 			x0 := x_of(e, l, max(from, row.a), row.base, e.origin_x, row.rv)
@@ -605,34 +624,36 @@ editor_hints_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 // interface's buttons, over it), then the lines that were there, in the text's column, on the removed lines' tint.
 @(private = "file")
 peek_draw :: proc(dc: ^draw.Context, e: ^Editor_Draw, clip: ui.Rect, origin: [2]f32, y: f32) {
-	v := &e.d.view
-	p := &e.app.git_preview
-	h := f32(v.peek_rows) * e.lh
-	band := ui.Rect{{clip.min.x, y}, {clip.max.x, y + h}}
+	v    := &e.d.view
+	p    := &e.app.git_preview
+	h    := f32(v.peek_rows) * e.lh
+	band := ui.Rect {{clip.min.x, y}, {clip.max.x, y + h}}
 	kind := peek_colour(e)
 	// (a quiet band in the change's colour: its first row a little more, an edge above and below; the old lines on
 	// the removed lines' faint tint)
-	head := kind
+	head  := kind
 	head.a = 0.12
 	draw.rect(dc, {{clip.min.x, y}, {clip.max.x, y + e.lh}}, head)
 	if v.peek_rows > 1 {
-		tint := e.pal.removed
+		tint  := e.pal.removed
 		tint.a = 0.07
 		draw.rect(dc, {{clip.min.x, y + e.lh}, {clip.max.x, y + h}}, tint)
 	}
-	edge := kind
+	edge  := kind
 	edge.a = 0.6
 	draw.rect(dc, {{clip.min.x, y}, {clip.max.x, y + 1}}, edge)
 	draw.rect(dc, {{clip.min.x, y + h - 1}, {clip.max.x, y + h}}, edge)
-	_ = band
+	_      = band
 	lines := peek_lines(p.old)
+
 	for l, i in lines {
 		if i + 1 >= v.peek_rows { break }
-		yy := y + f32(i + 1) * e.lh
+		yy        := y + f32(i + 1) * e.lh
 		spaces, _ := strings.repeat(" ", v.tab, context.temp_allocator)
-		shown, _ := strings.replace_all(l, "\t", spaces, context.temp_allocator)
+		shown, _  := strings.replace_all(l, "\t", spaces, context.temp_allocator)
 		draw.text(dc, e.mono, e.size, {origin.x + e.pad, yy + e.baseline}, e.pal.text, shown)
 	}
+
 	all_peek, _ := strings.split_lines(p.old, context.temp_allocator)
 	if more := len(all_peek) - len(lines); more > 0 && len(lines) + 1 < v.peek_rows {
 		yy := y + f32(len(lines) + 1) * e.lh
@@ -644,7 +665,7 @@ peek_draw :: proc(dc: ^draw.Context, e: ^Editor_Draw, clip: ui.Rect, origin: [2]
 @(private = "file")
 peek_colour :: proc(e: ^Editor_Draw) -> ui.Color {
 	#partial switch e.app.git_preview.run.kind {
-	case .Added:   return e.pal.added
+	case .Added: return e.pal.added
 	case .Changed: return e.pal.changed
 	}
 	return e.pal.removed
@@ -653,12 +674,12 @@ peek_colour :: proc(e: ^Editor_Draw) -> ui.Color {
 // The peek's rows in the margin: its tint, and the removed lines' bar.
 @(private = "file")
 peek_gutter_draw :: proc(dc: ^draw.Context, e: ^Editor_Draw, r: ui.Rect, y: f32) {
-	v := &e.d.view
-	h := f32(v.peek_rows) * e.lh
-	head := peek_colour(e)
+	v     := &e.d.view
+	h     := f32(v.peek_rows) * e.lh
+	head  := peek_colour(e)
 	head.a = 0.12
 	draw.rect(dc, {{r.min.x, y}, {r.max.x, y + e.lh}}, head)
-	tint := e.pal.removed
+	tint  := e.pal.removed
 	tint.a = 0.07
 	draw.rect(dc, {{r.min.x, y + e.lh}, {r.max.x, y + h}}, tint)
 	bar := e.pal.removed
@@ -677,14 +698,16 @@ PEEK_LINES :: 14
 // A folded line's marker after its text, at x on the row at y: a box three cells wide, and its three dots. The dots are
 // drawn, not the glyphs "...": a font puts them on its baseline, low in the box, and its advance overflows the box.
 fold_marker :: proc(x, y, cell, lh, size: f32) -> (box: ui.Rect, dots: [3]ui.Rect) {
-	w := cell * 3
+	w  := cell * 3
 	box = {{x, y + lh * 0.2}, {x + w, y + lh * 0.8}}
-	d := max(math.round(size * 0.14), 2)
+	d  := max(math.round(size * 0.14), 2)
 	dy := math.round(y + lh * 0.5 - d * 0.5)
-	for k in 0 ..< 3 {
-		dx := math.round(x + w * f32(2 * k + 1) / 6 - d * 0.5)
+
+	for k in 0..<3 {
+		dx     := math.round(x + w * f32(2 * k + 1) / 6 - d * 0.5)
 		dots[k] = {{dx, dy}, {dx + d, dy + d}}
 	}
+
 	return
 }
 
@@ -692,12 +715,12 @@ fold_marker :: proc(x, y, cell, lh, size: f32) -> (box: ui.Rect, dots: [3]ui.Rec
 @(private = "file")
 caret_rect :: proc(e: ^Editor_Draw, x, y: f32, l: string, col: int) -> (r: ui.Rect, c: ui.Color) {
 	w := clamp(math.round(e.size / 8), 1, 8)
-	c = e.pal.caret
+	c  = e.pal.caret
 	switch e.app.settings.editor.cursor {
-	case .Line:      r = {{math.round(x), y}, {math.round(x) + w, y + e.lh}}
+	case .Line: r = {{math.round(x), y}, {math.round(x) + w, y + e.lh}}
 	case .Underline: r = {{x, y + e.lh - w}, {x + e.cell, y + e.lh}}
 	case .Block:
-		c.a *= 0.55
+		c.a   *= 0.55
 		cells := 1
 		if col < len(l) { ch, _ := utf8.decode_rune_in_string(l[col:]); cells = max(text.rune_cells(ch), 1) }
 		r = {{x, y}, {x + e.cell * f32(cells), y + e.lh}}
@@ -708,12 +731,13 @@ caret_rect :: proc(e: ^Editor_Draw, x, y: f32, l: string, col: int) -> (r: ui.Re
 // The bytes [a, z) of a line, from its cell "base" on, coloured by its spans: each piece at its cell, so that the grid
 // holds whatever the face's advances (a character outside ASCII is drawn alone at its own place).
 draw_row_text :: proc(dc: ^draw.Context, e: ^Editor_Draw, fonts: ^font.State, l: string, a, z, base, a_cells: int, at: [2]f32, spans: []syntax.Span, vx0, vx1: f32) {
-	tab := e.d.view.tab
-	cells := a_cells
+	tab         := e.d.view.tab
+	cells       := a_cells
 	piece_start := a
 	piece_cells := a_cells
 	color_of :: proc(e: ^Editor_Draw, spans: []syntax.Span, col: int, k: ^int) -> (ui.Color, int) {
 		for k^ < len(spans) && spans[k^].end <= col { k^ += 1 }
+
 		if k^ < len(spans) && spans[k^].start <= col { return e.pal.classes[int(spans[k^].class)], spans[k^].end }
 		if k^ < len(spans) { return e.pal.classes[0], spans[k^].start }
 		return e.pal.classes[0], max(int)
@@ -730,6 +754,7 @@ draw_row_text :: proc(dc: ^draw.Context, e: ^Editor_Draw, fonts: ^font.State, l:
 		draw.text(dc, e.mono, e.size, {x, at.y}, color, l[from:to])
 	}
 	i := a
+
 	for i < z {
 		r, size := utf8.decode_rune_in_string(l[i:])
 		if i >= until {
@@ -740,38 +765,41 @@ draw_row_text :: proc(dc: ^draw.Context, e: ^Editor_Draw, fonts: ^font.State, l:
 		if r == '\t' || r >= 0x80 {
 			flush(dc, e, l, piece_start, i, piece_cells, base, at, color, vx0, vx1)
 			if r != '\t' { flush(dc, e, l, i, i + size, cells, base, at, color, vx0, vx1) }
-			cells = r == '\t' ? (cells / tab + 1) * tab : cells + text.rune_cells(r)
-			i += size
+			cells = r == '\t' ? (cells / tab + 1) * tab: cells + text.rune_cells(r)
+			i    += size
 			piece_start, piece_cells = i, cells
 			continue
 		}
 		cells += 1
-		i += size
+		i     += size
 	}
+
 	flush(dc, e, l, piece_start, z, piece_cells, base, at, color, vx0, vx1)
 }
 
 // The bytes of a row [a, z) in view: the first whose right edge is past the view's left edge, and the one where its
 // right edge falls (z when the row ends before it), with their cells.
 Row_View :: struct {
-	av, zv:             int,
+	av, zv: int,
 	cells_av, cells_zv: int,
 }
 
 @(private = "file")
 row_view :: proc(e: ^Editor_Draw, l: string, a, z, base: int, x0, vx0, vx1: f32) -> (rv: Row_View) {
-	tab := e.d.view.tab
+	tab   := e.d.view.tab
 	cells := base
 	rv.av, rv.cells_av = -1, base
 	i := a
+
 	for i < z {
 		if x0 + e.pad + f32(cells - base) * e.cell > vx1 { break }
 		r, size := utf8.decode_rune_in_string(l[i:])
-		next := r == '\t' ? (cells / tab + 1) * tab : cells + text.rune_cells(r)
+		next    := r == '\t' ? (cells / tab + 1) * tab: cells + text.rune_cells(r)
 		if rv.av < 0 && x0 + e.pad + f32(next - base) * e.cell >= vx0 { rv.av, rv.cells_av = i, cells }
 		cells = next
-		i += size
+		i    += size
 	}
+
 	if rv.av < 0 { rv.av, rv.cells_av = i, cells }
 	rv.zv, rv.cells_zv = i, cells
 	return
@@ -781,30 +809,35 @@ row_view :: proc(e: ^Editor_Draw, l: string, a, z, base: int, x0, vx0, vx1: f32)
 @(private = "file")
 cells_from :: proc(l: string, from, from_cells, col, tab: int) -> int {
 	cells := from_cells
+
 	for r, i in l[from:] {
 		if from + i >= col { break }
-		cells = r == '\t' ? (cells / tab + 1) * tab : cells + text.rune_cells(r)
+		cells = r == '\t' ? (cells / tab + 1) * tab: cells + text.rune_cells(r)
 	}
+
 	return cells
 }
 
 // Spaces as dots and tabs as arrows, where the settings show them.
 @(private = "file")
 draw_whitespace :: proc(dc: ^draw.Context, e: ^Editor_Draw, fonts: ^font.State, l: string, line, a, z, base, a_cells: int, at: [2]f32) {
-	mode := e.app.settings.editor.whitespace
+	mode     := e.app.settings.editor.whitespace
 	trailing := len(l)
+
 	for trailing > 0 && (l[trailing - 1] == ' ' || l[trailing - 1] == '\t') { trailing -= 1 }
-	tab := e.d.view.tab
+
+	tab   := e.d.view.tab
 	cells := a_cells
+
 	for i := a; i < z; {
 		r, size := utf8.decode_rune_in_string(l[i:])
-		next := r == '\t' ? (cells / tab + 1) * tab : cells + text.rune_cells(r)
+		next    := r == '\t' ? (cells / tab + 1) * tab: cells + text.rune_cells(r)
 		if r == ' ' || r == '\t' {
 			show := false
 			switch mode {
 			case .Off:
-			case .All:       show = true
-			case .Trailing:  show = i >= trailing
+			case .All: show = true
+			case .Trailing: show = i >= trailing
 			case .Selection: show = in_selection(e.d, {line, i})
 			}
 			if show {
@@ -812,7 +845,7 @@ draw_whitespace :: proc(dc: ^draw.Context, e: ^Editor_Draw, fonts: ^font.State, 
 				if r == ' ' {
 					draw.rect(dc, {{x + e.cell * 0.4, at.y - e.size * 0.3}, {x + e.cell * 0.6, at.y - e.size * 0.3 + max(1, e.size * 0.12)}}, e.pal.whitespace, radius = 1)
 				} else {
-					w := f32(next - cells) * e.cell
+					w  := f32(next - cells) * e.cell
 					yy := at.y - e.size * 0.28
 					draw.rect(dc, {{x + e.cell * 0.2, yy}, {x + w - e.cell * 0.3, yy + 1}}, e.pal.whitespace)
 					draw.rect(dc, {{x + w - e.cell * 0.5, yy - e.size * 0.12}, {x + w - e.cell * 0.3, yy + e.size * 0.12 + 1}}, e.pal.whitespace)
@@ -820,30 +853,34 @@ draw_whitespace :: proc(dc: ^draw.Context, e: ^Editor_Draw, fonts: ^font.State, 
 			}
 		}
 		cells = next
-		i += size
+		i    += size
 	}
 }
 
 @(private = "file")
 in_selection :: proc(d: ^Doc, p: text.Pos) -> bool {
 	sels := collections.to_slice(&d.sels)
+
 	for k := sels_from_line(d, p.line); k < len(sels); k += 1 {
 		s := sels[k]
 		if text.pos_less(p, sel_lo(s)) { break }
 		if !sel_empty(s) && text.pos_less(p, sel_hi(s)) { return true }
 	}
+
 	return false
 }
 
 // The first selection that ends on this line or after it. The selections are in the text's order and do not overlap
 // (sels_normalize; a column is made in order), so their ends are in order too: a binary search.
 sels_from_line :: proc(d: ^Doc, line: int) -> int {
-	sels := collections.to_slice(&d.sels)
+	sels   := collections.to_slice(&d.sels)
 	lo, hi := 0, len(sels)
+
 	for lo < hi {
 		mid := (lo + hi) / 2
 		if sel_hi(sels[mid]).line < line { lo = mid + 1 } else { hi = mid }
 	}
+
 	return lo
 }
 
@@ -854,8 +891,8 @@ line_spans :: proc(d: ^Doc, line: int) -> []syntax.Span {
 }
 
 row_spans :: proc(d: ^Doc, line: int) -> ([]syntax.Span, u64, int, u64) {
-	b, k := text.block_of(d.version, line)
-	blk := d.version.blocks[b]
+	b, k     := text.block_of(d.version, line)
+	blk      := d.version.blocks[b]
 	info, ok := collections.get(&d.view.cache, blk)
 	if !ok || info.serial != blk.serial || info.spans == nil || k >= len(info.spans) { return nil, blk.serial, k, 0 }
 	return info.spans[k], blk.serial, k, info.span_revision
@@ -866,9 +903,9 @@ row_spans :: proc(d: ^Doc, line: int) -> ([]syntax.Span, u64, int, u64) {
 
 @(private = "file")
 gutter_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
-	e := (^Editor_Draw)(user)
-	d := e.d
-	v := &d.view
+	e  := (^Editor_Draw)(user)
+	d  := e.d
+	v  := &d.view
 	sb := e.scroll
 	if sb == nil || d.version == nil { return }
 	view_sync(d)
@@ -876,29 +913,31 @@ gutter_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	draw.rect(dc, b.rect, e.pal.background)
 	draw.push_clip(dc, b.rect)
 	defer draw.pop_clip(dc)
-	off := sb.view_off.y
-	top := b.rect.min.y + e.pad - off
+	off     := sb.view_off.y
+	top     := b.rect.min.y + e.pad - off
 	first_v := max(int((off - e.pad) / e.lh) - 1, 0)
-	last_v := min(int((off + (b.rect.max.y - b.rect.min.y)) / e.lh) + 1, v.visible - 1)
+	last_v  := min(int((off + (b.rect.max.y - b.rect.min.y)) / e.lh) + 1, v.visible - 1)
 	if first_v > last_v { return }
-	nsize := math.round(e.g.size * 0.9)
-	fonts := &e.app.shared.fonts
-	nm := font.metrics(fonts, e.mono, nsize)
-	nbase := math.round((e.lh + nm.ascent - nm.descent) * 0.5)
-	primary := doc_primary(d).head.line
-	gl := e.g
-	marks_x := b.rect.min.x + gl.mark_x
+	nsize     := math.round(e.g.size * 0.9)
+	fonts     := &e.app.shared.fonts
+	nm        := font.metrics(fonts, e.mono, nsize)
+	nbase     := math.round((e.lh + nm.ascent - nm.descent) * 0.5)
+	primary   := doc_primary(d).head.line
+	gl        := e.g
+	marks_x   := b.rect.min.x + gl.mark_x
 	num_right := b.rect.min.x + gl.num_right
-	fold_w := gl.fold_w
+	fold_w    := gl.fold_w
 	line, sub := line_of_vrow(d, first_v)
-	n := text.line_count(d.version)
-	vrow := first_v
+	n         := text.line_count(d.version)
+	vrow      := first_v
 	if v.peek_rows > 0 && first_v >= v.peek_v && first_v < v.peek_v + v.peek_rows { line, sub, vrow = v.peek_at, 0, v.peek_v }
-	for ; vrow <= last_v && line < n; {
-		l := text.line(d.version, line)
+
+	for; vrow <= last_v && line < n; {
+		l    := text.line(d.version, line)
 		rows := 1
 		if v.wrap > 0 { rows = len(row_starts(d, l)) }
-		for ; sub < rows && vrow <= last_v; sub += 1 {
+
+		for; sub < rows && vrow <= last_v; sub += 1 {
 			if sub == 0 && v.peek_rows > 0 && line == v.peek_at && vrow == v.peek_v {
 				peek_gutter_draw(dc, e, b.rect, top + f32(vrow) * e.lh)
 				vrow += v.peek_rows
@@ -910,29 +949,33 @@ gutter_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 					num := line + 1
 					if es.numbers == .Relative && line != primary { num = abs(line - primary) }
 					label := fmt.temp("{}", num)
-					w := font.text_width(fonts, e.mono, nsize, label)
-					col := line == primary ? e.pal.text : e.pal.gutter_text
+					w     := font.text_width(fonts, e.mono, nsize, label)
+					col   := line == primary ?e.pal.text: e.pal.gutter_text
 					draw.text(dc, e.mono, nsize, {math.round(num_right - w), y + nbase}, col, label)
 				}
 				if es.folding {
 					folded := fold_at(d, line) >= 0
 					if folded || (e.margin_hot && text.fold_starts(d.version, line, v.tab)) {
-						icon := folded ? lucide.CHEVRON_RIGHT : lucide.CHEVRON_DOWN
+						icon  := folded ?lucide.CHEVRON_RIGHT: lucide.CHEVRON_DOWN
 						isize := math.round(e.g.size * 0.85)
-						im := font.metrics(fonts, ui.lucide_icons(), isize)
-						x := b.rect.min.x + gl.fold_x + (fold_w - isize) * 0.5
-						draw.text(dc, ui.lucide_icons(), isize, {math.round(x), y + math.round((e.lh + im.ascent - im.descent) * 0.5)}, folded ? e.pal.text : e.pal.gutter_text, icon)
+						im    := font.metrics(fonts, ui.lucide_icons(), isize)
+						x     := b.rect.min.x + gl.fold_x + (fold_w - isize) * 0.5
+						draw.text(dc, ui.lucide_icons(), isize, {math.round(x), y + math.round((e.lh + im.ascent - im.descent) * 0.5)}, folded ?e.pal.text: e.pal.gutter_text, icon)
 					}
 				}
 			}
-			if es.git_gutter { git_mark_draw(dc, e, d, line, sub, {marks_x, y}) }
+			if es.git_gutter { git_mark_draw(dc, e, d, line, sub, { marks_x, y }) }
 			vrow += 1
 		}
+
 		if vrow > last_v { break }
 		line += 1
+
 		for line < n && line_hidden(d, line) { line += 1 }
+
 		sub = 0
 	}
+
 	// (a peek after the last line)
 	if v.peek_rows > 0 && v.peek_at >= n && vrow == v.peek_v && vrow <= last_v { peek_gutter_draw(dc, e, b.rect, top + f32(vrow) * e.lh) }
 }
@@ -942,16 +985,16 @@ gutter_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 @(private = "file")
 gutter_input :: proc(app: ^App, d: ^Doc, g: ^ui.Box, e: ^Editor_Draw) {
 	sig := ui.signal(g)
-	sb := ui.box_from_key(ui.Key(d.view.box_key))
+	sb  := ui.box_from_key(ui.Key(d.view.box_key))
 	if sb == nil { return }
 	e.margin_hot = sig.hovering || sig.dragging
 	if !(sig.pressed || sig.dragging || sig.hovering) { return }
-	y := sig.mouse.y + sb.view_off.y
+	y    := sig.mouse.y + sb.view_off.y
 	vrow := int((y - e.pad) / e.lh)
 	if vrow < 0 || vrow >= d.view.visible { return }
 	line, _ := line_of_vrow(d, vrow)
-	es := &app.settings.editor
-	gl := e.g
+	es      := &app.settings.editor
+	gl      := e.g
 	if sig.pressed {
 		switch {
 		case es.folding && sig.mouse.x >= gl.fold_x:
@@ -978,8 +1021,8 @@ gutter_input :: proc(app: ^App, d: ^Doc, g: ^ui.Box, e: ^Editor_Draw) {
 
 @(private = "file")
 minimap_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
-	e := (^Editor_Draw)(user)
-	d := e.d
+	e  := (^Editor_Draw)(user)
+	d  := e.d
 	sb := e.scroll
 	if sb == nil || d.version == nil { return }
 	view_sync(d)
@@ -992,52 +1035,57 @@ minimap_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	// (the view's place, while the pointer is on the map: a faint wash and a hairline at its ends; no line between
 	// the text and the map: it is the editor's own, on its ground)
 	if e.map_hot {
-		band := e.pal.text
+		band  := e.pal.text
 		band.a = 0.06
 		draw.rect(dc, {{b.rect.min.x, top}, {b.rect.max.x, top + f32(view_rows) * MINIMAP_ROW}}, band)
-		edge := e.pal.text
+		edge  := e.pal.text
 		edge.a = 0.18
 		draw.rect(dc, {{b.rect.min.x, top}, {b.rect.max.x, top + 1}}, edge)
 		draw.rect(dc, {{b.rect.min.x, top + f32(view_rows) * MINIMAP_ROW - 1}, {b.rect.max.x, top + f32(view_rows) * MINIMAP_ROW}}, edge)
 	}
-	cw: f32 = 1
+	cw: f32    = 1
 	line, sub := line_of_vrow(d, first)
-	n := text.line_count(d.version)
+	n         := text.line_count(d.version)
+
 	for r := 0; r < rows && line < n; r += 1 {
 		if sub == 0 {
-			l := text.line(d.version, line)
-			spans := line_spans(d, line)
-			y := b.rect.min.y + f32(r) * MINIMAP_ROW
+			l       := text.line(d.version, line)
+			spans   := line_spans(d, line)
+			y       := b.rect.min.y + f32(r) * MINIMAP_ROW
 			ind, at := text.indent_of(l, d.view.tab)
-			x := b.rect.min.x + 4 + f32(ind) * cw
+			x       := b.rect.min.x + 4 + f32(ind) * cw
 			// runs of characters as bars, in their class's colour
-			k := 0
+			k         := 0
 			run_start := at
 			// (the map is MINIMAP_W cells wide: past that, a line of megabytes is not read)
 			end := min(len(l), at + 4 * MINIMAP_W)
+
 			for i := at; i <= end; i += 1 {
 				gap := i == end || l[i] == ' ' || l[i] == '\t'
 				if !gap { continue }
 				if i > run_start {
 					for k < len(spans) && spans[k].end <= run_start { k += 1 }
+
 					col := e.pal.classes[0]
 					if k < len(spans) && spans[k].start <= run_start { col = e.pal.classes[int(spans[k].class)] }
 					col.a *= 0.7
-					x0 := b.rect.min.x + 4 + f32(text.cells_at(l, run_start, d.view.tab)) * cw
-					x1 := b.rect.min.x + 4 + f32(text.cells_at(l, i, d.view.tab)) * cw
+					x0    := b.rect.min.x + 4 + f32(text.cells_at(l, run_start, d.view.tab)) * cw
+					x1    := b.rect.min.x + 4 + f32(text.cells_at(l, i, d.view.tab)) * cw
 					if x0 > b.rect.max.x { break }
 					draw.rect(dc, {{x0, y}, {min(x1, b.rect.max.x), y + MINIMAP_ROW - 0.5}}, col)
 				}
 				run_start = i + 1
 			}
+
 			_ = x
 		}
 		// next row shown
-		rows_of := d.view.wrap > 0 ? len(row_starts(d, text.line(d.version, line))) : 1
-		sub += 1
+		rows_of := d.view.wrap > 0 ?len(row_starts(d, text.line(d.version, line))): 1
+		sub     += 1
 		if sub >= rows_of {
-			sub = 0
+			sub   = 0
 			line += 1
+
 			for line < n && line_hidden(d, line) { line += 1 }
 		}
 	}
@@ -1049,26 +1097,26 @@ vrow_top :: proc(sb: ^ui.Box, e: ^Editor_Draw) -> int { return int(max(sb.view_o
 // The rows the minimap shows: it follows the view, and scrolls by the share the view has scrolled.
 @(private = "file")
 minimap_window :: proc(d: ^Doc, b: ^ui.Box, sb: ^ui.Box, lh: f32) -> (first, rows, view_rows: int) {
-	rows = int((b.rect.max.y - b.rect.min.y) / MINIMAP_ROW)
+	rows      = int((b.rect.max.y - b.rect.min.y) / MINIMAP_ROW)
 	view_rows = int(sb.size.y / lh)
-	total := d.view.visible
-	top := int(max(sb.view_off.y, 0) / lh)
+	total    := d.view.visible
+	top      := int(max(sb.view_off.y, 0) / lh)
 	if total <= rows { return 0, rows, view_rows }
 	scrollable := max(total - view_rows, 1)
-	share := f32(top) / f32(scrollable)
-	first = clamp(int(share * f32(total - rows)), 0, total - rows)
+	share      := f32(top) / f32(scrollable)
+	first       = clamp(int(share * f32(total - rows)), 0, total - rows)
 	return
 }
 
 @(private = "file")
 minimap_input :: proc(app: ^App, d: ^Doc, mm: ^ui.Box, e: ^Editor_Draw) {
-	sig := ui.signal(mm)
+	sig      := ui.signal(mm)
 	e.map_hot = sig.hovering || sig.dragging
-	sb := ui.box_from_key(ui.Key(d.view.box_key))
+	sb       := ui.box_from_key(ui.Key(d.view.box_key))
 	if sb == nil || !(sig.pressed || sig.dragging) { return }
 	first, _, view_rows := minimap_window(d, mm, sb, e.lh)
 	row := first + int(sig.mouse.y / MINIMAP_ROW) - view_rows / 2
-	y := max(f32(row) * e.lh, 0)
+	y   := max(f32(row) * e.lh, 0)
 	sb.view_target.y = y
 	if sig.dragging { sb.view_off.y = y }
 	host.host_settle(&app.main)
@@ -1095,28 +1143,32 @@ TICKS_MAX :: 4000
 // The ticks made again when the rows, the matches or the changes moved (a pass over the matches, never per frame).
 @(private = "file")
 ticks_make :: proc(d: ^Doc) {
-	v := &d.view
+	v      := &d.view
 	ranges := collections.to_slice(&d.find.ranges)
-	runs := collections.to_slice(&d.marks.runs)
-	key := [4]u64{d.revision, u64(len(ranges)) << 32 | u64(d.find.current + 1), u64(len(runs)) << 32 | d.marks.made_for, u64(v.visible)}
+	runs   := collections.to_slice(&d.marks.runs)
+	key    := [4]u64 {d.revision, u64(len(ranges)) << 32 | u64(d.find.current + 1), u64(len(runs)) << 32 | d.marks.made_for, u64(v.visible)}
 	if key == v.ticks_for { return }
 	v.ticks_for = key
 	collections.clear(&v.ticks)
 	total := f32(max(v.visible, 1))
+
 	for r in runs {
 		k: Tick_Kind
 		switch r.kind {
-		case .None:    continue
-		case .Added:   k = .Added
+		case .None: continue
+		case .Added: k = .Added
 		case .Changed: k = .Changed
 		case .Removed: k = .Removed
 		}
-		collections.append(&v.ticks, Tick{f32(vrow_of_line(d, min(r.line, text.line_count(d.version) - 1))) / total, k})
+		collections.append(&v.ticks, Tick {f32(vrow_of_line(d, min(r.line, text.line_count(d.version) - 1))) / total, k})
 	}
-	n := len(ranges)
+
+	n    := len(ranges)
 	step := max(n / TICKS_MAX, 1)
-	for i := 0; i < n; i += step { collections.append(&v.ticks, Tick{f32(vrow_of_line(d, ranges[i].from.line)) / total, .Match}) }
-	if c := d.find.current; c >= 0 && c < n { collections.append(&v.ticks, Tick{f32(vrow_of_line(d, ranges[c].from.line)) / total, .Current}) }
+
+	for i := 0; i < n; i += step { collections.append(&v.ticks, Tick { f32(vrow_of_line(d, ranges[i].from.line)) / total, .Match }) }
+
+	if c := d.find.current; c >= 0 && c < n { collections.append(&v.ticks, Tick { f32(vrow_of_line(d, ranges[c].from.line)) / total, .Current }) }
 }
 
 // The ticks over the text's scroll bar (a box over the track, built after the scroll box: drawn over the bar, and
@@ -1139,14 +1191,15 @@ ticks_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	h := r.max.y - r.min.y
 	w := r.max.x - r.min.x
 	t := max(2, math.round(2 * ui.scale())) / ui.scale()
+
 	for k in collections.to_slice(&e.d.view.ticks) {
 		y := math.round(r.min.y + k.at * h)
 		switch k.kind {
-		case .Added:   draw.rect(dc, {{r.min.x, y}, {r.min.x + w * 0.35, y + t * 1.5}}, e.pal.added)
+		case .Added: draw.rect(dc, {{r.min.x, y}, {r.min.x + w * 0.35, y + t * 1.5}}, e.pal.added)
 		case .Changed: draw.rect(dc, {{r.min.x, y}, {r.min.x + w * 0.35, y + t * 1.5}}, e.pal.changed)
 		case .Removed: draw.rect(dc, {{r.min.x, y}, {r.min.x + w * 0.35, y + t}}, e.pal.removed)
 		case .Match:
-			c := e.pal.match_current
+			c   := e.pal.match_current
 			c.a *= 0.75
 			draw.rect(dc, {{r.min.x + w * 0.45, y}, {r.max.x, y + t}}, c)
 		case .Current: draw.rect(dc, {{r.min.x + w * 0.3, y - 1}, {r.max.x, y + t + 1}}, e.pal.caret)

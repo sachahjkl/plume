@@ -9,11 +9,11 @@ host :: #import "trame:host"
 Lpf_Phase :: enum { Idle, Checking, Received, Drawing, Complete }
 
 Lpf_Timing :: struct {
-	phase: Lpf_Phase,
+	phase:    Lpf_Phase,
 	revision: u64,
 	edit_frame, frame_gap: int,
-	queued, received: time.Monotonic_Instant,
-	queue, check, frame: time.Duration,
+	queued, received:      time.Monotonic_Instant,
+	queue, check, frame:   time.Duration,
 	cutoff: Maybe(time.Duration),
 }
 
@@ -31,16 +31,16 @@ lpf_timing_reply :: proc(app: ^App, d: ^Doc, revision: u64, sent, received: time
 	}
 	queue := time.monotonic_diff(t.queued, sent)
 	if queue < 0 { return }
-	t.queue = queue
-	t.check = time.monotonic_diff(sent, received)
+	t.queue    = queue
+	t.check    = time.monotonic_diff(sent, received)
 	t.received = received
-	t.phase = .Received
+	t.phase    = .Received
 }
 
 lpf_timing_finish :: proc(app: ^App) {
 	d := current_doc(app)
 	if d == nil || d.lpf_timing.phase != .Drawing { return }
-	t := &d.lpf_timing
+	t      := &d.lpf_timing
 	t.frame = time.monotonic_since(t.received)
 	t.phase = .Complete
 	d.lpf_display.latest = t^
@@ -52,8 +52,8 @@ LPF_HOLD_MS :: 1600.0
 
 Lpf_Display :: struct {
 	latest, shown: Lpf_Timing,
-	selected: ui.Timeline_Selection,
-	since_ms: f64,
+	selected:      ui.Timeline_Selection,
+	since_ms:      f64,
 }
 
 // A burst replaces the pending sample, never the one the reader is still reading.
@@ -64,7 +64,7 @@ lpf_display_update :: proc(display: ^Lpf_Display, now: f64) -> f64 {
 		left := display.since_ms + LPF_HOLD_MS - now
 		if left > 0 { return left }
 	}
-	display.shown = display.latest
+	display.shown    = display.latest
 	display.selected = {}
 	display.since_ms = now
 	return 0
@@ -82,7 +82,7 @@ timeline_step :: proc(id, icon, title, value: string, color: ui.Color, em, empha
 		if ui.column() {
 			ui.next({width = ui.fill(), height = ui.px(em * 1.4), font_size = em, fg = ui.color("weak text")})
 			ui.label(fmt.temp("{}###title", title))
-			color_value := color
+			color_value   := color
 			color_value.a *= emphasis
 			ui.next({width = ui.fill(), height = ui.px(em * 1.8), font_size = em * 1.25, fg = color_value})
 			ui.label(fmt.temp("{}###value", value))
@@ -102,35 +102,37 @@ lpf_timeline_build :: proc(app: ^App, em: f32) {
 	if d == nil || d.results { return }
 	if d.lpf_timing.revision != d.revision { d.lpf_timing = {} }
 	if lpf_current_stats(app).state != .Ready {
-		d.lpf_timing = {}
+		d.lpf_timing  = {}
 		d.lpf_display = {}
 	}
-	now := ui.now_ms()
+	now     := ui.now_ms()
 	display := &d.lpf_display
 	if left := lpf_display_update(display, now); left > 0 {
 		ui.wake_within(&app.main.state, int(left) + 1)
 	}
-	t := &display.shown
-	ready := t.phase == .Complete
+	t        := &display.shown
+	ready    := t.phase == .Complete
 	emphasis := f32(1)
 	if ready && ui.animations_on() {
 		progress := clamp(f32((now - display.since_ms) / 400), 0, 1)
-		emphasis = 1 - 0.45 * (1 - progress) * (1 - progress)
+		emphasis  = 1 - 0.45 * (1 - progress) * (1 - progress)
 		if progress < 1 { ui.keep_animating() }
 	}
 
 	ui.hline(ui.fill())
-	durations := [3]time.Duration{t.queue, t.check, t.frame}
-	titles := [3]string{"Send edit", "Type check", "Draw frame"}
+	durations := [3]time.Duration {t.queue, t.check, t.frame}
+	titles    := [3]string {"Send edit", "Type check", "Draw frame"}
 	items: [3]ui.Timeline_Item
 	count := 0
 	total: time.Duration
+
 	for duration, i in durations {
 		if duration <= 0 { continue }
 		items[count] = {u64(i + 1), i64(total), i64(total + duration), titles[i]}
-		total += duration
-		count += 1
+		total       += duration
+		count       += 1
 	}
+
 	if count > 0 {
 		ui.next({height = ui.px(em * 1.6)})
 		choice := ui.timeline("###lpf_stages", "Edit timeline", items[:count], 0, i64(total), display.selected)
@@ -140,20 +142,20 @@ lpf_timeline_build :: proc(app: ^App, em: f32) {
 	}
 	ui.next({width = ui.fill(), height = ui.px(em * 3.6)})
 	if ui.row(.Center, {}, "###lpf_times") {
-		timeline_step("###send", lucide.KEYBOARD, titles[0], ready ? fmt.temp("{:.2f} ms", ms(t.queue)) : "—", ui.color("hue_yellow"), em, emphasis)
+		timeline_step("###send", lucide.KEYBOARD, titles[0], ready ?fmt.temp("{:.2f} ms", ms(t.queue)): "—", ui.color("hue_yellow"), em, emphasis)
 		timeline_arrow("to_check", em)
-		check := d.lpf_timing.phase == .Checking ? "Checking…" : "—"
-		timeline_step("###check", lucide.CPU, titles[1], ready ? fmt.temp("{:.2f} ms", ms(t.check)) : check, ui.color("hue_green"), em, emphasis)
+		check := d.lpf_timing.phase == .Checking ?"Checking…": "—"
+		timeline_step("###check", lucide.CPU, titles[1], ready ?fmt.temp("{:.2f} ms", ms(t.check)): check, ui.color("hue_green"), em, emphasis)
 		timeline_arrow("to_frame", em)
-		timeline_step("###frame", lucide.MONITOR, titles[2], ready ? fmt.temp("{:.2f} ms", ms(t.frame)) : "—", ui.color("accent"), em, emphasis)
+		timeline_step("###frame", lucide.MONITOR, titles[2], ready ?fmt.temp("{:.2f} ms", ms(t.frame)): "—", ui.color("accent"), em, emphasis)
 		ui.next({width = ui.px(1), height = ui.px(em * 3), bg = ui.color("border")})
 		ui.build_box({.Draw_Background}, "###divider")
-		value := ready ? fmt.temp("{:.2f} ms", ms(total)) : "—"
-		timeline_step("###total", lucide.TIMER, ready ? fmt.temp("Total · rev {}", t.revision) : "Total", value, ui.color("text"), em, emphasis)
+		value := ready ?fmt.temp("{:.2f} ms", ms(total)): "—"
+		timeline_step("###total", lucide.TIMER, ready ?fmt.temp("Total · rev {}", t.revision): "Total", value, ui.color("text"), em, emphasis)
 		if ui.parent_box().rect.max.x - ui.parent_box().rect.min.x > em * 61 {
-			gap := t.frame_gap == 0 ? "Same frame" : t.frame_gap == 1 ? "Next frame" : fmt.temp("+{} frames", t.frame_gap)
+			gap := t.frame_gap == 0 ?"Same frame": t.frame_gap == 1 ?"Next frame": fmt.temp("+{} frames", t.frame_gap)
 			ui.next({width = ui.px(em * 8.5), fg = ui.color("weak text")})
-			ui.label(ready ? gap : "—")
+			ui.label(ready ?gap: "—")
 		}
 	}
 }

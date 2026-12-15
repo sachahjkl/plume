@@ -23,23 +23,23 @@ wire :: #import "std:devenv/lpf/wire"
 text :: #import "text"
 
 LPF_HOVER_MS :: 300.0
-LPF_HOVER_POPOVER_ID   :: "###lpf_hover_card"
-LPF_COMP_POPOVER_ID    :: "###lpf_comp_menu"
-LPF_SIG_POPOVER_ID     :: "###lpf_sig_card"
+LPF_HOVER_POPOVER_ID :: "###lpf_hover_card"
+LPF_COMP_POPOVER_ID :: "###lpf_comp_menu"
+LPF_SIG_POPOVER_ID :: "###lpf_sig_card"
 LPF_SYMBOLS_POPOVER_ID :: "###lpf_symbols_menu"
-LPF_REFS_POPOVER_ID    :: "###lpf_refs_menu"
+LPF_REFS_POPOVER_ID :: "###lpf_refs_menu"
 
 @(private = "file")
 symbol_kind_meta :: proc(k: wire.Symbol_Kind) -> (icon, label: string) {
 	switch k {
 	case .Function: return lucide.CODE, "proc"
-	case .Struct:   return lucide.BOX, "struct"
-	case .Enum:     return lucide.LIST, "enum"
+	case .Struct: return lucide.BOX, "struct"
+	case .Enum: return lucide.LIST, "enum"
 	case .Constant: return lucide.HASH, "const"
 	case .Variable: return lucide.VARIABLE, "var"
-	case .Field:    return lucide.TAG, "field"
-	case .Module:   return lucide.PACKAGE, "module"
-	case .File:     return lucide.FILE_CODE, "file"
+	case .Field: return lucide.TAG, "field"
+	case .Module: return lucide.PACKAGE, "module"
+	case .File: return lucide.FILE_CODE, "file"
 	}
 	return lucide.CODE, "symbol"
 }
@@ -48,14 +48,14 @@ symbol_kind_meta :: proc(k: wire.Symbol_Kind) -> (icon, label: string) {
 comp_kind_icon :: proc(k: wire.Completion_Kind) -> string {
 	switch k {
 	case .Function: return lucide.CODE
-	case .Type:     return lucide.BOX
+	case .Type: return lucide.BOX
 	case .Constant: return lucide.HASH
 	case .Variable: return lucide.VARIABLE
-	case .Field:    return lucide.TAG
-	case .Keyword:  return lucide.KEY
-	case .Module:   return lucide.PACKAGE
-	case .Snippet:  return lucide.FILE_CODE
-	case .Text:     return lucide.TEXT_CURSOR
+	case .Field: return lucide.TAG
+	case .Keyword: return lucide.KEY
+	case .Module: return lucide.PACKAGE
+	case .Snippet: return lucide.FILE_CODE
+	case .Text: return lucide.TEXT_CURSOR
 	}
 	return lucide.CODE
 }
@@ -73,11 +73,11 @@ word_rect_at :: proc(d: ^Doc, c: ^ui.Box, p: text.Pos) -> (rect: ui.Rect, ok: bo
 	if len(l) == 0 { return {}, false }
 	lo, hi := word_at(l, clamp(p.col, 0, len(l)))
 	if hi <= lo || !is_ident_byte(l[lo]) { return {}, false }
-	v := &d.view
+	v      := &d.view
 	row, _ := caret_place(d, {p.line, lo})
-	y := c.rect.min.y + v.pad + f32(row) * v.line_h
-	x0 := c.rect.min.x + v.pad + f32(text.cells_at(l, lo, v.tab)) * v.cell
-	x1 := c.rect.min.x + v.pad + f32(text.cells_at(l, hi, v.tab)) * v.cell
+	y      := c.rect.min.y + v.pad + f32(row) * v.line_h
+	x0     := c.rect.min.x + v.pad + f32(text.cells_at(l, lo, v.tab)) * v.cell
+	x1     := c.rect.min.x + v.pad + f32(text.cells_at(l, hi, v.tab)) * v.cell
 	return {{x0, y}, {max(x1, x0 + v.cell), y + v.line_h}}, true
 }
 
@@ -91,8 +91,8 @@ lpf_show_hover_at_caret :: proc(app: ^App, d: ^Doc) {
 			anchor = r
 		} else {
 			row, x := caret_place(d, head)
-			y := cb.rect.min.y + d.view.pad + f32(row) * d.view.line_h
-			anchor = {{cb.rect.min.x + x, y}, {cb.rect.min.x + x + d.view.cell * 4, y + d.view.line_h}}
+			y      := cb.rect.min.y + d.view.pad + f32(row) * d.view.line_h
+			anchor  = {{cb.rect.min.x + x, y}, {cb.rect.min.x + x + d.view.cell * 4, y + d.view.line_h}}
 		}
 	}
 	lpf_query_hover(app, d, head, anchor)
@@ -101,30 +101,31 @@ lpf_show_hover_at_caret :: proc(app: ^App, d: ^Doc) {
 // Syntax-coloured monospace signature renderer inside the hover card.
 @(private = "file")
 Sig_Draw_Data :: struct {
-	text: string,
-	mono: font.Font_Id,
-	size: f32,
-	pal:  Palette,
-	lang: syntax.Language,
+	text:     string,
+	mono:     font.Font_Id,
+	size:     f32,
+	pal:      Palette,
+	lang:     syntax.Language,
 	has_lang: bool,
-	fonts: ^font.State,
+	fonts:    ^font.State,
 }
 
 @(private = "file")
 sig_draw_cb :: proc(box: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	sd := (^Sig_Draw_Data)(user)
 	if sd == nil || sd.text == "" { return }
-	m := font.metrics(sd.fonts, sd.mono, sd.size)
+	m     := font.metrics(sd.fonts, sd.mono, sd.size)
 	pad_x := math.round(sd.size * 0.55)
-	y := math.round(box.rect.min.y + (box.size.y + m.ascent - m.descent) * 0.5)
-	x := box.rect.min.x + pad_x
+	y     := math.round(box.rect.min.y + (box.size.y + m.ascent - m.descent) * 0.5)
+	x     := box.rect.min.x + pad_x
 
 	spans := collections.array_make(syntax.Span, 16, context.temp_allocator)
 	if sd.has_lang {
 		syntax.spans(sd.text, sd.lang, &spans)
 	}
 	sp_slice := collections.to_slice(&spans)
-	pos := 0
+	pos      := 0
+
 	for sp in sp_slice {
 		if sp.start > pos {
 			seg := sd.text[pos:sp.start]
@@ -135,10 +136,11 @@ sig_draw_cb :: proc(box: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 			seg := sd.text[sp.start:sp.end]
 			col := sd.pal.classes[clamp(int(sp.class), 0, len(sd.pal.classes) - 1)]
 			draw.text(dc, sd.mono, sd.size, {x, y}, col, seg)
-			x += font.text_width(sd.fonts, sd.mono, sd.size, seg)
+			x  += font.text_width(sd.fonts, sd.mono, sd.size, seg)
 			pos = sp.end
 		}
 	}
+
 	if pos < len(sd.text) {
 		draw.text(dc, sd.mono, sd.size, {x, y}, sd.pal.classes[0], sd.text[pos:])
 	}
@@ -153,8 +155,9 @@ point_in_rect :: proc(p: [2]f32, r: ui.Rect, pad: f32 = 0) -> bool {
 @(private = "file")
 flow_doc_paragraphs :: proc(doc: string, allocator: Allocator) -> []string {
 	paras := collections.array_make(string, 4, allocator)
-	b := strings.builder_make(len(doc), allocator)
-	rest := doc
+	b     := strings.builder_make(len(doc), allocator)
+	rest  := doc
+
 	for raw_line in strings.lines_iterator(&rest) {
 		trimmed := strings.trim_space(raw_line)
 		if trimmed == "" {
@@ -167,6 +170,7 @@ flow_doc_paragraphs :: proc(doc: string, allocator: Allocator) -> []string {
 		if strings.builder_len(&b) > 0 { strings.builder_write_byte(&b, ' ') }
 		strings.builder_write_string(&b, trimmed)
 	}
+
 	if strings.builder_len(&b) > 0 {
 		collections.append(&paras, strings.to_string(&b))
 	}
@@ -176,31 +180,31 @@ flow_doc_paragraphs :: proc(doc: string, allocator: Allocator) -> []string {
 // Handles pointer dwell hover and builds the interactive VS Code-style hover popover.
 lpf_hover_build :: proc(app: ^App, d: ^Doc, c: ^ui.Box, e: ^Editor_Draw) {
 	if !app.lpf.started || d == nil || d.version == nil { return }
-	hv := &app.lpf.hover
-	m := ui.mouse_pos()
+	hv    := &app.lpf.hover
+	m     := ui.mouse_pos()
 	moved := m != hv.last_mouse
 	hv.last_mouse = m
 	now := ui.now_ms()
 
 	// Keep an open hover card alive while the pointer is on the anchor word or inside the card.
-	pop_box := ui.box_from_key(ui.key_from_string(ui.current_state().root.key, LPF_HOVER_POPOVER_ID))
+	pop_box        := ui.box_from_key(ui.key_from_string(ui.current_state().root.key, LPF_HOVER_POPOVER_ID))
 	pointer_in_pop := pop_box != nil && point_in_rect(m, pop_box.rect, 10)
 	pointer_on_anchor := hv.open && hv.doc_id == d.id && point_in_rect(m, hv.anchor, 8)
 	if hv.pending_doc == d.id && !pointer_in_pop && !point_in_rect(m, hv.pending_at, 0) {
 		hv.pending_doc = 0
-		hv.asked_doc = 0
+		hv.asked_doc   = 0
 	}
 
 	if ui.hot_within(c.key) && !pointer_in_pop && !app.lpf.comp.open && !app.lpf.symbols.open && !app.lpf.refs.open {
-		local := m - c.rect.min
+		local     := m - c.rect.min
 		p, beyond := place_at(d, local)
 		if !beyond {
 			if rect, ok := word_rect_at(d, c, p); ok {
 				if hv.pending_doc != d.id || hv.pending_pos.line != p.line || abs(hv.pending_pos.col - p.col) > 1 {
 					hv.pending_doc = d.id
 					hv.pending_pos = p
-					hv.pending_at = rect
-					hv.pending_ms = now
+					hv.pending_at  = rect
+					hv.pending_ms  = now
 				}
 				if now - hv.pending_ms < LPF_HOVER_MS {
 					ui.wake_within(&app.main.state, int(LPF_HOVER_MS - (now - hv.pending_ms)) + 1)
@@ -221,12 +225,12 @@ lpf_hover_build :: proc(app: ^App, d: ^Doc, c: ^ui.Box, e: ^Editor_Draw) {
 	if !hv.open || hv.doc_id != d.id { return }
 	if ui.key_press(.Escape) { lpf_hover_clear(&app.lpf); return }
 
-	em := ui.font_size()
-	pad := math.round(em * 0.7)
+	em       := ui.font_size()
+	pad      := math.round(em * 0.7)
 	sig_size := clamp(e.size * 0.92, em * 0.85, em * 1.3)
-	sig_w := font.text_width(&app.shared.fonts, e.mono, sig_size, hv.signature) + sig_size * 1.4
-	w := min(max(sig_w + pad * 2 + em, em * (hv.rendered != nil ? 40 : 24)), em * 42, ui.current_state().window_size.x - em)
-	side := hv.anchor.min.y > em * 14 ? ui.Popover_Side.Above : ui.Popover_Side.Below
+	sig_w    := font.text_width(&app.shared.fonts, e.mono, sig_size, hv.signature) + sig_size * 1.4
+	w        := min(max(sig_w + pad * 2 + em, em * (hv.rendered != nil ?40: 24)), em * 42, ui.current_state().window_size.x - em)
+	side     := hv.anchor.min.y > em * 14 ?ui.Popover_Side.Above: ui.Popover_Side.Below
 
 	do_goto := false
 
@@ -254,7 +258,7 @@ lpf_hover_build :: proc(app: ^App, d: ^Doc, c: ^ui.Box, e: ^Editor_Draw) {
 					if hv.has_def {
 						where_s := filepath.base_name(hv.def_path)
 						if hv.def_doc_id == d.id {
-							pos := text.byte_to_pos(d.version, int(hv.def_start))
+							pos    := text.byte_to_pos(d.version, int(hv.def_start))
 							where_s = fmt.temp("{}:{}", d.title, pos.line + 1)
 						}
 						ui.next({text_pad = 0, font_size = math.round(em * 0.85)})
@@ -281,8 +285,8 @@ lpf_hover_build :: proc(app: ^App, d: ^Doc, c: ^ui.Box, e: ^Editor_Draw) {
 
 				if hv.rendered != nil {
 					ui.spacer(ui.px(gap))
-					limit := min(em * 20, ui.current_state().window_size.y * 0.45)
-					height := hv.content_height > 0 ? min(limit, hv.content_height) : limit
+					limit  := min(em * 20, ui.current_state().window_size.y * 0.45)
+					height := hv.content_height > 0 ?min(limit, hv.content_height): limit
 					ui.next({width = ui.fill(), height = ui.px(height), axis = .Y})
 					sb := ui.build_box({.Clip, .View_Scroll_Y, .View_Clamp_Y, .Allow_Overflow_Y, .Scrollbar_Reserve}, fmt.temp("###hov_doc{}_{}", d.id, hv.word_span.start))
 					hv.content_height = sb.view_bounds.y
@@ -377,10 +381,12 @@ lpf_maybe_trigger_comp :: proc(app: ^App, d: ^Doc) {
 	if !app.lpf.started || d == nil || d.version == nil || d.sels.count != 1 { return }
 	s := doc_primary(d)
 	if !sel_empty(s) { lpf_comp_clear(&app.lpf); return }
-	l := text.line(d.version, s.head.line)
+	l   := text.line(d.version, s.head.line)
 	col := clamp(s.head.col, 0, len(l))
-	lo := col
+	lo  := col
+
 	for lo > 0 && is_ident_byte(l[lo - 1]) { lo -= 1 }
+
 	if (lo > 0 && l[lo - 1] == '.') || (col - lo >= 2 && d.parameters.count == 0) {
 		lpf_query_completion(app, d, s.head)
 	} else if app.lpf.comp.open {
@@ -392,16 +398,16 @@ lpf_comp_build :: proc(app: ^App, d: ^Doc, c_box: ^ui.Box, e: ^Editor_Draw) {
 	c := &app.lpf.comp
 	if !c.open || c.doc_id != d.id || c.items.count == 0 || d.version == nil { return }
 
-	head := doc_primary(d).head
+	head   := doc_primary(d).head
 	row, x := caret_place(d, head)
-	v := &d.view
-	y := c_box.rect.min.y + v.pad + f32(row) * v.line_h
-	anchor := ui.Rect{{c_box.rect.min.x + x, y}, {c_box.rect.min.x + x + v.cell, y + v.line_h}}
+	v      := &d.view
+	y      := c_box.rect.min.y + v.pad + f32(row) * v.line_h
+	anchor := ui.Rect {{c_box.rect.min.x + x, y}, {c_box.rect.min.x + x + v.cell, y + v.line_h}}
 
-	em := ui.font_size()
-	w := min(em * 32, ui.current_state().window_size.x - em)
+	em    := ui.font_size()
+	w     := min(em * 32, ui.current_state().window_size.x - em)
 	win_h := ui.current_state().window_size.y
-	side := (anchor.max.y + em * 18 < win_h || anchor.max.y < win_h * 0.5) ? ui.Popover_Side.Below : ui.Popover_Side.Above
+	side  := (anchor.max.y + em * 18 < win_h || anchor.max.y < win_h * 0.5) ?ui.Popover_Side.Below: ui.Popover_Side.Above
 
 	clicked := -1
 	if ui.popover(LPF_COMP_POPOVER_ID, anchor, w, side, align_right = false) {
@@ -409,20 +415,21 @@ lpf_comp_build :: proc(app: ^App, d: ^Doc, c_box: ^ui.Box, e: ^Editor_Draw) {
 			row_h := max(ui.dense_row_height(), math.round(em * 1.65))
 			shown := min(c.items.count, 8)
 			first := clamp(c.selected - shown / 2, 0, c.items.count - shown)
-			for i in first ..< first + shown {
-				it := c.items.data[i]
-				sel := i == c.selected
-				row_bg := sel ? ui.color("accent") : ui.Color{}
+
+			for i in first..<first + shown {
+				it     := c.items.data[i]
+				sel    := i == c.selected
+				row_bg := sel ?ui.color("accent"): ui.Color {}
 				if sel { row_bg.a = 0.15 }
 				ui.next({width = ui.fill(), height = ui.px(row_h), bg = row_bg, radius = 0, axis = .X, cross = .Center, gap = {em * 0.4, 0}})
-				row_flags := ui.Box_Flags{.Clickable, .Clip, .Draw_Hot_Effects}
-				if sel { row_flags += {.Draw_Background} }
-				row_box := ui.build_box(row_flags, fmt.temp("###lpf_cmp_{}", i))
+				row_flags := ui.Box_Flags {.Clickable, .Clip, .Draw_Hot_Effects}
+				if sel { row_flags += { .Draw_Background } }
+				row_box       := ui.build_box(row_flags, fmt.temp("###lpf_cmp_{}", i))
 				row_box.cursor = .Arrow
 				if ui.signal(row_box).clicked { clicked = i }
 				if ui.parent(row_box) {
 					ui.space(ui.SPACE_1)
-					ink := it.kind == .Field ? e.pal.classes[int(syntax.Class.Type)] : ui.color("accent")
+					ink := it.kind == .Field ?e.pal.classes[int(syntax.Class.Type)]: ui.color("accent")
 					ui.next({width = ui.px(em * 1.1), height = ui.pct(1), font = ui.lucide_icons(), text_align = .Center, text_pad = 0, fg = ink})
 					ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###cmp_ic{}", comp_kind_icon(it.kind), i))
 					ui.next({font = e.mono, font_size = em, text_pad = 0})
@@ -439,6 +446,7 @@ lpf_comp_build :: proc(app: ^App, d: ^Doc, c_box: ^ui.Box, e: ^Editor_Draw) {
 					ui.space(ui.SPACE_1)
 				}
 			}
+
 			completion_preview(c.items.data[c.selected], e, em)
 		}
 	}
@@ -450,12 +458,13 @@ completion_preview :: proc(it: Lpf_Comp_Item, e: ^Editor_Draw, em: f32) {
 	p := it.plan
 	if p.text == it.label && p.import_text == "" { return }
 	ui.hline(ui.fill())
-	for line, i in ([2]string{p.text, strings.trim_space(p.import_text)}) {
+
+	for line, i in ([2]string { p.text, strings.trim_space(p.import_text) }) {
 		if line == "" { continue }
 		ui.next({width = ui.fill(), height = ui.px(math.round(em * 1.65)), axis = .X, cross = .Center})
 		if ui.row(id = fmt.temp("###completion_preview_{}", i)) {
-			glyph(i == 0 ? lucide.ARROW_RIGHT : lucide.PLUS, em * 2, ui.color("accent"), em)
-			ui.next({width = ui.fill(), height = ui.pct(1), font = e.mono, font_size = em * 0.95, text_pad = 0, fg = i == 0 ? ui.color("text") : ui.color("accent")})
+			glyph(i == 0 ?lucide.ARROW_RIGHT: lucide.PLUS, em * 2, ui.color("accent"), em)
+			ui.next({width = ui.fill(), height = ui.pct(1), font = e.mono, font_size = em * 0.95, text_pad = 0, fg = i == 0 ?ui.color("text"): ui.color("accent")})
 			ui.build_box({.Draw_Text}, fmt.temp("{}###edit", line))
 		}
 	}
@@ -469,18 +478,18 @@ lpf_sig_build :: proc(app: ^App, d: ^Doc, c_box: ^ui.Box, e: ^Editor_Draw) {
 	if !sig.open || sig.doc_id != d.id || sig.label == "" || d.version == nil { return }
 	if ui.key_press(.Escape) { lpf_sig_clear(&app.lpf); return }
 
-	head := doc_primary(d).head
+	head   := doc_primary(d).head
 	row, x := caret_place(d, head)
-	v := &d.view
-	y := c_box.rect.min.y + v.pad + f32(row) * v.line_h
-	anchor := ui.Rect{{c_box.rect.min.x + x, y}, {c_box.rect.min.x + x + v.cell, y + v.line_h}}
+	v      := &d.view
+	y      := c_box.rect.min.y + v.pad + f32(row) * v.line_h
+	anchor := ui.Rect {{c_box.rect.min.x + x, y}, {c_box.rect.min.x + x + v.cell, y + v.line_h}}
 
-	em := ui.font_size()
-	pad := math.round(em * 0.5)
+	em       := ui.font_size()
+	pad      := math.round(em * 0.5)
 	sig_size := max(e.size * 0.9, em * 0.85)
-	sig_w := font.text_width(&app.shared.fonts, e.mono, sig_size, sig.label) + sig_size * 1.4
-	w := clamp(max(sig_w + pad * 2 + em * 4.5, em * 18), em * 18, em * 44)
-	side := anchor.min.y > em * 6 ? ui.Popover_Side.Above : ui.Popover_Side.Below
+	sig_w    := font.text_width(&app.shared.fonts, e.mono, sig_size, sig.label) + sig_size * 1.4
+	w        := clamp(max(sig_w + pad * 2 + em * 4.5, em * 18), em * 18, em * 44)
+	side     := anchor.min.y > em * 6 ?ui.Popover_Side.Above: ui.Popover_Side.Below
 
 	if ui.popover(LPF_SIG_POPOVER_ID, anchor, w, side, align_right = false) {
 		ui.spacer(ui.px(pad))
@@ -530,16 +539,16 @@ lpf_symbols_build :: proc(app: ^App, d: ^Doc, c_box: ^ui.Box, e: ^Editor_Draw) {
 	if !sy.open || sy.doc_id != d.id || sy.items.count == 0 || d.version == nil { return }
 	if ui.key_press(.Escape) { lpf_symbols_clear(&app.lpf); return }
 
-	head := doc_primary(d).head
+	head   := doc_primary(d).head
 	row, x := caret_place(d, head)
-	v := &d.view
-	y := c_box.rect.min.y + v.pad + f32(row) * v.line_h
-	anchor := ui.Rect{{c_box.rect.min.x + x, y}, {c_box.rect.min.x + x + v.cell, y + v.line_h}}
+	v      := &d.view
+	y      := c_box.rect.min.y + v.pad + f32(row) * v.line_h
+	anchor := ui.Rect {{c_box.rect.min.x + x, y}, {c_box.rect.min.x + x + v.cell, y + v.line_h}}
 
-	em := ui.font_size()
-	w := em * 32
+	em    := ui.font_size()
+	w     := em * 32
 	win_h := ui.current_state().window_size.y
-	side := (anchor.max.y + em * 14 < win_h) ? ui.Popover_Side.Below : ui.Popover_Side.Above
+	side  := (anchor.max.y + em * 14 < win_h) ?ui.Popover_Side.Below: ui.Popover_Side.Above
 
 	clicked := -1
 	if ui.popover(LPF_SYMBOLS_POPOVER_ID, anchor, w, side, align_right = false) {
@@ -552,11 +561,12 @@ lpf_symbols_build :: proc(app: ^App, d: ^Doc, c_box: ^ui.Box, e: ^Editor_Draw) {
 				if ui.tags("weak") { ui.label(fmt.temp("{} ({})###lpf_sym_title", tr("Document symbols"), sy.items.count)) }
 			}
 			ui.hline(ui.fill())
-			for i in 0 ..< shown {
-				it := sy.items.data[i]
+
+			for i in 0..<shown {
+				it      := sy.items.data[i]
 				icon, _ := symbol_kind_meta(it.kind)
 				ui.next({width = ui.fill(), height = ui.px(row_h), radius = 0, axis = .X, cross = .Center, gap = {em * 0.4, 0}})
-				row_box := ui.build_box({.Clickable, .Clip, .Draw_Hot_Effects}, fmt.temp("###lpf_sym_{}", i))
+				row_box       := ui.build_box({.Clickable, .Clip, .Draw_Hot_Effects}, fmt.temp("###lpf_sym_{}", i))
 				row_box.cursor = .Arrow
 				if ui.signal(row_box).clicked { clicked = i }
 				if ui.parent(row_box) {
@@ -586,16 +596,16 @@ lpf_refs_build :: proc(app: ^App, d: ^Doc, c_box: ^ui.Box, e: ^Editor_Draw) {
 	if !rf.open || rf.doc_id != d.id || rf.items.count == 0 || d.version == nil { return }
 	if ui.key_press(.Escape) { lpf_refs_clear(&app.lpf); return }
 
-	head := doc_primary(d).head
+	head   := doc_primary(d).head
 	row, x := caret_place(d, head)
-	v := &d.view
-	y := c_box.rect.min.y + v.pad + f32(row) * v.line_h
-	anchor := ui.Rect{{c_box.rect.min.x + x, y}, {c_box.rect.min.x + x + v.cell, y + v.line_h}}
+	v      := &d.view
+	y      := c_box.rect.min.y + v.pad + f32(row) * v.line_h
+	anchor := ui.Rect {{c_box.rect.min.x + x, y}, {c_box.rect.min.x + x + v.cell, y + v.line_h}}
 
-	em := ui.font_size()
-	w := em * 36
+	em    := ui.font_size()
+	w     := em * 36
 	win_h := ui.current_state().window_size.y
-	side := (anchor.max.y + em * 14 < win_h) ? ui.Popover_Side.Below : ui.Popover_Side.Above
+	side  := (anchor.max.y + em * 14 < win_h) ?ui.Popover_Side.Below: ui.Popover_Side.Above
 
 	clicked := -1
 	if ui.popover(LPF_REFS_POPOVER_ID, anchor, w, side, align_right = false) {
@@ -608,17 +618,18 @@ lpf_refs_build :: proc(app: ^App, d: ^Doc, c_box: ^ui.Box, e: ^Editor_Draw) {
 				if ui.tags("weak") { ui.label(fmt.temp("{} ({})###lpf_ref_title", tr("References"), rf.items.count)) }
 			}
 			ui.hline(ui.fill())
-			for i in 0 ..< shown {
-				it := rf.items.data[i]
+
+			for i in 0..<shown {
+				it       := rf.items.data[i]
 				target_d := doc_by_id(app, it.doc_id)
 				if target_d == nil && it.doc_id == rf.doc_id { target_d = d }
 				preview := ""
 				if target_d != nil && target_d.version != nil && it.pos.line >= 0 && it.pos.line < text.line_count(target_d.version) {
 					preview = strings.trim_space(text.line(target_d.version, it.pos.line))
 				}
-				where_name := target_d != nil ? target_d.title : it.path
+				where_name := target_d != nil ?target_d.title: it.path
 				ui.next({width = ui.fill(), height = ui.px(row_h), radius = 0, axis = .X, cross = .Center, gap = {em * 0.4, 0}})
-				row_box := ui.build_box({.Clickable, .Clip, .Draw_Hot_Effects}, fmt.temp("###lpf_ref_{}", i))
+				row_box       := ui.build_box({.Clickable, .Clip, .Draw_Hot_Effects}, fmt.temp("###lpf_ref_{}", i))
 				row_box.cursor = .Arrow
 				if ui.signal(row_box).clicked { clicked = i }
 				if ui.parent(row_box) {

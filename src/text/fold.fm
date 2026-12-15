@@ -13,7 +13,8 @@ fold_end :: proc(v: ^Version, line_index, tab: int) -> (end: int, ok: bool) {
 	l := line(v, line_index)
 	if blank(l) { return line_index, false }
 	base, _ := indent_of(l, tab)
-	end = line_index
+	end      = line_index
+
 	for i := line_index + 1; i < n && i - line_index < SCAN_LINES; i += 1 {
 		s := line(v, i)
 		if blank(s) { continue }
@@ -21,6 +22,7 @@ fold_end :: proc(v: ^Version, line_index, tab: int) -> (end: int, ok: bool) {
 		if ind <= base { break }
 		end = i
 	}
+
 	return end, end > line_index
 }
 
@@ -29,13 +31,15 @@ fold_starts :: proc(v: ^Version, line_index, tab: int) -> bool {
 	l := line(v, line_index)
 	if blank(l) { return false }
 	base, _ := indent_of(l, tab)
-	n := line_count(v)
+	n       := line_count(v)
+
 	for i := line_index + 1; i < n && i - line_index < 64; i += 1 {
 		s := line(v, i)
 		if blank(s) { continue }
 		ind, _ := indent_of(s, tab)
 		return ind > base
 	}
+
 	return false
 }
 
@@ -65,39 +69,43 @@ match_bracket :: proc(v: ^Version, p: Pos, skip: Skip = nil, user: rawptr = nil)
 		}
 		if skip != nil && skip(user, line_index, col) { return {}, false }
 		depth := 0
-		n := line_count(v)
-		li := line_index
-		s := l
-		i := col
+		n     := line_count(v)
+		li    := line_index
+		s     := l
+		i     := col
 		bytes := 0
+
 		for steps := 0; steps < SCAN_LINES && bytes < SCAN_BYTES; steps += 1 {
 			if forward {
-				for ; i < len(s) && bytes < SCAN_BYTES; i += 1 {
+				for; i < len(s) && bytes < SCAN_BYTES; i += 1 {
 					bytes += 1
 					if s[i] != open && s[i] != close { continue }
 					if skip != nil && skip(user, li, i) { continue }
-					if s[i] == open { depth += 1 } else { depth -= 1; if depth == 0 { return {li, i}, true } }
+					if s[i] == open { depth += 1 } else { depth -= 1; if depth == 0 { return { li, i }, true } }
 				}
+
 				li += 1
 				if li >= n { break }
 				s = line(v, li)
 				i = 0
 			} else {
-				for ; i >= 0 && bytes < SCAN_BYTES; i -= 1 {
+				for; i >= 0 && bytes < SCAN_BYTES; i -= 1 {
 					bytes += 1
 					if s[i] != open && s[i] != close { continue }
 					if skip != nil && skip(user, li, i) { continue }
-					if s[i] == open { depth += 1 } else { depth -= 1; if depth == 0 { return {li, i}, true } }
+					if s[i] == open { depth += 1 } else { depth -= 1; if depth == 0 { return { li, i }, true } }
 				}
+
 				li -= 1
 				if li < 0 { break }
 				s = line(v, li)
 				i = len(s) - 1
 			}
 		}
+
 		return {}, false
 	}
-	if q, found := try(v, l, p.line, p.col, skip, user); found { return {p.line, p.col}, q, true }
-	if q, found := try(v, l, p.line, p.col - 1, skip, user); found { return {p.line, p.col - 1}, q, true }
+	if q, found := try(v, l, p.line, p.col, skip, user); found { return { p.line, p.col }, q, true }
+	if q, found := try(v, l, p.line, p.col - 1, skip, user); found { return { p.line, p.col - 1 }, q, true }
 	return {}, {}, false
 }

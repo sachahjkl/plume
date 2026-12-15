@@ -13,6 +13,7 @@ session :: #import "trame:testkit/session"
 @(test)
 every_preference_is_documented :: proc(t: ^testing.T) {
 	doc :: #load("../docs/configuration.md", string)
+
 	for d in PREF_DEFS {
 		testing.expectf(t, strings.contains(doc, fmt.temp("| `{}` |", d.name)), "docs/configuration.md has no line for {}", d.name)
 	}
@@ -22,6 +23,7 @@ every_preference_is_documented :: proc(t: ^testing.T) {
 @(test)
 every_scheme_has_its_colours :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(SCHEME_IDS), len(SCHEMES) + 1)
+
 	for s, i in SCHEMES {
 		testing.expect_value(t, SCHEME_IDS[i + 1], s.id)
 		testing.expect(t, s.dark.background != s.light.background, "a dark and a light version")
@@ -32,11 +34,12 @@ every_scheme_has_its_colours :: proc(t: ^testing.T) {
 @(test)
 actions_shortcuts_do_not_collide :: proc(t: ^testing.T) {
 	seen := collections.map_make(ui.Chord, Action, 0, context.temp_allocator)
-	reserved := [3]ui.Chord{
+	reserved := [3]ui.Chord {
 		{.D, {.Ctrl, .Shift, .Alt}},
 		{.W, {.Ctrl, .Shift, .Alt}},
 		{.E, {.Ctrl, .Shift, .Alt}},
 	}
+
 	for a in Action {
 		for k in ACTIONS[a].keys {
 			if k.key == .None { continue }
@@ -44,28 +47,30 @@ actions_shortcuts_do_not_collide :: proc(t: ^testing.T) {
 				testing.expectf(t, false, "actions {} and {} share shortcut key {}", int(prev), int(a), int(k.key))
 			}
 			collections.set(&seen, k, a)
+
 			for r in reserved {
 				testing.expectf(t, k != r, "action {} collides with reserved toolkit chord key {}", int(a), int(r.key))
 			}
 		}
 	}
+
 	testing.expect_value(t, len(ACTIONS[.Density].keys), 1)
-	testing.expect_value(t, ACTIONS[.Density].keys[0], ui.Chord{.R, {.Ctrl, .Shift, .Alt}})
+	testing.expect_value(t, ACTIONS[.Density].keys[0], ui.Chord {.R, {.Ctrl, .Shift, .Alt}})
 }
 
 // Settings opens as a resizable modal dialog so the editor stays built and visible live behind it.
 @(test)
 settings_opens_in_a_modal_over_the_editor :: proc(t: ^testing.T) {
-	path := write_file(t, "behind.odin", transmute([]u8)string("package behind\n\nmain :: proc() {\n\tx := 1\n}\n"))
-	s, app := start(t, []Open_Request{{path = path}}, {1200, 760})
+	path   := write_file(t, "behind.odin", transmute([]u8) string("package behind\n\nmain :: proc() {\n\tx := 1\n}\n"))
+	s, app := start(t, []Open_Request {{path = path}}, {1200, 760})
 	session.wait_until(s, app, doc_ready, "the file is ready")
 	d := current_doc(app)
 
 	// Open Settings with Ctrl+,
 	session.key(s, .Comma, {.Ctrl})
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return app.settings_open && ui.view_is_open(&app.views, VIEW_SETTINGS)
-	}, "settings modal opens")
+			return app.settings_open && ui.view_is_open(&app.views, VIEW_SETTINGS)
+		}, "settings modal opens")
 	session.frames(s, 4)
 
 	// Editor scroll box is STILL built this very frame behind the open Settings modal.
@@ -74,7 +79,7 @@ settings_opens_in_a_modal_over_the_editor :: proc(t: ^testing.T) {
 
 	// Live setting change updates editor settings immediately while modal stays open.
 	before_mm := app.settings.editor.minimap
-	pref_set_string(app, "editor.minimap", before_mm ? "false" : "true")
+	pref_set_string(app, "editor.minimap", before_mm ?"false": "true")
 	session.frames(s, 2)
 	testing.expect(t, app.settings.editor.minimap != before_mm, "minimap toggles live behind settings")
 	testing.expect(t, app.settings_open, "settings modal remains open")
@@ -82,8 +87,8 @@ settings_opens_in_a_modal_over_the_editor :: proc(t: ^testing.T) {
 	// Ctrl+, closes Settings cleanly.
 	session.key(s, .Comma, {.Ctrl})
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return !app.settings_open && !ui.view_is_open(&app.views, VIEW_SETTINGS)
-	}, "Ctrl+, closes settings modal")
+			return !app.settings_open && !ui.view_is_open(&app.views, VIEW_SETTINGS)
+		}, "Ctrl+, closes settings modal")
 
 	// Re-open and close with Escape.
 	session.key(s, .Comma, {.Ctrl})
@@ -111,8 +116,8 @@ rulers_in_settings :: proc(t: ^testing.T) {
 	session.set_clipboard(s, "0, 96; -4\n120")
 	session.key(s, .V, {.Ctrl})
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return config.string_of(&app.prefs, RULERS_PREF) == " 80 ,bad,96,120"
-	}, "paste adds only positive columns")
+			return config.string_of(&app.prefs, RULERS_PREF) == " 80 ,bad,96,120"
+		}, "paste adds only positive columns")
 	testing.expect_value(t, ui.line_edit_string(&app.ruler_field.field.draft), "72")
 	testing.expect(t, app.ruler_field.field.error_text.count > 0, "invalid columns are reported")
 	session.key(s, .Return)
@@ -126,31 +131,35 @@ rulers_in_settings :: proc(t: ^testing.T) {
 	pref_set_string(app, RULERS_PREF, "60,100,132,144")
 	session.frames(s, 2)
 	testing.expect_value(t, app.ruler_field.field.selected, u64(0))
-	modes := [2]string{"light", "dark"}
+	modes := [2]string {"light", "dark"}
+
 	for mode in modes {
 		pref_set_string(app, "appearance.mode", mode)
 		session.wait_until(s, mode, proc(s: ^session.Session, mode: string) -> bool {
-			return (^App)(s.user).theme_shown.light == (mode == "light")
-		}, "theme changes")
+				return (^App)(s.user).theme_shown.light == (mode == "light")
+			}, "theme changes")
 		session.frames(s, 3)
 		button := session.get(s, "token-4")
-		node := ui.a11y_find(s.state, button.key)
+		node   := ui.a11y_find(s.state, button.key)
 		if testing.expect(t, node >= 0, "remove button in the accessibility tree") {
 			testing.expect_value(t, platform.a11y_node_string(ui.a11y_tree(s.state), node, .Label), "Remove ruler at column 144")
 		}
-		img := session.capture(s)
+		img    := session.capture(s)
 		x0, y0 := int(button.rect.min.x), int(button.rect.min.y)
 		x1, y1 := int(button.rect.max.x), int(button.rect.max.y)
 		ground := session.pixel(img, (x0 + x1) / 2, (y0 + y1) / 2)
 		testing.expect(t, (ground[1] > 128) == (mode == "light"), "the row uses the selected theme")
 		ink := 0
-		for y in y0+3 ..< y1-3 {
-			for x in x0+4 ..< min(x0+100, x1) {
+
+		for y in y0 + 3..<y1 - 3 {
+			for x in x0 + 4..<min(x0 + 100, x1) {
 				if !session.near(session.pixel(img, x, y), ground, 55) { ink += 1 }
 			}
 		}
+
 		testing.expect(t, ink > 12, "the rendered column has visible text")
 	}
+
 	session.click(s, "token-3")
 	testing.expect_value(t, config.string_of(&app.prefs, RULERS_PREF), "60,100,144")
 	session.click(s, "draft")

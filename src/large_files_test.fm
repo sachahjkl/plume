@@ -24,13 +24,15 @@ Frames :: struct { frame, build: f64 }
 measure :: proc(s: ^session.Session, app: ^App, n: int, act: proc(s: ^session.Session, app: ^App) = nil) -> Frames {
 	frames, _ := memory.make_slice(f64, n, context.temp_allocator)
 	builds, _ := memory.make_slice(f64, n, context.temp_allocator)
-	for i in 0 ..< n {
+
+	for i in 0..<n {
 		if act != nil { act(s, app) }
 		t0 := time.monotonic_now()
 		session.frame(s)
 		frames[i] = time.duration_milliseconds(time.monotonic_since(t0))
 		builds[i] = time.duration_milliseconds(app.last_build)
 	}
+
 	slice.sort(frames)
 	slice.sort(builds)
 	return {frames[n / 2], builds[n / 2]}
@@ -43,8 +45,8 @@ report :: proc(what: string, f: Frames) {
 
 @(private = "file")
 open_large :: proc(t: ^testing.T, name, body: string, prefs: []string = nil) -> (^session.Session, ^App) {
-	path := write_file(t, name, transmute([]u8)body)
-	s, app := start(t, []Open_Request{{path = path}}, size = {1100, 800}, prefs = prefs)
+	path   := write_file(t, name, transmute([]u8) body)
+	s, app := start(t, []Open_Request {{path = path}}, size = {1100, 800}, prefs = prefs)
 	session.wait_until(s, app, doc_ready, "the whole file", 60 * time.Second)
 	session.frames(s, 5)
 	return s, app
@@ -56,24 +58,28 @@ scroll_code_4k :: proc(t: ^testing.T) {
 	source :: #load("io.fm", string)
 	b := strings.builder_make(0, os.heap_allocator())
 	defer strings.destroy(&b)
-	for _ in 0 ..< 4 { strings.builder_write_string(&b, source) }
-	path := write_file(t, "scroll.fm", transmute([]u8)strings.to_string(&b))
-	s, app := start(t, []Open_Request{{path = path}}, size = {3840, 2160})
+
+	for _ in 0..<4 { strings.builder_write_string(&b, source) }
+
+	path   := write_file(t, "scroll.fm", transmute([]u8) strings.to_string(&b))
+	s, app := start(t, []Open_Request {{path = path}}, size = {3840, 2160})
 	session.wait_until(s, app, doc_ready, "the whole file", 60 * time.Second)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		return current_doc(app).view.colours > 0
-	}, "syntax colours", 10 * time.Second)
+			return current_doc(app).view.colours > 0
+		}, "syntax colours", 10 * time.Second)
 	testing.expect(t, scroll_frames(app), "the editor scrolled on every frame")
 }
 
 @(test)
 frames_over_large_files_read_the_view :: proc(t: ^testing.T) {
 	if trame_base.perf_skip("frames over large files") { return }
-	_ = os.write_standard_output("frames over large files (median of 20):\n")
+	_     = os.write_standard_output("frames over large files (median of 20):\n")
 	heap := os.heap_allocator()
-	b := strings.builder_make(0, heap)
+	b    := strings.builder_make(0, heap)
 	defer strings.destroy(&b)
-	for i in 0 ..< 1_000_000 { fmt.write(&b, "{} the quill writes, the ink dries\n", i) }
+
+	for i in 0..<1_000_000 { fmt.write(&b, "{} the quill writes, the ink dries\n", i) }
+
 	million, _ := strings.clone(strings.to_string(&b), heap)
 	defer memory.free(million, heap)
 	{
@@ -81,7 +87,7 @@ frames_over_large_files_read_the_view :: proc(t: ^testing.T) {
 		report("a small file", measure(s, app, 20))
 	}
 	{
-		s, app := open_large(t, "million.txt", million, []string{"--pref", "editor.minimap=true"})
+		s, app := open_large(t, "million.txt", million, []string {"--pref", "editor.minimap=true"})
 		report("1M lines, at rest", measure(s, app, 20))
 		report("1M lines, Page Down", measure(s, app, 20, proc(s: ^session.Session, app: ^App) { session.key(s, .Page_Down) }))
 		session.key(s, .End, {.Ctrl})
@@ -107,14 +113,16 @@ frames_over_large_files_read_the_view :: proc(t: ^testing.T) {
 		report(fmt.temp("1M lines, {} carets, after the edit", carets), measure(s, app, 20))
 	}
 	{
-		s, app := open_large(t, "wrapped.txt", million, []string{"--pref", "editor.wrap=window"})
+		s, app := open_large(t, "wrapped.txt", million, []string {"--pref", "editor.wrap=window"})
 		report("1M lines, wrap", measure(s, app, 20, proc(s: ^session.Session, app: ^App) { session.key(s, .Page_Down) }))
 	}
 	{
 		strings.clear(&b)
-		for i in 0 ..< 1_500_000 { fmt.write(&b, "{{\"k{}\": [1, 2]}}, ", i % 10) }
-		one := strings.to_string(&b)
-		s, app := open_large(t, "one_line.json", one, []string{"--pref", "editor.minimap=true"})
+
+		for i in 0..<1_500_000 { fmt.write(&b, "{{\"k{}\": [1, 2]}}, ", i % 10) }
+
+		one    := strings.to_string(&b)
+		s, app := open_large(t, "one_line.json", one, []string {"--pref", "editor.minimap=true"})
 		report(fmt.temp("one line of {} MB, its start", len(one) >> 20), measure(s, app, 20))
 		// every byte selected: the view goes to its end (each frame counts the cells from the line's start there,
 		// src/md/features/editor.md), its spaces marked as far as the view shows them

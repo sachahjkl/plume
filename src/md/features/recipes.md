@@ -19,9 +19,9 @@ Route it through the default terminal chord before the shell handles input. Resp
 - **What the project already has**, found by a worker when the folder is set, never read again in a frame:
   - `justfile` (or `Justfile`, `.justfile`): its recipes, run as `just <name>`;
   - `Makefile` (`makefile`, `GNUmakefile`): its targets that are not files' or special ones, run as `make <name>`;
-  - `package.json`: its `scripts`, run with the package manager its lock file names (bun, pnpm, yarn, else npm);
-  - an Odin tool `tools/<name>` (the suite's rule: a project's automation is a command of its Odin tool): its
-    commands, read from `odin run tools/<name> -- help`'s output, run as `odin run tools/<name> -- <command>`.
+  - `package.json`: its `scripts`, run with the package manager its lock file names (bun, pnpm, yarn, else npm).
+  Discovery reads declarations only. Asking a tool for help runs project code before the user chooses a command.
+  Declare such commands in `.plume/recipes`. See [project execution](lpf-actions.md).
   The project's own recipes come first; a recipe of `.plume/recipes` hides one of the same name found elsewhere.
 
 ## The file

@@ -254,6 +254,36 @@ completion_example :: proc(t: ^testing.T, body, typed, wanted: string) -> (^sess
 }
 
 @(test)
+lpf_completion_transaction :: proc(t: ^testing.T) {
+	path   := write_file(t, "edit.fm", transmute([]u8) string("π foo"))
+	s, app := start(t, []Open_Request {{path = path}})
+	session.wait_until(s, app, doc_ready, "edit.fm loaded")
+	d := current_doc(app)
+	doc_caret(d, {0, 6})
+	c    := &app.lpf.comp
+	c^    = {open = true, generation = app.lpf.generation, doc_id = d.id, rev = d.revision, caret = doc_primary(d).head}
+	undo := d.undo.count
+	rev  := d.revision
+	testing.expect(t, !completion_apply(app, d, {start = 3, length = 3, text = "bar", import_at = 1, import_text = "x"}), "reject an import inside a UTF-8 character")
+	testing.expect(t, !completion_apply(app, d, {start = 3, length = 4, text = "bar", import_text = "x"}), "reject the whole plan past EOF")
+	c.generation += 1
+	testing.expect(t, !completion_apply(app, d, {start = 3, length = 3, text = "bar"}), "reject a different generation")
+	c.generation = app.lpf.generation
+	c.rev       += 1
+	testing.expect(t, !completion_apply(app, d, {start = 3, length = 3, text = "bar"}), "reject a different revision")
+	c.rev = rev
+	testing.expect_value(t, d.undo.count, undo)
+	testing.expect_value(t, d.revision, rev)
+	testing.expect(t, completion_apply(app, d, {start = 3, length = 3, text = "bar", import_text = "header\n"}), "commit both edits")
+	testing.expect_value(t, text.line(d.version, 1), "π bar")
+	testing.expect_value(t, text.line(d.version, 0), "header")
+	testing.expect_value(t, d.undo.count, undo + 1)
+	testing.expect(t, doc_undo(d), "undo both edits")
+	testing.expect_value(t, text.line_count(d.version), 1)
+	testing.expect_value(t, text.line(d.version, 0), "π foo")
+}
+
+@(test)
 lpf_receiver_parameters :: proc(t: ^testing.T) {
 	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" { return }
 	body      := "#module demo\n\nPoint :: struct { x, y: int }\nmove :: proc(point: ^Point, dx, dy: int) {}\n\nmain :: proc() {\n    point: Point\n    point\n}\n"

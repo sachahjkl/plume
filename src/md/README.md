@@ -90,4 +90,5 @@ Manual builds run their own checks. The Linux package uses Debian for its glibc 
 - [features/file-watch.md](features/file-watch.md): a file changed on the disk
 - [features/desktop.md](features/desktop.md): the install, the single instance, open at a line from a terminal
 - [features/markdown-preview.md](features/markdown-preview.md): Markdown preview and live side-by-side preview parsed on a worker
+- [features/lpf-actions.md](features/lpf-actions.md): project execution, action inputs, preview and atomic undo
 - [features/lpf.md](features/lpf.md): LPF crash-isolated language provider integration: live diagnostics, rich clickable hover cards, completions, go-to-definition, and the LPF debug panel

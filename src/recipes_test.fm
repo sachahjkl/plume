@@ -52,11 +52,6 @@ the_project_s_own_recipes_are_found :: proc(t: ^testing.T) {
 	sl = collections.to_slice(&out)
 	testing.expect_value(t, len(sl), 2)
 	if len(sl) == 2 { testing.expect_value(t, sl[0].name, "build"); testing.expect_value(t, sl[0].commands[0], "bun run build") }
-	collections.clear(&out)
-	recipes_of_odin_tool("plumetool", "plumetool: plume's tool\n\n  build      [release|debug]: what the program needs built first\n  test       [names]: the tests of the program\n    an indented continuation\n", &out, context.temp_allocator)
-	sl = collections.to_slice(&out)
-	testing.expect_value(t, len(sl), 2)
-	if len(sl) == 2 { testing.expect_value(t, sl[0].commands[0], "odin run tools/plumetool -- build"); testing.expect_value(t, sl[0].words, "what the program needs built first") }
 }
 
 @(test)

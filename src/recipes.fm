@@ -1,7 +1,7 @@
 #module plume
 
 // The project's recipes (src/md/features/recipes.md): read from .plume/recipes and from what the project already has
-// (justfile, Makefile, package.json, an Odin tool). Reading a text is pure; the files are read by a worker.
+// (justfile, Makefile, package.json). Discovery reads declarations without running project code.
 
 #import "std:collections"
 json :: #import "std:encoding/json"
@@ -10,7 +10,7 @@ fmt :: #import "std:format"
 #import "std:strings"
 
 // Where a recipe comes from: its command is made from it.
-Recipe_Origin :: enum u8 { Plume, Just, Make, Package, Odin_Tool }
+Recipe_Origin :: enum u8 { Plume, Just, Make, Package }
 
 Recipe :: struct {
 	name:     string,
@@ -167,26 +167,6 @@ recipes_of_package :: proc(text, manager: string, out: ^collections.Array(Recipe
 		k_c, _    := strings.clone(k, allocator)
 		said_c, _ := strings.clone(said, allocator)
 		collections.append(out, Recipe {name = k_c, words = said_c, origin = .Package, commands = recipe_command(allocator, manager, "run", k)})
-	}
-}
-
-// An Odin tool's commands, from its `help`: an indented name, then its form and its words (the toolbox's help lists them
-// so: "  build      [release|debug]: what it does").
-recipes_of_odin_tool :: proc(tool, help: string, out: ^collections.Array(Recipe), allocator: Allocator = context.allocator) {
-	rest := help
-
-	for line in strings.lines_iterator(&rest) {
-		if !strings.has_prefix(line, "  ") || strings.has_prefix(line, "   ") { continue }
-		l    := strings.trim_space(line)
-		end  := strings.index_any(l, " \t")
-		name := end < 0 ?l: l[:end]
-		if !recipe_name_like(name) || recipe_index(collections.to_slice(out), name) >= 0 { continue }
-		said := end < 0 ?"": strings.trim_space(l[end:])
-		if c := strings.index_string(said, ": "); c >= 0 { said = said[c + 2:] }
-		name_c, _ := strings.clone(name, allocator)
-		said_c, _ := strings.clone(said, allocator)
-		collections.append(out, Recipe {name = name_c, words = said_c, origin = .Odin_Tool,
-				commands = recipe_command(allocator, "odin", "run", strings.concatenate([]string {"tools/", tool}, context.temp_allocator) or_else "", "--", name)})
 	}
 }
 

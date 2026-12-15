@@ -29,6 +29,9 @@ completion_boundary :: proc(v: ^text.Version, offset: int) -> bool {
 }
 
 completion_apply :: proc(app: ^App, d: ^Doc, plan: wire.Decoded_Completion_Plan) -> bool {
+	c := &app.lpf.comp
+	if !c.open || c.generation != app.lpf.generation || !completion_at_caret(d, c) { return false }
+	if plan.stop_count > MAX_PARAMETER_STOPS || plan.import_at > plan.start { return false }
 	start, end := int(plan.start), int(plan.start) + int(plan.length)
 	extra      := int(plan.import_at)
 	if !completion_boundary(d.version, start) || !completion_boundary(d.version, end) || !completion_boundary(d.version, extra) { return false }

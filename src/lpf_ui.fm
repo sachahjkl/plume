@@ -373,7 +373,7 @@ lpf_comp_accept :: proc(app: ^App, d: ^Doc, index: int) {
 	c := &app.lpf.comp
 	if !c.open || c.doc_id != d.id || index < 0 || index >= c.items.count { return }
 	defer lpf_comp_clear(&app.lpf)
-	if completion_at_caret(d, c) { completion_apply(app, d, c.items.data[index].plan) }
+	completion_apply(app, d, c.items.data[index].plan)
 }
 
 // The provider decides what a dot means, including a dot after an expression.

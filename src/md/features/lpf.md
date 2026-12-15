@@ -2,6 +2,9 @@
 
 ## Completion edits
 
+The [action host](lpf-actions.md) uses completions as the first single-document transaction.
+Reject a plan from an earlier client generation. Discard pending and open completions before an explicit provider restart.
+
 The provider resolves the expression before a dot. Only it knows the receiver type, compatible calls and import syntax.
 Plume requests LPF edit plans and keeps the response pool alive until the menu closes. Reject a late result if
 the selection, revision or document changed. A plain completion uses the result range. A plan supplies its own

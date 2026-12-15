@@ -40,7 +40,8 @@ Drop the file in a folder to move it. Hold Ctrl to copy it instead. Press Escape
 Hidden terminals keep running. When the panel reopens, it shows the same tab, with its working directory and output.
 When the last tab closes, focus returns to the editor. A new terminal starts at the editor zoom, limited to 50–300%.
 
-Plume finds recipes in `.plume/recipes`, justfile, Makefile, package.json and the project tool.
+Plume reads recipes from `.plume/recipes`, `justfile`, `Makefile` and `package.json`.
+To run a project tool, add its command to `.plume/recipes`. Plume does not run tools to discover commands.
 After a recipe runs, its errors, warnings and notes appear in the editor. Hover over the underlined code for the full message.
 To read output from another tool, add a finder to `.plume/finders`. Each line contains a name and a pattern, for example
 `eslint  {file}:{line}:{col}: {kind} {message}`. Use `{any}` to skip text.

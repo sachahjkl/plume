@@ -18,7 +18,6 @@ host :: #import "trame:host"
 i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"
 #import "trame:platform"
-process :: #import "trame:process"
 #import "trame:render"
 #import "trame:tasks"
 #import "trame:term"
@@ -466,7 +465,7 @@ recipes_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Pale
 	a: ui.Palette_Answer
 	al     := ui.palette_answer_allocator(&a)
 	items  := collections.array_make(ui.Palette_Item, 0, al)
-	ORIGIN := [Recipe_Origin]string {.Plume = ".plume/recipes", .Just = "just", .Make = "make", .Package = "package.json", .Odin_Tool = "Odin tool"}
+	ORIGIN := [Recipe_Origin]string {.Plume = ".plume/recipes", .Just = "just", .Make = "make", .Package = "package.json"}
 
 	for r in collections.to_slice(&app.shells.recipes) {
 		detail := r.words != "" ?fmt.temp("{} · {}", r.words, ORIGIN[r.origin]): ORIGIN[r.origin]
@@ -496,20 +495,19 @@ recipes_follow :: proc(app: ^App) {
 	s.reading    += 1
 	j, _         := memory.new(Recipes_Job, heap)
 	folder_copy, _ := strings.clone(app.folder, heap)
-	j^      = {app = app, folder = folder_copy, serial = s.reading, run_tools = !app.headless}
+	j^      = {app = app, folder = folder_copy, serial = s.reading}
 	j.arena = memory.growing_arena_make(heap)
 	if !tasks.add(&app.pool, recipes_job_run, j) { recipes_job_free(j) }
 }
 
 Recipes_Job :: struct {
-	app:       ^App,
-	folder:    string,
-	serial:    int,
-	run_tools: bool, // an Odin tool's help is asked (it builds the tool: not in a test)
-	arena:     memory.Growing_Arena,
-	recipes:   collections.Array(Recipe),
-	problems:  collections.Array(Recipe_Problem),
-	finders:   collections.Array(Finder),
+	app:      ^App,
+	folder:   string,
+	serial:   int,
+	arena:    memory.Growing_Arena,
+	recipes:  collections.Array(Recipe),
+	problems: collections.Array(Recipe_Problem),
+	finders:  collections.Array(Finder),
 }
 
 @(private = "file")
@@ -557,31 +555,12 @@ recipes_job_run :: proc(data: rawptr) {
 		}
 		recipes_of_package(content, manager, &j.recipes, al)
 	}
-	if j.run_tools { recipes_of_tools(j.folder, &j.recipes, al) }
 	if !ui.post(&j.app.main.state, recipes_job_done, j) { recipes_job_free(j) }
 }
 
 @(private = "file")
 file_there :: proc(folder, name: string) -> bool {
 	return os.exists(path_join([]string {folder, name}))
-}
-
-// Each tools/<name> with an Odin main: its commands, from its help (the toolbox's tools print them so).
-@(private = "file")
-recipes_of_tools :: proc(folder: string, out: ^collections.Array(Recipe), allocator: Allocator) {
-	tools_dir    := path_join([]string {folder, "tools"})
-	entries, err := os.read_directory(tools_dir, context.temp_allocator)
-	if err != .None { return }
-
-	for e in entries {
-		if !e.is_dir { continue }
-		main_path := path_join([]string {tools_dir, e.name, "main.odin"})
-		if !os.exists(main_path) { continue }
-		ran := process.run([]string {"odin", "run", fmt.temp("tools/{}", e.name), "--", "help"}, {dir = folder}, context.temp_allocator)
-		// (a tool prints its help on its standard output or its error, by its exit code: both are read)
-		help := len(ran.stdout) > 0 ?string(ran.stdout): string(ran.stderr)
-		if ran.started && help != "" { recipes_of_odin_tool(e.name, help, out, allocator) }
-	}
 }
 
 @(private = "file")

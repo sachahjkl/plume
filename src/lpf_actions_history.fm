@@ -1,0 +1,136 @@
+#module plume
+
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+wire :: #import "std:devenv/lpf/wire"
+text :: #import "text"
+
+Workspace_History_Move :: struct {
+	doc: ^Doc,
+	from, to: ^collections.Array(Step),
+	reverse: Step,
+}
+
+doc_history_command :: proc(app: ^App, d: ^Doc, redo: bool) {
+	from := redo ? &d.redo : &d.undo
+	if from.count == 0 { return }
+	group := from.data[from.count - 1].workspace
+	if group == nil {
+		if redo ? doc_redo(d) : doc_undo(d) { after_command(app, d) }
+		return
+	}
+	if !workspace_history_move(app, group, redo) {
+		say(app, tr("The workspace change cannot move until every document has the same history entry."))
+	}
+}
+
+workspace_history_move :: proc(app: ^App, group: ^Workspace_History, redo: bool) -> bool {
+	moves: [wire.MAX_ACTION_DOCUMENTS]Workspace_History_Move
+	pending := moves[:len(group.members)]
+	for &move, index in pending {
+		d := doc_by_id(app, group.members[index])
+		if d == nil || !doc_writable(d) { return false }
+		move.doc = d
+		move.from, move.to = redo ? &d.redo : &d.undo, redo ? &d.undo : &d.redo
+		if move.from.count == 0 { return false }
+		head := move.from.data[move.from.count - 1]
+		if head.workspace != group || head.expected != d.version { return false }
+	}
+	prepared := 0
+	defer {
+		for move in pending[:prepared] { step_free(move.reverse) }
+	}
+	for &move in pending {
+		d := move.doc
+		step, ok := history_capture(d, os.heap_allocator())
+		if !ok { return false }
+		move.reverse = step
+		prepared += 1
+		head := move.from.data[move.from.count - 1]
+		if collections.array_reserve(move.to, move.to.count + 1) != .None ||
+		collections.array_reserve(&d.sels, len(head.sels)) != .None { return false }
+	}
+	for &move in pending {
+		move.reverse.workspace = group
+		move.reverse.expected = text.retain(move.from.data[move.from.count - 1].version)
+		history_move_prepared(move.doc, move.from, move.to, move.reverse)
+		collections.clear(&move.doc.folds)
+		move.doc.parameters.count = 0
+	}
+	prepared = 0
+	for move in pending { after_command(app, move.doc) }
+	return true
+}
+
+lpf_action_target :: proc(app: ^App, captured: Lpf_Action_Source) -> ^Doc {
+	d := doc_by_id(app, captured.doc_id)
+	if d == nil || !doc_writable(d) || d.results || d.version != captured.source || d.revision != captured.revision {
+		return nil
+	}
+	sel := doc_primary(d)
+	if sel.anchor != captured.selection.anchor || sel.head != captured.selection.head { return nil }
+	return d
+}
+
+lpf_action_targets_current :: proc(app: ^App, reply: ^Lpf_Action_Reply) -> bool {
+	for target in reply.previews {
+		if lpf_action_target(app, target.input) == nil { return false }
+	}
+	return true
+}
+
+lpf_action_commit :: proc(app: ^App, reply: ^Lpf_Action_Reply) -> bool {
+	docs: [wire.MAX_ACTION_DOCUMENTS]^Doc
+	steps: [wire.MAX_ACTION_DOCUMENTS]Step
+	prepared := 0
+	defer {
+		for step in steps[:prepared] { step_free(step) }
+	}
+	for target, i in reply.previews {
+		d := lpf_action_target(app, target.input)
+		if d == nil { return false }
+		docs[i] = d
+		step, ok := history_capture(d, os.heap_allocator())
+		if !ok { return false }
+		steps[i] = step
+		prepared += 1
+		if collections.array_reserve(&d.undo, d.undo.count + 1) != .None { return false }
+	}
+	group: ^Workspace_History
+	if len(reply.previews) > 1 {
+		heap := os.heap_allocator()
+		group, _ = memory.new(Workspace_History, heap)
+		if group == nil { return false }
+		members, err := memory.make_slice(u32, len(reply.previews), heap)
+		if err != .None { memory.free(group, heap); return false }
+		group^ = {refs = len(members), members = members}
+		for &member, i in members {
+			member = docs[i].id
+			steps[i].workspace = group
+			steps[i].expected = text.retain(reply.previews[i].candidate)
+		}
+	}
+	// Claim all prepared versions before the worker can invalidate the connection.
+	if _, claimed := reply.ticket.invalid.compare_exchange(false, true, .Acq_Rel, .Acquire); !claimed { return false }
+	if !lpf_generation_current(app, reply.ticket.generation) { return false }
+	_ = reply.refs.add(1, .Relaxed)
+	defer lpf_action_drop_reply(reply, 0)
+	lpf_actions_dismiss(app)
+	for target, i in reply.previews {
+		d := docs[i]
+		history_publish_action(d, steps[i], target)
+	}
+	prepared = 0
+	for target, i in reply.previews {
+		d := docs[i]
+		lpf_remove_hints(d)
+		lpf_timing_begin(app, d)
+		_ = reply.refs.add(1, .Relaxed)
+		lpf_enqueue(app, {kind = .Edit_Doc, doc_id = d.id, rev = d.revision, base_rev = target.input.revision,
+			version = text.retain(d.version), edits = target.ops, action_reply = reply})
+		doc_changed_local(app, d)
+	}
+	app.follow_caret = true
+	return true
+}

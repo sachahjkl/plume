@@ -1,0 +1,12 @@
+#module plume
+
+#import "std:strings"
+#import "std:sys/linux"
+
+lpf_action_file_identity :: proc(path: string) -> Lpf_Action_File_Identity {
+	name, err := strings.clone_to_cstring(path, context.temp_allocator)
+	if err != .None { return {} }
+	status: linux.File_Status
+	if linux.file_status(([^]u8)(name), &status) != 0 { return {} }
+	return {status.device, status.inode, true}
+}

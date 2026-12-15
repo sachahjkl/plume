@@ -68,6 +68,14 @@ Run `FORMULA_TEST_FILTER=lpf_actions_ ./build/plumetool test lpf_actions_` for t
 The extraction test supplies an LPF response with all four parameter types.
 Find the form and preview in `build/session/lpf_actions_extract_constant/`.
 
+The workspace test supplies a two-document rename. It checks the preview, grouped undo and redo, and refusal after a conflicting edit.
+Find the screenshots in `build/session/lpf_actions_workspace_history/`. The `workspace-tooltip.png` capture keeps the pointer over the layout switch.
+
+To check native pack consent with the installed compiler, run
+`PLUME_LPF_TEST=1 FORMULA_TEST_FILTER=lpf_project_consent ./build/plumetool test lpf_project_consent`.
+The test creates its own project and permission store. It checks that opening a file alone does not run the pack.
+Find the prompt in `build/session/lpf_project_consent/consent.png`.
+
 ## Measure LPF diagnostics
 
 Put Formula and Lex packages with LPF manifests on PATH.

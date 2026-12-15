@@ -273,6 +273,7 @@ build_status :: proc(app: ^App, em: f32) {
 					}
 				}
 			}
+			lpf_project_status(app, h)
 			status_lpf(app, d, h, width)
 			msg := ui.status_text(&app.status)
 			if msg == "" && d != nil {

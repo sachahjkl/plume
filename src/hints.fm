@@ -27,7 +27,11 @@ Hint :: struct {
 	action:    Maybe(Hint_Action),
 }
 
-Hint_Action :: struct { revision: u64, start, length: u32 }
+Hint_Action :: struct {
+	revision: u64,
+	start, length: u32,
+	replacement: Maybe(string),
+}
 
 lpf_hint_action_at :: proc(d: ^Doc, line: int) -> (Hint_Action, bool) {
 	first := hint_at(d, line)
@@ -90,15 +94,18 @@ expand_tabs :: proc(s: string, tab: int, allocator: Allocator) -> string {
 }
 
 hints_clear :: proc(d: ^Doc) {
-	heap := os.heap_allocator()
-
-	for h in collections.to_slice(&d.hints) {
-		memory.free(h.message, heap)
-		memory.free(h.detail, heap)
-		memory.free(h.recipe, heap)
-	}
-
+	for h in collections.to_slice(&d.hints) { hint_free(h) }
 	collections.clear(&d.hints)
+}
+
+hint_free :: proc(h: Hint) {
+	heap := os.heap_allocator()
+	memory.free(h.message, heap)
+	memory.free(h.detail, heap)
+	memory.free(h.recipe, heap)
+	if action, has := h.action.?; has {
+		if replacement, supplied := action.replacement.?; supplied { memory.free(replacement, heap) }
+	}
 }
 
 // The run's hints of every open document (a run ended, or its places were cleared).
@@ -135,7 +142,6 @@ hints_apply :: proc(app: ^App, d: ^Doc) {
 // An edit moves the hints below it; an edit on a hint's own line takes it away (what it said may no longer hold).
 hints_follow :: proc(d: ^Doc, edits: []text.Edit) {
 	if d.hints.count == 0 { return }
-	heap := os.heap_allocator()
 	hs   := collections.to_slice(&d.hints)
 	kept := 0
 
@@ -153,9 +159,7 @@ hints_follow :: proc(d: ^Doc, edits: []text.Edit) {
 		}
 
 		if touched {
-			memory.free(h.message, heap)
-			memory.free(h.detail, heap)
-			memory.free(h.recipe, heap)
+			hint_free(h)
 			continue
 		}
 		hh      := h

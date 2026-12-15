@@ -329,7 +329,7 @@ app_open :: proc(o: App_Options) -> ^App {
 		doc_watch_start(app)
 		workspace_watch_start(app)
 		debug_panel_register(app)
-		if folder != "" { folder_set(app, folder) }
+		if folder != "" { folder_set(app, folder, explicit = true) }
 		// the answers of the workers may come now: the window is there
 		ready_signal(&app.ready, true)
 		phase(app, .Ready)

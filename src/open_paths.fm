@@ -29,7 +29,7 @@ open_batch_files :: proc(app: ^App, paths: []Open_Request) -> (folder: string) {
 
 @(private = "file")
 open_batch_apply :: proc(app: ^App, paths: []Open_Request, raise_main: bool) {
-	if folder := open_batch_files(app, paths); folder != "" { folder_set(app, folder) }
+	if folder := open_batch_files(app, paths); folder != "" { folder_set(app, folder, explicit = true) }
 	if raise_main && !app.headless { platform.raise_window(app.main.win) }
 }
 

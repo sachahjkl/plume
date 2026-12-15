@@ -8,6 +8,7 @@ wire :: #import "std:devenv/lpf/wire"
 time :: #import "std:temporal"
 session :: #import "trame:testkit/session"
 #import "trame:ui"
+text :: #import "text"
 
 @(private = "file")
 action_test_ticket :: proc(app: ^App, phase: Lpf_Action_Phase) -> ^Lpf_Action_Ticket {
@@ -39,6 +40,44 @@ lpf_actions_unsupported_provider :: proc(t: ^testing.T) {
 }
 
 @(test)
+lpf_actions_inline_deletion :: proc(t: ^testing.T) {
+	path := write_file(t, "delete.fm", transmute([]u8) string("π;;"))
+	s, app := start(t, {{path = path}})
+	session.wait_until(s, app, doc_ready, "inline fix document")
+	d := current_doc(app)
+	doc_caret(d, {0, 3})
+	hint := Hint_Action {revision = d.revision, start = 3, length = 1}
+	collections.append(&d.hints, Hint {line = 0, col = 3, action = hint})
+	testing.expect(t, lpf_action_inline_at(d, doc_primary(d)) == nil, "absence creates no inline edit")
+	hint.replacement = ""
+	d.hints.data[0].action = hint
+	ticket := action_test_ticket(app, .Listing)
+	ticket.inline_edit = lpf_action_inline_at(d, ticket.range)
+	if !testing.expect(t, ticket.inline_edit != nil, "an empty replacement requests deletion") { return }
+	client := Lpf_Endpoint {app = app}
+	worker := Lpf_Worker {client = &client, action_ticket = lpf_action_ticket_retain(ticket)}
+	defer worker_actions_reset(&worker)
+	control: wire.Control_Header
+	tx: [4096]u8
+	worker.sup.channel.ctrl = &control
+	worker.tx_buf = tx[:]
+	mirror := &worker.docs[0]
+	mirror^ = {active = true, action_synced = true, lpf_id = wire.doc_id_make(0, 1),
+		plume_id = d.id, rev = d.revision, version = d.version, path = path}
+	worker_action_list(&worker)
+	session.wait_text(s, "Replace highlighted text")
+	session.key(s, .Return)
+	input := Lpf_Action_Input {owner = LPF_INLINE_ACTION_OWNER, id = LPF_INLINE_ACTION_ID}
+	worker_action_resolve(&worker, &input)
+	session.wait_text(s, "Apply changes")
+	testing.expect_value(t, whole(d), "π;;")
+	session.key(s, .Return)
+	testing.expect_value(t, whole(d), "π;")
+	testing.expect(t, doc_undo(d), "undo a local diagnostic deletion")
+	testing.expect_value(t, whole(d), "π;;")
+}
+
+@(test)
 lpf_actions_reply_identity :: proc(t: ^testing.T) {
 	query := wire.Msg_Header {kind = .Query_Actions, doc_id = wire.doc_id_make(0, 3), rev = 7, req_id = 9}
 	reply := query
@@ -67,16 +106,16 @@ lpf_actions_fields_and_cancel :: proc(t: ^testing.T) {
 	testing.expect(t, app.lpf.actions.phase == .Listing, "a late reply cannot affect a new request at the same caret")
 
 	parameters := []actions.Parameter {
-		{id = "text", label = "Text", kind = .Text, has_default = true, default_value = "first\nsecond"},
-		{id = "name", label = "Identifier", kind = .Identifier, required = true},
+		{id = "text", label = "Text", kind = .Text, presence = .Default, default_value = "first\nsecond"},
+		{id = "name", label = "Identifier", kind = .Identifier, presence = .Required},
 		{id = "mode", label = "Mode", kind = .Choice, choices = {{id = "lower", label = "Lower case"}}},
-		{id = "enabled", label = "Enabled", kind = .Boolean, has_default = true, default_value = "true"},
-		{id = "mirror", label = "Mirror changes", kind = .Boolean, required = true},
+		{id = "enabled", label = "Enabled", kind = .Boolean, presence = .Default, default_value = "true"},
+		{id = "mirror", label = "Mirror changes", kind = .Boolean, presence = .Required},
 		{id = "record", label = "Record detail", kind = .Boolean},
 	}
 	items := []wire.Action_Spec {
-		{handle = 26, owner = "test", id = "fix", title = "Fix the name", kind = .Quick_Fix},
-		{handle = 27, owner = "test", id = "refactor", title = "Change the name", kind = .Refactor, parameters = parameters},
+		{handle = 26, owner = "test", id = "fix", title = "Fix the name", kind = .Quick_Fix, scopes = {.Occurrence}},
+		{handle = 27, owner = "test", id = "refactor", title = "Change the name", kind = .Refactor, scopes = {.Occurrence}, parameters = parameters},
 	}
 	buffer: [4096]u8
 	payload, ok := wire.encode_actions_result(buffer[:], items)
@@ -87,7 +126,7 @@ lpf_actions_fields_and_cancel :: proc(t: ^testing.T) {
 	for &byte in buffer { byte = 0 }
 
 	lpf_action_on_reply(list, 0)
-	testing.expect(t, !lpf_action_choose(app, 1, .Fix_All_Document), "interactive refactors have no Fix All")
+	testing.expect(t, !lpf_action_choose(app, 1, .Document), "interactive refactors have no Fix All")
 	session.wait_text(s, "Change the name")
 	session.key(s, .Down)
 	testing.expect_value(t, app.lpf.actions.selected, 1)
@@ -137,7 +176,8 @@ lpf_actions_fields_and_cancel :: proc(t: ^testing.T) {
 	encoded_errors, encoded := wire.encode_action_result(buffer[:], nil, {{id = "name", message = "This name is in use"}})
 	if !testing.expect(t, encoded, "encode a field error") { lpf_action_drop_reply(errors, 0); return }
 	request := wire.Msg_Header {kind = .Resolve_Action, doc_id = wire.doc_id_make(0, 1), rev = ticket.revision, req_id = 4}
-	testing.expect(t, lpf_action_prepare_preview(errors, request, encoded_errors) == .None, "copy the field error")
+	worker := Lpf_Worker {action_caps = LPF_ACTION_CAPS}
+	testing.expect(t, lpf_action_prepare_preview(errors, request, encoded_errors, &worker) == .None, "copy the field error")
 	lpf_action_on_reply(errors, 0)
 	testing.expect_value(t, model.fields[1].problem, "This name is in use")
 	testing.expect_value(t, lpf_action_arguments(model, compiled[:])[1].value, "π")
@@ -160,7 +200,10 @@ action_test_plan :: proc(t: ^testing.T, app: ^App, ticket: ^Lpf_Action_Ticket, r
 	storage: [4096]u8
 	payload, ok := wire.encode_action_result(storage[:], {{doc_id = doc_id, base_rev = rev, edits = edits}}, nil)
 	if !testing.expect(t, ok, "encode the test result") { lpf_action_drop_reply(reply, 0); return nil }
-	failure := lpf_action_prepare_preview(reply, request, payload)
+	worker := Lpf_Worker {action_caps = wire.CAP_ACTIONS}
+	worker.docs[0] = {active = true, action_synced = true, plume_id = ticket.doc_id, lpf_id = request.doc_id,
+		rev = ticket.revision, version = ticket.source}
+	failure := lpf_action_prepare_preview(reply, request, payload, &worker)
 	testing.expect_value(t, failure, expected)
 	if failure != .None || expected != .None { lpf_action_drop_reply(reply, 0); return nil }
 
@@ -185,12 +228,13 @@ free_shipping :: proc(total: int) -> bool {
 	d.sels.data[0].anchor = {3, 20}
 	ticket := action_test_ticket(app, .Listing)
 	parameters := []actions.Parameter {
-		{id = "name", label = "Constant name", kind = .Identifier, required = true},
+		{id = "name", label = "Constant name", kind = .Identifier, presence = .Required},
 		{id = "comment", label = "Comment", kind = .Text},
 		{id = "scope", label = "Scope", kind = .Choice, choices = {{id = "file", label = "File"}, {id = "local", label = "Procedure"}}},
 		{id = "replace", label = "Replace all occurrences", kind = .Boolean},
 	}
-	items := []wire.Action_Spec {{handle = 1, owner = "test", id = "extract", title = "Extract constant", kind = .Refactor, parameters = parameters}}
+	items := []wire.Action_Spec {{handle = 1, owner = "test", id = "extract", title = "Extract constant", kind = .Refactor,
+		scopes = {.Occurrence}, parameters = parameters}}
 	buffer: [4096]u8
 	payload, ok := wire.encode_actions_result(buffer[:], items)
 	if !testing.expect(t, ok, "encode extract constant") { return }
@@ -281,10 +325,10 @@ lpf_actions_checked_atomic_undo :: proc(t: ^testing.T) {
 	app.lpf.actions.items = {{title = "Change two locations"}}
 	reply := action_test_plan(t, app, ticket, request, edits, wire_id, start_rev, .None)
 	if reply == nil { return }
-	testing.expect_value(t, len(reply.preview.ops), 2)
-	testing.expect_value(t, len(reply.preview.rows), 3)
-	testing.expect_value(t, reply.preview.rows[0].text, "π foo")
-	testing.expect_value(t, reply.preview.rows[2].text, "π dotbar")
+	testing.expect_value(t, len(reply.previews[0].ops), 2)
+	testing.expect_value(t, len(reply.previews[0].rows), 3)
+	testing.expect_value(t, reply.previews[0].rows[0].text, "π foo")
+	testing.expect_value(t, reply.previews[0].rows[2].text, "π dotbar")
 	lpf_action_on_reply(reply, 0)
 	testing.expect_value(t, whole(d), "π foo\nbar")
 	session.wait_box(s, "action_diff_content")
@@ -313,4 +357,104 @@ lpf_actions_checked_atomic_undo :: proc(t: ^testing.T) {
 	session.key(s, .Escape)
 	testing.expect_value(t, ui.focus_key(), app.editor_key)
 	testing.expect_value(t, d.scroll.y, f32(0))
+}
+
+@(test)
+lpf_actions_workspace_history :: proc(t: ^testing.T) {
+	first :: "#module shipping\n\nshipping_limit :: 5000\n"
+	second :: "#module checkout\n\nfree_shipping :: proc(total: int) -> bool {\n\treturn total >= shipping_limit\n}\n"
+	a_path := write_file(t, "shipping.fm", transmute([]u8) string(first))
+	b_path := write_file(t, "checkout.fm", transmute([]u8) string(second))
+	s, app := start(t, {{path = a_path}, {path = b_path}}, {1040, 620})
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+		if app.docs.count != 2 { return false }
+		for d in collections.to_slice(&app.docs) { if d.state != .Ready { return false } }
+		return true
+	}, "both workspace documents are ready")
+	a, b := doc_by_path(app, a_path), doc_by_path(app, b_path)
+	ui.dock_activate(&app.dock, a.id)
+	session.frames(s, 1)
+	doc_caret(a, {2, 0})
+	a.sels.data[0].anchor.col = len("shipping_limit")
+	sel := doc_primary(a)
+	ticket := action_test_ticket(app, .Resolving)
+	app.lpf.actions.items = {{title = "Rename shipping_limit to free_shipping_minimum", kind = .Refactor}}
+	a_wire, b_wire := wire.doc_id_make(0, 9), wire.doc_id_make(1, 10)
+	request := wire.Msg_Header {kind = .Resolve_Action, doc_id = a_wire, rev = a.revision, req_id = 1}
+	worker := Lpf_Worker {action_caps = LPF_ACTION_CAPS}
+	worker.docs[0] = {active = true, action_synced = true, plume_id = a.id, lpf_id = a_wire,
+		rev = a.revision, version = a.version, path = a_path}
+	worker.docs[1] = {active = true, action_synced = true, plume_id = b.id, lpf_id = b_wire,
+		rev = b.revision, version = b.version, path = b_path}
+	storage: [4096]u8
+	payload, ok := wire.encode_action_result(storage[:], {
+		{doc_id = b_wire, base_rev = b.revision, edits = {{start = u32(strings.index(second, "shipping_limit")),
+			old_len = len("shipping_limit"), new_text = "free_shipping_minimum"}}},
+		{doc_id = a_wire, base_rev = a.revision, edits = {{start = u32(strings.index(first, "shipping_limit")),
+			old_len = len("shipping_limit"), new_text = "free_shipping_minimum"}}},
+	}, nil)
+	if !testing.expect(t, ok, "encode a workspace rename") { return }
+	for limit in 0..<4 {
+		reply := lpf_action_reply_new(app, ticket)
+		expected := Lpf_Action_Failure.Invalid
+		switch limit {
+		case 0: worker.action_caps = wire.CAP_ACTIONS
+		case 1: worker.docs[1].lpf_id = wire.doc_id_make(1, 11); expected = .Stale
+		case 2: worker.docs[1].path = a_path
+		case 3: worker.action_scope = .Document
+		}
+		testing.expect_value(t, lpf_action_prepare_preview(reply, request, payload, &worker), expected)
+		lpf_action_drop_reply(reply, 0)
+		worker.action_caps, worker.docs[1].lpf_id, worker.docs[1].path, worker.action_scope =
+			LPF_ACTION_CAPS, b_wire, b_path, .Occurrence
+	}
+	reply := lpf_action_reply_new(app, ticket)
+	if !testing.expect_value(t, lpf_action_prepare_preview(reply, request, payload, &worker), .None) {
+		lpf_action_drop_reply(reply, 0)
+		return
+	}
+	lpf_action_on_reply(reply, 0)
+	session.wait_text(s, "shipping.fm · Document 1 / 2")
+	session.save_png(s, "workspace-preview.png")
+	session.key(s, .F7, {.Alt})
+	session.wait_text(s, "checkout.fm · Document 2 / 2")
+	session.click(s, "seg1")
+	session.wait_text(s, "Side by side")
+	session.save_png(s, "workspace-tooltip.png")
+	session.move(s, {914, 400})
+	session.frames(s, 2)
+	session.save_png(s, "workspace-preview-split.png")
+	testing.expect_value(t, whole(a), first)
+	testing.expect_value(t, whole(b), second)
+	b.read_only = true
+	testing.expect(t, !lpf_action_commit(app, reply), "a target that became read-only blocks the entire commit")
+	testing.expect_value(t, a.undo.count, 0)
+	testing.expect_value(t, b.undo.count, 0)
+	b.read_only = false
+	session.click_text(s, "Apply changes")
+	testing.expect(t, strings.contains(whole(a), "free_shipping_minimum") &&
+		strings.contains(whole(b), "free_shipping_minimum"), "apply both files")
+	testing.expect_value(t, doc_primary(a).anchor, text.Pos {2, len("free_shipping_minimum")})
+	testing.expect_value(t, doc_primary(a).head, sel.head)
+	group := a.undo.data[a.undo.count - 1].workspace
+	if !testing.expect(t, group != nil && group == b.undo.data[b.undo.count - 1].workspace, "share one workspace history entry") { return }
+	testing.expect(t, !doc_undo(a), "ordinary history cannot split the workspace entry")
+	testing.expect(t, doc_apply(b, {{from = {0, 0}, to = {0, 0}, text = "// local\n"}}, .Other), "make a later local edit")
+	testing.expect(t, !workspace_history_move(app, group, false), "a later edit blocks undo in both files")
+	testing.expect(t, doc_undo(b), "undo the later local edit first")
+	doc_history_command(app, b, false)
+	testing.expect_value(t, whole(a), first)
+	testing.expect_value(t, whole(b), second)
+	testing.expect_value(t, doc_primary(a), sel)
+	b.read_only = true
+	testing.expect(t, !workspace_history_move(app, group, true), "read-only member blocks redo")
+	b.read_only = false
+	doc_history_command(app, a, true)
+	testing.expect(t, strings.contains(whole(a), "free_shipping_minimum") &&
+		strings.contains(whole(b), "free_shipping_minimum"), "redo both files")
+	doc_remove(app, b)
+	reopened := doc_new(app, b_path)
+	testing.expect(t, reopened.id != group.members[1], "reopening the path creates a new document ID")
+	testing.expect(t, !workspace_history_move(app, group, false), "closing any member blocks undo")
+	testing.expect(t, strings.contains(whole(a), "free_shipping_minimum"), "a blocked undo changes no text")
 }

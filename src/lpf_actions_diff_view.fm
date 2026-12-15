@@ -22,20 +22,44 @@ Lpf_Action_Diff_Draw :: struct {
 }
 
 lpf_action_step :: proc(s: ^Lpf_Actions_State, direction: int) {
-	n := len(s.preview.changes)
-	if n == 0 { return }
-	s.change_index  = (s.change_index + n + direction) % n
+	if s.reply.changes < 2 { return }
+	s.change_index += direction
+	s.change_number = (s.change_number + s.reply.changes + direction) % s.reply.changes
+	if s.change_index < 0 || s.change_index >= len(s.preview.changes) {
+		targets := s.reply.previews
+		s.target_index = (s.target_index + len(targets) + direction) % len(targets)
+		s.preview = &targets[s.target_index]
+		s.change_index = direction > 0 ? 0 : len(s.preview.changes) - 1
+	}
 	s.reveal_change = true
+}
+
+lpf_action_documents_build :: proc(s: ^Lpf_Actions_State, em: f32) {
+	if len(s.reply.previews) < 2 { return }
+	ui.next({width = ui.fill(), height = ui.px(em * 2.2)})
+	if ui.row(.Center, id = "###action_documents") {
+		ui.space(ui.SPACE_1)
+		id := fmt.temp("{}###action_document", tr("Documents"))
+		s.document_key = ui.key_from_string(ui.parent_box().key, id)
+		index := s.target_index
+		ui.next({width = ui.px(em * 22), height = ui.px(em * 1.8)})
+		if ui.dropdown(id, s.reply.document_labels, &index) {
+			s.target_index, s.change_index, s.change_number = index, 0, 0
+			s.preview = &s.reply.previews[index]
+			for target in s.reply.previews[:index] { s.change_number += len(target.changes) }
+			s.reveal_change = true
+		}
+	}
 }
 
 lpf_action_changes_build :: proc(app: ^App, em: f32) {
 	s := &app.lpf.actions
-	n := len(s.preview.changes)
+	n := s.reply.changes
 	if n < 2 { return }
 	if ui.command_pressed(ACTIONS[.Previous_Change]) { lpf_action_step(s, -1) }
 	if ui.command_pressed(ACTIONS[.Next_Change]) { lpf_action_step(s, 1) }
 	ui.next({text_pad = 0})
-	ui.label(fmt.temp("{} / {}###action_position", s.change_index + 1, n))
+	ui.label(fmt.temp("{} / {}###action_position", s.change_number + 1, n))
 	size := ui.px(math.round(em * 1.8))
 	ui.next({width = size, height = size})
 	prev := ui.button("action_previous", icon = lucide.ARROW_UP, o = {
@@ -53,20 +77,21 @@ lpf_action_changes_build :: proc(app: ^App, em: f32) {
 
 lpf_actions_diff_build :: proc(app: ^App, d: ^Doc, em: f32) {
 	s     := &app.lpf.actions
-	title := lpf_action_visible(s.items[s.index].title)
-	if s.scope == .Fix_All_Document { title = fmt.temp(tr("Fix All in Document: {}"), title) }
+	title := lpf_action_title(s.items[s.index])
+	if s.scope == .Document { title = fmt.temp(tr("Fix All in Document: {}"), title) }
 	if lpf_action_header(app, title, tr("Apply changes"), em) {
 		_ = lpf_action_apply(app)
 		return
 	}
 	if s.phase != .Preview { return }
+	lpf_action_documents_build(s, em)
 	preview := s.preview
 	mono    := editor_mono_face(&app.shared.fonts, ui.current_state(), app.shared.font)
 	size    := app.settings.editor.font_size
 	cell    := max(font.text_width(&app.shared.fonts, mono, size, "0"), size * 0.5)
 	height  := math.round(size * 1.55)
 	metrics := font.metrics(&app.shared.fonts, mono, size)
-	digits  := max(len(fmt.temp("{}", max(text.line_count(d.version), text.line_count(preview.candidate)))), 3)
+	digits  := max(len(fmt.temp("{}", max(text.line_count(preview.input.source), text.line_count(preview.candidate)))), 3)
 	numbers := cell * f32(digits + 1)
 	split   := app.lpf.action_diff_split
 	gutter  := numbers * (split ?1: 2) + cell * 3
@@ -76,7 +101,7 @@ lpf_actions_diff_build :: proc(app: ^App, d: ^Doc, em: f32) {
 	box := ui.build_box({
 			.Clip, .View_Scroll_X, .View_Clamp_X, .Allow_Overflow_X,
 			.View_Scroll_Y, .View_Clamp_Y, .Allow_Overflow_Y, .Scrollbar_Reserve, .Draw_Background,
-		}, fmt.temp("###action_diff_{}_{}", s.ticket.serial, split))
+		}, fmt.temp("###action_diff_{}_{}_{}", s.ticket.serial, s.target_index, split))
 	_       = ui.signal(box)
 	change := preview.changes[s.change_index]
 	start  := split ?change.split: change.unified
@@ -94,7 +119,7 @@ lpf_actions_diff_build :: proc(app: ^App, d: ^Doc, em: f32) {
 		data := ui.frame_new(Lpf_Action_Diff_Draw)
 		data^ = {
 			active_first = start, active_end = end, accent = ui.color("accent"),
-			preview = preview, scroll = box, numbers = numbers, gutter = gutter, tab = s.ticket.tab, split = split,
+			preview = preview, scroll = box, numbers = numbers, gutter = gutter, tab = preview.input.tab, split = split,
 			editor = {app = app, d = d, mono = mono, size = size, cell = cell, lh = height,
 				baseline = math.round((height + metrics.ascent - metrics.descent) * 0.5), pal = palette},
 		}

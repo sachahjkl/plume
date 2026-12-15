@@ -54,6 +54,18 @@ heap :: proc() -> Allocator { return os.heap_allocator() }
 
 line_count :: proc(v: ^Version) -> int { return v.first_line[len(v.blocks)] }
 
+// Omit the final block's synthetic line ending from the LF byte stream.
+byte_chunk :: proc "contextless" (raw: rawptr, offset: int) -> string {
+	v := (^Version)(raw)
+	lo, hi := 0, len(v.blocks) - 1
+	for lo < hi {
+		mid := (lo + hi + 1) / 2
+		if v.first_byte[mid] <= offset { lo = mid } else { hi = mid - 1 }
+	}
+	start := v.first_byte[lo]
+	return string(v.blocks[lo].text[offset - start:min(v.first_byte[lo + 1], v.bytes) - start])
+}
+
 // The block that holds line `line` and the line's index in it.
 block_of :: proc(v: ^Version, line: int) -> (b, k: int) {
 	lo, hi := 0, len(v.blocks) - 1

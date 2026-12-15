@@ -1,0 +1,208 @@
+#module plume
+
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+time :: #import "std:temporal"
+#import "trame:testkit"
+session :: #import "trame:testkit/session"
+
+LPF_TEST_DIGEST :: "blake3:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+@(test)
+lpf_project_inspection_rejects_bad_json :: proc(t: ^testing.T) {
+	a := context.temp_allocator
+	drive := "C:" if os.Path_Separator == '\\' else ""
+	root := fmt.temp("{}/project", drive)
+	external := fmt.temp("{}/external/absent", drive)
+	source := fmt.temp(`{{"root":"{}","compiler":"{}","fingerprint":"{}","packs":["{}/pack"],"inputs":["{}/./pack","{}"]}}`,
+		root, LPF_TEST_DIGEST, LPF_TEST_DIGEST, root, root, external)
+	snapshot, ok := lpf_inspection_parse(source, root, a)
+	if !testing.expect(t, ok, "absolute inputs can include aliases and missing paths") { return }
+	testing.expect_value(t, snapshot.inputs[1], external)
+	duplicate := fmt.temp(`{},"root":"{}"}}`, source[:len(source) - 1], root)
+	relative, _ := strings.replace_all(source, external, "relative/absent", a)
+	bad := [4]string {fmt.temp("{}{{}}", source), duplicate, relative, ""}
+	for body in bad {
+		_, accepted := lpf_inspection_parse(body, root, a)
+		testing.expect(t, !accepted, "reject malformed inspection")
+	}
+	_, other := lpf_inspection_parse(source, fmt.temp("{}-other", root), a)
+	testing.expect(t, !other, "reject the wrong root")
+}
+
+@(private = "file")
+lpf_test_write :: proc(t: ^testing.T, path, source: string) -> bool {
+	return testing.expectf(t, os.write_entire_file(path, transmute([]u8) source) == .None, "write {}", path)
+}
+
+@(private = "file")
+lpf_test_pack :: `#module project_compiler
+#import "formula:checker"
+
+message :: #load("../../message.txt")
+
+check :: proc(batch: ^checker.Batch) {
+	for index in batch.nodes {
+		node := checker.semantic_node(batch.view, index)
+		if checker.semantic_token_text(batch.view, node.token) != "1000000" do continue
+		offset, length := checker.semantic_node_span(batch.view, index)
+		checker.report(batch, offset, length, transmute(string) message, node = index)
+	}
+}
+
+registry := [1]checker.Rule {
+	{id = "TEAM0001", name = "group-million", default_severity = .Warning, trigger = {kinds = {.Expr_Int}}, check = check},
+}
+
+pack :: proc() -> checker.Pack { return {rules = registry[:]} }
+`
+
+@(private = "file")
+lpf_test_phase :: proc(app: ^App, phase: Lpf_Project_Phase) -> bool {
+	view := app.lpf.project_view
+	return view != nil && lpf_generation_current(app, view.generation) && view.phase == phase
+}
+
+@(private = "file")
+lpf_test_pack_hint :: proc(d: ^Doc) -> bool {
+	for i in 0..<d.hints.count {
+		if strings.has_prefix(d.hints.data[i].message, "TEAM0001:") { return true }
+	}
+	return false
+}
+
+@(test)
+lpf_project_consent :: proc(t: ^testing.T) {
+	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" { return }
+	heap := os.heap_allocator()
+	dir := lpf_project_canonical(testkit.temp_folder(t, "native-packs"), heap)
+	defer memory.free(dir, heap)
+	root := fmt.to_string("{}/project", dir, allocator = heap)
+	defer memory.free(root, heap)
+	source := fmt.to_string("{}/sample.fm", root, allocator = heap)
+	defer memory.free(source, heap)
+	resource := fmt.to_string("{}/message.txt", dir, allocator = heap)
+	defer memory.free(resource, heap)
+	pins := fmt.to_string("{}/pins.lex", root, allocator = heap)
+	defer memory.free(pins, heap)
+	nested := fmt.to_string("{}/nested/sample.fm", root, allocator = heap)
+	defer memory.free(nested, heap)
+	if !testing.expect_value(t, os.make_directory_all(fmt.temp("{}/lint", root)), os.Error.None) ||
+		!testing.expect_value(t, os.make_directory_all(fmt.temp("{}/nested", root)), os.Error.None) { return }
+	if !lpf_test_write(t, fmt.temp("{}/lexicon.lex", root), `lexicon { analyzers = ["./lint"] }`) ||
+		!lpf_test_write(t, fmt.temp("{}/lint/main.fm", root), lpf_test_pack) ||
+		!lpf_test_write(t, fmt.temp("{}/nested/lexicon.lex", root), "lexicon {}") ||
+		!lpf_test_write(t, fmt.temp("{}/build.fm", root), "#module build\n#run { assert(false) }\n") ||
+		!lpf_test_write(t, resource, "Group the digits of one million.") { return }
+	body :: "#module sample\nvalue :: 1000000\n#run { assert(false) }\n"
+	if !lpf_test_write(t, nested, body + "bad: u32 = \"wrong\"\n") || !lpf_test_write(t, source, body) { return }
+	if !testing.expect_value(t, lpf_project_document(root, nested), "") ||
+		!testing.expect_value(t, lpf_project_document(root, source), source) ||
+		!testing.expect_value(t, lpf_project_document(root, fmt.temp("{}/missing.fm", root)), "") { return }
+
+	s, app := start(t, []Open_Request {{path = source}}, {1200, 680})
+	// Use a sibling directory so the test cannot write to the real grant store.
+	app.session.dir, _ = strings.clone(dir, heap)
+	session.wait_until(s, app, doc_ready, "Formula document is loaded")
+	lpf_start(app)
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+		return lpf_test_phase(app, .None) && lpf_current_stats(app).state == .Ready
+	}, "opening a single file leaves Formula in safe mode")
+	d := current_doc(app)
+	testing.expect(t, !lpf_test_pack_hint(d), "the file alone does not grant consent")
+	open_request(app, {path = nested})
+	session.wait_until(s, app, doc_ready, "the nested project's document is loaded")
+	nested_doc := current_doc(app)
+	open_request(app, {path = source})
+	folder_set(app, root)
+	testing.expect_value(t, app.lpf.project_folder, "")
+	folder_set(app, root, explicit = true)
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+		return lpf_test_phase(app, .Review) || lpf_test_phase(app, .Failed)
+	}, "inspection completes")
+	if !testing.expect(t, lpf_test_phase(app, .Review), "inspect the native pack before approval") { return }
+	testing.expect_value(t, app.lpf.project_view.root, root)
+	testing.expect(t, !lpf_test_pack_hint(d), "inspection does not run the pack")
+	session.wait_box(s, "project_session")
+	session.wait_until(s, app, proc(s: ^session.Session, _: ^App) -> bool {
+		button := session.find(s, "project_session")
+		if button == nil { return false }
+		for box := button; box != nil; box = box.parent {
+			if box.transparency > 0 { return false }
+		}
+		return true
+	}, "the permission dialog is fully visible")
+	session.save_png(s, "consent.png")
+	session.resize(s, {470, 560})
+	session.frames(s, 5)
+	session.save_png(s, "consent-narrow.png")
+	session.key(s, .Escape, {})
+	session.wait_until(s, app, proc(s: ^session.Session, _: ^App) -> bool {
+		return session.find(s, "project_session") == nil
+	}, "Escape closes the review")
+	testing.expect(t, lpf_test_phase(app, .Review) && !lpf_test_pack_hint(d), "dismissal grants no permission")
+	session.resize(s, {1200, 680})
+	lpf_configure(app)
+	session.wait_box(s, "project_session")
+
+	// A choice only authorizes the bytes shown in the current inspection.
+	reviewed_generation := app.lpf.generation
+	if !lpf_test_write(t, resource, "Group large numbers.") { return }
+	session.click(s, "project_exact")
+	session.click(s, "project_session")
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+		return lpf_test_phase(app, .Review) && !lpf_test_pack_hint(current_doc(app))
+	}, "show a new inspection when inputs changed before approval", time.from_seconds(12))
+	if !testing.expect(t, app.lpf.generation != reviewed_generation, "the stale choice grants nothing") { return }
+
+	for which in 0..<4 {
+		session.wait_box(s, "project_session")
+		if which == 0 || which == 2 { session.click(s, "project_exact") }
+		session.click(s, "project_session")
+		session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+			return lpf_test_phase(app, .Active) && lpf_test_pack_hint(current_doc(app))
+		}, "the current approved pack reports a diagnostic", time.from_seconds(12))
+		if which == 0 {
+			session.wait_until(s, nested_doc, proc(_: ^session.Session, nested_doc: ^Doc) -> bool {
+				return nested_doc.lpf_count > 0 && !lpf_test_pack_hint(nested_doc)
+			}, "a nested project receives only the safe provider", time.from_seconds(12))
+			folder_set(app, dir, explicit = true)
+			session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+				return lpf_test_phase(app, .None) && !lpf_test_pack_hint(current_doc(app))
+			}, "a parent folder cannot inherit the saved grant", time.from_seconds(12))
+			folder_set(app, root, explicit = true)
+			session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+				return lpf_test_phase(app, .Active) && lpf_test_pack_hint(current_doc(app))
+			}, "reopen the exact saved version without another prompt", time.from_seconds(12))
+		}
+		generation := app.lpf.generation
+		switch which {
+		case 0:
+			if !lpf_test_write(t, resource, "Use digit groups here.") { return }
+		case 1:
+			if !lpf_test_write(t, pins, "{}") { return }
+		case 2:
+			session.click(s, "project_status")
+			session.wait_box(s, "project_revoke")
+			session.click(s, "project_revoke")
+			session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+				return lpf_test_phase(app, .Builtins) && !lpf_test_pack_hint(current_doc(app))
+			}, "revoke permission and return to built-in checks", time.from_seconds(12))
+			folder_set(app, dir, explicit = true)
+			folder_set(app, root, explicit = true)
+		case 3:
+			lpf_enqueue(app, {kind = .Kill_Provider, doc_id = d.id})
+		}
+		session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+			return lpf_test_phase(app, .Review) && !lpf_test_pack_hint(current_doc(app))
+		}, "the ended grant requires another decision", time.from_seconds(12))
+		testing.expect(t, app.lpf.generation != generation, "invalidate replies from the approved provider")
+	}
+	session.click(s, "project_builtins")
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+		return lpf_test_phase(app, .Builtins)
+	}, "keep built-in checks after declining")
+}

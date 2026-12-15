@@ -95,11 +95,19 @@ If the preview contains several changes, press Alt+F7 for the next change or Alt
 Switching layouts keeps the current change in view.
 
 The command palette also lists **Language actions**. **Fix All in Document** applies the selected fix throughout the current document.
-Ctrl+Z undoes the entire change. If the document changes during review, request the action again.
+If you reset an optional field, Plume omits it. Resetting a field with a default restores that value.
+An empty text value and an unchecked checkbox count as answers.
 
-Plume rejects previews that exceed 1 MiB of removed and inserted text or 32,768 preview rows.
+An action can change several open documents on the same provider connection.
+Use **Documents** to jump to a file. Alt+F7 and Alt+Shift+F7 also move between files.
+If a document changes during review, request the action again. Plume applies the changes together. Save the files separately.
 
-Actions depend on the language provider. Use a provider that supports LPF actions, such as Formula at revision `e5988d7`.
+To undo the group, press Ctrl+Z in any affected document. If you made later edits, undo those edits first.
+Redo also applies to the whole group. If you close or reload a member, Plume cannot undo or redo the group.
+
+The entire preview can contain up to 1 MiB of removed and inserted text and 32,768 rows.
+
+Use a provider that supports scoped LPF actions, such as Formula at revision `13e3991`.
 
 ## Finding
 

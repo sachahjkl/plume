@@ -92,6 +92,14 @@ settings_control :: proc(user: rawptr, name: string, em: f32) {
 	current := c != nil && c.generation == app.lpf.generation
 	ui.next({width = ui.fill(), height = ui.children_sum(), gap = {0, em * 0.6}})
 	if ui.column(id = "###language_providers") {
+		if app.lpf.project_folder != "" {
+			view := app.lpf.project_view
+			if view == nil || (view.phase != .Active && view.phase != .Starting) {
+				if ui.button("review_native_packs", tr("Review native analyzer packs"), o = {size = .Small}).clicked {
+					lpf_configure(app)
+				}
+			}
+		}
 		if f.build + 1 < ui.current_state().build_index { f.open = false }
 		f.build = ui.current_state().build_index
 		if !f.open || f.target != 0 {

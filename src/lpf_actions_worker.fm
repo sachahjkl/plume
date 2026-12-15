@@ -1,7 +1,7 @@
 #module plume
 
 #import "std:collections"
-#import "std:devenv/actions"
+#import "std:devenv/edits"
 wire :: #import "std:devenv/lpf/wire"
 lpf_tr :: #import "std:devenv/lpf/transport"
 #import "std:memory"
@@ -42,8 +42,8 @@ worker_actions_cancel :: proc(w: ^Lpf_Worker) {
 	worker_actions_reset(w)
 }
 
-worker_actions_document_changed :: proc(w: ^Lpf_Worker, id: u32) {
-	if w.action_ticket != nil && w.action_ticket.doc_id == id { worker_actions_cancel(w) }
+worker_actions_document_changed :: proc(w: ^Lpf_Worker, _: u32) {
+	if w.action_ticket != nil { worker_actions_cancel(w) }
 }
 
 worker_action_send :: proc(w: ^Lpf_Worker, kind: wire.Msg_Kind, slot: wire.Query_Slot, d: ^Lpf_Worker_Doc, payload: []u8) {
@@ -67,13 +67,19 @@ worker_action_list :: proc(w: ^Lpf_Worker) {
 		lpf_action_post_failure(w.client.app, ticket, .Unavailable)
 		return
 	}
-	if w.action_caps & wire.CAP_ACTIONS == 0 {
+	if w.action_caps & wire.CAP_ACTIONS == 0 && ticket.inline_edit == nil {
 		lpf_action_post_failure(w.client.app, ticket, .Unsupported)
 		return
 	}
 	d := worker_find_doc_by_plume(w, ticket.doc_id)
-	if d == nil || d.rev != ticket.revision || d.version != ticket.source {
+	if d == nil || !d.action_synced || d.rev != ticket.revision || d.version != ticket.source {
 		lpf_action_post_failure(w.client.app, ticket, .Stale)
+		return
+	}
+	if w.action_caps & wire.CAP_ACTIONS == 0 {
+		reply := lpf_action_reply_new(w.client.app, ticket)
+		lpf_action_list_inline(reply)
+		lpf_action_post_reply(reply)
 		return
 	}
 	start := text.pos_to_byte(d.version, sel_lo(ticket.range))
@@ -89,8 +95,16 @@ worker_action_list :: proc(w: ^Lpf_Worker) {
 worker_action_resolve :: proc(w: ^Lpf_Worker, input: ^Lpf_Action_Input) {
 	ticket := w.action_ticket
 	d      := worker_find_doc_by_plume(w, ticket.doc_id)
-	if w.action_caps & wire.CAP_ACTIONS == 0 || w.sup.channel.ctrl == nil || w.action_list.req_id == 0 ||
-	w.action_pending.req_id != 0 || d == nil || d.rev != ticket.revision || d.version != ticket.source {
+	if w.sup.channel.ctrl == nil || w.action_pending.req_id != 0 || d == nil ||
+	!d.action_synced || d.rev != ticket.revision || d.version != ticket.source {
+		lpf_action_post_failure(w.client.app, ticket, .Stale)
+		return
+	}
+	if input.handle == 0 {
+		worker_action_resolve_inline(w, d, input)
+		return
+	}
+	if w.action_caps & wire.CAP_ACTIONS == 0 || w.action_list.req_id == 0 {
 		lpf_action_post_failure(w.client.app, ticket, .Stale)
 		return
 	}
@@ -101,6 +115,42 @@ worker_action_resolve :: proc(w: ^Lpf_Worker, input: ^Lpf_Action_Input) {
 		return
 	}
 	worker_action_send(w, .Resolve_Action, .Resolve_Action, d, payload)
+	w.action_scope = input.scope
+}
+
+LPF_INLINE_ACTION_OWNER :: "plume"
+LPF_INLINE_ACTION_ID :: "replace-diagnostic"
+
+lpf_action_list_inline :: proc(reply: ^Lpf_Action_Reply) {
+	if reply.ticket.inline_edit == nil { return }
+	allocator := memory.growing_arena_allocator(&reply.arena)
+	items, err := memory.make_slice(wire.Action_Spec, 1, allocator)
+	if err != .None { reply.failure = .Invalid; return }
+	reply.items = items
+	reply.items[0] = {owner = LPF_INLINE_ACTION_OWNER, id = LPF_INLINE_ACTION_ID,
+		title = "Replace highlighted text", kind = .Quick_Fix, scopes = {.Occurrence}}
+	reply.listed = true
+}
+
+worker_action_resolve_inline :: proc(w: ^Lpf_Worker, d: ^Lpf_Worker_Doc, input: ^Lpf_Action_Input) {
+	ticket := w.action_ticket
+	edit, has := ticket.inline_edit.?
+	if !has || input.owner != LPF_INLINE_ACTION_OWNER || input.id != LPF_INLINE_ACTION_ID ||
+	input.scope != .Occurrence || len(input.values) != 0 {
+		lpf_action_post_failure(w.client.app, ticket, .Invalid)
+		return
+	}
+	payload, ok := wire.encode_action_result(w.tx_buf, {{doc_id = d.lpf_id, base_rev = d.rev,
+		edits = {{start = edit.start, old_len = edit.old_len, new_text = edit.new_text}}}}, nil)
+	if !ok {
+		lpf_action_post_failure(w.client.app, ticket, .Invalid)
+		return
+	}
+	reply := lpf_action_reply_new(w.client.app, ticket)
+	request := wire.Msg_Header {kind = .Resolve_Action, doc_id = d.lpf_id, rev = d.rev}
+	w.action_scope = .Occurrence
+	reply.failure = lpf_action_prepare_preview(reply, request, payload, w, local = true)
+	lpf_action_post_reply(reply)
 }
 
 lpf_action_reply_matches :: proc(request, reply: wire.Msg_Header) -> bool {
@@ -123,9 +173,13 @@ worker_action_receive :: proc(w: ^Lpf_Worker, header: wire.Msg_Header, payload: 
 		error, ok    := wire.decode_error(payload)
 		reply.failure = !ok ? .Invalid: error.status == .Stale ? .Stale: .Provider
 	} else if header.kind == .Actions_Result {
-		if !lpf_action_copy_list(reply, payload) { reply.failure = .Invalid }
+		if !lpf_action_copy_list(reply, payload) {
+			reply.failure = .Invalid
+		} else if len(reply.items) == 0 {
+			lpf_action_list_inline(reply)
+		}
 	} else {
-		reply.failure = lpf_action_prepare_preview(reply, request, payload)
+		reply.failure = lpf_action_prepare_preview(reply, request, payload, w)
 	}
 	if ticket.invalid.load(.Acquire) { lpf_action_drop_reply(reply, 0); return }
 	lpf_action_post_reply(reply)
@@ -135,90 +189,133 @@ lpf_action_copy_list :: proc(reply: ^Lpf_Action_Reply, payload: []u8) -> bool {
 	decoded, ok := wire.decode_actions_result(payload)
 	if !ok { return false }
 	al := memory.growing_arena_allocator(&reply.arena)
-	reply.items, _ = memory.make_slice(wire.Action_Spec, decoded.action_count, al)
-
-	for &item, index in reply.items {
-		record, _ := wire.action_at(decoded, index)
-		item.handle, item.kind, item.fix_all = record.handle, record.kind, record.fix_all
-		item.owner = strings.clone(record.owner, al) or_else ""
-		item.id    = strings.clone(record.id, al) or_else ""
-		item.title = strings.clone(record.title, al) or_else ""
-		item.parameters, _ = memory.make_slice(actions.Parameter, record.parameter_count, al)
-
-		for &parameter, position in item.parameters {
-			choices: [actions.MAX_CHOICES]actions.Option
-			parameter, _    = wire.action_parameter(decoded, record.first_parameter + position, choices[:])
-			parameter.id    = strings.clone(parameter.id, al) or_else ""
-			parameter.label = strings.clone(parameter.label, al) or_else ""
-			parameter.default_value = strings.clone(parameter.default_value, al) or_else ""
-			count := len(parameter.choices)
-			parameter.choices, _ = memory.make_slice(actions.Option, count, al)
-
-			for &option, i in parameter.choices {
-				option = {strings.clone(choices[i].id, al) or_else "", strings.clone(choices[i].label, al) or_else ""}
-			}
-		}
-	}
-
+	list, copied := wire.materialize_actions(decoded, al)
+	if !copied { return false }
+	reply.items = list.items
 	reply.listed = true
 	return true
 }
 
-lpf_action_prepare_preview :: proc(reply: ^Lpf_Action_Reply, request: wire.Msg_Header, payload: []u8) -> Lpf_Action_Failure {
+lpf_action_prepare_preview :: proc(reply: ^Lpf_Action_Reply, request: wire.Msg_Header, payload: []u8, worker: ^Lpf_Worker,
+	local: bool = false) -> Lpf_Action_Failure {
 	decoded, ok := wire.decode_action_result(payload)
-	if !ok || !wire.action_result_matches_request(decoded, request, wire.CAP_ACTIONS) { return .Invalid }
+	caps := local ? wire.CAP_ACTIONS : worker.action_caps
+	if !ok || !wire.action_result_matches_request(decoded, request, caps) { return .Invalid }
 	al := memory.growing_arena_allocator(&reply.arena)
 	if decoded.error_count > 0 {
-		reply.errors, _ = memory.make_slice(wire.Action_Error, decoded.error_count, al)
-
-		for &error, i in reply.errors {
-			record, _ := wire.action_error(decoded, i)
-			error      = {strings.clone(record.id, al) or_else "", strings.clone(record.message, al) or_else ""}
-		}
-
+		problems, copied := wire.materialize_action_errors(decoded, al)
+		if !copied { return .Invalid }
+		reply.errors = problems.errors
 		return .None
 	}
-	doc, _  := wire.action_document(decoded, 0)
-	source  := reply.ticket.source
+
 	scratch := memory.growing_arena_make(os.heap_allocator())
 	defer memory.growing_arena_destroy(&scratch)
 	c := context
 	c.temp_allocator = memory.growing_arena_allocator(&scratch)
 	push_context c {
-		edits := collections.array_make(text.Edit, doc.edit_count, context.temp_allocator)
-		ops   := collections.array_make(Lpf_Edit_Op, doc.edit_count, al)
-		previous: wire.Edit_Input
-		used := 0
-		size := i64(source.bytes)
-
-		for index in 0..<doc.edit_count {
-			if reply.ticket.invalid.load(.Acquire) { return .Stale }
-			edit, _ := wire.action_edit(decoded, doc.first_edit + index)
-			if index > 0 && edit == previous { continue }
-			previous = edit
-			end     := u64(edit.start) + u64(edit.old_len)
-			if end > u64(source.bytes) || !version_byte_boundary(source, int(edit.start)) ||
-			!version_byte_boundary(source, int(end)) {return .Invalid}
-			cost := u64(edit.old_len) + u64(len(edit.new_text))
-			if u64(used) + cost > LPF_ACTION_DIFF_BYTES { return .Preview_Limit }
-			used     += int(cost)
-			from, to := text.byte_to_pos(source, int(edit.start)), text.byte_to_pos(source, int(end))
-			before   := text.text_between(source, from, to, context.temp_allocator)
-			if before == edit.new_text { continue }
-			size        += i64(len(edit.new_text)) - i64(edit.old_len)
-			replacement := strings.clone(edit.new_text, al) or_else ""
-			collections.append(&edits, {from, to, replacement})
-			collections.append(&ops, {edit.start, edit.old_len, replacement})
-		}
-
-		if ops.count == 0 || size > 0xffff_ffff { return .Invalid }
-		candidate := text.replace_many(source, collections.to_slice(&edits))
-		reply.preview.candidate = candidate
-		reply.preview.selection = lpf_action_map_selection(source, candidate, reply.ticket.selection, collections.to_slice(&ops))
-		reply.preview.ops       = collections.to_slice(&ops)
-		return lpf_action_diff(reply, collections.to_slice(&edits), al)
+		return lpf_action_prepare_documents(reply, request, decoded, worker, al)
 	}
 	return .None
+}
+
+Lpf_Action_Budget :: struct { edits, bytes, rows: int }
+
+Lpf_Action_File_Identity :: struct {
+	volume, index: u64,
+	valid: bool,
+}
+
+lpf_action_prepare_documents :: proc(reply: ^Lpf_Action_Reply, request: wire.Msg_Header,
+	decoded: wire.Decoded_Action_Result, worker: ^Lpf_Worker, allocator: Allocator) -> Lpf_Action_Failure {
+	paths: [wire.MAX_ACTION_DOCUMENTS]string
+	identities: [wire.MAX_ACTION_DOCUMENTS]Lpf_Action_File_Identity
+	document_ids: [wire.MAX_ACTION_DOCUMENTS]u32
+	budget: Lpf_Action_Budget
+	previews, err := memory.make_slice(Lpf_Action_Preview, decoded.document_count, allocator)
+	if err != .None { return .Preview_Limit }
+	reply.previews = previews
+	prepared := 0
+	for index in 0..<decoded.document_count {
+		if reply.ticket.invalid.load(.Acquire) { return .Stale }
+		document, _ := wire.action_document(decoded, index)
+		if worker.action_scope == .Document && document.doc_id != request.doc_id { return .Invalid }
+		mirror := worker_find_doc_by_lpf(worker, document.doc_id)
+		if mirror == nil || !mirror.action_synced || document.base_rev != mirror.rev { return .Stale }
+		captured := lpf_action_find_source(reply.ticket, mirror.plume_id)
+		if captured.source == nil || captured.source != mirror.version || captured.revision != mirror.rev { return .Stale }
+		if decoded.document_count > 1 {
+			identity: Lpf_Action_File_Identity
+			if mirror.path != "" { identity = lpf_action_file_identity(mirror.path) }
+			for i in 0..<index {
+				if document_ids[i] == captured.doc_id ||
+				(mirror.path != "" && paths_same(paths[i], mirror.path)) ||
+				(identity.valid && identities[i] == identity) { return .Invalid }
+			}
+			paths[index], identities[index], document_ids[index] = mirror.path, identity, captured.doc_id
+		}
+		preview := &previews[prepared]
+		preview.input = captured
+		if failure := lpf_action_prepare_document(reply.ticket, preview, decoded, document, &budget, allocator); failure != .None {
+			return failure
+		}
+		if preview.candidate == nil { continue }
+		prepared += 1
+		reply.changes += len(preview.changes)
+	}
+	if prepared == 0 { return .Invalid }
+	reply.previews = previews[:prepared]
+	// Review the origin first if the plan edits it.
+	for i in 1..<len(reply.previews) {
+		if reply.previews[i].input.doc_id == reply.ticket.doc_id {
+			reply.previews[0], reply.previews[i] = reply.previews[i], reply.previews[0]
+			break
+		}
+	}
+	return .None
+}
+
+lpf_action_find_source :: proc(ticket: ^Lpf_Action_Ticket, id: u32) -> Lpf_Action_Source {
+	if id == ticket.doc_id { return ticket.origin }
+	for captured in collections.to_slice(&ticket.documents) {
+		if captured.doc_id == id { return captured }
+	}
+	return {}
+}
+
+lpf_action_prepare_document :: proc(ticket: ^Lpf_Action_Ticket, preview: ^Lpf_Action_Preview, decoded: wire.Decoded_Action_Result,
+	document: wire.Action_Document_Record, budget: ^Lpf_Action_Budget, allocator: Allocator) -> Lpf_Action_Failure {
+	source := preview.input.source
+	view := edits.segmented(source.bytes, source, text.byte_chunk)
+	changes := collections.array_make(text.Edit, document.edit_count, context.temp_allocator)
+	ops := collections.array_make(Lpf_Edit_Op, document.edit_count, allocator)
+	check: edits.Ordered_Check
+	size := i64(source.bytes)
+	for index in 0..<document.edit_count {
+		if ticket.invalid.load(.Acquire) { return .Stale }
+		edit, _ := wire.action_edit(decoded, document.first_edit + index)
+		switch edits.check_ordered(&check, {edit.start, edit.old_len, edit.new_text}, &view) {
+		case .Invalid: return .Invalid
+		case .Duplicate, .Unchanged: continue
+		case .Unique:
+		}
+		cost := u64(edit.old_len) + u64(len(edit.new_text))
+		if u64(budget.edits) + cost > LPF_ACTION_DIFF_BYTES { return .Preview_Limit }
+		budget.edits += int(cost)
+		size += i64(len(edit.new_text)) - i64(edit.old_len)
+		from := text.byte_to_pos(source, int(edit.start))
+		to := text.byte_to_pos(source, int(u64(edit.start) + u64(edit.old_len)))
+		replacement, err := strings.clone(edit.new_text, allocator)
+		if err != .None { return .Invalid }
+		collections.append(&changes, {from, to, replacement})
+		collections.append(&ops, {edit.start, edit.old_len, replacement})
+	}
+	if size > 0xffff_ffff { return .Invalid }
+	if ops.count == 0 { return .None }
+	preview.candidate = text.replace_many(source, collections.to_slice(&changes))
+	preview.ops = collections.to_slice(&ops)
+	preview.selection = lpf_action_map_selection(source, preview.candidate, preview.input.selection, preview.ops)
+	return lpf_action_diff(ticket, preview, collections.to_slice(&changes), budget, allocator)
 }
 
 lpf_action_map_selection :: proc(source, candidate: ^text.Version, selection: Sel, ops: []Lpf_Edit_Op) -> Sel {
@@ -261,13 +358,14 @@ Lpf_Action_Change :: struct {
 	column: int,
 }
 
-lpf_action_diff :: proc(reply: ^Lpf_Action_Reply, edits: []text.Edit, allocator: Allocator) -> Lpf_Action_Failure {
+lpf_action_diff :: proc(ticket: ^Lpf_Action_Ticket, preview: ^Lpf_Action_Preview, edits: []text.Edit,
+	budget: ^Lpf_Action_Budget, allocator: Allocator) -> Lpf_Action_Failure {
 	hunks := collections.array_make(Lpf_Action_Hunk, len(edits), context.temp_allocator)
-	old   := reply.ticket.source
-	new   := reply.preview.candidate
+	old   := preview.input.source
+	new   := preview.candidate
 	delta := 0
 
-	for op, i in reply.preview.ops {
+	for op, i in preview.ops {
 		start := int(op.start) + delta
 		hunk := Lpf_Action_Hunk {
 			edits[i].from.line, edits[i].to.line + 1,
@@ -286,7 +384,7 @@ lpf_action_diff :: proc(reply: ^Lpf_Action_Reply, edits: []text.Edit, allocator:
 	}
 
 	builder := Lpf_Action_Diff_Builder {
-		reply = reply,
+		ticket = ticket, preview = preview, budget = budget,
 		rows  = collections.array_make(Lpf_Action_Diff_Row, len(edits) * 2, allocator),
 		spans = collections.array_make(syntax.Span, 16, context.temp_allocator),
 	}
@@ -313,7 +411,7 @@ lpf_action_diff :: proc(reply: ^Lpf_Action_Reply, edits: []text.Edit, allocator:
 		before := min(h.old_first - old_at, h.new_first - new_at)
 		if builder.rows.count > 0 && before > 2 * CONTEXT_LINES {
 			if !lpf_action_diff_context(&builder, old, old_at, new_at, CONTEXT_LINES) { return .Preview_Limit }
-			collections.append(&builder.rows, Lpf_Action_Diff_Row {line = {kind = .Gap}})
+			if !lpf_action_diff_line(&builder, {kind = .Gap}) { return .Preview_Limit }
 		}
 		if builder.rows.count == 0 || before > 2 * CONTEXT_LINES { before = min(before, CONTEXT_LINES) }
 		if !lpf_action_diff_context(&builder, old, h.old_first - before, h.new_first - before, before) { return .Preview_Limit }
@@ -333,7 +431,7 @@ lpf_action_diff :: proc(reply: ^Lpf_Action_Reply, edits: []text.Edit, allocator:
 		for i in 0..<min(removed, added) {
 			left  := &builder.rows.data[first + i]
 			right := &builder.rows.data[first + removed + i]
-			lpf_action_emphasis(left, right, reply.ticket.tab)
+			lpf_action_emphasis(left, right, preview.input.tab)
 			if i == 0 { change.column = left.emphasis_start }
 		}
 
@@ -343,23 +441,23 @@ lpf_action_diff :: proc(reply: ^Lpf_Action_Reply, edits: []text.Edit, allocator:
 
 	trailing := min(CONTEXT_LINES, text.line_count(old) - old_at, text.line_count(new) - new_at)
 	if !lpf_action_diff_context(&builder, old, old_at, new_at, trailing) { return .Preview_Limit }
-	reply.preview.rows    = collections.to_slice(&builder.rows)
-	reply.preview.changes = collections.to_slice(&changes)
+	preview.rows    = collections.to_slice(&builder.rows)
+	preview.changes = collections.to_slice(&changes)
 	if changes.count == 0 { return .Invalid }
 	lines, _ := memory.make_slice(diff.Line, builder.rows.count, context.temp_allocator)
 
-	for row, i in reply.preview.rows { lines[i] = row.line }
+	for row, i in preview.rows { lines[i] = row.line }
 
-	reply.preview.split_rows = diff.split_rows(lines, allocator)
+	preview.split_rows = diff.split_rows(lines, allocator)
 	// A deletion next to an insertion can share a split row even across edit boundaries.
 	split_at, _ := memory.make_slice(int, len(lines), context.temp_allocator)
 
-	for pair, i in reply.preview.split_rows {
+	for pair, i in preview.split_rows {
 		if pair.left >= 0 { split_at[pair.left] = i }
 		if pair.right >= 0 { split_at[pair.right] = i }
 	}
 
-	for &change in reply.preview.changes {
+	for &change in preview.changes {
 		change.split     = split_at[change.unified]
 		change.split_end = change.split + 1
 
@@ -406,10 +504,11 @@ lpf_action_emphasis :: proc(left, right: ^Lpf_Action_Diff_Row, tab: int) {
 }
 
 Lpf_Action_Diff_Builder :: struct {
-	reply: ^Lpf_Action_Reply,
+	ticket: ^Lpf_Action_Ticket,
+	preview: ^Lpf_Action_Preview,
+	budget: ^Lpf_Action_Budget,
 	rows:  collections.Array(Lpf_Action_Diff_Row),
 	spans: collections.Array(syntax.Span),
-	bytes: int,
 }
 
 lpf_action_diff_context :: proc(b: ^Lpf_Action_Diff_Builder, source: ^text.Version, old, new, count: int) -> bool {
@@ -421,11 +520,13 @@ lpf_action_diff_context :: proc(b: ^Lpf_Action_Diff_Builder, source: ^text.Versi
 }
 
 lpf_action_diff_line :: proc(b: ^Lpf_Action_Diff_Builder, line: diff.Line) -> bool {
-	b.bytes += len(line.text)
-	if b.bytes > LPF_ACTION_DIFF_BYTES || b.rows.count >= LPF_ACTION_DIFF_ROWS ||
-	b.reply.ticket.invalid.load(.Acquire) {return false}
+	b.budget.bytes += len(line.text)
+	b.budget.rows += 1
+	if b.budget.bytes > LPF_ACTION_DIFF_BYTES || b.budget.rows > LPF_ACTION_DIFF_ROWS ||
+	b.ticket.invalid.load(.Acquire) {return false}
 	collections.clear(&b.spans)
-	if b.reply.ticket.language.highlight { syntax.spans(line.text, b.reply.ticket.language, &b.spans) }
+	language := b.preview.input.language
+	if language.highlight { syntax.spans(line.text, language, &b.spans) }
 	tokens   := collections.to_slice(&b.spans)
 	spans, _ := memory.make_slice(syntax.Span, len(tokens), b.rows.allocator)
 	copy(spans, tokens)
@@ -437,10 +538,10 @@ lpf_action_diff_line :: proc(b: ^Lpf_Action_Diff_Builder, line: diff.Line) -> bo
 			collections.append(&points, {i, cell})
 			last = i
 		}
-		cell = lpf_action_advance_column(cell, r, b.reply.ticket.tab)
+		cell = lpf_action_advance_column(cell, r, b.preview.input.tab)
 	}
 
-	b.reply.preview.cells = max(b.reply.preview.cells, cell)
+	b.preview.cells = max(b.preview.cells, cell)
 	collections.append(&b.rows, Lpf_Action_Diff_Row {line = line, spans = spans, checkpoints = collections.to_slice(&points)})
 	return true
 }

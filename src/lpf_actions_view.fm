@@ -32,24 +32,25 @@ lpf_actions_keys :: proc(app: ^App) -> bool {
 		move := int(ui.key_press(.Down)) - int(ui.key_press(.Up))
 		if move != 0 {
 			s.selected         = clamp(s.selected + move, 0, len(s.items) - 1)
-			s.fix_all_selected = false
+			s.scope = .Occurrence
 		}
-		if ui.key_press(.Home) { s.selected, s.fix_all_selected = 0, false }
-		if ui.key_press(.End) { s.selected, s.fix_all_selected = len(s.items) - 1, false }
-		if ui.key_press(.Right) { s.fix_all_selected = s.items[s.selected].fix_all }
-		if ui.key_press(.Left) { s.fix_all_selected = false }
+		if ui.key_press(.Home) { s.selected, s.scope = 0, .Occurrence }
+		if ui.key_press(.End) { s.selected, s.scope = len(s.items) - 1, .Occurrence }
+		if ui.key_press(.Right) && .Document in s.items[s.selected].scopes { s.scope = .Document }
+		if ui.key_press(.Left) { s.scope = .Occurrence }
 	}
 	if s.phase == .Input {
 		if ui.key_press(.Tab) { lpf_action_focus_field(s, 1) }
 		if ui.key_press(.Tab, { .Shift }) { lpf_action_focus_field(s, -1) }
 	}
 	focus := ui.focus_key()
-	if s.phase == .Preview && focus != 0 && (focus == s.unified_key || focus == s.split_key) { return true }
+	if s.phase == .Preview && focus != 0 &&
+	(focus == s.unified_key || focus == s.split_key || focus == s.document_key) { return true }
 	if !lpf_action_enter() { return true }
 	if s.cancel_key != 0 && ui.focus_key() == s.cancel_key { lpf_actions_dismiss(app); return true }
 	switch s.phase {
 	case .Listed:
-		if len(s.items) > 0 { _ = lpf_action_choose(app, s.selected, s.fix_all_selected ? .Fix_All_Document: .One) }
+		if len(s.items) > 0 { _ = lpf_action_choose(app, s.selected, s.scope) }
 	case .Input: _ = lpf_action_submit(app)
 	case .Preview:
 		switch {
@@ -95,7 +96,7 @@ lpf_actions_popup :: proc(app: ^App, d: ^Doc, content: ^ui.Box) {
 	width        := em * (s.phase == .Input ?34: 28)
 	if ui.popover(LPF_ACTION_POPUP, anchor, min(width, win.x - em), side, align_right = false) {
 		title := tr("Language actions")
-		if s.phase == .Input || s.phase == .Resolving { title = lpf_action_visible(s.items[s.index].title) }
+		if s.phase == .Input || s.phase == .Resolving { title = lpf_action_title(s.items[s.index]) }
 		if lpf_action_header(app, title, s.phase == .Input ?tr("Preview changes"): "", em) {
 			_ = lpf_action_submit(app)
 			return
@@ -165,6 +166,13 @@ lpf_action_icon :: proc(kind: wire.Action_Kind) -> string {
 	return lucide.LIGHTBULB
 }
 
+lpf_action_title :: proc(item: wire.Action_Spec) -> string {
+	if item.handle == 0 && item.owner == LPF_INLINE_ACTION_OWNER && item.id == LPF_INLINE_ACTION_ID {
+		return tr("Replace highlighted text")
+	}
+	return lpf_action_visible(item.title)
+}
+
 lpf_action_layout_switch :: proc(l: ^Lpf_Client, em: f32) {
 	keys: [2]ui.Key
 	choice := int(l.action_diff_split)
@@ -191,7 +199,7 @@ lpf_actions_list_build :: proc(app: ^App, em: f32) {
 	if len(s.items) > LPF_ACTION_MENU_ROWS {
 		if wheel := int(ui.wheel_steps(ui.parent_box(), true)); wheel != 0 {
 			s.selected         = clamp(s.selected - wheel, 0, len(s.items) - 1)
-			s.fix_all_selected = false
+			s.scope = .Occurrence
 		}
 	}
 	shown := min(LPF_ACTION_MENU_ROWS, len(s.items))
@@ -202,21 +210,21 @@ lpf_actions_list_build :: proc(app: ^App, em: f32) {
 		ui.next({width = ui.fill(), height = ui.px(em * 2.1), gap = {ui.SPACE_1, 0}})
 		if ui.row(.Center, id = fmt.temp("###action_item_{}", index)) {
 			ui.space(ui.SPACE_1)
-			title    := lpf_action_visible(item.title)
+			title    := lpf_action_title(item)
 			selected := index == s.selected
 			if ui.button("choose", title, lpf_action_icon(item.kind), o = { face = .Row, size = .Small, width = ui.fill(),
-					left = true, icon_font = ui.lucide_icons(), selected = selected && !s.fix_all_selected, tip = title}).clicked {
-				_ = lpf_action_choose(app, index, .One)
+					left = true, icon_font = ui.lucide_icons(), selected = selected && s.scope == .Occurrence, tip = title}).clicked {
+				_ = lpf_action_choose(app, index, .Occurrence)
 				return
 			}
-			if selected && !s.fix_all_selected { ui.kbd("↵") } else { ui.spacer(ui.px(em * 1.25)) }
-			if item.fix_all && ui.button("fix_all", tr("Fix All in Document"), o = { face = .Row, size = .Small,
-					quiet = true, selected = selected && s.fix_all_selected}).clicked {
-				_ = lpf_action_choose(app, index, .Fix_All_Document)
+			if selected && s.scope == .Occurrence { ui.kbd("↵") } else { ui.spacer(ui.px(em * 1.25)) }
+			if (.Document in item.scopes) && ui.button("fix_all", tr("Fix All in Document"), o = { face = .Row, size = .Small,
+					quiet = true, selected = selected && s.scope == .Document}).clicked {
+				_ = lpf_action_choose(app, index, .Document)
 				return
 			}
-			if item.fix_all {
-				if selected { ui.kbd(s.fix_all_selected ?"↵": "→") } else { ui.spacer(ui.px(em * 1.25)) }
+			if (.Document in item.scopes) {
+				if selected { ui.kbd(s.scope == .Document ?"↵": "→") } else { ui.spacer(ui.px(em * 1.25)) }
 			}
 			ui.space(ui.SPACE_1)
 		}
@@ -255,7 +263,7 @@ lpf_action_field_build :: proc(app: ^App, i: int, parameter: actions.Parameter, 
 	s := &app.lpf.actions
 	parameters := s.items[s.index].parameters
 	field      := &s.fields[i]
-	can_omit   := !parameter.required || parameter.has_default
+	can_omit   := parameter.presence != .Required
 	text_field := parameter.kind == .Text || parameter.kind == .Identifier
 	ui.next({width = ui.fill(), height = ui.children_sum(), gap = {gap, 0}})
 	if ui.row(.Center, id = "###action_value_row") {
@@ -272,7 +280,7 @@ lpf_action_field_build :: proc(app: ^App, i: int, parameter: actions.Parameter, 
 		case .Identifier:
 			ui.next({width = ui.fill(), height = ui.px(row)})
 			edit = ui.line_edit("###action_value", &field.identifier, {
-					placeholder  = parameter.required ?tr("Required"): "",
+					placeholder  = parameter.presence == .Required ?tr("Required"): "",
 					paste_policy = {user = &field.identifier, reason = lpf_action_identifier_paste},
 				})
 		case .Text:
@@ -280,7 +288,8 @@ lpf_action_field_build :: proc(app: ^App, i: int, parameter: actions.Parameter, 
 			edit = ui.text_edit("###action_value", &field.value, {
 					wrap = true,
 					auto_height = true, max_lines = 3,
-					placeholder  = parameter.required ?tr("Required"): "",
+					enter_commits = true,
+					placeholder  = parameter.presence == .Required ?tr("Required"): "",
 					paste_policy = {user = &field.value, reason = lpf_action_paste_limit},
 				})
 		case .Choice:
@@ -293,9 +302,9 @@ lpf_action_field_build :: proc(app: ^App, i: int, parameter: actions.Parameter, 
 			field.key = edit.box.key
 			if edit.changed { field.supplied = true; field.problem = "" }
 			if edit.paste_reason != "" { field.problem = edit.paste_reason }
-			if can_omit && field.supplied && ui.button("omit", icon = parameter.has_default ?lucide.ROTATE_CCW: lucide.X,
+			if can_omit && field.supplied && ui.button("omit", icon = parameter.presence == .Default ?lucide.ROTATE_CCW: lucide.X,
 				o = {face = .Ghost, size = .Small, icon_font = ui.lucide_icons(),
-					tip = parameter.has_default ?tr("Use default"): tr("Omit")}).clicked {
+					tip = parameter.presence == .Default ?tr("Use default"): tr("Omit")}).clicked {
 				value, _ := actions.value(parameters, nil, parameter.id)
 				_         = lpf_action_set_argument(app, i, value, false)
 			}
@@ -327,7 +336,7 @@ lpf_action_options_build :: proc(app: ^App, height: f32, index: int, parameter: 
 	}
 
 	if can_omit {
-		labels[0] = parameter.has_default ?fmt.temp(tr("Default: {}"), labels[first + default_index]): tr("Omit")
+		labels[0] = parameter.presence == .Default ?fmt.temp(tr("Default: {}"), labels[first + default_index]): tr("Omit")
 	}
 	selected := first + field.choice
 	if !field.supplied { selected = first - 1 }
@@ -337,7 +346,7 @@ lpf_action_options_build :: proc(app: ^App, height: f32, index: int, parameter: 
 	field.supplied, field.problem = selected >= first, ""
 	if field.supplied {
 		field.choice = selected - first
-	} else if parameter.has_default {
+	} else if parameter.presence == .Default {
 		_ = lpf_action_set_argument(app, index, parameter.default_value, false)
 	}
 }
@@ -345,12 +354,12 @@ lpf_action_options_build :: proc(app: ^App, height: f32, index: int, parameter: 
 lpf_action_boolean_build :: proc(app: ^App, height: f32, index: int, parameter: actions.Parameter, label: string, field: ^Lpf_Action_Field) {
 	id :: "###action_boolean"
 	field.key  = ui.key_from_string(ui.parent_box().key, id)
-	can_reset := !parameter.required || parameter.has_default
+	can_reset := parameter.presence != .Required
 	status    := ""
-	if can_reset && !field.supplied { status = parameter.has_default ?tr("Default"): tr("Not set") }
+	if can_reset && !field.supplied { status = parameter.presence == .Default ?tr("Default"): tr("Not set") }
 
 	ui.next({width = ui.fill(), height = ui.px(height)})
-	ui.a11y({name = label, required = parameter.required, description = status})
+	ui.a11y({name = label, required = parameter.presence == .Required, description = status})
 	if ui.checkbox(id, label, &field.boolean) {
 		field.supplied, field.problem = true, ""
 	}
@@ -361,10 +370,10 @@ lpf_action_boolean_build :: proc(app: ^App, height: f32, index: int, parameter: 
 		}
 	}
 	if can_reset && field.supplied {
-		icon := parameter.has_default ?lucide.ROTATE_CCW: lucide.X
-		tip  := parameter.has_default ?tr("Use default"): tr("Omit")
+		icon := parameter.presence == .Default ?lucide.ROTATE_CCW: lucide.X
+		tip  := parameter.presence == .Default ?tr("Use default"): tr("Omit")
 		if ui.button("action_boolean_reset", icon = icon, o = { face = .Ghost, size = .Small, icon_font = ui.lucide_icons(), tip = tip }).clicked {
-			value := parameter.has_default ?parameter.default_value: "false"
+			value := parameter.presence == .Default ?parameter.default_value: "false"
 			_      = lpf_action_set_argument(app, index, value, false)
 		}
 	}

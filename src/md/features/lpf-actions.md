@@ -2,10 +2,10 @@
 
 The provider understands syntax. Plume owns consent, input, document versions and undo.
 This is the host design. Only negotiate a capability when its entire path works, including cancellation.
-Negotiate CAP_ACTIONS alone. A request covers one open document and its primary selection.
+Negotiate CAP_ACTIONS and CAP_ACTION_WORKSPACE together. A request starts at one open document and its primary selection.
 Keep a local request serial as well as the wire request ID. Cancellation followed by another request at
 the same position must not revive the first one. A provider restart invalidates its handles even when
-the client generation stays the same. Never request CAP_ACTION_WORKSPACE for this path.
+the client generation stays the same. A restart invalidates every target in a pending group.
 
 ## Actions at the code
 
@@ -42,7 +42,7 @@ build.fm, #run, dependency hooks and native packs. A provider that needs project
 canonical root, compiler and driver, and report a verified digest of all executable inputs. Include resolved paths,
 ordered transitive dependencies, generated code and build options. Severity changes alone do not change authority.
 
-Formula's proposed permission covers native analyzer packs only. Require an explicitly opened folder
+Formula's permission covers native analyzer packs only. Require an explicitly opened folder
 with lexicon.lex at its root. Opening a single file never selects a root. Document directives and build.fm
 stay off after permission. Inspect with `formula lpf --inspect-project <root>` on a worker. Reject failed
 or malformed responses. Show the canonical root and pack paths before requesting a decision.
@@ -53,6 +53,9 @@ including external paths. Reinspect on change. If the digest differs or inspecti
 Never restart a privileged process automatically after a disconnect.
 
 Plume offers built-ins, permission for this session, or permission for these exact versions.
+Use a modal so review does not resize the editor. Show each name above its complete canonical path.
+Closing the modal grants nothing. Remembering a grant needs a separate opt-in on each inspection.
+Keep the active grant accessible from the status bar without covering the document.
 Store grants outside the project. Bind each to one canonical root, toolchain identity and digest.
 Never inherit a grant from a parent directory or another project using the same executable.
 The existing per-executable worker cannot share a privileged process across those boundaries.
@@ -74,8 +77,7 @@ can repeat a correction many times without leaving one file. Only offer scopes t
 Check the destination limit before listing and against every target. Immediate and deferred actions
 produce the same plan. The two preview layouts are views of that plan.
 
-When Formula publishes the new types, replace the old wire model directly. Do not translate new scopes
-back into a boolean. Use the shared parameter modes and segmented edit checks. Keep version identity,
+Use Formula's action scopes directly. Use the shared parameter modes and segmented edit checks. Keep version identity,
 selection mapping, preview budgets and history in Plume.
 
 Keep the provider generation, snapshot, document ID, revision and selection with the request.

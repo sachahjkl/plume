@@ -6,6 +6,7 @@
 filepath :: #import "std:path"
 #import "std:strings"
 #import "std:sync"
+time :: #import "std:temporal"
 #import "std:threads"
 #import "trame:ui"
 lpf_tr :: #import "std:devenv/lpf/transport"
@@ -14,6 +15,9 @@ Lpf_Endpoint :: struct {
 	app:        ^App,
 	generation: u64,
 	binary:     string,
+	project_root, project_fingerprint: string,
+	disconnected: Atomic(bool),
+	ready:      Atomic(bool),
 	mu:         sync.Mutex,
 	cond:       sync.Cond,
 	waiting:    ^lpf_tr.Channel,
@@ -25,12 +29,15 @@ Lpf_Endpoint :: struct {
 Lpf_Route :: struct {
 	id:       u32,
 	endpoint: ^Lpf_Endpoint,
+	spelled, canonical: string,
 }
 
 Lpf_Router :: struct {
 	catalog:   ^Lpf_Catalog,
 	endpoints: collections.Array(^Lpf_Endpoint),
 	routes:    collections.Array(Lpf_Route),
+	project:   Lpf_Project,
+	project_lost: bool,
 }
 
 lpf_catalog_release :: proc(c: ^Lpf_Catalog) {
@@ -42,31 +49,49 @@ lpf_catalog_release :: proc(c: ^Lpf_Catalog) {
 lpf_catalog_ready :: proc(raw: rawptr, _: u64) {
 	c := (^Lpf_Catalog)(raw)
 	l := &c.app.lpf
-	if c.generation != l.generation { lpf_catalog_release(c); return }
+	if !lpf_generation_current(c.app, c.generation) { lpf_catalog_release(c); return }
 	lpf_catalog_release(l.catalog)
 	l.catalog = c
 }
 
+lpf_endpoint_stop :: proc(ep: ^Lpf_Endpoint) {
+	sync.mutex_lock(&ep.mu)
+	ep.stop_flag.store(1, .Release)
+	sync.cond_signal(&ep.cond)
+	if ep.waiting != nil { lpf_tr.provider_wake_host(ep.waiting) }
+	sync.mutex_unlock(&ep.mu)
+}
+
+lpf_endpoint_stale :: proc(ep: ^Lpf_Endpoint) -> bool {
+	return ep.stop_flag.load(.Acquire) != 0 ||
+		(ep.project_root != "" && ep.generation != ep.app.lpf.wanted_generation.load(.Acquire))
+}
+
+lpf_route_free :: proc(route: Lpf_Route) {
+	heap := os.heap_allocator()
+	memory.free(route.spelled, heap)
+	memory.free(route.canonical, heap)
+}
+
+lpf_endpoint_join :: proc(ep: ^Lpf_Endpoint) {
+	_ = threads.thread_join(&ep.worker)
+	for cmd in collections.to_slice(&ep.cmds) { lpf_cmd_free(cmd) }
+	collections.destroy(&ep.cmds)
+}
+
 lpf_router_reset :: proc(r: ^Lpf_Router) {
+	for ep in collections.to_slice(&r.endpoints) { lpf_endpoint_stop(ep) }
 	for ep in collections.to_slice(&r.endpoints) {
-		sync.mutex_lock(&ep.mu)
-		ep.stop_flag.store(1, .Release)
-		sync.cond_signal(&ep.cond)
-		if ep.waiting != nil { lpf_tr.provider_wake_host(ep.waiting) }
-		sync.mutex_unlock(&ep.mu)
-	}
-
-	for ep in collections.to_slice(&r.endpoints) {
-		_ = threads.thread_join(&ep.worker)
-
-		for cmd in collections.to_slice(&ep.cmds) { lpf_cmd_free(cmd) }
-
-		collections.destroy(&ep.cmds)
+		lpf_endpoint_join(ep)
 		memory.free(ep, os.heap_allocator())
 	}
 
 	collections.clear(&r.endpoints)
+	for route in collections.to_slice(&r.routes) { lpf_route_free(route) }
 	collections.clear(&r.routes)
+	memory.growing_arena_destroy(&r.project.arena)
+	r.project = {}
+	r.project_lost = false
 	lpf_catalog_release(r.catalog)
 	r.catalog = nil
 }
@@ -85,16 +110,20 @@ lpf_router_load :: proc(r: ^Lpf_Router, app: ^App, cmd: Lpf_Cmd) {
 	c.refs.store(2, .Release)
 	r.catalog = c
 	if !ui.post(&app.main.state, lpf_catalog_ready, c) { lpf_catalog_release(c) }
+	if cmd.rev == app.lpf.wanted_generation.load(.Acquire) || cmd.project == .Revoke || cmd.project == .Builtins {
+		lpf_project_configure(r, cmd)
+	}
 }
 
-lpf_endpoint :: proc(r: ^Lpf_Router, binary: string) -> ^Lpf_Endpoint {
+lpf_endpoint :: proc(r: ^Lpf_Router, binary: string, root: string = "", fingerprint: string = "") -> ^Lpf_Endpoint {
 	for ep in collections.to_slice(&r.endpoints) {
-		if ep.binary == binary { return ep }
+		if ep.binary == binary && ep.project_root == root { return ep }
 	}
 
 	heap  := os.heap_allocator()
 	ep, _ := memory.new(Lpf_Endpoint, heap)
 	ep.app, ep.generation, ep.binary = r.catalog.app, r.catalog.generation, binary
+	ep.project_root, ep.project_fingerprint = root, fingerprint
 	ep.cmds = collections.array_make(Lpf_Cmd, 16, heap)
 	t, ok  := threads.thread_spawn(lpf_worker_entry, ep)
 	if !ok {
@@ -119,9 +148,10 @@ lpf_dispatch :: proc(ep: ^Lpf_Endpoint, cmd: Lpf_Cmd) {
 
 lpf_route :: proc(r: ^Lpf_Router, request: Lpf_Cmd) {
 	cmd := request
+	if r.project_lost { lpf_cmd_free(cmd); return }
 	if cmd.doc_id == 0 && cmd.kind == .Restart_Provider {
 		for ep in collections.to_slice(&r.endpoints) {
-			if ep.binary == cmd.path { lpf_dispatch(ep, cmd); return }
+			if ep.binary == cmd.path && ep.project_root == "" { lpf_dispatch(ep, cmd); return }
 		}
 
 		lpf_cmd_free(cmd)
@@ -138,7 +168,17 @@ lpf_route :: proc(r: ^Lpf_Router, request: Lpf_Cmd) {
 		if old == nil && cmd.kind == .Query_Actions && r.catalog != nil {
 			lpf_action_post_failure(r.catalog.app, cmd.action, .Unavailable)
 		}
-		if cmd.kind == .Close_Doc && index >= 0 { _ = collections.unordered_remove(&r.routes, index) }
+		if index >= 0 {
+			route := r.routes.data[index]
+			if cmd.kind == .Close_Doc {
+				lpf_route_free(route)
+				_ = collections.unordered_remove(&r.routes, index)
+			} else if old.project_root != "" && lpf_project_document(old.project_root, route.spelled) != route.canonical {
+				lpf_cmd_free(cmd)
+				lpf_project_lost(r)
+				return
+			}
+		}
 		lpf_dispatch(old, cmd)
 		return
 	}
@@ -146,24 +186,45 @@ lpf_route :: proc(r: ^Lpf_Router, request: Lpf_Cmd) {
 	row: ^Lpf_Association
 	if len(ext) > 1 { row = lpf_lookup(r.catalog, ext[1:]) }
 	next: ^Lpf_Endpoint
-	if row != nil && !row.disabled && row.error == "" { next = lpf_endpoint(r, row.binary) }
-	if old != next {
+	canonical := ""
+	p := &r.project
+	if row != nil && !row.disabled && row.error == "" {
+		if p.endpoint != nil && row.language == "formula" && lpf_project_canonical(row.binary) == p.binary {
+			canonical = lpf_project_document(p.inspection.root, cmd.path)
+		}
+		next = p.endpoint if canonical != "" else lpf_endpoint(r, row.binary)
+	}
+	if old != next || (canonical != "" && canonical != r.routes.data[index].canonical) {
 		if old != nil {
 			lpf_dispatch(old, {kind = .Close_Doc, doc_id = cmd.doc_id})
+			lpf_route_free(r.routes.data[index])
 			_ = collections.unordered_remove(&r.routes, index)
 		}
 		if next != nil {
-			collections.append(&r.routes, Lpf_Route {id = cmd.doc_id, endpoint = next})
+			route := Lpf_Route {id = cmd.doc_id, endpoint = next}
+			if canonical != "" {
+				route.spelled, _ = strings.clone(cmd.path, os.heap_allocator())
+				route.canonical, _ = strings.clone(canonical, os.heap_allocator())
+			}
+			collections.append(&r.routes, route)
 			cmd.kind = .Open_Doc
 		}
 	}
 	if next == nil { lpf_cmd_free(cmd); return }
+	if canonical != "" {
+		memory.free(cmd.path, os.heap_allocator())
+		cmd.path, _ = strings.clone(canonical, os.heap_allocator())
+	}
 	cmd.lang, _ = strings.clone(row.language, os.heap_allocator())
 	lpf_dispatch(next, cmd)
 }
 
 lpf_router_entry :: proc "contextless" (raw: rawptr) {
-	context = Context {allocator = os.heap_allocator()}
+	heap := os.heap_allocator()
+	context = Context {allocator = heap}
+	scratch := memory.growing_arena_make(heap)
+	context = Context {allocator = heap, temp_allocator = memory.growing_arena_allocator(&scratch)}
+	defer memory.growing_arena_destroy(&scratch)
 	l      := (^Lpf_Client)(raw)
 	r: Lpf_Router
 	r.endpoints = collections.array_make(^Lpf_Endpoint, 4)
@@ -179,17 +240,29 @@ lpf_router_entry :: proc "contextless" (raw: rawptr) {
 	for {
 		sync.mutex_lock(&l.mu)
 
-		for l.cmds.count == 0 { sync.cond_wait(&l.cond, &l.mu) }
+		for l.cmds.count == 0 {
+			if r.project.endpoint != nil && !r.project_lost {
+				_ = sync.cond_wait_with_timeout(&l.cond, &l.mu, time.from_milliseconds(100))
+				break
+			}
+			sync.cond_wait(&l.cond, &l.mu)
+		}
 
 		l.cmds, pending = pending, l.cmds
 		sync.mutex_unlock(&l.mu)
 
-		for cmd in collections.to_slice(&pending) {
-			if cmd.kind == .Shutdown { return }
+		for cmd, i in collections.to_slice(&pending) {
+			if cmd.kind == .Shutdown {
+				for later in collections.to_slice(&pending)[i + 1:] { lpf_cmd_free(later) }
+				return
+			}
 			if cmd.kind == .Configure { lpf_router_load(&r, l.app, cmd); continue }
+			lpf_project_poll(&r)
 			lpf_route(&r, cmd)
 		}
 
 		collections.clear(&pending)
+		lpf_project_poll(&r)
+		memory.free_all(context.temp_allocator)
 	}
 }

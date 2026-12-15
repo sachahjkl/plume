@@ -37,6 +37,7 @@ side_views_register :: proc(app: ^App) {
 			panel = {place = {space = BODY_SPACE, edge = .Right}, header = .Menu, extent_em = SIDE_EM, fold_below_em = 10},
 			dialog = {min_width_em = 10}})
 	settings_view_register(app)
+	lpf_project_register(app)
 }
 
 side_destroy :: proc(app: ^App) {
@@ -60,8 +61,14 @@ git_status_clear :: proc(g: ^Git_Status) {
 }
 
 // The folder of the tree and of find in files; its panel shown.
-folder_set :: proc(app: ^App, path: string) {
+folder_set :: proc(app: ^App, path: string, explicit: bool = false) {
 	heap := os.heap_allocator()
+	project := path if explicit else ""
+	if project != app.lpf.project_folder {
+		memory.free(app.lpf.project_folder, heap)
+		app.lpf.project_folder, _ = strings.clone(project, heap)
+		lpf_configure(app, .Discover)
+	}
 	if app.folder != path {
 		ui.file_tree_set_open_file(&app.files, "")
 		memory.free(app.folder, heap)

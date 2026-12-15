@@ -61,6 +61,21 @@ Plume reads installed `share/lpf/providers/*.lpf` manifests from prefixes on PAT
 To search additional directories first, set `LPF_PROVIDER_PATH` with the platform's PATH separator.
 If a package has no manifest, add the association manually. After installing a package, select **Rescan providers**.
 
+### Native Formula analyzers
+
+By default, Formula uses its built-in checks. To use native analyzers, open the folder that contains `lexicon.lex` at its root.
+Opening a file alone does not select a project.
+
+Before granting access, check the project path and the list of native packs. These packs run native code with your account's permissions.
+The permission covers only those packs. Formula does not run `build.fm`, `#run`, `#modify` or `#load` during analysis.
+
+Select **Use built-in checks** or **Allow for this session**. Escape closes the dialog without granting access.
+To keep the permission, select **Remember this decision for these exact versions**. Then select **Allow these exact versions**.
+To review the packs again, open **Settings → Languages** and select **Review native analyzer packs**.
+To stop active packs, click the shield in the status bar. Select **Revoke permission**.
+Plume stores the decision outside the project. It applies only to this folder, compiler and set of executable inputs.
+If verification fails or the fingerprint changes, Plume stops the authorized provider and returns to built-in checks.
+
 ## Rulers
 
 In Settings, search for Rulers. Type a column number and press Enter. Escape discards unfinished typing.

@@ -217,8 +217,8 @@ action_run :: proc(app: ^App, a: Action) {
 	case .Save_All: for x in collections.to_slice(&app.docs) { if doc_edited(x) && x.state == .Ready { save_doc(app, x, false) } }
 	case .Reload: reload_doc(app, d)
 	case .Close_Tab: close_tab(app, d)
-	case .Undo: if doc_undo(d) { after_command(app, d) }
-	case .Redo: if doc_redo(d) { after_command(app, d) }
+	case .Undo: doc_history_command(app, d, false)
+	case .Redo: doc_history_command(app, d, true)
 	case .Find: find_open(app, false)
 	case .Replace: find_open(app, true)
 	case .Find_Next: find_step(app, 1)
@@ -351,7 +351,7 @@ folder_dialog :: proc(app: ^App) {
 @(private = "file")
 folder_chosen :: proc(r: platform.Dialog_Result, user: rawptr) {
 	if r.status != .Chosen || len(r.paths) == 0 { return }
-	folder_set((^App)(user), r.paths[0])
+	folder_set((^App)(user), r.paths[0], explicit = true)
 }
 
 // Save: a file with a name is written; one without asks for its name. "as": always asks.

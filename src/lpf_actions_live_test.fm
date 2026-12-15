@@ -52,7 +52,7 @@ second :: proc(value: int) -> bool { return (value > 0) == true }
 				return app.lpf.actions.phase == .Listed || app.lpf.actions.phase == .Failed
 			}, "Formula listed actions")
 		if !testing.expectf(t, a.phase == .Listed && len(a.items) == 1, "one comparison: {}", a.message) { return }
-		if !testing.expect(t, a.items[0].owner == "A1008" && a.items[0].fix_all, "repeatable comparison fix") { return }
+		if !testing.expect(t, a.items[0].owner == "A1008" && (.Document in a.items[0].scopes), "repeatable comparison fix") { return }
 		if pass == 0 { session.frames(s, 2); session.save_png(s, "fix-list.png") }
 		if pass == 1 { session.key(s, .Right) }
 		session.key(s, .Return)

@@ -568,14 +568,23 @@ fr Le fournisseur LPF n’a pas pu terminer l’action.
 en The language provider returned an invalid action field.
 fr Le fournisseur LPF a renvoyé un champ non valide pour cette action.
 
+en {} · Document {} / {}
+fr {} · Document {} sur {}
+
 en The language provider did not answer in time.
 fr Le fournisseur LPF n’a pas répondu à temps.
+
+en Documents
+fr Documents
 
 en Fix All in Document: {}
 fr Tout corriger dans le document : {}
 
 en Apply changes
 fr Appliquer les modifications
+
+en The workspace change cannot move until every document has the same history entry.
+fr Impossible d’annuler ou de rétablir le groupe. Les historiques des documents ne correspondent plus.
 
 en Preview changes
 fr Aperçu des modifications
@@ -588,6 +597,9 @@ fr Préparation des modifications…
 
 en No actions for this selection.
 fr Aucune action pour cette sélection.
+
+en Replace highlighted text
+fr Remplacer le texte surligné
 
 en Diff layout
 fr Disposition du diff
@@ -631,6 +643,54 @@ fr La valeur dépasse 4 096 octets.
 en Enter a single line.
 fr Saisissez une seule ligne.
 
+en Native packs stopped. Plume is using built-in checks.
+fr Plume a arrêté les packs natifs et utilise les contrôles intégrés.
+
+en Native packs stopped, but Plume could not remove the saved permission.
+fr Plume a arrêté les packs natifs mais n’a pas pu supprimer l’autorisation enregistrée.
+
+en Native analyzer packs
+fr Packs d’analyseurs natifs
+
+en Manage native analyzer packs
+fr Gérer les packs d’analyseurs natifs
+
+en Plume could not verify or save permission for native packs.
+fr Plume n’a pas pu vérifier ou enregistrer l’autorisation des packs natifs.
+
+en Allow Formula to run native code?
+fr Autoriser Formula à exécuter du code natif ?
+
+en Native code is enabled
+fr Exécution de code natif autorisée
+
+en These packs run with your account's permissions.
+fr Ces packs s’exécutent avec les droits de votre compte.
+
+en Project folder
+fr Dossier du projet
+
+en Remember this decision for these exact versions
+fr Mémoriser ce choix pour ces versions précises
+
+en Inspect again
+fr Vérifier à nouveau
+
+en Use built-in checks
+fr Utiliser les contrôles intégrés
+
+en Allow these exact versions
+fr Autoriser ces versions précises
+
+en Allow for this session
+fr Autoriser pour cette session
+
+en Revoke permission
+fr Révoquer l’autorisation
+
+en Analyzer pack
+fr Pack d’analyseurs
+
 en Invalid extension
 fr Extension invalide
 
@@ -660,6 +720,9 @@ fr Arrêt en cours
 
 en Restarting
 fr Redémarrage
+
+en Review native analyzer packs
+fr Examiner les packs d’analyseurs natifs
 
 en Add association
 fr Ajouter une association

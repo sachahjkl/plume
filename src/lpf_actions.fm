@@ -3,6 +3,7 @@
 #import "std:collections"
 #import "std:devenv/actions"
 wire :: #import "std:devenv/lpf/wire"
+fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
 #import "std:strings"
@@ -14,6 +15,7 @@ syntax :: #import "trame:syntax"
 text :: #import "text"
 
 LPF_ACTION_WAIT_MS :: 5_000
+LPF_ACTION_CAPS :: wire.CAP_ACTIONS | wire.CAP_ACTION_WORKSPACE
 
 Lpf_Action_Phase :: enum u8 { Idle, Listing, Listed, Input, Resolving, Preview, Failed }
 
@@ -22,10 +24,16 @@ Lpf_Action_Ticket :: struct {
 	refs:    Atomic(u32),
 	invalid: Atomic(bool),
 	serial, generation: u64,
+	using origin: Lpf_Action_Source,
+	range:        Sel,
+	inline_edit:  Maybe(Lpf_Edit_Op),
+	documents:    collections.Array(Lpf_Action_Source),
+}
+
+Lpf_Action_Source :: struct {
 	doc_id:    u32,
 	revision:  u64,
 	selection: Sel,
-	range:     Sel,
 	source:    ^text.Version,
 	language:  syntax.Language,
 	tab:       int,
@@ -48,14 +56,17 @@ Lpf_Actions_State :: struct {
 	fields:      []Lpf_Action_Field,
 	preview:     ^Lpf_Action_Preview,
 	index:       int,
-	scope:       wire.Action_Scope,
+	scope:       actions.Action_Scope,
 	message:     string,
 	started:     time.Monotonic_Instant,
 	selected:    int,
-	fix_all_selected, focus_form:       bool,
+	focus_form:                         bool,
 	cancel_key, unified_key, split_key: ui.Key,
+	document_key: ui.Key,
 	previous_key, next_key: ui.Key,
 	change_index:  int,
+	change_number: int,
+	target_index:  int,
 	reveal_change: bool,
 	window:        ^ui.State,
 	doc_id:        u32,
@@ -65,7 +76,7 @@ Lpf_Action_Input :: struct {
 	arena:     memory.Growing_Arena,
 	handle:    u64,
 	owner, id: string,
-	scope:     wire.Action_Scope,
+	scope:     actions.Action_Scope,
 	values:    []actions.Argument,
 }
 
@@ -79,6 +90,7 @@ Lpf_Action_Diff_Row :: struct {
 Lpf_Action_Column :: struct { byte, cell: int }
 
 Lpf_Action_Preview :: struct {
+	input:      Lpf_Action_Source,
 	candidate:  ^text.Version,
 	ops:        []Lpf_Edit_Op,
 	rows:       []Lpf_Action_Diff_Row,
@@ -98,7 +110,9 @@ Lpf_Action_Reply :: struct {
 	listed:  bool,
 	items:   []wire.Action_Spec,
 	errors:  []wire.Action_Error,
-	preview: Lpf_Action_Preview,
+	previews: []Lpf_Action_Preview,
+	changes:  int,
+	document_labels: []string,
 	failure: Lpf_Action_Failure,
 }
 
@@ -110,6 +124,9 @@ lpf_action_ticket_retain :: proc(ticket: ^Lpf_Action_Ticket) -> ^Lpf_Action_Tick
 lpf_action_ticket_release :: proc(ticket: ^Lpf_Action_Ticket) {
 	if ticket == nil || ticket.refs.sub(1, .Acq_Rel) > 1 { return }
 	text.release(ticket.source)
+	if edit, has := ticket.inline_edit.?; has { memory.free(edit.new_text, os.heap_allocator()) }
+	for captured in collections.to_slice(&ticket.documents) { text.release(captured.source) }
+	collections.destroy(&ticket.documents)
 	memory.free(ticket, os.heap_allocator())
 }
 
@@ -122,7 +139,7 @@ lpf_action_input_free :: proc(input: ^Lpf_Action_Input) {
 lpf_action_drop_reply :: proc(raw: rawptr, _: u64) {
 	reply := (^Lpf_Action_Reply)(raw)
 	if reply == nil || reply.refs.sub(1, .Acq_Rel) > 1 { return }
-	text.release(reply.preview.candidate)
+	for preview in reply.previews { text.release(preview.candidate) }
 	lpf_action_ticket_release(reply.ticket)
 	memory.growing_arena_destroy(&reply.arena)
 	memory.free(reply, os.heap_allocator())
@@ -223,7 +240,7 @@ lpf_actions_cancel :: proc(app: ^App) {
 
 lpf_action_current :: proc(app: ^App, ticket: ^Lpf_Action_Ticket) -> ^Doc {
 	if ticket == nil || ticket.serial != app.lpf.action_serial ||
-	ticket.generation != app.lpf.generation || ticket.invalid.load(.Acquire) {return nil}
+	!lpf_generation_current(app, ticket.generation) || ticket.invalid.load(.Acquire) {return nil}
 	d      := doc_by_id(app, ticket.doc_id)
 	window := app.lpf.actions.window
 	if (window == nil || window == &app.main.state || window == ui.current_state()) && app.current != ticket.doc_id { return nil }
@@ -267,11 +284,30 @@ lpf_actions_open_at :: proc(app: ^App, d: ^Doc, range: Sel) {
 	lpf_refs_clear(&app.lpf)
 	ticket      := lpf_action_ticket_new(app, d)
 	ticket.range = range
+	ticket.inline_edit = lpf_action_inline_at(d, range)
 	window      := ui.current_state()
 	if window == nil { window = &app.main.state }
 	app.lpf.actions = {phase = .Listing, ticket = ticket, doc_id = d.id, window = window, started = time.monotonic_now()}
 	lpf_enqueue(app, {kind = .Query_Actions, doc_id = d.id, action = lpf_action_ticket_retain(ticket)})
 	ui.wake_within(&app.main.state, LPF_ACTION_WAIT_MS + 1)
+}
+
+lpf_action_inline_at :: proc(d: ^Doc, range: Sel) -> Maybe(Lpf_Edit_Op) {
+	first := hint_at(d, sel_lo(range).line)
+	if first < 0 { return nil }
+	start, end := text.pos_to_byte(d.version, sel_lo(range)), text.pos_to_byte(d.version, sel_hi(range))
+	for i in first..<d.hints.count {
+		h := &d.hints.data[i]
+		if h.line != sel_lo(range).line { break }
+		action, has := h.action.?
+		if !has || action.revision != d.revision || u64(start) < u64(action.start) ||
+		u64(end) > u64(action.start) + u64(action.length) { continue }
+		replacement, supplied := action.replacement.?
+		if !supplied { continue }
+		owned, err := strings.clone(replacement, os.heap_allocator())
+		if err == .None { return Lpf_Edit_Op {action.start, action.length, owned} }
+	}
+	return nil
 }
 
 lpf_action_ticket_new :: proc(app: ^App, d: ^Doc) -> ^Lpf_Action_Ticket {
@@ -284,20 +320,32 @@ lpf_action_ticket_new :: proc(app: ^App, d: ^Doc) -> ^Lpf_Action_Ticket {
 	ticket, _       := memory.new(Lpf_Action_Ticket, heap)
 	ticket.refs.store(1, .Relaxed)
 	ticket.serial, ticket.generation = l.action_serial, l.generation
-	ticket.doc_id, ticket.revision   = d.id, d.revision
-	ticket.source, ticket.selection  = text.retain(d.version), doc_primary(d)
+	ticket.origin = lpf_action_capture(app, d)
 	ticket.range = ticket.selection
-	ticket.tab   = d_tab(app, d)
-	if d.has_language { ticket.language = d.language }
+	ticket.documents = collections.array_make(Lpf_Action_Source, 0, heap)
+	for document in collections.to_slice(&app.docs) {
+		if document != d && doc_writable(document) && !document.results {
+			collections.append(&ticket.documents, lpf_action_capture(app, document))
+		}
+	}
 	return ticket
 }
 
-lpf_action_choose :: proc(app: ^App, index: int, scope: wire.Action_Scope) -> bool {
+lpf_action_capture :: proc(app: ^App, d: ^Doc) -> Lpf_Action_Source {
+	captured := Lpf_Action_Source {
+		doc_id = d.id, revision = d.revision, selection = doc_primary(d),
+		source = text.retain(d.version), tab = d_tab(app, d),
+	}
+	if d.has_language { captured.language = d.language }
+	return captured
+}
+
+lpf_action_choose :: proc(app: ^App, index: int, scope: actions.Action_Scope) -> bool {
 	s := &app.lpf.actions
 	if s.phase != .Listed || index < 0 || index >= len(s.items) { return false }
 	if lpf_action_require_current(app) == nil { return false }
 	item := s.items[index]
-	if scope != .One && (scope != .Fix_All_Document || !item.fix_all) { return false }
+	if !(scope in item.scopes) { return false }
 	s.phase, s.index, s.scope, s.focus_form = .Input, index, scope, true
 	s.fields, _ = memory.make_slice(Lpf_Action_Field, len(item.parameters), os.heap_allocator())
 
@@ -341,7 +389,7 @@ lpf_action_arguments :: proc(s: ^Lpf_Actions_State, buffer: []actions.Argument) 
 
 	for parameter, i in s.items[s.index].parameters {
 		field := &s.fields[i]
-		if !field.supplied && !(parameter.kind == .Boolean && parameter.required && !parameter.has_default) { continue }
+		if !field.supplied && !(parameter.kind == .Boolean && parameter.presence == .Required) { continue }
 		value: string
 		switch parameter.kind {
 		case .Text: value = ui.text_edit_string(&field.value)
@@ -441,7 +489,13 @@ lpf_action_on_reply :: proc(raw: rawptr, _: u64) {
 
 			s.phase, s.reply = .Input, reply
 		} else {
-			s.phase, s.reply, s.preview = .Preview, reply, &reply.preview
+			if !lpf_action_targets_current(app, reply) {
+				lpf_action_drop_reply(reply, 0)
+				lpf_actions_invalidate(app)
+				return
+			}
+			if len(reply.previews) > 1 { lpf_action_label_documents(app, reply) }
+			s.phase, s.reply, s.preview = .Preview, reply, &reply.previews[0]
 			s.reveal_change = true
 		}
 	} else {
@@ -450,38 +504,30 @@ lpf_action_on_reply :: proc(raw: rawptr, _: u64) {
 	host.host_settle(&app.main)
 }
 
+lpf_action_label_documents :: proc(app: ^App, reply: ^Lpf_Action_Reply) {
+	allocator := memory.growing_arena_allocator(&reply.arena)
+	reply.document_labels, _ = memory.make_slice(string, len(reply.previews), allocator)
+	for &label, index in reply.document_labels {
+		d := doc_by_id(app, reply.previews[index].input.doc_id)
+		name := lpf_action_visible(d.title, allocator)
+		label = fmt.to_string(tr("{} · Document {} / {}"), name, index + 1, len(reply.previews), allocator = allocator)
+	}
+}
+
 lpf_action_apply :: proc(app: ^App) -> bool {
 	s := &app.lpf.actions
 	if s.phase != .Preview { return false }
-	d := lpf_action_require_current(app)
-	if d == nil { return false }
-	// Claim the preview before the worker can invalidate its connection.
-	if _, claimed := s.ticket.invalid.compare_exchange(false, true, .Acq_Rel, .Acquire); !claimed {
-		lpf_actions_invalidate(app)
-		return false
-	}
-	base   := d.revision
-	reply  := s.reply
-	s.reply = nil
-	doc_take_version(d, reply.preview.candidate)
-	if d.sels.count > 0 { d.sels.data[d.primary] = reply.preview.selection }
-	d.parameters.count = 0
-	collections.clear(&d.folds)
-	lpf_remove_hints(d)
-	lpf_actions_cancel(app)
-	lpf_timing_begin(app, d)
-	lpf_enqueue(app, {kind = .Edit_Doc, doc_id = d.id, rev = d.revision, base_rev = base,
-			version = text.retain(d.version), edits = reply.preview.ops, action_reply = reply})
-	doc_changed_local(app, d)
-	app.follow_caret = true
-	focus_editor(app)
-	return true
+	if lpf_action_require_current(app) == nil { return false }
+	if lpf_action_commit(app, s.reply) { return true }
+	lpf_actions_invalidate(app)
+	return false
 }
 
 lpf_actions_follow :: proc(app: ^App) {
 	s := &app.lpf.actions
 	if s.window != nil && s.window != ui.current_state() { return }
 	if s.ticket == nil || lpf_action_require_current(app) == nil { return }
+	if s.phase == .Preview && !lpf_action_targets_current(app, s.reply) { lpf_actions_invalidate(app) }
 	if s.phase == .Listing || s.phase == .Resolving {
 		elapsed := time.to_milliseconds(time.monotonic_since(s.started))
 		if elapsed >= LPF_ACTION_WAIT_MS {

@@ -68,11 +68,34 @@ second :: proc(value: int) -> bool { return (value > 0) == true }
 			session.key(s, .Escape)
 			testing.expect(t, a.phase == .Idle && d.revision == rev, "cancel leaves the document intact")
 		} else {
-			session.click_text(s, "Side by side")
+			session.key(s, .F7, {.Alt})
+			testing.expect_value(t, a.change_index, 1)
+			session.key(s, .F7, {.Alt, .Shift})
+			testing.expect_value(t, a.change_index, 0)
+			session.click(s, "action_next")
+			testing.expect_value(t, a.change_index, 1)
+			session.key(s, .Return)
+			testing.expect_value(t, a.change_index, 0)
+			session.key(s, .F7, {.Alt})
+			session.click(s, "seg1")
 			testing.expect(t, app.lpf.action_diff_split, "show the side-by-side diff")
+			testing.expect_value(t, a.change_index, 1)
+			unified := ui.box_of(&app.main.state, a.unified_key)
+			split   := ui.box_of(&app.main.state, a.split_key)
+			testing.expect(t, unified != nil && unified.a11y != nil && unified.a11y.name == tr("Unified"), "name the unified segment")
+			testing.expect(t, split != nil && split.a11y != nil && split.a11y.name == tr("Side by side"), "name the split segment")
+			session.key(s, .Return)
+			session.key(s, .Space)
+			testing.expect(t, a.phase == .Preview && d.revision == rev, "activating the layout control does not apply the preview")
+			session.key(s, .Left)
+			testing.expect(t, !app.lpf.action_diff_split, "the arrow keys change the diff layout")
+			session.key(s, .F7, {.Alt, .Shift})
+			session.move(s, {1000, 360})
+			session.key(s, .Right)
+			session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+					return app.lpf.action_diff_split && !app.main.state.anim_busy
+				}, "the layout selector settles")
 			session.save_png(s, "fix-all-split.png")
-			session.click_text(s, "Unified")
-			testing.expect(t, !app.lpf.action_diff_split, "return to the unified diff")
 		}
 	}
 

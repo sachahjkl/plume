@@ -8,6 +8,7 @@ lpf_tr :: #import "std:devenv/lpf/transport"
 #import "std:os"
 #import "std:strings"
 #import "std:text/unicode"
+#import "std:text/utf8"
 diff :: #import "trame:diff"
 syntax :: #import "trame:syntax"
 #import "trame:ui"
@@ -253,6 +254,13 @@ Lpf_Action_Hunk :: struct {
 	old_first, old_end, new_first, new_end: int,
 }
 
+// Keep a single review position when the user changes layouts.
+Lpf_Action_Change :: struct {
+	unified, unified_end: int,
+	split, split_end:     int,
+	column: int,
+}
+
 lpf_action_diff :: proc(reply: ^Lpf_Action_Reply, edits: []text.Edit, allocator: Allocator) -> Lpf_Action_Failure {
 	hunks := collections.array_make(Lpf_Action_Hunk, len(edits), context.temp_allocator)
 	old   := reply.ticket.source
@@ -284,6 +292,7 @@ lpf_action_diff :: proc(reply: ^Lpf_Action_Reply, edits: []text.Edit, allocator:
 	}
 	CONTEXT_LINES :: 2
 	old_at, new_at := 0, 0
+	changes        := collections.array_make(Lpf_Action_Change, hunks.count, allocator)
 
 	for hunk in collections.to_slice(&hunks) {
 		h := hunk
@@ -309,6 +318,10 @@ lpf_action_diff :: proc(reply: ^Lpf_Action_Reply, edits: []text.Edit, allocator:
 		if builder.rows.count == 0 || before > 2 * CONTEXT_LINES { before = min(before, CONTEXT_LINES) }
 		if !lpf_action_diff_context(&builder, old, h.old_first - before, h.new_first - before, before) { return .Preview_Limit }
 
+		removed, added := h.old_end - h.old_first, h.new_end - h.new_first
+		first  := builder.rows.count
+		change := Lpf_Action_Change {unified = first, unified_end = first + removed + added}
+
 		for i in h.old_first..<h.old_end {
 			if !lpf_action_diff_line(&builder, { kind = .Removed, text = text.line(old, i), old_no = i + 1 }) { return .Preview_Limit }
 		}
@@ -317,18 +330,79 @@ lpf_action_diff :: proc(reply: ^Lpf_Action_Reply, edits: []text.Edit, allocator:
 			if !lpf_action_diff_line(&builder, { kind = .Added, text = text.line(new, i), new_no = i + 1 }) { return .Preview_Limit }
 		}
 
+		for i in 0..<min(removed, added) {
+			left  := &builder.rows.data[first + i]
+			right := &builder.rows.data[first + removed + i]
+			lpf_action_emphasis(left, right, reply.ticket.tab)
+			if i == 0 { change.column = left.emphasis_start }
+		}
+
+		collections.append(&changes, change)
 		old_at, new_at = h.old_end, h.new_end
 	}
 
 	trailing := min(CONTEXT_LINES, text.line_count(old) - old_at, text.line_count(new) - new_at)
 	if !lpf_action_diff_context(&builder, old, old_at, new_at, trailing) { return .Preview_Limit }
-	reply.preview.rows = collections.to_slice(&builder.rows)
+	reply.preview.rows    = collections.to_slice(&builder.rows)
+	reply.preview.changes = collections.to_slice(&changes)
+	if changes.count == 0 { return .Invalid }
 	lines, _ := memory.make_slice(diff.Line, builder.rows.count, context.temp_allocator)
 
 	for row, i in reply.preview.rows { lines[i] = row.line }
 
 	reply.preview.split_rows = diff.split_rows(lines, allocator)
+	// A deletion next to an insertion can share a split row even across edit boundaries.
+	split_at, _ := memory.make_slice(int, len(lines), context.temp_allocator)
+
+	for pair, i in reply.preview.split_rows {
+		if pair.left >= 0 { split_at[pair.left] = i }
+		if pair.right >= 0 { split_at[pair.right] = i }
+	}
+
+	for &change in reply.preview.changes {
+		change.split     = split_at[change.unified]
+		change.split_end = change.split + 1
+
+		for i in change.unified..<change.unified_end {
+			change.split     = min(change.split, split_at[i])
+			change.split_end = max(change.split_end, split_at[i] + 1)
+		}
+	}
+
 	return .None
+}
+
+// A common byte prefix or suffix can stop inside a UTF-8 character.
+lpf_action_emphasis :: proc(left, right: ^Lpf_Action_Diff_Row, tab: int) {
+	a, b  := left.text, right.text
+	start := 0
+
+	for start < min(len(a), len(b)) && a[start] == b[start] { start += 1 }
+
+	for start > 0 && start < len(a) && !utf8.rune_start(a[start]) { start -= 1 }
+
+	end_a, end_b := len(a), len(b)
+
+	for end_a > start && end_b > start && a[end_a - 1] == b[end_b - 1] {
+		end_a -= 1
+		end_b -= 1
+	}
+
+	for end_a < len(a) && !utf8.rune_start(a[end_a]) {
+		end_a += 1
+		end_b += 1
+	}
+
+	column := 0
+
+	for r in a[:start] { column = lpf_action_advance_column(column, r, tab) }
+
+	left.emphasis_start, right.emphasis_start = column, column
+	left.emphasis_end, right.emphasis_end     = column, column
+
+	for r in a[start:end_a] { left.emphasis_end = lpf_action_advance_column(left.emphasis_end, r, tab) }
+
+	for r in b[start:end_b] { right.emphasis_end = lpf_action_advance_column(right.emphasis_end, r, tab) }
 }
 
 Lpf_Action_Diff_Builder :: struct {

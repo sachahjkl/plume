@@ -5,6 +5,7 @@ fmt :: #import "std:format"
 diff :: #import "trame:diff"
 #import "trame:draw"
 #import "trame:font"
+lucide :: #import "trame:lucide"
 #import "trame:ui"
 text :: #import "text"
 
@@ -15,7 +16,39 @@ Lpf_Action_Diff_Draw :: struct {
 	numbers, gutter: f32,
 	tab:   int,
 	split: bool,
+	active_first, active_end: int,
+	accent: ui.Color,
 	added, removed, add_sign, remove_sign, divider: ui.Color,
+}
+
+lpf_action_step :: proc(s: ^Lpf_Actions_State, direction: int) {
+	n := len(s.preview.changes)
+	if n == 0 { return }
+	s.change_index  = (s.change_index + n + direction) % n
+	s.reveal_change = true
+}
+
+lpf_action_changes_build :: proc(app: ^App, em: f32) {
+	s := &app.lpf.actions
+	n := len(s.preview.changes)
+	if n < 2 { return }
+	if ui.command_pressed(ACTIONS[.Previous_Change]) { lpf_action_step(s, -1) }
+	if ui.command_pressed(ACTIONS[.Next_Change]) { lpf_action_step(s, 1) }
+	ui.next({text_pad = 0})
+	ui.label(fmt.temp("{} / {}###action_position", s.change_index + 1, n))
+	size := ui.px(math.round(em * 1.8))
+	ui.next({width = size, height = size})
+	prev := ui.button("action_previous", icon = lucide.ARROW_UP, o = {
+			face = .Ghost, icon_font = ui.lucide_icons(), tip = ui.command_tip(ACTIONS[.Previous_Change]),
+		})
+	ui.next({width = size, height = size})
+	next := ui.button("action_next", icon = lucide.ARROW_DOWN, o = {
+			face = .Ghost, icon_font = ui.lucide_icons(), tip = ui.command_tip(ACTIONS[.Next_Change]),
+		})
+	s.previous_key, s.next_key = prev.box.key, next.box.key
+	if prev.clicked { lpf_action_step(s, -1) }
+	if next.clicked { lpf_action_step(s, 1) }
+	ui.space(ui.SPACE_1)
 }
 
 lpf_actions_diff_build :: proc(app: ^App, d: ^Doc, em: f32) {
@@ -44,12 +77,23 @@ lpf_actions_diff_build :: proc(app: ^App, d: ^Doc, em: f32) {
 			.Clip, .View_Scroll_X, .View_Clamp_X, .Allow_Overflow_X,
 			.View_Scroll_Y, .View_Clamp_Y, .Allow_Overflow_Y, .Scrollbar_Reserve, .Draw_Background,
 		}, fmt.temp("###action_diff_{}_{}", s.ticket.serial, split))
-	_ = ui.signal(box)
+	_       = ui.signal(box)
+	change := preview.changes[s.change_index]
+	start  := split ?change.split: change.unified
+	end    := split ?change.split_end: change.unified_end
+	if s.reveal_change && box.size.x > 0 && box.size.y > 0 {
+		box.view_target.y = height * f32(max(0, start - 2))
+		pane  := box.size.x * (split ?0.5: 1)
+		point := cell * f32(change.column)
+		box.view_target.x = point + 4 * cell < pane - gutter ?0: max(0, point - max(cell * 2, (pane - gutter) * 0.4))
+		s.reveal_change   = false
+	}
 	lpf_action_diff_scroll(box, height, count)
 	if ui.parent(box) {
 		lpf_action_hold_draw(app, s.reply)
 		data := ui.frame_new(Lpf_Action_Diff_Draw)
 		data^ = {
+			active_first = start, active_end = end, accent = ui.color("accent"),
 			preview = preview, scroll = box, numbers = numbers, gutter = gutter, tab = s.ticket.tab, split = split,
 			editor = {app = app, d = d, mono = mono, size = size, cell = cell, lh = height,
 				baseline = math.round((height + metrics.ascent - metrics.descent) * 0.5), pal = palette},
@@ -93,13 +137,16 @@ lpf_action_diff_draw :: proc(content: ^ui.Box, raw: rawptr, dc: ^draw.Context) {
 
 	for i in first..<last {
 		y := content.rect.min.y + f32(i) * e.lh
-		if !d.split {
+		if d.split {
+			pair := d.preview.split_rows[i]
+			if pair.left >= 0 { lpf_action_diff_draw_row(dc, d, rows[pair.left], { view.min, { middle, view.max.y } }, y, .Old) }
+			if pair.right >= 0 { lpf_action_diff_draw_row(dc, d, rows[pair.right], { { middle, view.min.y }, view.max }, y, .New) }
+		} else {
 			lpf_action_diff_draw_row(dc, d, rows[i], view, y, .Both)
-			continue
 		}
-		pair := d.preview.split_rows[i]
-		if pair.left >= 0 { lpf_action_diff_draw_row(dc, d, rows[pair.left], { view.min, { middle, view.max.y } }, y, .Old) }
-		if pair.right >= 0 { lpf_action_diff_draw_row(dc, d, rows[pair.right], { { middle, view.min.y }, view.max }, y, .New) }
+		if len(d.preview.changes) > 1 && i >= d.active_first && i < d.active_end {
+			draw.rect(dc, {{view.min.x, y}, {view.min.x + max(2, math.round(e.cell * 0.35)), y + e.lh}}, d.accent)
+		}
 	}
 
 	if d.split { draw.rect(dc, { { middle, view.min.y }, { middle + 1, view.max.y } }, d.divider) }
@@ -129,6 +176,13 @@ lpf_action_diff_draw_row :: proc(dc: ^draw.Context, d: ^Lpf_Action_Diff_Draw, ro
 	if numbers != .Old { lpf_action_diff_number(dc, e, row.new_no, x + d.numbers * (numbers == .Both ?2: 1), baseline) }
 	if row.kind != .Same {
 		draw.text(dc, e.mono, e.size, {body_x - e.cell * 2, baseline}, ink, row.kind == .Added ?"+": "-")
+		if row.emphasis_end > row.emphasis_start {
+			tint  := ink
+			tint.a = 0.18
+			x0    := body_x + e.cell * f32(row.emphasis_start)
+			x1    := body_x + e.cell * f32(row.emphasis_end)
+			draw.rect(dc, {{x0, y + 1}, {x1, y + e.lh - 1}}, tint, radius = 3)
+		}
 	}
 	left        := max(int((view.min.x - body_x) / e.cell) - 1, 0)
 	right       := max(int((view.max.x - body_x) / e.cell) + 2, left)

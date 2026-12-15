@@ -571,6 +571,9 @@ fr Vue unifiée
 en Side by side
 fr Côte à côte
 
+en Diff layout
+fr Disposition du diff
+
 en Fix All in Document
 fr Tout corriger dans le document
 
@@ -586,17 +589,17 @@ fr Omettre
 en Use this value
 fr Utiliser cette valeur
 
-en False
-fr Faux
-
-en True
-fr Vrai
-
 en Default: {}
 fr Par défaut : {}
 
 en Select a value
 fr Choisir une valeur
+
+en Default
+fr Par défaut
+
+en Not set
+fr Non défini
 
 en The value exceeds 4096 bytes.
 fr La valeur dépasse 4 096 octets.

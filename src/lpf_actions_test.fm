@@ -71,6 +71,8 @@ lpf_actions_fields_and_cancel :: proc(t: ^testing.T) {
 		{id = "name", label = "Identifier", kind = .Identifier, required = true},
 		{id = "mode", label = "Mode", kind = .Choice, choices = {{id = "lower", label = "Lower case"}}},
 		{id = "enabled", label = "Enabled", kind = .Boolean, has_default = true, default_value = "true"},
+		{id = "mirror", label = "Mirror changes", kind = .Boolean, required = true},
+		{id = "record", label = "Record detail", kind = .Boolean},
 	}
 	items := []wire.Action_Spec {
 		{handle = 26, owner = "test", id = "fix", title = "Fix the name", kind = .Quick_Fix},
@@ -98,18 +100,38 @@ lpf_actions_fields_and_cancel :: proc(t: ^testing.T) {
 	testing.expect_value(t, ui.focus_key(), model.fields[1].key)
 	testing.expect(t, !lpf_action_submit(app), "missing required input does not resolve")
 	testing.expect(t, model.fields[1].problem != "", "the problem belongs to the field")
+	session.wait_text(s, model.fields[1].problem)
 	compiled: [actions.MAX_PARAMETERS]actions.Argument
-	testing.expect_value(t, len(lpf_action_arguments(model, compiled[:])), 0)
+	initial := lpf_action_arguments(model, compiled[:])
+	if !testing.expect_value(t, len(initial), 1) { return }
+	testing.expect_value(t, initial[0].id, "mirror")
+	testing.expect_value(t, initial[0].value, "false")
+	testing.expect(t, model.fields[3].boolean && !model.fields[3].supplied, "the checked default stays omitted")
+	session.click_text(s, "Record detail")
+	testing.expect(t, model.fields[5].boolean && model.fields[5].supplied, "the checkbox label toggles the optional field")
+	testing.expect_value(t, ui.focus_key(), model.fields[5].key)
+	session.key(s, .Space)
+	optional := lpf_action_arguments(model, compiled[:])
+	if !testing.expect_value(t, len(optional), 2) { return }
+	testing.expect_value(t, optional[1].id, "record")
+	testing.expect_value(t, optional[1].value, "false")
+	session.click(s, "action_boolean_reset")
+	testing.expect_value(t, len(lpf_action_arguments(model, compiled[:])), 1)
+	session.click_text(s, "Enabled")
+	testing.expect(t, !model.fields[3].boolean && model.fields[3].supplied, "the default can be overridden with false")
+	session.click(s, "action_boolean_reset")
+	testing.expect(t, model.fields[3].boolean && !model.fields[3].supplied, "reset restores the checked default and removes the argument")
+	session.click_text(s, "Enabled")
 	testing.expect(t, lpf_action_set_argument(app, 0, ""), "empty literal overrides the default")
 	testing.expect(t, lpf_action_set_argument(app, 1, "π"), "identifier remains literal")
 	testing.expect(t, lpf_action_set_argument(app, 2, "lower"), "use the choice ID")
-	testing.expect(t, lpf_action_set_argument(app, 3, "false"), "use the Boolean spelling")
 	args := lpf_action_arguments(model, compiled[:])
-	testing.expect_value(t, len(args), 4)
+	if !testing.expect_value(t, len(args), 5) { return }
 	testing.expect_value(t, args[0].value, "")
 	testing.expect_value(t, args[1].value, "π")
 	testing.expect_value(t, args[2].value, "lower")
 	testing.expect_value(t, args[3].value, "false")
+	testing.expect_value(t, args[4].value, "false")
 	testing.expect(t, lpf_action_submit(app), "valid values request a preview")
 	errors := lpf_action_reply_new(app, ticket)
 	encoded_errors, encoded := wire.encode_action_result(buffer[:], nil, {{id = "name", message = "This name is in use"}})
@@ -184,9 +206,8 @@ free_shipping :: proc(total: int) -> bool {
 	session.key(s, .Tab)
 	session.key(s, .Down)
 	session.click_text(s, "File")
-	session.key(s, .Tab)
-	session.key(s, .Down)
-	session.click_text(s, "True")
+	session.click_text(s, "Replace all occurrences")
+	testing.expect(t, app.lpf.actions.fields[3].boolean && app.lpf.actions.fields[3].supplied, "click the checkbox label")
 
 	session.frames(s, 2)
 	session.save_png(s, "refactor.png")

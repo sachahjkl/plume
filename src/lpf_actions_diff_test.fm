@@ -1,0 +1,20 @@
+#module plume
+
+#import "std:testing"
+
+@(test)
+lpf_actions_emphasis_cells :: proc(t: ^testing.T) {
+	// é and è share their first byte. é and © share their last byte.
+	left, right: Lpf_Action_Diff_Row
+	left.text, right.text = "\t界éxé!", "\t界è©!"
+	lpf_action_emphasis(&left, &right, 4)
+	testing.expect_value(t, left.emphasis_start, 6)
+	testing.expect_value(t, left.emphasis_end, 9)
+	testing.expect_value(t, right.emphasis_start, 6)
+	testing.expect_value(t, right.emphasis_end, 8)
+
+	left.text, right.text = "if ready == true {", "if ready {"
+	lpf_action_emphasis(&left, &right, 4)
+	testing.expect_value(t, left.emphasis_end - left.emphasis_start, len(" == true"))
+	testing.expect_value(t, right.emphasis_end, right.emphasis_start)
+}

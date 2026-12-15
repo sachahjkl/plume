@@ -19,6 +19,13 @@ advances one step and Escape cancels even while a request is pending. A single k
 both choose and commit. Return focus to the editor on dismissal.
 
 Use compact rows for parameters. Keep identifiers on one line. Let text grow to show multiple lines.
+A Boolean has a labelled checkbox. Unchecked means false for a required field. Keep an omitted
+optional argument distinct from an explicit false. A reset restores the default or omission.
+Use a single segmented icon switch for the two layouts. Give each segment a tooltip and accessible
+name. Keep the active state visible. Switching views must preserve the change under review.
+Make the changed expression stand out within the line. Compute its UTF-8 boundaries on the worker.
+A short summary and previous/next controls help review changes without scrolling through context.
+Use distinct action icons and show keyboard hints where they save a trip to the command palette.
 Show the diff in the editor with complete source lines, line numbers, syntax colours and added and
 removed backgrounds. The unified and side-by-side layouts share one checked candidate. Switching
 layouts must not ask the provider to resolve the action again. Preserve the editable buffer and its

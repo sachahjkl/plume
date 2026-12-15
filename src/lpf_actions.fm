@@ -54,8 +54,11 @@ Lpf_Actions_State :: struct {
 	selected:    int,
 	fix_all_selected, focus_form:       bool,
 	cancel_key, unified_key, split_key: ui.Key,
-	window: ^ui.State,
-	doc_id: u32,
+	previous_key, next_key: ui.Key,
+	change_index:  int,
+	reveal_change: bool,
+	window:        ^ui.State,
+	doc_id:        u32,
 }
 
 Lpf_Action_Input :: struct {
@@ -70,6 +73,7 @@ Lpf_Action_Diff_Row :: struct {
 	using line:  diff.Line,
 	spans:       []syntax.Span,
 	checkpoints: []Lpf_Action_Column,
+	emphasis_start, emphasis_end: int,
 }
 
 Lpf_Action_Column :: struct { byte, cell: int }
@@ -81,6 +85,7 @@ Lpf_Action_Preview :: struct {
 	split_rows: []diff.Row,
 	selection:  Sel,
 	cells:      int,
+	changes:    []Lpf_Action_Change,
 }
 
 Lpf_Action_Failure :: enum u8 { None, Unavailable, Unsupported, Stale, Invalid, Preview_Limit, Provider }
@@ -336,7 +341,7 @@ lpf_action_arguments :: proc(s: ^Lpf_Actions_State, buffer: []actions.Argument) 
 
 	for parameter, i in s.items[s.index].parameters {
 		field := &s.fields[i]
-		if !field.supplied { continue }
+		if !field.supplied && !(parameter.kind == .Boolean && parameter.required && !parameter.has_default) { continue }
 		value: string
 		switch parameter.kind {
 		case .Text: value = ui.text_edit_string(&field.value)
@@ -437,6 +442,7 @@ lpf_action_on_reply :: proc(raw: rawptr, _: u64) {
 			s.phase, s.reply = .Input, reply
 		} else {
 			s.phase, s.reply, s.preview = .Preview, reply, &reply.preview
+			s.reveal_change = true
 		}
 	} else {
 		lpf_action_drop_reply(reply, 0)

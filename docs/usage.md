@@ -75,12 +75,15 @@ To read output from another tool, add a finder to `.plume/finders`. Each line co
 1. Put the caret on the code to change, or select a range.
 2. Press `Ctrl+.` or click the lightbulb beside a diagnostic.
 3. Use the arrow keys to select a fix or refactoring. Press Enter.
-4. If the provider asks for values, fill in the form at the caret.
-5. Review the changes in the editor. Choose **Unified** or **Side by side**.
+4. If the provider asks for values, fill in the form at the caret. Press Space to toggle a checkbox.
+5. Review the changes in the editor. Use the layout icons to switch between **Unified** and **Side by side**.
 6. To apply the changes, press Enter. To cancel at any step, press Escape.
 
 In **Unified**, `−` marks the original code and `+` marks the new code.
 In **Side by side**, the original is on the left and the proposed code is on the right.
+Stronger shading marks the changed text within a line.
+If the preview contains several changes, press Alt+F7 for the next change or Alt+Shift+F7 for the previous one.
+Switching layouts keeps the current change in view.
 
 The command palette also lists **Language actions**. **Fix All in Document** applies the selected fix throughout the current document.
 Ctrl+Z undoes the entire change. If the document changes during review, request the action again.

@@ -49,15 +49,15 @@ record_step_sample :: proc(all: ^collections.Array(Step_Samples), what: string, 
 
 	for &s in items {
 		if s.what == what {
-			collections.append(&s.values, ms)
+			_ = collections.append(&s.values, ms)
 			return
 		}
 	}
 
 	name, _ := strings.clone(what, context.temp_allocator)
 	vals    := collections.array_make(f64, cap_runs, context.temp_allocator)
-	collections.append(&vals, ms)
-	collections.append(all, Step_Samples {what = name, values = vals})
+	_ = collections.append(&vals, ms)
+	_ = collections.append(all, Step_Samples {what = name, values = vals})
 }
 
 run_scroll :: proc(args: []string) -> cli.Exit {
@@ -98,9 +98,9 @@ run_startup :: proc(args: []string) -> cli.Exit {
 		}
 		w, _ := strconv.parse_f64(parts[1])
 		f, _ := strconv.parse_f64(parts[6])
-		collections.append(&window, w)
-		collections.append(&text, f)
-		collections.append(&wall, took)
+		_ = collections.append(&window, w)
+		_ = collections.append(&text, f)
+		_ = collections.append(&wall, took)
 		lines, _ := strings.split(r.stderr, "\n", context.temp_allocator)
 
 		for line in lines {

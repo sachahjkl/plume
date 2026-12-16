@@ -51,7 +51,7 @@ Lpf_Router :: struct {
 }
 
 lpf_catalog_release :: proc(c: ^Lpf_Catalog) {
-	if c == nil || c.refs.sub(1, .Acq_Rel) > 1 { return }
+	if c == nil || c.refs.sub(1, .Acq_Rel) > 1 do return
 	memory.growing_arena_destroy(&c.arena)
 	memory.free(c, os.heap_allocator())
 }
@@ -105,12 +105,12 @@ lpf_endpoint_run :: proc "contextless" (raw: rawptr) {
 }
 
 lpf_router_reap :: proc(r: ^Lpf_Router) {
-	if !r.retiring { return }
+	if !r.retiring do return
 	r.retiring = false
 
 	for i := r.endpoints.count - 1; i >= 0; i -= 1 {
 		ep := r.endpoints.data[i]
-		if ep.stop_flag.load(.Acquire) == 0 { continue }
+		if ep.stop_flag.load(.Acquire) == 0 do continue
 		if !ep.finished.load(.Acquire) { r.retiring = true; continue }
 		_ = collections.unordered_remove(&r.endpoints, i)
 		lpf_endpoint_free(ep)
@@ -194,7 +194,7 @@ lpf_dispatch :: proc(ep: ^Lpf_Endpoint, cmd: Lpf_Cmd) {
 
 lpf_route_index :: proc(r: ^Lpf_Router, id: u32) -> int {
 	for route, i in collections.to_slice(&r.routes) {
-		if route.id == id { return i }
+		if route.id == id do return i
 	}
 
 	return -1
@@ -202,7 +202,7 @@ lpf_route_index :: proc(r: ^Lpf_Router, id: u32) -> int {
 
 lpf_route_destination :: proc(r: ^Lpf_Router, route: ^Lpf_Route) -> (^Lpf_Endpoint, string) {
 	row := route.row
-	if row == nil { return nil, "" }
+	if row == nil do return nil, ""
 	p := &r.project
 	if p.endpoint != nil && row.language == "formula" && lpf_project_canonical(row.binary) == p.binary {
 		if path := lpf_project_document(p.inspection.root, route.spelled); path != "" { return p.endpoint, path }
@@ -215,17 +215,17 @@ lpf_route_destination :: proc(r: ^Lpf_Router, route: ^Lpf_Route) -> (^Lpf_Endpoi
 }
 
 lpf_route_full :: proc(route: ^Lpf_Route, kind: Lpf_Cmd_Kind) {
-	if route.endpoint == nil { return }
+	if route.endpoint == nil do return
 	heap    := os.heap_allocator()
 	path, _ := strings.clone(route.canonical if route.canonical != "" else route.spelled, heap)
 	lang, _ := strings.clone(route.row.language, heap)
-	lpf_dispatch(route.endpoint, {kind = kind, doc_id = route.id, rev = route.revision,
-			path = path, lang = lang, version = text.retain(route.version)})
+	lpf_dispatch(route.endpoint, {.kind, doc_id = route.id, rev = route.revision,
+			.path, .lang, version = text.retain(route.version)})
 }
 
 lpf_route_reassign :: proc(r: ^Lpf_Router, route: ^Lpf_Route) -> bool {
 	next, canonical := lpf_route_destination(r, route)
-	if next == route.endpoint && canonical == route.canonical { return false }
+	if next == route.endpoint && canonical == route.canonical do return false
 	if route.endpoint != nil { lpf_dispatch(route.endpoint, { kind = .Close_Doc, doc_id = route.id }) }
 	heap := os.heap_allocator()
 	memory.free(route.canonical, heap)

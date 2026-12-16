@@ -34,9 +34,9 @@ save_frame :: proc(s: ^session.Session, name: string) {
 }
 
 @(private = "file")
-coloured :: proc(s: ^session.Session, app: ^App) -> bool {
+coloured :: proc(_: ^session.Session, app: ^App) -> bool {
 	d := current_doc(app)
-	if d == nil || d.state != .Ready { return false }
+	if d == nil || d.state != .Ready do return false
 	return line_spans(d, 0) != nil || !d.has_language
 }
 
@@ -202,14 +202,14 @@ shots :: proc(t: ^testing.T) {
 		tab := session.get(s, fmt.temp("dock_tab_{}", d.id))
 		session.drag(s, tab.rect.min + [2]f32 {12, 12}, {100, -90})
 		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-				if app.document_windows.count != 1 { return false }
+				if app.document_windows.count != 1 do return false
 				child := session.view_window(s, &app.document_windows.data[0].views, DOCUMENT_VIEW)
 				return session.window_shown(child) && child.win.active && ui.logo_ready(child.state) && session.find(child, "document_tab") != nil
 			}, "the detached tab has a header")
 
 		// Headless windows share one render target. Draw the child last for this capture.
 		for h := app.shared.hosts; h != nil; h = h.next {
-			if h.win != d.window.win { continue }
+			if h.win != d.window.win do continue
 			h.no_picture = false
 			host.host_settle(h)
 			host.host_frame(h)

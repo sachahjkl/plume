@@ -73,10 +73,10 @@ scroll_test_shell :: proc(s: ^session.Session, app: ^App, title: string) -> ^She
 		}, "the shell and its resized grid", SCROLL_TEST_BOUND)
 	terminal.write(sh.t, "seq 100; printf 'FILLED_%s\\n' GRID\n")
 	session.wait_until(s, sh, proc(s: ^session.Session, sh: ^Shell) -> bool {
-			if !scroll_test_grid_ready(s, sh) { return false }
+			if !scroll_test_grid_ready(s, sh) do return false
 			v       := terminal.view(sh.t)
 			bar, ok := term.scrollbar(v)
-			if !ok || bar.total <= bar.len * 3 { return false }
+			if !ok || bar.total <= bar.len * 3 do return false
 
 			// The output marker can arrive in an earlier PTY read than the next prompt.
 			for row in 1..<v.rows {
@@ -94,7 +94,7 @@ scroll_test_grid_ready :: proc(s: ^session.Session, sh: ^Shell) -> bool {
 	v := terminal.view(sh.t)
 	if !v.group_shown || !v.fitted || v.metrics.cell_w <= 0 || v.metrics.cell_h <= 0 { return false }
 	box := ui.box_of(s.state, v.box)
-	if box == nil || v.rect != box.rect { return false }
+	if box == nil || v.rect != box.rect do return false
 	room := box.rect.max - box.rect.min - [2]f32 {2 * v.style.pad, 2 * v.style.pad}
 	cols := int(clamp(room.x / v.metrics.cell_w, 2, 1000))
 	rows := int(clamp(room.y / v.metrics.cell_h, 2, 1000))

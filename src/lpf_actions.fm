@@ -127,7 +127,7 @@ lpf_action_ticket_retain :: proc(ticket: ^Lpf_Action_Ticket) -> ^Lpf_Action_Tick
 }
 
 lpf_action_ticket_release :: proc(ticket: ^Lpf_Action_Ticket) {
-	if ticket == nil || ticket.refs.sub(1, .Acq_Rel) > 1 { return }
+	if ticket == nil || ticket.refs.sub(1, .Acq_Rel) > 1 do return
 	text.release(ticket.source)
 	if edit, has := ticket.inline_edit.?; has { memory.free(edit.new_text, os.heap_allocator()) }
 
@@ -138,14 +138,14 @@ lpf_action_ticket_release :: proc(ticket: ^Lpf_Action_Ticket) {
 }
 
 lpf_action_input_free :: proc(input: ^Lpf_Action_Input) {
-	if input == nil { return }
+	if input == nil do return
 	memory.growing_arena_destroy(&input.arena)
 	memory.free(input, os.heap_allocator())
 }
 
 lpf_action_drop_reply :: proc(raw: rawptr, _: u64) {
 	reply := (^Lpf_Action_Reply)(raw)
-	if reply == nil || reply.refs.sub(1, .Acq_Rel) > 1 { return }
+	if reply == nil || reply.refs.sub(1, .Acq_Rel) > 1 do return
 
 	for preview in reply.previews {
 		text.release(preview.candidate)
@@ -288,7 +288,7 @@ lpf_actions_open :: proc(app: ^App) {
 
 lpf_actions_open_at :: proc(app: ^App, d: ^Doc, range: Sel) {
 	lpf_actions_cancel(app)
-	if !doc_writable(d) || d.results || !app.lpf.started { return }
+	if !doc_writable(d) || d.results || !app.lpf.started do return
 	lpf_hover_clear(&app.lpf)
 	lpf_comp_clear(&app.lpf)
 	lpf_sig_clear(&app.lpf)
@@ -299,24 +299,24 @@ lpf_actions_open_at :: proc(app: ^App, d: ^Doc, range: Sel) {
 	ticket.inline_edit = lpf_action_inline_at(d, range)
 	window := ui.current_state()
 	if window == nil { window = &app.main.state }
-	app.lpf.actions = {phase = .Listing, ticket = ticket, doc_id = d.id, window = window, started = time.monotonic_now()}
+	app.lpf.actions = {phase = .Listing, .ticket, doc_id = d.id, .window, started = time.monotonic_now()}
 	lpf_enqueue(app, {kind = .Query_Actions, doc_id = d.id, action = lpf_action_ticket_retain(ticket)})
 	ui.wake_within(&app.main.state, LPF_ACTION_WAIT_MS + 1)
 }
 
 lpf_action_inline_at :: proc(d: ^Doc, range: Sel) -> Maybe(Lpf_Edit_Op) {
 	first := hint_at(d, sel_lo(range).line)
-	if first < 0 { return nil }
+	if first < 0 do return nil
 	start, end := text.pos_to_byte(d.version, sel_lo(range)), text.pos_to_byte(d.version, sel_hi(range))
 
 	for i in first..<d.hints.count {
 		h := &d.hints.data[i]
-		if h.line != sel_lo(range).line { break }
+		if h.line != sel_lo(range).line do break
 		action, has := h.action.?
 		if !has || action.revision != d.revision || u64(start) < u64(action.start) ||
 		u64(end) > u64(action.start) + u64(action.length) {continue}
 		replacement, supplied := action.replacement.?
-		if !supplied { continue }
+		if !supplied do continue
 		owned, err := strings.clone(replacement, os.heap_allocator())
 		if err == .None { return Lpf_Edit_Op { action.start, action.length, owned } }
 	}
@@ -359,10 +359,10 @@ lpf_action_capture :: proc(app: ^App, d: ^Doc) -> Lpf_Action_Source {
 
 lpf_action_choose :: proc(app: ^App, index: int, scope: actions.Action_Scope) -> bool {
 	s := &app.lpf.actions
-	if s.phase != .Listed || index < 0 || index >= len(s.items) { return false }
-	if lpf_action_require_current(app) == nil { return false }
+	if s.phase != .Listed || index < 0 || index >= len(s.items) do return false
+	if lpf_action_require_current(app) == nil do return false
 	item := s.items[index]
-	if !(scope in item.scopes) { return false }
+	if !(scope in item.scopes) do return false
 	s.phase, s.index, s.scope, s.focus_form = .Input, index, scope, true
 	s.fields, _ = memory.make_slice(Lpf_Action_Field, len(item.parameters), os.heap_allocator())
 
@@ -374,27 +374,27 @@ lpf_action_choose :: proc(app: ^App, index: int, scope: actions.Action_Scope) ->
 		}
 	}
 
-	if len(s.fields) == 0 { return lpf_action_submit(app) }
+	if len(s.fields) == 0 do return lpf_action_submit(app)
 	return true
 }
 
 lpf_action_set_argument :: proc(app: ^App, index: int, value: string, supplied: bool = true) -> bool {
 	s := &app.lpf.actions
-	if s.phase != .Input || index < 0 || index >= len(s.fields) { return false }
+	if s.phase != .Input || index < 0 || index >= len(s.fields) do return false
 	p := s.items[s.index].parameters[index]
 	f := &s.fields[index]
 	switch p.kind {
 	case .Text: ui.text_edit_set(&f.value, value)
 	case .Identifier: ui.line_edit_set(&f.identifier, value)
 	case .Boolean:
-		if value != "true" && value != "false" { return false }
+		if value != "true" && value != "false" do return false
 		f.boolean = value == "true"
 	case .Choice:
 		choice := -1
 
 		for option, i in p.choices { if option.id == value { choice = i; break } }
 
-		if choice < 0 { return false }
+		if choice < 0 do return false
 		f.choice = choice
 	}
 	f.supplied, f.problem = supplied, ""
@@ -415,7 +415,7 @@ lpf_action_arguments :: proc(s: ^Lpf_Actions_State, buffer: []actions.Argument) 
 		case .Choice:
 			if field.choice >= 0 { value = parameter.choices[field.choice].id }
 		}
-		buffer[count] = {id = parameter.id, value = value}
+		buffer[count] = {id = parameter.id, .value}
 		count        += 1
 	}
 
@@ -424,7 +424,7 @@ lpf_action_arguments :: proc(s: ^Lpf_Actions_State, buffer: []actions.Argument) 
 
 lpf_action_submit :: proc(app: ^App) -> bool {
 	s := &app.lpf.actions
-	if s.phase != .Input || lpf_action_require_current(app) == nil { return false }
+	if s.phase != .Input || lpf_action_require_current(app) == nil do return false
 
 	for &field in s.fields { field.problem = "" }
 
@@ -434,7 +434,7 @@ lpf_action_submit :: proc(app: ^App) -> bool {
 	}
 	item := s.items[s.index]
 	values: [actions.MAX_PARAMETERS]actions.Argument
-	args    := lpf_action_arguments(s, values[:])
+	args    := lpf_action_arguments(s, values)
 	problem := actions.validate_arguments(item.parameters, args)
 	if problem.code != .None {
 		for parameter, i in item.parameters {
@@ -503,12 +503,12 @@ lpf_action_on_reply :: proc(raw: rawptr, _: u64) {
 				if fresh.owner != item.owner || fresh.id != item.id || !fresh.requires_targets { continue }
 				item.handle = fresh.handle
 				s.phase     = .Input
-				if lpf_action_submit(app) { return }
+				if lpf_action_submit(app) do return
 				break
 			}
 		} else if s.phase == .Resolving && reply.verified && lpf_action_targets_current(app, s.reply) {
 			s.phase = .Preview
-			if lpf_action_commit(app, s.reply) { return }
+			if lpf_action_commit(app, s.reply) do return
 		}
 		lpf_actions_invalidate(app)
 	} else if s.phase == .Listing && reply.listed {
@@ -567,8 +567,8 @@ lpf_action_label_documents :: proc(app: ^App, reply: ^Lpf_Action_Reply) {
 
 lpf_action_apply :: proc(app: ^App) -> bool {
 	s := &app.lpf.actions
-	if s.phase != .Preview { return false }
-	if lpf_action_require_current(app) == nil { return false }
+	if s.phase != .Preview do return false
+	if lpf_action_require_current(app) == nil do return false
 	if len(s.items) > s.index && s.items[s.index].requires_targets && s.scope == .Occurrence {
 		if !lpf_action_targets_current(app, s.reply) { lpf_actions_invalidate(app); return false }
 		s.rechecking, s.phase, s.started = true, .Listing, time.monotonic_now()
@@ -576,15 +576,15 @@ lpf_action_apply :: proc(app: ^App) -> bool {
 		ui.wake_within(&app.main.state, LPF_ACTION_WAIT_MS + 1)
 		return true
 	}
-	if lpf_action_commit(app, s.reply) { return true }
+	if lpf_action_commit(app, s.reply) do return true
 	lpf_actions_invalidate(app)
 	return false
 }
 
 lpf_actions_follow :: proc(app: ^App) {
 	s := &app.lpf.actions
-	if s.window != nil && s.window != ui.current_state() { return }
-	if s.ticket == nil || lpf_action_require_current(app) == nil { return }
+	if s.window != nil && s.window != ui.current_state() do return
+	if s.ticket == nil || lpf_action_require_current(app) == nil do return
 	if s.phase == .Preview && !lpf_action_targets_current(app, s.reply) { lpf_actions_invalidate(app) }
 	if s.phase == .Listing || s.phase == .Resolving {
 		elapsed := time.to_milliseconds(time.monotonic_since(s.started))

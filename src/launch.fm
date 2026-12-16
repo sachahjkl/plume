@@ -58,7 +58,7 @@ launch :: proc(app: ^App, kind: Launch_Kind, path: string, id: string = "", name
 	p_clone, _  := strings.clone(path, heap)
 	id_clone, _ := strings.clone(id, heap)
 	name_clone, _ := strings.clone(name, heap)
-	l^ = {app = app, kind = kind, path = p_clone, id = id_clone, name = name_clone, headless = app.headless}
+	l^ = {.app, .kind, path = p_clone, id = id_clone, name = name_clone, headless = app.headless}
 	if !tasks.add(&app.pool, launch_run, l) { launch_free(l) }
 }
 
@@ -111,6 +111,6 @@ launch_free :: proc(l: ^Launch) {
 // The applications for the document `path`, asked once per document: the menus show them, and keep them until another is.
 open_with_ask :: proc(app: ^App, path: string) {
 	ow := &app.open_with
-	if ow.state != .Idle && ow.path == path { return }
+	if ow.state != .Idle && ow.path == path do return
 	ui.open_with_ask(ow, &app.main.state, path)
 }

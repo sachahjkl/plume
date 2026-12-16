@@ -27,7 +27,7 @@ lpf_actions_keys :: proc(app: ^App) -> bool {
 	if d == nil || !lpf_actions_visible(app, d) || ui.palette_is_open(&app.palette) || app.settings_open || app.about_open { return false }
 	s := &app.lpf.actions
 	if ui.key_press(.Escape) { lpf_actions_dismiss(app); return true }
-	if ui.menu_any_open() { return true }
+	if ui.menu_any_open() do return true
 	if s.phase == .Listed && len(s.items) > 0 {
 		move := int(ui.key_press(.Down)) - int(ui.key_press(.Up))
 		if move != 0 {
@@ -46,7 +46,7 @@ lpf_actions_keys :: proc(app: ^App) -> bool {
 	focus := ui.focus_key()
 	if s.phase == .Preview && focus != 0 &&
 	(focus == s.unified_key || focus == s.split_key || focus == s.document_key) {return true}
-	if !lpf_action_enter() { return true }
+	if !lpf_action_enter() do return true
 	if s.cancel_key != 0 && ui.focus_key() == s.cancel_key { lpf_actions_dismiss(app); return true }
 	switch s.phase {
 	case .Listed:
@@ -110,18 +110,18 @@ lpf_actions_popup :: proc(app: ^App, d: ^Doc, content: ^ui.Box) {
 			if len(s.items) == 0 { lpf_action_message(tr("No actions for this selection.")) } else { lpf_actions_list_build(app, em) }
 		case .Input:
 			if ui.dense_scope() {
-				row    := ui.dense_row_height() + 4 * ui.scale()
-				gap    := 5 * ui.scale()
-				height := (row + gap) * f32(len(s.fields)) + gap * 3
+				row_height := ui.dense_row_height() + 4 * ui.scale()
+				gap        := 5 * ui.scale()
+				height     := (row_height + gap) * f32(len(s.fields)) + gap * 3
 
 				for &field in s.fields {
-					height += row * f32(min(ui.text_edit_line_count(&field.value), 3) - 1 + int(field.problem != ""))
+					height += row_height * f32(min(ui.text_edit_line_count(&field.value), 3) - 1 + int(field.problem != ""))
 				}
 
 				height = min(height, max(em * 4, max(above, below) - em * 3.5))
 				ui.next({width = ui.fill(), height = ui.px(height)})
 				if ui.scroll_y("###action_inputs") {
-					lpf_actions_form_build(app, min(width, win.x - em) * 0.34, row, gap)
+					lpf_actions_form_build(app, min(width, win.x - em) * 0.34, row_height, gap)
 				}
 			}
 		}
@@ -177,7 +177,7 @@ lpf_action_layout_switch :: proc(l: ^Lpf_Client, em: f32) {
 	keys: [2]ui.Key
 	choice := int(l.action_diff_split)
 	if icon_switch("###action_layout", tr("Diff layout"), { lucide.LIST, lucide.COLUMNS_2 },
-		{tr("Unified"), tr("Side by side")}, &choice, em, keys[:]) {
+		{tr("Unified"), tr("Side by side")}, &choice, em, keys) {
 		l.action_diff_split     = choice == 1
 		l.actions.reveal_change = true
 		ui.set_focus(keys[choice])
@@ -251,7 +251,7 @@ lpf_actions_form_build :: proc(app: ^App, label_width, row, gap: f32) {
 }
 
 lpf_action_focus_field :: proc(s: ^Lpf_Actions_State, step: int) {
-	if len(s.fields) == 0 { return }
+	if len(s.fields) == 0 do return
 	at := 0
 
 	for field, i in s.fields { if ui.focus_key() == field.key { at = (i + step + len(s.fields)) % len(s.fields); break } }
@@ -342,7 +342,7 @@ lpf_action_options_build :: proc(app: ^App, height: f32, index: int, parameter: 
 	if !field.supplied { selected = first - 1 }
 	eyebrow := selected < 0 ?tr("Select a value"): ""
 	ui.next({width = ui.fill(), height = ui.px(height)})
-	if !ui.dropdown("###action_value", labels[:first + len(parameter.choices)], &selected, { eyebrow = eyebrow }) { return }
+	if !ui.dropdown("###action_value", labels[:first + len(parameter.choices)], &selected, { .eyebrow }) { return }
 	field.supplied, field.problem = selected >= first, ""
 	if field.supplied {
 		field.choice = selected - first
@@ -372,7 +372,7 @@ lpf_action_boolean_build :: proc(app: ^App, height: f32, index: int, parameter: 
 	if can_reset && field.supplied {
 		icon := parameter.presence == .Default ?lucide.ROTATE_CCW: lucide.X
 		tip  := parameter.presence == .Default ?tr("Use default"): tr("Omit")
-		if ui.button("action_boolean_reset", icon = icon, o = { face = .Ghost, size = .Small, icon_font = ui.lucide_icons(), tip = tip }).clicked {
+		if ui.button("action_boolean_reset", icon = icon, o = { face = .Ghost, size = .Small, icon_font = ui.lucide_icons(), .tip }).clicked {
 			value := parameter.presence == .Default ?parameter.default_value: "false"
 			_      = lpf_action_set_argument(app, index, value, false)
 		}
@@ -385,7 +385,7 @@ lpf_action_identifier_paste :: proc(raw: rawptr, value: string) -> string {
 	remaining      := actions.MAX_VALUE_BYTES - (len(ui.line_edit_string(field)) - selected_bytes)
 	if len(value) > remaining { return tr("The value exceeds 4096 bytes.") }
 
-	for r in value { if r == '\n' || r == '\r' { return tr("Enter a single line.") } }
+	for r in value { if r == '\n' || r == '\r' do return tr("Enter a single line.") }
 
 	return ""
 }

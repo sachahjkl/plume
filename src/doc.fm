@@ -203,14 +203,14 @@ history_push :: proc(d: ^Doc, kind: Edit_Kind, now: f64) {
 
 history_capture :: proc(d: ^Doc, allocator: Allocator) -> (Step, bool) {
 	sels, err := slice.clone(collections.to_slice(&d.sels), allocator)
-	if err != .None { return {}, false }
-	return {version = text.retain(d.version), sels = sels, primary = d.primary}, true
+	if err != .None do return {}, false
+	return {version = text.retain(d.version), .sels, primary = d.primary}, true
 }
 
 history_selection_current :: proc(d: ^Doc, step: Step) -> bool {
-	if len(step.sels) != d.sels.count || step.primary != d.primary { return false }
+	if len(step.sels) != d.sels.count || step.primary != d.primary do return false
 
-	for sel, i in step.sels { if sel != d.sels.data[i] { return false } }
+	for sel, i in step.sels { if sel != d.sels.data[i] do return false }
 
 	return true
 }
@@ -254,7 +254,7 @@ doc_break_group :: proc(d: ^Doc) { d.group = .Other }
 // Edits made on the document at once (one per selection, every match of a find): the new version, a caret after each
 // text put in, one undo step. False when the document takes no edit (read-only, not whole).
 doc_apply :: proc(d: ^Doc, edits: []text.Edit, kind: Edit_Kind) -> bool {
-	if !doc_writable(d) || len(edits) == 0 { return false }
+	if !doc_writable(d) || len(edits) == 0 do return false
 	history_push(d, kind, ui.now_ms())
 	if d.parameters.count > 0 { parameters_edit(d, edits) }
 	afters, _ := memory.make_slice(text.Pos, len(edits), context.temp_allocator)
@@ -282,10 +282,9 @@ doc_redo :: proc(d: ^Doc) -> bool { return history_move(d, &d.redo, &d.undo) }
 
 @(private = "file")
 history_move :: proc(d: ^Doc, from, to: ^collections.Array(Step)) -> bool {
-	if from.count == 0 || !doc_writable(d) { return false }
-	if from.data[from.count - 1].workspace != nil { return false }
-	step, ok := history_capture(d, os.heap_allocator())
-	if !ok { return false }
+	if from.count == 0 || !doc_writable(d) do return false
+	if from.data[from.count - 1].workspace != nil do return false
+	step := history_capture(d, os.heap_allocator()) or_return
 	if collections.array_reserve(to, to.count + 1) != .None { step_free(step); return false }
 	history_move_prepared(d, from, to, step)
 	return true
@@ -350,7 +349,7 @@ doc_caret :: proc(d: ^Doc, p: text.Pos) {
 }
 
 doc_primary :: proc(d: ^Doc) -> Sel {
-	if d.sels.count == 0 { return { cells = -1 } }
+	if d.sels.count == 0 do return { cells = -1 }
 	return d.sels.data[clamp(d.primary, 0, d.sels.count - 1)]
 }
 
@@ -370,14 +369,14 @@ doc_take_version :: proc(d: ^Doc, v: ^text.Version) {
 
 // The encoding the file is written in from now on (the text stays the same).
 doc_set_encoding :: proc(app: ^App, d: ^Doc, e: text.Encoding) {
-	if d.encoding == e { return }
+	if d.encoding == e do return
 	d.encoding       = e
 	d.format_changed = true
 	session_dirty(app)
 }
 
 doc_set_ending :: proc(app: ^App, d: ^Doc, e: text.Ending) {
-	if d.ending == e { return }
+	if d.ending == e do return
 	d.ending         = e
 	d.format_changed = true
 	session_dirty(app)
@@ -385,7 +384,7 @@ doc_set_ending :: proc(app: ^App, d: ^Doc, e: text.Ending) {
 
 // The indentation of every line made spaces (or tabs), at the tab's width, by a worker.
 convert_indentation :: proc(app: ^App, d: ^Doc, to_spaces: bool) {
-	if !doc_writable(d) { return }
+	if !doc_writable(d) do return
 	d.indent_spaces = to_spaces
 	transform_ask(app, d, to_spaces ? .Indent_Spaces: .Indent_Tabs)
 }

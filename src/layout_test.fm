@@ -68,7 +68,7 @@ rows_follow_a_version_that_grows :: proc(t: ^testing.T) {
 	line, sub := line_of_vrow(d, 2)
 	testing.expect_value(t, line, 2)
 	testing.expect_value(t, sub, 0)
-	line, sub = line_of_vrow(d, 15_000)
+	line, _ = line_of_vrow(d, 15_000)
 	testing.expect_value(t, line, 15_000)
 	testing.expect_value(t, urow_of_line(d, 19_999), 19_999)
 	testing.expect_value(t, d.view.visible, 20_001)

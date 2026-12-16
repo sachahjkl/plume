@@ -11,7 +11,7 @@ text :: #import "text"
 
 @(test)
 lpf_formula_actions :: proc(t: ^testing.T) {
-	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" { return }
+	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" do return
 	body :: `#module program
 // café
 first :: proc(value: int) -> bool { return (value > 0) == true }
@@ -59,7 +59,7 @@ second :: proc(value: int) -> bool { return (value > 0) == true }
 		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
 				return app.lpf.actions.phase == .Preview || app.lpf.actions.phase == .Failed
 			}, "Formula resolved the action")
-		if !testing.expectf(t, a.phase == .Preview, "preview: {}", a.message) { return }
+		if !testing.expectf(t, a.phase == .Preview, "preview: {}", a.message) do return
 		testing.expect_value(t, d.revision, rev)
 		testing.expect_value(t, d.undo.count, undo)
 		session.frames(s, 2)

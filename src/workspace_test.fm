@@ -30,7 +30,7 @@ workspace_welcome_opens_palette_and_recent_file :: proc(t: ^testing.T) {
 @(test)
 workspace_narrow_format_menu_applies_line_ending :: proc(t: ^testing.T) {
 	path   := write_file(t, "narrow-draft.txt", transmute([]u8) "First\nSecond\n")
-	s, app := start(t, []Open_Request {{path = path}}, [2]int {480, 480}, []string {"--pref", "appearance.mode=light"})
+	s, app := start(t, []Open_Request {{.path}}, [2]int {480, 480}, []string {"--pref", "appearance.mode=light"})
 	session.wait_until(s, app, doc_ready, "the document is ready")
 	session.wait_box(s, "st_format")
 	session.wait_idle(s, 4 * time.Second)

@@ -4,7 +4,6 @@
 // replacement of each. Runs on a worker: a version does not change under it, and `stop` ends it early when a newer
 // find replaces it.
 
-#import "base:runtime"
 #import "std:collections"
 #import "std:memory"
 #import "std:strings"
@@ -50,21 +49,21 @@ Finder :: struct {
 // Whether `std:text/regex` supports `pattern` directly without PikeVM-only features.
 @(private = "file")
 can_use_std_regex :: proc(pattern: string, match_case: bool) -> bool {
-	if len(pattern) == 0 { return false }
+	if len(pattern) == 0 do return false
 
 	for i := 0; i < len(pattern); i += 1 {
 		c := pattern[i]
-		if !match_case && c >= 'A' && c <= 'Z' { return false }
+		if !match_case && c >= 'A' && c <= 'Z' do return false
 		if c == '\\' {
-			if i + 1 >= len(pattern) { return true }
+			if i + 1 >= len(pattern) do return true
 			n := pattern[i + 1]
-			if n == 'b' || n == 'B' { return false }
-			if !match_case && (n == 'D' || n == 'W' || n == 'S') { return false }
+			if n == 'b' || n == 'B' do return false
+			if !match_case && (n == 'D' || n == 'W' || n == 'S') do return false
 			i += 1
 			continue
 		}
-		if c == '{' { return false }
-		if c == '(' && i + 1 < len(pattern) && pattern[i + 1] == '?' { return false }
+		if c == '{' do return false
+		if c == '(' && i + 1 < len(pattern) && pattern[i + 1] == '?' do return false
 		if (c == '*' || c == '+' || c == '?') && i + 1 < len(pattern) && pattern[i + 1] == '?' { return false }
 	}
 
@@ -100,18 +99,18 @@ finder_destroy :: proc(f: ^Finder) {
 
 // The matches of line `l` (its text `s`), appended as ranges; false once the list is full.
 find_in_line :: proc(f: ^Finder, l: int, s: string, out: ^collections.Array(Range)) -> bool {
-	if f.o.needle == "" { return true }
+	if f.o.needle == "" do return true
 	scratch := memory.growing_arena_allocator(&f.scratch)
 	mark    := memory.growing_arena_mark(&f.scratch)
 	defer memory.growing_arena_reset(&f.scratch, mark)
 	if f.has_std_re {
 		hay := f.o.match_case ?s: ascii_lower(s, scratch)
 		matches, rerr := std_regex.find_all(&f.std_re, hay, scratch)
-		if rerr != .None { return true }
+		if rerr != .None do return true
 
 		for m in matches {
 			if !f.o.whole_word || word_bounded(s, m.start, m.end) {
-				if out.count >= FIND_MAX { return false }
+				if out.count >= FIND_MAX do return false
 				collections.append(out, Range {{l, m.start}, {l, m.end}})
 			}
 		}
@@ -125,21 +124,21 @@ find_in_line :: proc(f: ^Finder, l: int, s: string, out: ^collections.Array(Rang
 	for at <= len(s) {
 		a, z: int
 		if f.has_re {
-			if !regex_find(&f.re, s, at, &f.groups, scratch) { break }
+			if !regex_find(&f.re, s, at, &f.groups, scratch) do break
 			a, z = f.groups[0][0], f.groups[0][1]
 		} else {
 			needle := f.o.match_case ?f.o.needle: f.folded
 			i      := strings.index_string(hay[at:], needle)
-			if i < 0 { break }
+			if i < 0 do break
 			a, z = at + i, at + i + len(needle)
 		}
 		if !f.o.whole_word || word_bounded(s, a, z) {
-			if out.count >= FIND_MAX { return false }
+			if out.count >= FIND_MAX do return false
 			collections.append(out, Range {{l, a}, {l, z}})
 		}
 		if z > a { at = z; continue }
 		// (an empty match moves on by a character)
-		if a >= len(s) { break }
+		if a >= len(s) do break
 		_, size := utf8.decode_rune(s[a:])
 		at       = a + max(size, 1)
 	}
@@ -152,8 +151,8 @@ find_all :: proc(v: ^Version, f: ^Finder, out: ^collections.Array(Range), stop: 
 	n := line_count(v)
 
 	for l in 0..<n {
-		if stop != nil && l % 1024 == 0 && stop.load(.Acquire) { return }
-		if !find_in_line(f, l, line(v, l), out) { return }
+		if stop != nil && l % 1024 == 0 && stop.load(.Acquire) do return
+		if !find_in_line(f, l, line(v, l), out) do return
 	}
 }
 
@@ -204,11 +203,11 @@ word_bounded :: proc(s: string, a, z: int) -> bool {
 		for i > 0 && (s[i] & 0xc0) == 0x80 { i -= 1 }
 
 		cp, _ := utf8.decode_rune(s[i:a])
-		if is_word(rune(cp)) { return false }
+		if is_word(rune(cp)) do return false
 	}
 	if z < len(s) {
 		cp, _ := utf8.decode_rune(s[z:])
-		if is_word(rune(cp)) { return false }
+		if is_word(rune(cp)) do return false
 	}
 	return true
 }

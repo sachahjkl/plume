@@ -53,7 +53,7 @@ the_side_panel_opens_at_the_right_of_the_body :: proc(t: ^testing.T) {
 	dir    := testkit.temp_folder(t, "plume-side")
 	path   := fmt.temp("{}/a.txt", dir)
 	_       = os.write_entire_file(path, transmute([]u8) string("a\n"))
-	s, app := start(t, []Open_Request {{path = path}})
+	s, app := start(t, []Open_Request {{.path}})
 	session.wait_until(s, app, doc_ready, "the file")
 	dir_c, _ := strings.clone(dir, context.temp_allocator)
 	folder_set(app, dir_c)
@@ -86,7 +86,7 @@ find_in_files_lists_each_match :: proc(t: ^testing.T) {
 	// the answer: a document, each file a header, each match its line with the lines around it
 	r := doc_by_id(app, app.search.doc)
 	testing.expect(t, r != nil && r.results && r.read_only, "the results' document")
-	if r == nil { return }
+	if r == nil do return
 	body := whole(r)
 	testing.expect(t, strings.contains(body, "a.txt:\n     1: a needle\n     2  nothing\n     3: needle again\n"), "a.txt's matches and the line between them")
 	testing.expect(t, strings.contains(body, "b.md:\n     1: # Needle\n"), "b.md's match")
@@ -129,7 +129,7 @@ the_margin_marks_what_changed_since_the_commit :: proc(t: ^testing.T) {
 	git(dir, "add", ".")
 	git(dir, "commit", "-qm", "c")
 	_       = os.write_entire_file(path, transmute([]u8) string("one\nTWO\nthree\nadded\n"))
-	s, app := start(t, []Open_Request {{path = path}})
+	s, app := start(t, []Open_Request {{.path}})
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { d := current_doc(app); return d != nil && d.marks.runs.count > 0 }, "the marks")
 	d := current_doc(app)
 	testing.expect_value(t, git_mark_at(d, 1), Mark_Kind.Changed)

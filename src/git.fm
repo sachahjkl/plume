@@ -71,14 +71,14 @@ Git_Job :: struct {
 
 // The commit's text read again and the lines compared (a file opened or saved).
 git_ask :: proc(app: ^App, d: ^Doc, base: bool = false) {
-	if !app.settings.editor.git_gutter || d.path == "" || d.version == nil { return }
+	if !app.settings.editor.git_gutter || d.path == "" || d.version == nil do return
 	if !base && d.marks.base != nil { git_diff_ask(app, d); return }
 	git_job(app, d, true)
 }
 
 // The lines compared again once the edits rest.
 git_diff_ask :: proc(app: ^App, d: ^Doc) {
-	if !app.settings.editor.git_gutter || !d.marks.tracked { return }
+	if !app.settings.editor.git_gutter || !d.marks.tracked do return
 	d.marks.dirty  = true
 	d.marks.due_ms = ui.now_ms() + GIT_REST_MS
 	ui.wake_within(&app.main.state, GIT_REST_MS + 1)
@@ -90,7 +90,7 @@ git_follow :: proc(app: ^App) {
 
 	for d in collections.to_slice(&app.docs) {
 		m := &d.marks
-		if !m.dirty || m.busy { continue }
+		if !m.dirty || m.busy do continue
 		if now < m.due_ms { ui.wake_within(&app.main.state, int(m.due_ms - now + 1)); continue }
 		git_job(app, d, false)
 	}
@@ -98,13 +98,13 @@ git_follow :: proc(app: ^App) {
 
 @(private = "file")
 git_job :: proc(app: ^App, d: ^Doc, read_base: bool) {
-	if app.hold_optional || text.line_count(d.version) > GIT_MAX_LINES { return }
+	if app.hold_optional || text.line_count(d.version) > GIT_MAX_LINES do return
 	heap      := os.heap_allocator()
 	j, _      := memory.new(Git_Job, heap)
 	path_c, _ := strings.clone(d.path, heap)
 	j^ = {
-		app = app, id = d.id, path = path_c,
-		version = text.retain(d.version), revision = d.revision, read_base = read_base,
+		.app, id = d.id, path = path_c,
+		version = text.retain(d.version), revision = d.revision, .read_base,
 		runs = collections.array_make(Mark_Run, 0, heap),
 	}
 	if !read_base {
@@ -134,7 +134,7 @@ git_run :: proc(data: rawptr) {
 
 // Given to every git plume runs: a repository's own settings can name a program git starts to watch the files (an
 // fsmonitor); a file opened from a repository someone else made must not start it.
-GIT_SAFE :: [2]string {"-c", "core.fsmonitor=false"}
+GIT_SAFE :: ["-c", "core.fsmonitor=false"]
 
 // Runs git in `dir` with `GIT_SAFE` through trame:process (PATH-only resolution, isolated handles, and CREATE_NO_WINDOW
 // on Windows so no console window flashes). Never call on the interface thread.
@@ -144,7 +144,7 @@ git_run_cmd :: proc(dir: string, args: ..string, allocator: Allocator = context.
 	collections.append(&cmd, GIT_SAFE[0])
 	collections.append(&cmd, GIT_SAFE[1])
 	collections.append_slice(&cmd, args)
-	ran := process.run(collections.to_slice(&cmd), {dir = dir}, allocator)
+	ran := process.run(collections.to_slice(&cmd), {.dir}, allocator)
 	return ran.stdout, ran.ok
 }
 
@@ -154,14 +154,13 @@ repo_of :: proc(path: string, allocator: Allocator = context.temp_allocator) -> 
 
 	for i := 0; i < 64; i += 1 {
 		if os.exists(path_join({ dir, ".git" }, context.temp_allocator)) {
-			r, rok := path_rel(dir, path, context.temp_allocator)
-			if !rok { r = path }
+			r      := path_rel(dir, path, context.temp_allocator) or_else path
 			d_c, _ := strings.clone(dir, allocator)
 			r_c, _ := strings.clone(r, allocator)
 			return d_c, r_c, true
 		}
 		up := filepath.parent(dir)
-		if up == dir || up == "" { break }
+		if up == dir || up == "" do break
 		dir = up
 	}
 
@@ -171,12 +170,12 @@ repo_of :: proc(path: string, allocator: Allocator = context.temp_allocator) -> 
 @(private = "file")
 git_read_base :: proc(j: ^Git_Job) {
 	root, rel, ok := repo_of(j.path)
-	if !ok { return }
+	if !ok do return
 	j.tracked    = true
 	out, git_ok := git_run_cmd(root, "show", fmt.temp("HEAD:{}", rel))
-	if !git_ok { return }
+	if !git_ok do return
 	decoded, _, _, derr := text.decode(transmute([]u8) out, context.temp_allocator)
-	if derr != .None { return }
+	if derr != .None do return
 	j.base = text.from_text(decoded)
 }
 
@@ -186,7 +185,7 @@ DIFF_MAX_D :: 4096
 
 @(private = "file")
 git_push_delete :: proc(runs: ^collections.Array(Mark_Run), b_pos, a_lo, a_hi: int) {
-	if a_hi <= a_lo { return }
+	if a_hi <= a_lo do return
 	if runs.count > 0 {
 		last := &runs.data[runs.count - 1]
 		if last.kind == .Removed && last.line == b_pos && last.old_hi == a_lo {
@@ -199,7 +198,7 @@ git_push_delete :: proc(runs: ^collections.Array(Mark_Run), b_pos, a_lo, a_hi: i
 
 @(private = "file")
 git_push_insert :: proc(runs: ^collections.Array(Mark_Run), b_lo, b_hi, a_pos: int) {
-	if b_hi <= b_lo { return }
+	if b_hi <= b_lo do return
 	if runs.count > 0 {
 		last := &runs.data[runs.count - 1]
 		if last.kind == .Removed && last.line == b_lo {
@@ -242,7 +241,7 @@ git_compare :: proc(j: ^Git_Job) {
 	ma     := a[pref:na - suff]
 	mb     := b[pref:nb - suff]
 	la, lb := len(ma), len(mb)
-	if la == 0 && lb == 0 { return }
+	if la == 0 && lb == 0 do return
 	if la == 0 {
 		git_push_insert(&j.runs, pref, pref + lb, pref)
 		return
@@ -341,7 +340,7 @@ git_done :: proc(data: rawptr, _: u64) {
 	defer git_job_free(j)
 	app := j.app
 	d   := doc_by_id(app, j.id)
-	if d == nil { return }
+	if d == nil do return
 	m     := &d.marks
 	m.busy = false
 	if j.read_base {
@@ -378,7 +377,7 @@ run_at :: proc(d: ^Doc, line: int) -> int {
 		if r.line + max(r.count, 1) <= line { lo = mid + 1 } else { hi = mid }
 	}
 
-	if lo < len(runs) && runs[lo].line <= line { return lo }
+	if lo < len(runs) && runs[lo].line <= line do return lo
 	return -1
 }
 
@@ -386,7 +385,7 @@ run_at :: proc(d: ^Doc, line: int) -> int {
 // for added and changed lines, a small wedge pointing at the gap where lines were removed.
 git_mark_draw :: proc(dc: ^draw.Context, e: ^Editor_Draw, d: ^Doc, line, sub: int, at: [2]f32) {
 	i := run_at(d, line)
-	if i < 0 { return }
+	if i < 0 do return
 	r := d.marks.runs.data[i]
 	w := e.g.mark_w
 	switch r.kind {
@@ -406,9 +405,9 @@ git_mark_draw :: proc(dc: ^draw.Context, e: ^Editor_Draw, d: ^Doc, line, sub: in
 // The next change after the caret (dir 1) or before it (-1), around the ends.
 change_step :: proc(app: ^App, d: ^Doc, dir: int) {
 	runs := collections.to_slice(&d.marks.runs)
-	if len(runs) == 0 { return }
+	if len(runs) == 0 do return
 	if p := &app.git_preview; p.doc == d.id {
-		if d.marks.compared != d.version { return }
+		if d.marks.compared != d.version do return
 		i := (p.index + dir + len(runs)) % len(runs)
 		doc_caret(d, {min(runs[i].line, text.line_count(d.version) - 1), 0})
 		git_preview_at(app, d, i)
@@ -459,7 +458,7 @@ git_preview_open :: proc(app: ^App, d: ^Doc, line: int) {
 
 @(private = "file")
 git_preview_at :: proc(app: ^App, d: ^Doc, i: int) {
-	if d.marks.compared != d.version { return }
+	if d.marks.compared != d.version do return
 	r := d.marks.runs.data[i]
 	git_preview_close(app)
 	app.git_preview = {
@@ -470,9 +469,9 @@ git_preview_at :: proc(app: ^App, d: ^Doc, i: int) {
 	p     := &app.git_preview
 	old_shown, new_shown := min(old_n, PEEK_LINES), min(r.count, PEEK_LINES)
 
-	for i in 0..<old_shown { git_preview_line(p, i, p.base, r.old_lo + i, .Removed) }
+	for row in 0..<old_shown { git_preview_line(p, row, p.base, r.old_lo + row, .Removed) }
 
-	for i in 0..<new_shown { git_preview_line(p, old_shown + i, d.version, r.line + i, .Added) }
+	for row in 0..<new_shown { git_preview_line(p, old_shown + row, d.version, r.line + row, .Added) }
 
 	diff.mark(p.lines[:old_shown + new_shown])
 	rows := 1 + old_shown + new_shown
@@ -489,7 +488,7 @@ git_preview_line :: proc(p: ^Git_Preview, i: int, v: ^text.Version, line: int, k
 
 	for end < len(raw) && (raw[end] & 0xC0) == 0x80 { end -= 1 }
 
-	p.lines[i]   = {kind = kind, text = raw[:end]}
+	p.lines[i]   = {.kind, text = raw[:end]}
 	p.clipped[i] = end < len(raw)
 }
 
@@ -538,7 +537,7 @@ peek_header :: proc(app: ^App, d: ^Doc, sb: ^ui.Box, view: [2]f32, e: ^Editor_Dr
 		if w < em * 21 && !p.confirm { label = "" }
 		ui.next({height = ui.px(button), font_size = min(em * 0.85, e.lh * 0.65)})
 		discard := ui.button("peek_revert", label, lucide.UNDO_2, {
-				size = .Small, face = face, intent = .Danger, icon_font = ui.lucide_icons(), tip = tip,
+				size = .Small, .face, intent = .Danger, icon_font = ui.lucide_icons(), .tip,
 				disabled = !doc_writable(d) || p.version != d.version,
 			})
 		if discard.clicked {
@@ -581,8 +580,8 @@ git_revert :: proc(app: ^App, d: ^Doc) {
 			edit = {text.end_pos(d.version), text.end_pos(d.version), strings.concatenate([]string {"\n", old}, context.temp_allocator) or_else ""}
 		}
 	}
-	edits   := [1]text.Edit {edit}
-	applied := doc_apply(d, edits[:], .Other)
+	edits   := [edit]
+	applied := doc_apply(d, edits, .Other)
 	git_preview_close(app)
 	if applied { after_command(app, d) }
 }

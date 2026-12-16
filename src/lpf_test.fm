@@ -70,7 +70,7 @@ lpf_timeline_holds_a_burst :: proc(t: ^testing.T) {
 @(test)
 lpf_timeline_stage_selection :: proc(t: ^testing.T) {
 	path   := write_file(t, "edit.fm", transmute([]u8) string("#module edit\n"))
-	s, app := start(t, []Open_Request {{path = path}})
+	s, app := start(t, []Open_Request {{.path}})
 	session.wait_until(s, app, doc_ready, "edit.fm loaded")
 	app.lpf.show_timeline = true
 	app.lpf.stats.state   = .Ready
@@ -90,7 +90,7 @@ lpf_timeline_stage_selection :: proc(t: ^testing.T) {
 post_empty_diagnostics :: proc(app: ^App, d: ^Doc, revision: u64) {
 	m, _    := memory.new(Lpf_Diag_Post, os.heap_allocator())
 	started := d.lpf_timing.queued
-	m^       = {app = app, doc_id = d.id, rev = revision, sent = started, received = started}
+	m^       = {.app, doc_id = d.id, rev = revision, sent = started, received = started}
 	lpf_post_diagnostics(m)
 }
 
@@ -139,7 +139,7 @@ lpf_draw_budget_and_other_document :: proc(t: ^testing.T) {
 @(test)
 lpf_reply_during_status_draw :: proc(t: ^testing.T) {
 	path   := write_file(t, "edit.fm", transmute([]u8) string("#module edit\n"))
-	s, app := start(t, []Open_Request {{path = path}})
+	s, app := start(t, []Open_Request {{.path}})
 	session.wait_until(s, app, doc_ready, "edit.fm loaded")
 	d := current_doc(app)
 	ui.post_queue_init(&app.lpf.diagnostics, 2, allocator = os.heap_allocator())
@@ -157,7 +157,7 @@ lpf_reply_during_status_draw :: proc(t: ^testing.T) {
 				(^App)(p).lpf.stats.diag_count = 1
 			}, a)
 		status := ui.box_of(&h.state, a.status_lang_key)
-		if status == nil { return }
+		if status == nil do return
 		status.custom_user = a
 		status.custom = proc(_: ^ui.Box, user: rawptr, _: ^draw.Context) {
 			editor := (^App)(user)
@@ -178,7 +178,7 @@ lpf_reply_during_status_draw :: proc(t: ^testing.T) {
 
 @(test)
 lpf_edit_frames :: proc(t: ^testing.T) {
-	if os.get_env("PLUME_LPF_FRAMES", context.temp_allocator) == "" { return }
+	if os.get_env("PLUME_LPF_FRAMES", context.temp_allocator) == "" do return
 	source := `#module main
 
 fps1 :: proc() -> int  { return 144 }
@@ -195,7 +195,7 @@ main :: proc() {
 }
 `
 	path   := write_file(t, "refresh.fm", transmute([]u8) source)
-	s, app := start(t, []Open_Request {{path = path}}, {1024, 682})
+	s, app := start(t, []Open_Request {{.path}}, {1024, 682})
 	session.wait_until(s, app, doc_ready, "refresh.fm loaded")
 	d := current_doc(app)
 	focus_editor(app)
@@ -229,7 +229,7 @@ main :: proc() {
 @(private = "file")
 completion_example :: proc(t: ^testing.T, body, typed, wanted: string) -> (^session.Session, ^App, ^Doc) {
 	path   := write_file(t, "demo.fm", transmute([]u8) body)
-	s, app := start(t, []Open_Request {{path = path}})
+	s, app := start(t, []Open_Request {{.path}})
 	session.wait_until(s, app, doc_ready, "demo.fm opened")
 	lpf_start(app)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
@@ -245,7 +245,7 @@ completion_example :: proc(t: ^testing.T, body, typed, wanted: string) -> (^sess
 	c := &app.lpf.comp
 
 	for _ in 0..<c.items.count {
-		if c.items.data[c.selected].label == wanted { return s, app, d }
+		if c.items.data[c.selected].label == wanted do return s, app, d
 		session.key(s, .Down)
 	}
 
@@ -256,7 +256,7 @@ completion_example :: proc(t: ^testing.T, body, typed, wanted: string) -> (^sess
 @(test)
 lpf_completion_transaction :: proc(t: ^testing.T) {
 	path   := write_file(t, "edit.fm", transmute([]u8) string("π foo"))
-	s, app := start(t, []Open_Request {{path = path}})
+	s, app := start(t, []Open_Request {{.path}})
 	session.wait_until(s, app, doc_ready, "edit.fm loaded")
 	d := current_doc(app)
 	doc_caret(d, {0, 6})
@@ -285,7 +285,7 @@ lpf_completion_transaction :: proc(t: ^testing.T) {
 
 @(test)
 lpf_receiver_parameters :: proc(t: ^testing.T) {
-	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" { return }
+	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" do return
 	body      := "#module demo\n\nPoint :: struct { x, y: int }\nmove :: proc(point: ^Point, dx, dy: int) {}\n\nmain :: proc() {\n    point: Point\n    point\n}\n"
 	s, app, d := completion_example(t, body, ".", "move")
 	x, y      := false, false
@@ -314,7 +314,7 @@ lpf_receiver_parameters :: proc(t: ^testing.T) {
 
 @(test)
 lpf_chained_field_beyond_first_page :: proc(t: ^testing.T) {
-	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" { return }
+	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" do return
 	body      := "#module demo\nPoint :: struct { a, b, c, d, e, f, g, h, i, j: int }\nBox :: struct { point: Point }\nmain :: proc() {\n    box: Box\n    box.point\n}\n"
 	s, app, d := completion_example(t, body, ".", "j")
 	index     := app.lpf.comp.selected
@@ -329,7 +329,7 @@ lpf_chained_field_beyond_first_page :: proc(t: ^testing.T) {
 
 @(test)
 lpf_import_and_call_undo :: proc(t: ^testing.T) {
-	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" { return }
+	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" do return
 	body    := "#module demo\n\nmain :: proc() {\n    message: string\n    message\n}\n"
 	s, _, d := completion_example(t, body, ".cont", "contains")
 	session.frames(s, 2)
@@ -345,10 +345,10 @@ lpf_import_and_call_undo :: proc(t: ^testing.T) {
 
 @(test)
 lpf_standard_module_definition :: proc(t: ^testing.T) {
-	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" { return }
+	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" do return
 	source := "#module demo\nfmt :: #import \"std:format\"\nshow :: proc() { fmt.print(\"ok\") }\n"
 	path   := write_file(t, "demo.fm", transmute([]u8) source)
-	s, app := start(t, []Open_Request {{path = path}})
+	s, app := start(t, []Open_Request {{.path}})
 	session.wait_until(s, app, doc_ready, "demo.fm loaded")
 	lpf_start(app)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
@@ -375,13 +375,13 @@ lpf_standard_module_definition :: proc(t: ^testing.T) {
 
 	for line in 0..<text.line_count(target.version) {
 		col := strings.index(text.line(target.version, line), "format_template_to_writer(")
-		if col < 0 { continue }
+		if col < 0 do continue
 		// Exercise the in-memory override even when the package lives in a read-only store.
 		locked := target.read_only
 		target.read_only = false
 		pos     := text.Pos {line, col}
 		changed := doc_apply(target, []text.Edit {{from = pos, to = pos, text = "missing_"}}, .Insert)
-		if !testing.expect(t, changed, "the test edit reached the buffer") { return }
+		if !testing.expect(t, changed, "the test edit reached the buffer") do return
 		lpf_doc_sync(app, target)
 		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
 				for h in collections.to_slice(&current_doc(app).hints) {
@@ -411,10 +411,10 @@ lpf_standard_module_definition :: proc(t: ^testing.T) {
 
 @(test)
 lpf_formula_import_definition :: proc(t: ^testing.T) {
-	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" { return }
+	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" do return
 	source := "#module demo\ns :: #import \"std:strings\"\ncheck :: proc() -> bool { return s.contains(\"abc\", \"a\") }\n"
 	path   := write_file(t, "demo.fm", transmute([]u8) source)
-	s, app := start(t, []Open_Request {{path = path}})
+	s, app := start(t, []Open_Request {{.path}})
 	session.wait_until(s, app, doc_ready, "demo.fm loaded")
 	d := current_doc(app)
 	lpf_start(app)
@@ -441,17 +441,17 @@ lpf_formula_import_definition :: proc(t: ^testing.T) {
 	session.key(s, .Right, {.Alt})
 	testing.expect(t, current_doc(app) == target && doc_primary(target).head == pos, "Alt+Right restores the definition")
 	doc_caret(target, {0, 0})
-	open_request(app, {path = path})
+	open_request(app, {.path})
 	lpf_open_definition(app, 0, target.path, u32(text.pos_to_byte(target.version, pos)))
 	testing.expect(t, current_doc(app) == target && doc_primary(target).head == pos, "reuse the loaded tab")
 }
 
 @(test)
 lpf_formula_module_hover :: proc(t: ^testing.T) {
-	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" { return }
+	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" do return
 	source := "#module demo\nFormer :: #import \"std:format\"\nshow :: proc() { Former.print(\"ok\") }\n"
 	path   := write_file(t, "demo.fm", transmute([]u8) source)
-	s, app := start(t, []Open_Request {{path = path}})
+	s, app := start(t, []Open_Request {{.path}})
 	session.wait_until(s, app, doc_ready, "demo.fm loaded")
 	d := current_doc(app)
 	lpf_start(app)
@@ -474,10 +474,10 @@ lpf_formula_module_hover :: proc(t: ^testing.T) {
 
 @(test)
 lpf_formula_variable_hover :: proc(t: ^testing.T) {
-	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" { return }
+	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" do return
 	source := "#module demo\nvalue :: 123\ncheck :: proc(arg: string) -> string {\n    value := arg\n    return value\n}\n"
 	path   := write_file(t, "demo.fm", transmute([]u8) source)
-	s, app := start(t, []Open_Request {{path = path}})
+	s, app := start(t, []Open_Request {{.path}})
 	session.wait_until(s, app, doc_ready, "demo.fm loaded")
 	d := current_doc(app)
 	lpf_start(app)
@@ -522,9 +522,9 @@ lpf_formula_variable_hover :: proc(t: ^testing.T) {
 
 @(test)
 lpf_formula_diagnostic_after_edit :: proc(t: ^testing.T) {
-	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" { return }
+	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" do return
 	path   := write_file(t, "demo.fm", transmute([]u8) string("#module demo\nanswer :: proc() -> u32 {\n\treturn 64\n}\n"))
-	s, app := start(t, []Open_Request {{path = path}})
+	s, app := start(t, []Open_Request {{.path}})
 	session.wait_until(s, app, doc_ready, "demo.fm loaded")
 	d := current_doc(app)
 	focus_editor(app)
@@ -563,10 +563,10 @@ lpf_formula_diagnostic_after_edit :: proc(t: ^testing.T) {
 
 @(test)
 lpf_live_diagnostics_hover_completion_and_crash_recovery :: proc(t: ^testing.T) {
-	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" { return }
+	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" do return
 
 	path   := write_file(t, "ring_demo.fm", transmute([]u8) string(LPF_SAMPLE))
-	s, app := start(t, []Open_Request {{path = path, line = 24, col = 2}}, {1280, 760})
+	s, app := start(t, []Open_Request {{.path, line = 24, col = 2}}, {1280, 760})
 	session.wait_until(s, app, doc_ready, "file loaded")
 	session.frames(s, 2)
 	focus_editor(app)
@@ -645,10 +645,10 @@ lpf_live_diagnostics_hover_completion_and_crash_recovery :: proc(t: ^testing.T) 
 
 @(test)
 lpf_signature_symbols_and_references :: proc(t: ^testing.T) {
-	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" { return }
+	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" do return
 
 	path   := write_file(t, "ring_demo.fm", transmute([]u8) string(LPF_SAMPLE))
-	s, app := start(t, []Open_Request {{path = path, line = 24, col = 2}}, {1280, 760})
+	s, app := start(t, []Open_Request {{.path, line = 24, col = 2}}, {1280, 760})
 	session.wait_until(s, app, doc_ready, "file loaded")
 	session.frames(s, 2)
 	focus_editor(app)
@@ -745,11 +745,11 @@ lpf_signature_symbols_and_references :: proc(t: ^testing.T) {
 @(test)
 lpf_plume_video_capture :: proc(t: ^testing.T) {
 	#if LPF_VIDEO_OUT == "" { return }
-	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" { return }
+	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" do return
 
 	// Set up a crisp 1280x760 Plume window with all lines visible from the top.
 	path   := write_file(t, "ring_demo.fm", transmute([]u8) string(LPF_SAMPLE))
-	s, app := start(t, []Open_Request {{path = path, line = 1, col = 1}}, {1280, 760})
+	s, app := start(t, []Open_Request {{.path, line = 1, col = 1}}, {1280, 760})
 	session.wait_until(s, app, doc_ready, "file loaded")
 	session.frames(s, 2)
 	// Set syntax language explicitly so Plume highlights Formula cleanly
@@ -764,19 +764,19 @@ lpf_plume_video_capture :: proc(t: ^testing.T) {
 	doc_caret(d, {23, 1})
 
 	f, ferr := os.create(LPF_VIDEO_OUT)
-	if ferr != .None { return }
+	if ferr != .None do return
 	defer os.close(f)
 
 	write_frame :: proc(f: os.File, s: ^session.Session, repeat: int = 1) {
 		px := render.read_pixels(s.renderer, context.temp_allocator)
-		if px == nil { return }
+		if px == nil do return
 
 		for _ in 0..<repeat {
 			off := 0
 
 			for off < len(px) {
 				n, err := os.write(f, px[off:])
-				if err != .None || n <= 0 { break }
+				if err != .None || n <= 0 do break
 				off += n
 			}
 		}

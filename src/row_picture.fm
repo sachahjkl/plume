@@ -31,7 +31,7 @@ row_pictures_destroy :: proc(app: ^App) {
 }
 
 paint_row_text :: proc(dc: ^draw.Context, e: ^Editor_Draw, vrow: int, l: string, rv: Row_View, base: int, at: [2]f32, spans: []syntax.Span, block: u64, index: int, colours: u64, vx0, vx1: f32) {
-	if rv.zv <= rv.av { return }
+	if rv.zv <= rv.av do return
 	xf := draw.current_transform(dc)
 	if e.app.first_text_frame == 0 || draw.recording(dc) != nil || dc.text_marks != nil || xf.a != 1 || xf.d != 1 || xf.b != 0 || xf.c != 0 || xf.e != 0 || xf.f != 0 {
 		draw_row_text(dc, e, dc.fonts, l, rv.av, rv.zv, base, rv.cells_av, at, spans, vx0, vx1)

@@ -6,7 +6,6 @@
 
 #import "std:collections"
 fmt :: #import "std:format"
-#import "std:os"
 #import "std:strings"
 config :: #import "trame:config"
 i18n :: #import "trame:i18n"
@@ -76,7 +75,7 @@ about_diagnostics :: proc(app: ^App) -> string {
 }
 
 about_build :: proc(app: ^App) {
-	if !app.about_open { return }
+	if !app.about_open do return
 	ui.about_modal("about", &app.about_open, {
 			name         = APP_TITLE,
 			version      = APP_VERSION,
@@ -119,7 +118,7 @@ act_theme_previous :: proc(app: ^App) { theme_step(app, -1) }
 theme_step :: proc(app: ^App, by: int) {
 	list := collections.to_slice(&app.themes_file.all)
 	n    := len(list)
-	if n == 0 { return }
+	if n == 0 do return
 	at := 0
 
 	for t, i in list { if t.name == app.settings.look.theme { at = i } }
@@ -166,7 +165,7 @@ act_text_reset :: proc(app: ^App) {
 @(private = "file")
 text_size_step :: proc(app: ^App, by: f32) {
 	size := clamp(app.settings.look.font_size + by, prefs_page.FONT_SIZE_MIN, prefs_page.FONT_SIZE_MAX)
-	if size == app.settings.look.font_size { return }
+	if size == app.settings.look.font_size do return
 	pref_set_string(app, prefs_page.FONT_SIZE_PREF, fmt.temp("{}", size))
 	say(app, i18n.tr("Text size: {}"), app.settings.look.font_size)
 }
@@ -177,7 +176,7 @@ text_size_step :: proc(app: ^App, by: f32) {
 // "Open with another application…": the menu of the applications the system knows for the file, at the pointer.
 act_open_with :: proc(app: ^App) {
 	d := current_doc(app)
-	if d == nil || d.path == "" { return }
+	if d == nil || d.path == "" do return
 	open_with_ask(app, d.path)
 	ui.menu_open(OPEN_WITH_MENU, ui.mouse_pos())
 }
@@ -188,7 +187,7 @@ act_reveal :: proc(app: ^App) {
 
 act_copy_path :: proc(app: ^App) {
 	d := current_doc(app)
-	if d == nil || d.path == "" { return }
+	if d == nil || d.path == "" do return
 	if !app.headless { platform.set_clipboard(app.main.win, d.path) }
 	ui.announce(&app.announcer, .Good, i18n.tr("The path is copied"))
 }

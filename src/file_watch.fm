@@ -27,7 +27,7 @@ Doc_Watch :: struct {
 }
 
 doc_watch_start :: proc(app: ^App) {
-	if app.headless && !app.watch_in_tests { return }
+	if app.headless && !app.watch_in_tests do return
 	d       := &app.doc_watch
 	d.app    = app
 	d.files  = collections.map_make(string, i64, 0, os.heap_allocator())
@@ -36,7 +36,7 @@ doc_watch_start :: proc(app: ^App) {
 
 doc_watch_stop :: proc(app: ^App) {
 	d := &app.doc_watch
-	if d.thread == nil { return }
+	if d.thread == nil do return
 	fsx.watch_stop(&d.watch)
 	thread.join(d.thread)
 	thread.destroy(d.thread)
@@ -60,14 +60,14 @@ files_clear :: proc(d: ^Doc_Watch) {
 // The open files and their times handed to the thread; their folders watched. No system call here.
 doc_watch_follow :: proc(app: ^App) {
 	d := &app.doc_watch
-	if d.thread == nil { return }
+	if d.thread == nil do return
 	heap    := os.heap_allocator()
 	folders := collections.array_make(string, 0, context.temp_allocator)
 	sync.mutex_lock(&d.mutex)
 	files_clear(d)
 
 	for doc in collections.to_slice(&app.docs) {
-		if doc.path == "" || doc.stamp == 0 { continue }
+		if doc.path == "" || doc.stamp == 0 do continue
 		p_clone, _ := strings.clone(doc.path, heap)
 		collections.set(&d.files, p_clone, doc.stamp)
 		dir  := filepath.parent(doc.path)
@@ -84,11 +84,11 @@ doc_watch_follow :: proc(app: ^App) {
 
 @(private = "file")
 doc_watch_run :: proc(d: ^Doc_Watch) {
-	if !fsx.watch_open(&d.watch) { return }
+	if !fsx.watch_open(&d.watch) do return
 
 	for {
 		changed, closed := fsx.watch_wait(&d.watch)
-		if closed { break }
+		if closed do break
 		if len(changed) > 0 { doc_watch_check(d) }
 		memory.free_all(context.temp_allocator)
 	}
@@ -101,7 +101,7 @@ doc_watch_check :: proc(d: ^Doc_Watch) {
 	stamps := collections.array_make(i64, d.files.count, context.temp_allocator)
 
 	for e in d.files.entries {
-		if e.state != .Occupied { continue }
+		if e.state != .Occupied do continue
 		k_clone, _ := strings.clone(e.key, context.temp_allocator)
 		collections.append(&paths, k_clone)
 		collections.append(&stamps, e.value)
@@ -111,7 +111,7 @@ doc_watch_check :: proc(d: ^Doc_Watch) {
 
 	for p, i in collections.to_slice(&paths) {
 		_, now, ok := fsx.stat(p)
-		if !ok || now == stamps.data[i] { continue }
+		if !ok || now == stamps.data[i] do continue
 		sync.mutex_lock(&d.mutex)
 		if vp := collections.get_ptr(&d.files, p); vp != nil { vp^ = now } // (told once)
 		sync.mutex_unlock(&d.mutex)
@@ -147,7 +147,7 @@ doc_changed_on_disk :: proc(data: rawptr, _: u64) {
 // A file changed on the disk (the watch's thread found it, or a test says so).
 disk_changed :: proc(app: ^App, path: string, stamp: i64) {
 	d := doc_by_path(app, path)
-	if d == nil || d.state != .Ready || stamp == d.stamp || app.saving > 0 { return }
+	if d == nil || d.state != .Ready || stamp == d.stamp || app.saving > 0 do return
 	name := filepath.base_name(path)
 	if doc_edited(d) {
 		d.disk_changed = true
@@ -161,7 +161,7 @@ disk_changed :: proc(app: ^App, path: string, stamp: i64) {
 
 // The bar over a document whose file changed while it holds edits: read it again, or keep the edits.
 disk_bar_build :: proc(app: ^App, d: ^Doc) {
-	if !d.disk_changed { return }
+	if !d.disk_changed do return
 	ui.next({width = ui.fill(), height = ui.children_sum(), bg = ui.color("warn_button background")})
 	if ui.row(.Center, id = "###disk_bar") {
 		ui.space(ui.SPACE_2)
@@ -190,9 +190,9 @@ Workspace_Watch :: struct {
 }
 
 workspace_watch_start :: proc(app: ^App) {
-	if app.headless && !app.watch_in_tests { return }
+	if app.headless && !app.watch_in_tests do return
 	w := &app.workspace_watch
-	if w.thread != nil { return }
+	if w.thread != nil do return
 	w.app = app
 	w.stop_flag.store(false, .Release)
 	w.thread = thread.create_and_start_with_poly_data(w, workspace_watch_run, context)
@@ -285,7 +285,7 @@ workspace_changed_on_disk :: proc(data: rawptr, _: u64) {
 	m   := (^Workspace_Changed)(data)
 	app := m.app
 	memory.free(m, os.heap_allocator())
-	if app.folder == "" { return }
+	if app.folder == "" do return
 	lpf_actions_invalidate(app)
 	app.workspace_watch_events += 1
 	ui.file_tree_refresh(&app.files)

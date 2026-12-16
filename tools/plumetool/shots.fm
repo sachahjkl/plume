@@ -22,15 +22,15 @@ SHOTS_SITE :: "site/img"
 shots_env :: proc() -> []string {
 	#if target.OS != .Linux { return nil }
 	given, _ := os.lookup_env("VK_DRIVER_FILES", context.temp_allocator)
-	if strings.contains(given, "lvp_icd") { return nil }
+	if strings.contains(given, "lvp_icd") do return nil
 	lvp, found := base.software_vulkan_driver()
-	if !found { return nil }
+	if !found do return nil
 	return toolbox.env_with({"VK_ICD_FILENAMES"}, strings.concatenate([]string {"VK_DRIVER_FILES=", lvp}, context.temp_allocator) or_else "")
 }
 
 run_shots :: proc(args: []string) -> cli.Exit {
 	out  := SHOTS_OUT
-	size := [2]int {1280, 800}
+	size := [1280, 800]
 
 	for i := 0; i < len(args); i += 1 {
 		if args[i] == "--out" && i + 1 < len(args) { i += 1; out = args[i]; continue }
@@ -54,7 +54,7 @@ run_shots :: proc(args: []string) -> cli.Exit {
 		return .Failed
 	}
 	o := build_options()
-	if !toolbox.build_native(o.project) { return .Failed }
+	if !toolbox.build_native(o.project) do return .Failed
 	lucide := ""
 	if os.exists(toolbox.LUCIDE_SUBSET_FILE) {
 		if labs, lerr := os.absolute_path(toolbox.LUCIDE_SUBSET_FILE, context.temp_allocator); lerr == .None {
@@ -78,17 +78,16 @@ run_shots :: proc(args: []string) -> cli.Exit {
 		link_vt     = .Vt in o.project.features,
 		link_fontconfig = target.OS == .Linux,
 	}
-	if !toolbox.formula_build_exe(opts, { echo = true }) { return .Failed }
-	if !toolbox.run({ exe }, { echo = true, env = shots_env() }) { return .Failed }
+	if !toolbox.formula_build_exe(opts, { echo = true }) do return .Failed
+	if !toolbox.run({ exe }, { echo = true, env = shots_env() }) do return .Failed
 	if out == SHOTS_OUT && size.x == 1280 && size.y == 800 {
 		_         = os.make_directory_all(SHOTS_SITE)
 		files, _ := os.read_directory(out, context.temp_allocator)
 
 		for f in files {
-			if !strings.has_suffix(f.name, ".png") { continue }
-			data, ok := fsx.read_all(f.fullpath, context.temp_allocator)
-			if !ok { continue }
-			_ = os.write_entire_file(fmt.temp("{}/{}", SHOTS_SITE, f.name), data)
+			if !strings.has_suffix(f.name, ".png") do continue
+			data := fsx.read_all(f.fullpath, context.temp_allocator) or_continue
+			_     = os.write_entire_file(fmt.temp("{}/{}", SHOTS_SITE, f.name), data)
 		}
 	}
 	fmt.println("shots: {}", out)

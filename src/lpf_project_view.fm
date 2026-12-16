@@ -21,7 +21,7 @@ lpf_project_status :: proc(app: ^App, height: f32) {
 	p := app.lpf.project_view
 	if p == nil || !lpf_generation_current(app, p.generation) || (p.phase != .Active && p.phase != .Starting) { return }
 	if ui.button("project_status", icon = lucide.SHIELD, o = {
-			face = .Ghost, height = height, icon_font = ui.lucide_icons(), icon_color = ui.color("good text"),
+			face = .Ghost, .height, icon_font = ui.lucide_icons(), icon_color = ui.color("good text"),
 			tip = tr("Manage native analyzer packs"),
 		}).clicked {ui.view_open(&app.views, VIEW_NATIVE_PACKS, app)}
 }

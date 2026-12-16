@@ -18,7 +18,7 @@ text :: #import "text"
 DOCUMENT_BAR_EM :: 2.5
 STATUS_EM :: 1.9
 
-view_build :: proc(h: ^host.Host, size: host.Vec2) {
+view_build :: proc(h: ^host.Host, _: host.Vec2) {
 	app := (^App)(h.user)
 	lpf_action_collect_draw(&app.lpf, &h.state)
 	lpf_action_fields_collect(&app.lpf)
@@ -78,7 +78,7 @@ first_frames :: proc(app: ^App) {
 
 @(private = "file")
 autosave_follow :: proc(app: ^App) {
-	if app.autosave_at == 0 { return }
+	if app.autosave_at == 0 do return
 	now := ui.now_ms()
 	if now < app.autosave_at { ui.wake_within(&app.main.state, int(app.autosave_at - now + 1)); return }
 	app.autosave_at = 0
@@ -103,7 +103,7 @@ build_page :: proc(app: ^App, em: f32) {
 }
 
 glyph :: proc(g: string, width: f32, fg: Maybe(ui.Color) = nil, size: f32 = 0) {
-	ui.next({width = ui.px(width), height = ui.pct(1), font = ui.lucide_icons(), font_size = size > 0 ?size: ui.font_size(), text_align = .Center, fg = fg})
+	ui.next({width = ui.px(width), height = ui.pct(1), font = ui.lucide_icons(), font_size = size > 0 ?size: ui.font_size(), text_align = .Center, .fg})
 	ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###g{}", g, ui.parent_box().child_count))
 }
 
@@ -195,7 +195,7 @@ dock_title :: proc(user: rawptr, panel: u32) -> string {
 }
 
 document_label :: proc(d: ^Doc) -> string {
-	if d == nil { return "" }
+	if d == nil do return ""
 	switch {
 	case d.disk_changed: return fmt.temp(tr("{} (changed on disk)"), d.title)
 	case doc_edited(d): return fmt.temp(tr("{} (unsaved)"), d.title)
@@ -295,9 +295,9 @@ build_status :: proc(app: ^App, em: f32) {
 
 @(private = "file")
 status_lpf :: proc(app: ^App, d: ^Doc, h, width: f32) {
-	if !app.lpf.started || d == nil || d.version == nil { return }
+	if !app.lpf.started || d == nil || d.version == nil do return
 	stats := lpf_current_stats(app)
-	if app.lpf.catalog != nil && d.lpf_association == nil { return }
+	if app.lpf.catalog != nil && d.lpf_association == nil do return
 	icon, label, tint := lucide.CPU, tr("LPF idle"), ui.color("weak text")
 	switch stats.state {
 	case .Ready:
@@ -362,7 +362,7 @@ status_item :: proc(app: ^App, id, icon, words: string, a: Action, h: f32, detai
 			radius = em * 0.3, text_pad = em * 0.42,
 		})
 	sig := ui.button(id, words, icon, {
-			face = .Ghost, tip = tip, icon_font = ui.lucide_icons(), icon_color = tint,
+			face = .Ghost, .tip, icon_font = ui.lucide_icons(), icon_color = tint,
 			disabled = !action_enabled(app, a),
 		})
 	ui.act_command(sig.box, ACTIONS[a].id)

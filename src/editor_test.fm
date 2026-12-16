@@ -22,7 +22,7 @@ text :: #import "text"
 @(private = "file")
 open_text :: proc(t: ^testing.T, body: string, name := "t.txt") -> (^session.Session, ^App, ^Doc) {
 	path   := write_file(t, name, transmute([]u8) body)
-	s, app := start(t, []Open_Request {{path = path}})
+	s, app := start(t, []Open_Request {{.path}})
 	session.wait_until(s, app, doc_ready, "the file")
 	session.frames(s, 2)
 	return s, app, current_doc(app)
@@ -37,7 +37,7 @@ document_window_append_preview :: proc(t: ^testing.T) {
 	tab := session.get(s, "dock_tab_100")
 	session.drag(s, tab.rect.min + [2]f32 {12, 12}, {100, -90})
 	session.frames(s, 6)
-	if !testing.expect(t, d.window != nil, "the read-only tab detaches") { return }
+	if !testing.expect(t, d.window != nil, "the read-only tab detaches") do return
 	child := session.view_window(s, &d.window.views, DOCUMENT_VIEW)
 	if child == nil { testing.expect(t, false, "detached window"); return }
 	doc_untitled(app)
@@ -137,7 +137,7 @@ document_window_round_trip :: proc(t: ^testing.T) {
 	session.release(child, at)
 	session.frames(s, 2)
 	tabs := ui.dock_tabs(&app.dock, leaf)
-	if !testing.expect_value(t, len(tabs), 3) { return }
+	if !testing.expect_value(t, len(tabs), 3) do return
 	testing.expect(t, tabs[0] == left.id && tabs[1] == d.id && tabs[2] == right.id, "the tab lands in the chosen gap")
 	testing.expect(t, d.window == nil && current_doc(app) == d && d.version == version && d.disk_changed, "the live document returns")
 	testing.expect_value(t, d.scroll.y, f32(620))
@@ -153,12 +153,12 @@ editor_zoom_survives_immediate_close :: proc(t: ^testing.T) {
 
 	for pass in 0..<3 {
 		app := app_open({headless = true, paths = []Open_Request {{path = file}}, zoom_path = path})
-		if !testing.expect(t, app != nil, "the editor opens") { return }
+		if !testing.expect(t, app != nil, "the editor opens") do return
 		defer app_close(app)
 
 		for _ in 0..<1000 {
 			app_step(app)
-			if app.first_text_frame != 0 { break }
+			if app.first_text_frame != 0 do break
 		}
 
 		if !testing.expect(t, app.first_text_frame != 0, "the editor draws the file") { return }
@@ -172,7 +172,7 @@ editor_zoom_survives_immediate_close :: proc(t: ^testing.T) {
 
 			for _ in 0..<1000 {
 				app_step(app)
-				if d.preview.doc == nil { continue }
+				if d.preview.doc == nil do continue
 				if box := ui.box_from_key(ui.Key(d.preview.scroll_key)); box != nil && ui.view_limit(box, .Y) > 0 {
 					scrolls = true
 					break
@@ -183,8 +183,8 @@ editor_zoom_survives_immediate_close :: proc(t: ^testing.T) {
 		}
 		key := pass == 0 ?platform.Key.Equal: platform.Key.N0
 		if pass < 2 {
-			platform.inject_event(app.main.win, {kind = .Key_Press, key = key, mods = {.Ctrl}})
-			platform.inject_event(app.main.win, {kind = .Key_Release, key = key, mods = {.Ctrl}})
+			platform.inject_event(app.main.win, {kind = .Key_Press, .key, mods = {.Ctrl}})
+			platform.inject_event(app.main.win, {kind = .Key_Release, .key, mods = {.Ctrl}})
 			app_step(app)
 		}
 		switch pass {
@@ -347,10 +347,10 @@ row_pictures_match_direct_text_after_edits :: proc(t: ^testing.T) {
 		}
 		session.frame(s)
 		session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-				if len(app.row_pictures) < 4 { return false }
+				if len(app.row_pictures) < 4 do return false
 
 				for row in app.row_pictures[:4] {
-					if row.picture.retry_frame != 0 { return false }
+					if row.picture.retry_frame != 0 do return false
 				}
 
 				return true
@@ -412,7 +412,7 @@ document_window_cancel_refusal_and_close :: proc(t: ^testing.T) {
 	testing.expect(t, d.window == nil && ui.dock_shown(&app.dock, d.id), "a refused opening keeps its tab")
 	document_drop(app, e)
 	session.frames(s, 6)
-	if !testing.expect(t, d.window != nil, "another opening succeeds") { return }
+	if !testing.expect(t, d.window != nil, "another opening succeeds") do return
 	child  := session.view_window(s, &d.window.views, DOCUMENT_VIEW)
 	source := session.get(child, "document_tab").rect
 	session.press(child, (source.min + source.max) * 0.5)
@@ -428,7 +428,7 @@ document_window_cancel_refusal_and_close :: proc(t: ^testing.T) {
 	testing.expect(t, d.version == version && doc_edited(d) && app.docs.count == 1, "no edits lost")
 	document_drop(app, e)
 	session.frames(s, 6)
-	if !testing.expect(t, d.window != nil, "the document detaches again") { return }
+	if !testing.expect(t, d.window != nil, "the document detaches again") do return
 	child = session.view_window(s, &d.window.views, DOCUMENT_VIEW)
 	platform.move_window(child.win, 980, 100)
 	source = session.get(child, "document_tab").rect
@@ -556,7 +556,7 @@ a_read_only_file_takes_no_edit :: proc(t: ^testing.T) {
 	s, app := start(t)
 	ui.a11y_capture(s.state, true)
 	app.writable = proc(path: string) -> bool { return false }
-	open_request(app, {path = path})
+	open_request(app, {.path})
 	session.wait_until(s, app, doc_ready, "the file")
 	d := current_doc(app)
 	testing.expect(t, d.read_only, "it is read-only")
@@ -606,7 +606,7 @@ a_file_changed_on_the_disk_is_read_again_or_asked :: proc(t: ^testing.T) {
 encodings_and_endings_survive_an_edit :: proc(t: ^testing.T) {
 	bytes  := []u8 {0xff, 0xfe, 'a', 0, '\r', 0, '\n', 0, 0xe9, 0, '\r', 0, '\n', 0}
 	path   := write_file(t, "utf16.txt", bytes)
-	s, app := start(t, []Open_Request {{path = path}})
+	s, app := start(t, []Open_Request {{.path}})
 	session.wait_until(s, app, doc_ready, "the file")
 	d := current_doc(app)
 	testing.expect_value(t, d.encoding, text.Encoding.Utf16_Le)
@@ -632,7 +632,7 @@ encodings_and_endings_survive_an_edit :: proc(t: ^testing.T) {
 @(test)
 saving_trims_and_ends_with_a_line_break_when_asked :: proc(t: ^testing.T) {
 	path   := write_file(t, "trim.txt", transmute([]u8) string("a  \nb\t"))
-	s, app := start(t, []Open_Request {{path = path}}, prefs = []string {"--pref", "files.trim_whitespace=true", "--pref", "files.final_newline=true"})
+	s, app := start(t, []Open_Request {{.path}}, prefs = []string {"--pref", "files.trim_whitespace=true", "--pref", "files.final_newline=true"})
 	session.wait_until(s, app, doc_ready, "the file")
 	session.type_text(s, "x")
 	session.key(s, .S, {.Ctrl})
@@ -686,13 +686,13 @@ editor_scrollbar_stays_above_status_during_resize :: proc(t: ^testing.T) {
 	for path, i in ([2]string { short, long }) {
 		width := i == 0 ?1200: 560
 		session.resize(s, {width, 680})
-		open_request(app, {path = path})
+		open_request(app, {.path})
 		session.wait_until(s, app, doc_ready, "file is ready")
 		session.wait_box(s, "files_head")
 		session.wait_until(s, app, editor_scrollbar_layout_ready, "editor fits above the status bar before resize")
 
 		sb := ui.box_from_key(ui.Key(current_doc(app).view.box_key))
-		if !testing.expect(t, sb != nil, "the editor has a scroll box") { return }
+		if !testing.expect(t, sb != nil, "the editor has a scroll box") do return
 		track, _, has_bar := ui.scrollbar_rects(sb)
 		if !testing.expect(t, has_bar, "the editor shows a vertical scroll bar") { return }
 		x := int((track.min.x + track.max.x) * 0.5)
@@ -715,7 +715,7 @@ editor_scrollbar_stays_above_status_during_resize :: proc(t: ^testing.T) {
 }
 
 @(private = "file")
-editor_scrollbar_layout_ready :: proc(s: ^session.Session, app: ^App) -> bool {
+editor_scrollbar_layout_ready :: proc(_: ^session.Session, app: ^App) -> bool {
 	dock := ui.box_from_key(app.dock.space_key)
 	sb   := ui.box_from_key(ui.Key(current_doc(app).view.box_key))
 	return dock != nil && sb != nil && sb.rect.max.y == dock.rect.max.y
@@ -742,7 +742,7 @@ the_caret_glides_with_the_text_not_the_scroll :: proc(t: ^testing.T) {
 	at  = v.glide.to
 	sb := ui.box_from_key(ui.Key(v.box_key))
 	testing.expect(t, sb != nil, "the text's scroll box")
-	if sb == nil { return }
+	if sb == nil do return
 	before := sb.view_off.y
 	session.wheel(s, (sb.rect.min + sb.rect.max) * 0.5, {0, 1})
 	session.frames(s, 3)
@@ -814,7 +814,7 @@ whole_text_commands_run_on_a_worker :: proc(t: ^testing.T) {
 @(test)
 a_replace_waits_for_the_matches_of_the_text_shown :: proc(t: ^testing.T) {
 	path   := write_file(t, "r.txt", transmute([]u8) string("aaa bbb\naaa\n"))
-	s, app := start(t, []Open_Request {{path = path}})
+	s, app := start(t, []Open_Request {{.path}})
 	session.wait_until(s, app, doc_ready, "the file is read")
 	d := current_doc(app)
 	find_open(app, true)
@@ -891,7 +891,7 @@ moving_lines_keeps_syntax_highlighting_without_blinking :: proc(t: ^testing.T) {
 markdown_width_and_viewport :: proc(t: ^testing.T) {
 	b := strings.builder_make(0, context.temp_allocator)
 
-	for i in 0..<1024 { strings.builder_write_string(&b, "A paragraph.\n\n") }
+	for _ in 0..<1024 { strings.builder_write_string(&b, "A paragraph.\n\n") }
 
 	s, app, d := open_text(t, strings.to_string(&b), "long.md")
 	pref_set_string(app, "editor.preview_width", "420")
@@ -907,7 +907,7 @@ markdown_width_and_viewport :: proc(t: ^testing.T) {
 
 	for right in ([]bool { false, true }) {
 		grip := session.find(s, fmt.temp("md_grip{}_{}", d.id, right ?"right": "left"))
-		if !testing.expect(t, grip != nil, "width grip visible") { return }
+		if !testing.expect(t, grip != nil, "width grip visible") do return
 		at    := draw.rect_center(grip.rect)
 		width := app.settings.editor.preview_width
 		session.drag(s, at, at + [2]f32 {right ?24: -24, 0})
@@ -1041,9 +1041,9 @@ go_to_line_searches_peeks_jumps_and_restores :: proc(t: ^testing.T) {
 @(private = "file")
 open_menu_texts :: proc(app: ^App) -> string {
 	s := &app.main.state
-	if s.menus.count == 0 { return "" }
+	if s.menus.count == 0 do return ""
 	panel, _ := collections.get(&s.boxes, collections.to_slice(&s.menus)[0].panel)
-	if panel == nil { return "" }
+	if panel == nil do return ""
 	sb := strings.builder_make(0, context.temp_allocator)
 	walk :: proc(b: ^ui.Box, sb: ^strings.Builder) {
 		if b.text != "" {
@@ -1435,7 +1435,7 @@ formula_auto_indent_and_closing_brace :: proc(t: ^testing.T) {
 regex_find_replace_all_and_invalid_pattern :: proc(t: ^testing.T) {
 	original := "id=10 id=200\nvalue=3\n"
 	path     := write_file(t, "regex.txt", transmute([]u8) string(original))
-	s, app   := start(t, []Open_Request {{path = path}})
+	s, app   := start(t, []Open_Request {{.path}})
 	session.wait_until(s, app, doc_ready, "file loaded")
 	d := current_doc(app)
 
@@ -1479,7 +1479,7 @@ regex_find_replace_all_and_invalid_pattern :: proc(t: ^testing.T) {
 format_document_runs_formula_fmt_and_undoes_as_one_step :: proc(t: ^testing.T) {
 	unformatted := "#module demo\nmain::proc(){\n    x:=1+2\n}\n"
 	path        := write_file(t, "demo.fm", transmute([]u8) string(unformatted))
-	s, app      := start(t, []Open_Request {{path = path}})
+	s, app      := start(t, []Open_Request {{.path}})
 	session.wait_until(s, app, doc_ready, "formula file loaded")
 	d := current_doc(app)
 	testing.expect(t, doc_is_formula(d), "demo.fm recognized as Formula")

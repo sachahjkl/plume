@@ -71,7 +71,7 @@ lpf_test_phase :: proc(app: ^App, phase: Lpf_Project_Phase) -> bool {
 @(private = "file")
 lpf_test_pack_hint :: proc(d: ^Doc) -> bool {
 	for i in 0..<d.hints.count {
-		if strings.has_prefix(d.hints.data[i].message, "TEAM0001:") { return true }
+		if strings.has_prefix(d.hints.data[i].message, "TEAM0001:") do return true
 	}
 
 	return false
@@ -79,7 +79,7 @@ lpf_test_pack_hint :: proc(d: ^Doc) -> bool {
 
 @(test)
 lpf_project_consent :: proc(t: ^testing.T) {
-	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" { return }
+	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" do return
 	heap := os.heap_allocator()
 	dir  := lpf_project_canonical(testkit.temp_folder(t, "native-packs"), heap)
 	defer memory.free(dir, heap)
@@ -132,10 +132,10 @@ lpf_project_consent :: proc(t: ^testing.T) {
 	session.wait_box(s, "project_session")
 	session.wait_until(s, app, proc(s: ^session.Session, _: ^App) -> bool {
 			button := session.find(s, "project_session")
-			if button == nil { return false }
+			if button == nil do return false
 
 			for box := button; box != nil; box = box.parent {
-				if box.transparency > 0 { return false }
+				if box.transparency > 0 do return false
 			}
 
 			return true
@@ -155,7 +155,7 @@ lpf_project_consent :: proc(t: ^testing.T) {
 
 	// A choice only authorizes the bytes shown in the current inspection.
 	reviewed_generation := app.lpf.generation
-	if !lpf_test_write(t, resource, "Group large numbers.") { return }
+	if !lpf_test_write(t, resource, "Group large numbers.") do return
 	session.click(s, "project_exact")
 	session.click(s, "project_session")
 	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
@@ -186,9 +186,9 @@ lpf_project_consent :: proc(t: ^testing.T) {
 		generation := app.lpf.generation
 		switch which {
 		case 0:
-			if !lpf_test_write(t, resource, "Use digit groups here.") { return }
+			if !lpf_test_write(t, resource, "Use digit groups here.") do return
 		case 1:
-			if !lpf_test_write(t, pins, "{}") { return }
+			if !lpf_test_write(t, pins, "{}") do return
 		case 2:
 			session.click(s, "project_status")
 			session.wait_box(s, "project_revoke")

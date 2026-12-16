@@ -25,7 +25,7 @@ Lpf_Action_Transaction :: struct {
 
 lpf_action_transaction_new :: proc(app: ^App, group: ^Workspace_History, forward: bool) -> ^Lpf_Action_Transaction {
 	transaction, _ := memory.new(Lpf_Action_Transaction, os.heap_allocator())
-	if transaction == nil { return nil }
+	if transaction == nil do return nil
 	transaction.app     = app
 	transaction.group   = workspace_history_retain(group)
 	transaction.forward = forward
@@ -70,7 +70,7 @@ lpf_action_transaction_run :: proc(raw: rawptr) {
 lpf_action_transaction_complete :: proc(raw: rawptr, _: u64) {
 	app         := (^App)(raw)
 	transaction := app.lpf_action_transaction
-	if transaction == nil || !transaction.done.load(.Acquire) { return }
+	if transaction == nil || !transaction.done.load(.Acquire) do return
 	if transaction.restoring {
 		if transaction.result.error == .None {
 			say(app, tr("The workspace change expired. The files without tabs were restored."))
@@ -139,7 +139,7 @@ lpf_action_transaction_finish :: proc(app: ^App, resume_loads: bool = true) {
 	app.lpf_action_transaction = nil
 	if resume_loads {
 		for id in transaction.loads {
-			if id == 0 { continue }
+			if id == 0 do continue
 			if d := doc_by_id(app, id); d != nil { load_ask(app, d) }
 		}
 	}
@@ -147,17 +147,17 @@ lpf_action_transaction_finish :: proc(app: ^App, resume_loads: bool = true) {
 }
 
 lpf_action_files_closed :: proc(app: ^App, files: []^Lpf_Action_File) -> bool {
-	for file in files { if doc_by_path(app, file.path) != nil { return false } }
+	for file in files { if doc_by_path(app, file.path) != nil do return false }
 
 	return true
 }
 
 lpf_action_transaction_defer_load :: proc(app: ^App, d: ^Doc) -> bool {
 	transaction := app.lpf_action_transaction
-	if transaction == nil || d.path == "" { return false }
+	if transaction == nil || d.path == "" do return false
 
 	for file, index in transaction.group.files {
-		if !paths_same(d.path, path_clean(file.path)) { continue }
+		if !paths_same(d.path, path_clean(file.path)) do continue
 		// A tab opened during the write must read the final disk contents after restoration.
 		transaction.cancelled.store(true, .Release)
 		transaction.loads[index] = d.id
@@ -168,7 +168,7 @@ lpf_action_transaction_defer_load :: proc(app: ^App, d: ^Doc) -> bool {
 }
 
 lpf_action_file_opened :: proc(app: ^App, path: string) {
-	if path == "" { return }
+	if path == "" do return
 	if transaction := app.lpf_action_transaction; transaction != nil {
 		for file in transaction.group.files {
 			if paths_same(path, path_clean(file.path)) { transaction.cancelled.store(true, .Release); break }
@@ -186,7 +186,7 @@ lpf_action_file_opened :: proc(app: ^App, path: string) {
 
 lpf_action_transaction_doc_closed :: proc(app: ^App, id: u32) {
 	transaction := app.lpf_action_transaction
-	if transaction == nil { return }
+	if transaction == nil do return
 	if reply := transaction.reply; reply != nil && reply.ticket.doc_id == id {
 		transaction.cancelled.store(true, .Release)
 		return
@@ -216,7 +216,7 @@ lpf_action_transaction_close_restore :: proc(app: ^App) {
 
 lpf_action_transaction_close_finish :: proc(app: ^App) {
 	transaction := app.lpf_action_transaction
-	if transaction == nil { return }
+	if transaction == nil do return
 	if transaction.result.restore_failed || (transaction.restoring && transaction.result.error != .None) {
 		log.errorf("plume: could not restore all files in the workspace change; check {}", lpf_action_transaction_error_path(transaction))
 	}

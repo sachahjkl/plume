@@ -30,14 +30,14 @@ editor_type_early :: proc(app: ^App) {
 	if d == nil || !doc_writable(d) || d.results || d.view.drag != .None || d.sels.count != 1 { return }
 
 	for r in collections.to_slice(&st.typed) {
-		if electric_character(rune(r)) { return }
+		if electric_character(r) do return
 	}
 
 	s := take_typed()
-	if s == "" { return }
+	if s == "" do return
 	sel   := doc_primary(d)
 	edits := [1]text.Edit {{sel_lo(sel), sel_hi(sel), s}}
-	if doc_apply_and_notify(app, d, edits[:], .Insert) {
+	if doc_apply_and_notify(app, d, edits, .Insert) {
 		d.view.blink_from = ui.now_ms()
 		app.follow_caret  = true
 		editor_after_typing(app, d, s)
@@ -55,14 +55,14 @@ editor_after_typing :: proc(app: ^App, d: ^Doc, typed: string) {
 	}
 }
 
-editor_input :: proc(app: ^App, d: ^Doc, c: ^ui.Box, sb: ^ui.Box, e: ^Editor_Draw) {
+editor_input :: proc(app: ^App, d: ^Doc, c: ^ui.Box, sb: ^ui.Box, _: ^Editor_Draw) {
 	sig := ui.signal(c)
 	pointer_input(app, d, c, sb, sig)
-	if ui.focus_key() != c.key { return }
-	if d.version == nil { return }
-	if lpf_actions_visible(app, d) { return }
-	if lpf_comp_keys(app, d) { return }
-	if parameter_keys(app, d) { return }
+	if ui.focus_key() != c.key do return
+	if d.version == nil do return
+	if lpf_actions_visible(app, d) do return
+	if lpf_comp_keys(app, d) do return
+	if parameter_keys(app, d) do return
 	if ui.key_press(.Escape) && (app.lpf.sig.open || app.lpf.symbols.open || app.lpf.refs.open) {
 		lpf_sig_clear(&app.lpf)
 		lpf_symbols_clear(&app.lpf)
@@ -105,9 +105,9 @@ sels_key :: proc(d: ^Doc) -> u64 {
 @(private = "file")
 pointer_input :: proc(app: ^App, d: ^Doc, c: ^ui.Box, sb: ^ui.Box, sig: ui.Signal) {
 	v := &d.view
-	if d.version == nil { return }
+	if d.version == nil do return
 	if sig.right_clicked { text_menu_open(app, d); return }
-	if sig.pressed && !sig.pointer_pressed { return } // (Enter or a reader: nothing to place)
+	if sig.pressed && !sig.pointer_pressed do return // (Enter or a reader: nothing to place)
 	if sig.pressed {
 		ui.set_focus(c.key)
 		v.blink_from = ui.now_ms()
@@ -234,7 +234,7 @@ select_lines :: proc(d: ^Doc, first, last: int, mods: platform.Modifiers) {
 
 // The word around a byte of a line (letters, digits and '_'; else the run of the same kind of character).
 word_at :: proc(l: string, col: int) -> (lo, hi: int) {
-	if len(l) == 0 { return 0, 0 }
+	if len(l) == 0 do return 0, 0
 	c     := min(col, len(l) - 1)
 	r, _  := utf8.decode_rune_in_string(l[c:])
 	kind  := char_kind(r)
@@ -242,13 +242,13 @@ word_at :: proc(l: string, col: int) -> (lo, hi: int) {
 
 	for lo > 0 {
 		pr, size := utf8.decode_last_rune_in_string(l[:lo])
-		if char_kind(pr) != kind { break }
+		if char_kind(pr) != kind do break
 		lo -= size
 	}
 
 	for hi < len(l) {
 		nr, size := utf8.decode_rune_in_string(l[hi:])
-		if char_kind(nr) != kind { break }
+		if char_kind(nr) != kind do break
 		hi += size
 	}
 
@@ -273,7 +273,7 @@ take_typed :: proc() -> string {
 	if st.typed.count > 0 && .Ctrl not_in st.typed_mods && .Alt not_in st.typed_mods {
 		b := strings.builder_make(0, context.temp_allocator)
 
-		for r in collections.to_slice(&st.typed) { if r >= ' ' && r != 0x7f { strings.builder_write_rune(&b, rune(r)) } }
+		for r in collections.to_slice(&st.typed) { if r >= ' ' && r != 0x7f { strings.builder_write_rune(&b, r) } }
 
 		collections.clear(&st.typed)
 		return strings.to_string(&b)
@@ -296,7 +296,7 @@ keys_typing :: proc(app: ^App, d: ^Doc) -> (typed: string) {
 }
 
 // The same text over every selection.
-insert_text :: proc(app: ^App, d: ^Doc, s: string, kind: Edit_Kind) {
+insert_text :: proc(_: ^App, d: ^Doc, s: string, kind: Edit_Kind) {
 	sels     := collections.to_slice(&d.sels)
 	edits, _ := memory.make_slice(text.Edit, len(sels), context.temp_allocator)
 
@@ -317,7 +317,7 @@ insert_typed :: proc(app: ^App, d: ^Doc, s: string) {
 
 	for i in 0..<len(s) {
 		c := s[i]
-		if !electric_character(rune(c)) { continue }
+		if !electric_character(rune(c)) do continue
 		if i > start { insert_text(app, d, s[start:i], .Insert) }
 		if c == ':' {
 			insert_colon(app, d)
@@ -336,7 +336,7 @@ insert_typed :: proc(app: ^App, d: ^Doc, s: string) {
 insert_closing :: proc(app: ^App, d: ^Doc, ch: u8) {
 	sels     := collections.to_slice(&d.sels)
 	edits, _ := memory.make_slice(text.Edit, len(sels), context.temp_allocator)
-	ch_buf   := [1]u8 {ch}
+	ch_buf   := [ch]
 	ch_str   := string(ch_buf[:])
 	dedented := false
 
@@ -411,7 +411,7 @@ Line_Lex :: struct {
 
 @(private = "file")
 doc_line_lex :: proc(d: ^Doc) -> Line_Lex {
-	if !d.has_language { return {} }
+	if !d.has_language do return {}
 	return {
 		line_comment = d.language.line_comment,
 		block_open   = d.language.block_open,
@@ -423,7 +423,7 @@ doc_line_lex :: proc(d: ^Doc) -> Line_Lex {
 
 @(private = "file")
 fresh_span_class :: proc(d: ^Doc, line, col: int) -> (class: syntax.Class, ok: bool) {
-	if d.version == nil || line < 0 || line >= text.line_count(d.version) { return }
+	if d.version == nil || line < 0 || line >= text.line_count(d.version) do return
 	b, k      := text.block_of(d.version, line)
 	blk       := d.version.blocks[b]
 	info, has := collections.get(&d.view.cache, blk)
@@ -436,14 +436,14 @@ fresh_span_class :: proc(d: ^Doc, line, col: int) -> (class: syntax.Class, ok: b
 		if spans[mid].end <= col { lo = mid + 1 } else { hi = mid }
 	}
 
-	if lo < len(spans) && spans[lo].start <= col { return spans[lo].class, true }
+	if lo < len(spans) && spans[lo].start <= col do return spans[lo].class, true
 	return .Plain, true
 }
 
 // Returns `prefix` trimmed up to the last non-whitespace byte of code (trailing comments and spaces ignored).
 line_code_prefix :: proc(d: ^Doc, line: int, prefix: string) -> string {
-	lex         := doc_line_lex(d)
-	in_str: u8   = 0
+	lex := doc_line_lex(d)
+	in_str: u8
 	block_depth := 0
 	last_code   := -1
 	i := 0
@@ -486,7 +486,7 @@ line_code_prefix :: proc(d: ^Doc, line: int, prefix: string) -> string {
 		i += 1
 	}
 
-	if last_code < 0 { return "" }
+	if last_code < 0 do return ""
 	if cls, ok := fresh_span_class(d, line, last_code); ok && cls == .Comment { return "" }
 	return prefix[:last_code + 1]
 }
@@ -499,7 +499,7 @@ Bracket_Hit :: struct { col: int, is_open: bool }
 @(private = "file")
 scan_line_brackets :: proc(d: ^Doc, line: int, s: string, open_ch, close_ch: u8, lex: Line_Lex, out: ^collections.Array(Bracket_Hit)) -> (unmatched_block_close: bool) {
 	collections.clear(out)
-	in_str: u8   = 0
+	in_str: u8
 	block_depth := 0
 	i := 0
 
@@ -576,9 +576,9 @@ find_matching_open :: proc(d: ^Doc, from_line: int, close_ch: u8) -> (pos: text.
 		bytes   += len(s) + 1
 		slice_s := s
 		if in_block_back {
-			if lex.block_open == "" { break }
+			if lex.block_open == "" do break
 			idx := strings.index_string(s, lex.block_open)
-			if idx < 0 { continue }
+			if idx < 0 do continue
 			in_block_back = false
 			slice_s       = s[:idx]
 		}
@@ -587,7 +587,7 @@ find_matching_open :: proc(d: ^Doc, from_line: int, close_ch: u8) -> (pos: text.
 
 		for k := len(hs) - 1; k >= 0; k -= 1 {
 			if hs[k].is_open {
-				if depth == 0 { return { li, hs[k].col }, true }
+				if depth == 0 do return { li, hs[k].col }, true
 				depth -= 1
 			} else {
 				depth += 1
@@ -602,11 +602,11 @@ find_matching_open :: proc(d: ^Doc, from_line: int, close_ch: u8) -> (pos: text.
 
 @(private = "file")
 is_switch_label :: proc(trimmed: string) -> bool {
-	if len(trimmed) == 0 || strings.index_byte(trimmed, ';') >= 0 { return false }
-	if trimmed == "default" || trimmed == "case" { return true }
+	if len(trimmed) == 0 || strings.index_byte(trimmed, ';') >= 0 do return false
+	if trimmed == "default" || trimmed == "case" do return true
 	if strings.has_prefix(trimmed, "case") && len(trimmed) > 4 {
 		next := trimmed[4]
-		if next == ' ' || next == '\t' || next == '(' { return true }
+		if next == ' ' || next == '\t' || next == '(' do return true
 	}
 	return false
 }
@@ -625,9 +625,9 @@ find_prev_switch_label :: proc(d: ^Doc, open_line, cur_line, tab: int) -> (inden
 		bytes   += len(s) + 1
 		slice_s := s
 		if in_block_back {
-			if lex.block_open == "" { break }
+			if lex.block_open == "" do break
 			idx := strings.index_string(s, lex.block_open)
-			if idx < 0 { continue }
+			if idx < 0 do continue
 			in_block_back = false
 			slice_s       = s[:idx]
 		}
@@ -638,13 +638,13 @@ find_prev_switch_label :: proc(d: ^Doc, open_line, cur_line, tab: int) -> (inden
 			if hs[k].is_open { depth -= 1 } else { depth += 1 }
 		}
 
-		if depth < 0 { break }
+		if depth < 0 do break
 		if depth == 0 && !unmatched_close {
 			code := line_code_prefix(d, li, slice_s)
 			if len(code) > 0 && code[len(code) - 1] == ':' {
 				_, ind := text.indent_of(code, tab)
 				body   := strings.trim_right_space(code[ind:len(code) - 1])
-				if is_switch_label(body) { return s[:ind], true }
+				if is_switch_label(body) do return s[:ind], true
 			}
 		}
 		if unmatched_close { in_block_back = true }
@@ -702,12 +702,12 @@ newline :: proc(app: ^App, d: ^Doc) {
 		edits[i] = {lo, hi, t}
 	}
 
-	if !doc_apply(d, edits, .Other) { return }
+	if !doc_apply(d, edits, .Other) do return
 	if any_split {
 		new_sels := collections.to_slice(&d.sels)
 
 		for i in 0..<min(len(new_sels), len(is_split)) {
-			if !is_split[i] { continue }
+			if !is_split[i] do continue
 			p := text.Pos {new_sels[i].head.line - 1, split_col[i]}
 			new_sels[i].anchor, new_sels[i].head = p, p
 		}
@@ -718,7 +718,7 @@ newline :: proc(app: ^App, d: ^Doc) {
 
 // One step of indentation: a tab, or spaces to the tab's width.
 indent_unit :: proc(app: ^App, d: ^Doc) -> string {
-	if !doc_uses_spaces(app, d) { return "\t" }
+	if !doc_uses_spaces(app, d) do return "\t"
 	rep, _ := strings.repeat(" ", d_tab(app, d), context.temp_allocator)
 	return rep
 }
@@ -751,7 +751,7 @@ tab_key :: proc(app: ^App, d: ^Doc, back: bool) {
 // Each line of the selections indented a step (or outdented), the selections kept over the same text.
 indent_lines :: proc(app: ^App, d: ^Doc, back: bool) {
 	lines := selected_lines(d)
-	if len(lines) == 0 { return }
+	if len(lines) == 0 do return
 	unit  := indent_unit(app, d)
 	edits := collections.array_make(text.Edit, 0, context.temp_allocator)
 
@@ -770,7 +770,7 @@ indent_lines :: proc(app: ^App, d: ^Doc, back: bool) {
 	keep, _ := memory.make_slice(Sel, len(sels), context.temp_allocator)
 	copy(keep, sels)
 	edits_sl := collections.to_slice(&edits)
-	if !doc_apply(d, edits_sl, .Other) { return }
+	if !doc_apply(d, edits_sl, .Other) do return
 	// the selections back over their lines, moved by what was put or taken at their starts
 	collections.clear(&d.sels)
 
@@ -779,7 +779,7 @@ indent_lines :: proc(app: ^App, d: ^Doc, back: bool) {
 			q := p
 
 			for e in edits {
-				if e.from.line != p.line { continue }
+				if e.from.line != p.line do continue
 				if e.text != "" { q.col += len(e.text) } else { q.col = max(q.col - (e.to.col - e.from.col), 0) }
 			}
 
@@ -801,7 +801,7 @@ selected_lines :: proc(d: ^Doc) -> []int {
 		if hi.col == 0 && hi.line > lo.line { last -= 1 }
 
 		for l in lo.line..=last {
-			if out.count > 0 && collections.to_slice(&out)[out.count - 1] >= l { continue }
+			if out.count > 0 && collections.to_slice(&out)[out.count - 1] >= l do continue
 			collections.append(&out, l)
 		}
 	}
@@ -818,7 +818,7 @@ keys_deleting :: proc(app: ^App, d: ^Doc) {
 	fwd       := ui.key_press(.Delete)
 	back_word := ui.key_press(.Backspace, {.Ctrl})
 	fwd_word  := ui.key_press(.Delete, {.Ctrl})
-	if !(back || fwd || back_word || fwd_word) { return }
+	if !(back || fwd || back_word || fwd_word) do return
 	edits := collections.array_make(text.Edit, 0, context.temp_allocator)
 
 	for s in collections.to_slice(&d.sels) {
@@ -868,7 +868,7 @@ edits_unique :: proc(edits: ^collections.Array(text.Edit)) {
 		b := sl[i]
 		if out > 0 {
 			a := sl[out - 1]
-			if a.from == b.from || text.pos_less(b.from, a.to) { continue }
+			if a.from == b.from || text.pos_less(b.from, a.to) do continue
 		}
 		sl[out] = b
 		out    += 1
@@ -896,30 +896,30 @@ step_right :: proc(d: ^Doc, p: text.Pos) -> text.Pos {
 		_, size := utf8.decode_rune_in_string(l[p.col:])
 		return {p.line, p.col + size}
 	}
-	if p.line + 1 < text.line_count(d.version) { return { p.line + 1, 0 } }
+	if p.line + 1 < text.line_count(d.version) do return { p.line + 1, 0 }
 	return p
 }
 
 word_left :: proc(d: ^Doc, p: text.Pos) -> text.Pos {
-	if p.col == 0 { return step_left(d, p) }
+	if p.col == 0 do return step_left(d, p)
 	l   := text.line(d.version, p.line)
 	col := p.col
 
-	for col > 0 { r, size := utf8.decode_last_rune_in_string(l[:col]); if r != ' ' && r != '\t' { break }; col -= size }
+	for col > 0 { r, size := utf8.decode_last_rune_in_string(l[:col]); if r != ' ' && r != '\t' do break; col -= size }
 
-	if col == 0 { return { p.line, 0 } }
+	if col == 0 do return { p.line, 0 }
 	lo, _ := word_at(l, col - 1)
 	return {p.line, lo}
 }
 
 word_right :: proc(d: ^Doc, p: text.Pos) -> text.Pos {
 	l := text.line(d.version, p.line)
-	if p.col >= len(l) { return step_right(d, p) }
+	if p.col >= len(l) do return step_right(d, p)
 	col := p.col
 
 	for col < len(l) && (l[col] == ' ' || l[col] == '\t') { col += 1 }
 
-	if col >= len(l) { return { p.line, col } }
+	if col >= len(l) do return { p.line, col }
 	_, hi := word_at(l, col)
 	return {p.line, hi}
 }
@@ -931,8 +931,8 @@ step_rows :: proc(d: ^Doc, s: ^Sel, n: int) -> text.Pos {
 	row, x := caret_place(d, s.head)
 	if s.cells < 0 { s.cells = int((x - v.pad) / max(v.cell, 1) + 0.5) }
 	target := row + n
-	if target < 0 { return { 0, 0 } }
-	if target >= v.visible { return text.end_pos(d.version) }
+	if target < 0 do return { 0, 0 }
+	if target >= v.visible do return text.end_pos(d.version)
 	p, _ := place_at(d, {v.pad + f32(s.cells) * v.cell, v.pad + (f32(target) + 0.5) * v.line_h})
 	return p
 }
@@ -962,7 +962,7 @@ keys_moves :: proc(app: ^App, d: ^Doc, sb: ^ui.Box) {
 		case ui.key_press(.Home, cmods): mv = .Doc_Start
 		case ui.key_press(.End, cmods): mv = .Doc_End
 		}
-		if mv == .None { continue }
+		if mv == .None do continue
 		origin := doc_primary(d)
 		doc_break_group(d)
 		sels := collections.to_slice(&d.sels)
@@ -1010,7 +1010,7 @@ keys_moves :: proc(app: ^App, d: ^Doc, sb: ^ui.Box) {
 
 	// carets added above and below (Ctrl+Alt+Up, Ctrl+Alt+Down)
 	for dir in ([2]int { -1, 1 }) {
-		if !ui.key_press(dir < 0 ? .Up: .Down, { .Ctrl, .Alt }) { continue }
+		if !ui.key_press(dir < 0 ? .Up: .Down, { .Ctrl, .Alt }) do continue
 		sels := collections.to_slice(&d.sels)
 		edge := sels[dir < 0 ?0:len(sels) - 1]
 		p    := step_rows(d, &edge, dir)
@@ -1048,12 +1048,12 @@ home_of :: proc(d: ^Doc, h: text.Pos) -> text.Pos {
 		starts := row_starts(d, l)
 
 		for i := len(starts) - 1; i > 0; i -= 1 {
-			if h.col > starts[i] { return { h.line, starts[i] } }
-			if h.col == starts[i] { break }
+			if h.col > starts[i] do return { h.line, starts[i] }
+			if h.col == starts[i] do break
 		}
 	}
 	_, first := text.indent_of(l, d.view.tab)
-	if h.col == first { return { h.line, 0 } }
+	if h.col == first do return { h.line, 0 }
 	return {h.line, first}
 }
 
@@ -1064,7 +1064,7 @@ end_of :: proc(d: ^Doc, h: text.Pos) -> text.Pos {
 		starts := row_starts(d, l)
 
 		for i in 1..<len(starts) {
-			if h.col < starts[i] - 1 { return { h.line, starts[i] - 1 } }
+			if h.col < starts[i] - 1 do return { h.line, starts[i] - 1 }
 		}
 	}
 	return {h.line, len(l)}

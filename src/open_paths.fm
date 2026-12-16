@@ -45,14 +45,14 @@ Open_Batch :: struct {
 open_drop :: proc(app: ^App, paths: []string, raise_main: bool) {
 	requests, _ := memory.make_slice(Open_Request, len(paths), context.temp_allocator)
 
-	for path, i in paths { requests[i] = { path = path } }
+	for path, i in paths { requests[i] = { .path } }
 
 	open_external(app, requests, drop = true, raise_main = raise_main)
 }
 
 // The preceding restore or drop can still be in flight. Keep a copy that outlives the source message or window.
 open_external :: proc(app: ^App, paths: []Open_Request, drop := false, raise_main := false) {
-	if len(paths) == 0 { return }
+	if len(paths) == 0 do return
 	if !drop && !app.session.reading && app.open_batches.count == 0 {
 		open_batch_apply(app, paths, raise_main)
 		return
@@ -64,7 +64,7 @@ open_external :: proc(app: ^App, paths: []Open_Request, drop := false, raise_mai
 
 	for &r in owned { r.path, _ = strings.clone(r.path, heap) }
 
-	b^ = {app = app, paths = owned, state = drop ? .Needs_Check: .Ready, raise_main = raise_main}
+	b^ = {.app, paths = owned, state = drop ? .Needs_Check: .Ready, .raise_main}
 	collections.append(&app.open_batches, b)
 	open_batches_follow(app)
 }
@@ -79,7 +79,7 @@ open_batch_free :: proc(b: ^Open_Batch) {
 }
 
 open_batches_follow :: proc(app: ^App) {
-	if app.session.reading { return }
+	if app.session.reading do return
 
 	for app.open_batches.count > 0 {
 		b := app.open_batches.data[0]
@@ -106,7 +106,7 @@ open_drop_run :: proc(data: rawptr) {
 
 	for &r in b.paths {
 		r.directory = open_path_kind(r.path) == .Directory
-		if !r.directory { continue }
+		if !r.directory do continue
 		clean := path_clean(r.path, heap)
 		memory.free(r.path, heap)
 		r.path = clean

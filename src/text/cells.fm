@@ -32,7 +32,7 @@ cells_at :: proc(s: string, col: int, tab: int) -> int {
 	cells := 0
 
 	for r, i in s {
-		if i >= col { break }
+		if i >= col do break
 		cells = advance(cells, r, tab)
 	}
 
@@ -41,7 +41,7 @@ cells_at :: proc(s: string, col: int, tab: int) -> int {
 
 @(private)
 advance :: proc(cells: int, r: rune, tab: int) -> int {
-	if r == '\t' { return (cells / tab + 1) * tab }
+	if r == '\t' do return (cells / tab + 1) * tab
 	return cells + rune_cells(r)
 }
 
@@ -67,7 +67,7 @@ line_cells :: proc(s: string, tab: int) -> int { return cells_at(s, len(s), tab)
 // The rows a line wraps into at "width" cells: the byte where each row after the first starts, appended to "starts".
 // A row breaks after a space when it can, else at the width. Width <= 0: no wrap.
 wrap_starts :: proc(s: string, width, tab: int, starts: ^collections.Array(int)) {
-	if width <= 0 { return }
+	if width <= 0 do return
 	cells, row_start := 0, 0
 	space := -1 // the byte after the last space of the row
 
@@ -92,7 +92,7 @@ wrap_starts :: proc(s: string, width, tab: int, starts: ^collections.Array(int))
 
 // How many rows the line wraps into (1 at least).
 wrap_rows :: proc(s: string, width, tab: int) -> int {
-	if width <= 0 || len(s) <= width / 2 { return 1 } // (a line of few bytes fits: no character is wider than two cells)
+	if width <= 0 || len(s) <= width / 2 do return 1 // (a line of few bytes fits: no character is wider than two cells)
 	starts := collections.array_make(int, 8, context.temp_allocator)
 	wrap_starts(s, width, tab, &starts)
 	return starts.count + 1
@@ -113,7 +113,7 @@ indent_of :: proc(s: string, tab: int) -> (cells, bytes: int) {
 
 // Whether a line holds only spaces and tabs.
 blank :: proc(s: string) -> bool {
-	for i in 0..<len(s) { if s[i] != ' ' && s[i] != '\t' { return false } }
+	for i in 0..<len(s) { if s[i] != ' ' && s[i] != '\t' do return false }
 
 	return true
 }

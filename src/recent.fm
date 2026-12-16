@@ -48,7 +48,7 @@ memory_close :: proc(app: ^App) {
 
 // A file first of the list (and of the desktop's recent files).
 recent_add :: proc(app: ^App, path: string) {
-	if path == "" { return }
+	if path == "" do return
 	c := context
 	c.allocator = os.heap_allocator()
 	push_context c { store.recent_add(&app.memory.recent, path) }

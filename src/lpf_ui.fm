@@ -67,11 +67,11 @@ is_ident_byte :: proc(c: u8) -> bool {
 // Compute the window-space rectangle of a word at `pos` inside editor content box `c`.
 @(private = "file")
 word_rect_at :: proc(d: ^Doc, c: ^ui.Box, p: text.Pos) -> (rect: ui.Rect, ok: bool) {
-	if d == nil || d.version == nil { return {}, false }
+	if d == nil || d.version == nil do return {}, false
 	l := text.line(d.version, p.line)
-	if len(l) == 0 { return {}, false }
+	if len(l) == 0 do return {}, false
 	lo, hi := word_at(l, clamp(p.col, 0, len(l)))
-	if hi <= lo || !is_ident_byte(l[lo]) { return {}, false }
+	if hi <= lo || !is_ident_byte(l[lo]) do return {}, false
 	v      := &d.view
 	row, _ := caret_place(d, {p.line, lo})
 	y      := c.rect.min.y + v.pad + f32(row) * v.line_h
@@ -82,7 +82,7 @@ word_rect_at :: proc(d: ^Doc, c: ^ui.Box, p: text.Pos) -> (rect: ui.Rect, ok: bo
 
 // Trigger rich hover card explicitly at the primary caret (keyboard command or test).
 lpf_show_hover_at_caret :: proc(app: ^App, d: ^Doc) {
-	if d == nil || d.version == nil { return }
+	if d == nil || d.version == nil do return
 	head := doc_primary(d).head
 	anchor: ui.Rect
 	if cb := ui.box_from_key(app.editor_key); cb != nil {
@@ -112,7 +112,7 @@ Sig_Draw_Data :: struct {
 @(private = "file")
 sig_draw_cb :: proc(box: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	sd := (^Sig_Draw_Data)(user)
-	if sd == nil || sd.text == "" { return }
+	if sd == nil || sd.text == "" do return
 	m     := font.metrics(sd.fonts, sd.mono, sd.size)
 	pad_x := math.round(sd.size * 0.55)
 	y     := math.round(box.rect.min.y + (box.size.y + m.ascent - m.descent) * 0.5)
@@ -159,7 +159,7 @@ signature_summary :: proc(doc: string) -> string {
 	for raw_line in strings.lines_iterator(&rest) {
 		line := strings.trim_space(raw_line)
 		if line == "" {
-			if strings.builder_len(&b) > 0 { break }
+			if strings.builder_len(&b) > 0 do break
 			continue
 		}
 		if strings.builder_len(&b) > 0 { strings.builder_write_byte(&b, ' ') }
@@ -171,7 +171,7 @@ signature_summary :: proc(doc: string) -> string {
 
 // Handles pointer dwell hover and builds the interactive VS Code-style hover popover.
 lpf_hover_build :: proc(app: ^App, d: ^Doc, c: ^ui.Box, e: ^Editor_Draw) {
-	if !app.lpf.started || d == nil || d.version == nil { return }
+	if !app.lpf.started || d == nil || d.version == nil do return
 	hv    := &app.lpf.hover
 	m     := ui.mouse_pos()
 	moved := m != hv.last_mouse
@@ -214,7 +214,7 @@ lpf_hover_build :: proc(app: ^App, d: ^Doc, c: ^ui.Box, e: ^Editor_Draw) {
 		if moved { lpf_hover_clear(&app.lpf) }
 	}
 
-	if !hv.open || hv.doc_id != d.id { return }
+	if !hv.open || hv.doc_id != d.id do return
 	if ui.key_press(.Escape) { lpf_hover_clear(&app.lpf); return }
 
 	em       := ui.font_size()
@@ -360,7 +360,7 @@ lpf_comp_keys :: proc(app: ^App, d: ^Doc) -> bool {
 
 lpf_comp_accept :: proc(app: ^App, d: ^Doc, index: int) {
 	c := &app.lpf.comp
-	if !c.open || c.doc_id != d.id || index < 0 || index >= c.items.count { return }
+	if !c.open || c.doc_id != d.id || index < 0 || index >= c.items.count do return
 	defer lpf_comp_clear(&app.lpf)
 	completion_apply(app, d, c.items.data[index].plan)
 }
@@ -423,11 +423,11 @@ lpf_comp_build :: proc(app: ^App, d: ^Doc, c_box: ^ui.Box, e: ^Editor_Draw) {
 @(private = "file")
 completion_preview :: proc(it: Lpf_Comp_Item, e: ^Editor_Draw, em: f32) {
 	p := it.plan
-	if p.text == it.label && p.import_text == "" { return }
+	if p.text == it.label && p.import_text == "" do return
 	ui.hline(ui.fill())
 
 	for line, i in ([2]string { p.text, strings.trim_space(p.import_text) }) {
-		if line == "" { continue }
+		if line == "" do continue
 		ui.next({width = ui.fill(), height = ui.px(math.round(em * 1.65)), axis = .X, cross = .Center})
 		if ui.row(id = fmt.temp("###completion_preview_{}", i)) {
 			glyph(i == 0 ?lucide.ARROW_RIGHT: lucide.PLUS, em * 2, ui.color("accent"), em)
@@ -440,7 +440,7 @@ completion_preview :: proc(it: Lpf_Comp_Item, e: ^Editor_Draw, em: f32) {
 // ---- Caret-anchored Signature Help Strip ----
 
 lpf_sig_build :: proc(app: ^App, d: ^Doc, c_box: ^ui.Box, e: ^Editor_Draw) {
-	if app.lpf.comp.open { return }
+	if app.lpf.comp.open do return
 	sig := &app.lpf.sig
 	if !sig.open || sig.doc_id != d.id || sig.label == "" || d.version == nil { return }
 	if ui.key_press(.Escape) { lpf_sig_clear(&app.lpf); return }
@@ -528,7 +528,7 @@ lpf_location_selection :: proc(app: ^App, d: ^Doc) -> (refs: bool, count: int, s
 @(private = "file")
 lpf_location_keys :: proc(app: ^App, d: ^Doc) -> bool {
 	refs, count, selection := lpf_location_selection(app, d)
-	if count == 0 { return false }
+	if count == 0 do return false
 	switch {
 	case ui.key_press(.Escape):
 		lpf_symbols_clear(&app.lpf)
@@ -685,12 +685,12 @@ lpf_result_row :: proc(id, icon, title, detail: string, selected: bool, mono: fo
 	accent := ui.color("accent")
 	bg     := accent
 	bg.a   *= 0.16
-	ui.next({width = ui.fill(), height = ui.px(math.round(em * 1.8)), bg = bg, radius = 0, axis = .X, cross = .Center})
+	ui.next({width = ui.fill(), height = ui.px(math.round(em * 1.8)), .bg, radius = 0, axis = .X, cross = .Center})
 	flags := ui.Box_Flags {.Clickable, .Clip, .Draw_Hot_Effects}
 	if selected { flags += { .Draw_Background } }
 	row     := ui.build_box(flags, id)
 	clicked := ui.signal(row).clicked
-	if ui.a11y_wanted() { ui.a11y_set(row, { role = .List_Box_Option, name = title, description = detail, selected = selected }) }
+	if ui.a11y_wanted() { ui.a11y_set(row, { role = .List_Box_Option, name = title, description = detail, .selected }) }
 	if ui.parent(row) {
 		ui.next({width = ui.px(max(2, em * 0.15)), height = ui.pct(1), bg = accent})
 		ui.build_box(selected ?ui.Box_Flags {.Draw_Background}: {}, "###selection")
@@ -710,11 +710,11 @@ lpf_result_row :: proc(id, icon, title, detail: string, selected: bool, mono: fo
 
 // Helper wrapping doc_apply so every edit also pushes an incremental LPF Doc_Edit diff.
 doc_apply_and_notify :: proc(app: ^App, d: ^Doc, edits: []text.Edit, kind: Edit_Kind) -> bool {
-	if !doc_writable(d) || len(edits) == 0 { return false }
+	if !doc_writable(d) || len(edits) == 0 do return false
 	old_v := text.retain(d.version)
 	defer text.release(old_v)
 	old_rev := d.revision
-	if !doc_apply(d, edits, kind) { return false }
+	if !doc_apply(d, edits, kind) do return false
 	lpf_doc_edit(app, d, old_v, old_rev, edits)
 	doc_changed_local(app, d)
 	return true

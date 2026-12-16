@@ -21,7 +21,7 @@ Action_Transaction_Test_File :: struct {
 
 @(private = "file")
 action_transaction_test_file_release :: proc(work: ^Action_Transaction_Test_File) {
-	if work.refs.sub(1, .Acq_Rel) > 1 { return }
+	if work.refs.sub(1, .Acq_Rel) > 1 do return
 	lpf_action_file_release(work.file)
 	text.release(work.candidate)
 	memory.free(work, os.heap_allocator())
@@ -30,7 +30,7 @@ action_transaction_test_file_release :: proc(work: ^Action_Transaction_Test_File
 @(private = "file")
 action_transaction_test_prepare :: proc(t: ^testing.T, app: ^App, closed_path, replacement: string) -> (^Lpf_Action_File, ^text.Version) {
 	work, _ := memory.new(Action_Transaction_Test_File, os.heap_allocator())
-	if work == nil { return nil, nil }
+	if work == nil do return nil, nil
 	work.path        = closed_path
 	work.replacement = replacement
 	work.refs.store(2, .Relaxed)
@@ -40,7 +40,7 @@ action_transaction_test_prepare :: proc(t: ^testing.T, app: ^App, closed_path, r
 			defer action_transaction_test_file_release(work)
 			root := lpf_project_canonical(path.parent(work.path))
 			work.file, work.error = lpf_action_file_load(root, path.base_name(work.path), 1024)
-			if work.error != .None { return }
+			if work.error != .None do return
 			work.candidate = text.from_text(work.replacement)
 			work.error     = lpf_action_file_prepare(work.file, work.candidate)
 		}, work) {
@@ -48,7 +48,7 @@ action_transaction_test_prepare :: proc(t: ^testing.T, app: ^App, closed_path, r
 		return nil, nil
 	}
 	if !testing.expect(t, tasks.wait_rest(&app.io, 5 * time.Second), "prepare the file without a tab") { return nil, nil }
-	if !testing.expect_value(t, work.error, .None) { return nil, nil }
+	if !testing.expect_value(t, work.error, .None) do return nil, nil
 	file, candidate := work.file, work.candidate
 	work.file, work.candidate = nil, nil
 	return file, candidate
@@ -66,7 +66,7 @@ action_transaction_test_reply :: proc(t: ^testing.T, app: ^App, closed_paths: []
 	for closed_path, i in closed_paths {
 		file, candidate := action_transaction_test_prepare(t, app, closed_path, replacement)
 		if file == nil { lpf_action_drop_reply(reply, 0); return nil }
-		previews[i] = {input = {file = file, source = file.source}, candidate = candidate}
+		previews[i] = {input = {.file, source = file.source}, .candidate}
 	}
 
 	if mixed { previews[len(closed_paths)] = { input = ticket.origin, candidate = text.from_text(replacement), selection = doc_primary(d) } }
@@ -94,7 +94,7 @@ lpf_action_transaction_mixed_history :: proc(t: ^testing.T) {
 	session.wait_until(s, app, doc_ready, "the origin is ready")
 	d     := current_doc(app)
 	reply := action_transaction_test_reply(t, app, {closed}, true)
-	if reply == nil { return }
+	if reply == nil do return
 	defer lpf_action_drop_reply(reply, 0)
 	action_transaction_test_disk(t, closed, "old\r\n")
 	if !testing.expect(t, lpf_action_commit(app, reply), "start a mixed commit") { return }
@@ -131,7 +131,7 @@ lpf_action_transaction_restores_after_open_edit :: proc(t: ^testing.T) {
 	session.wait_until(s, app, doc_ready, "the origin is ready")
 	d     := current_doc(app)
 	reply := action_transaction_test_reply(t, app, {closed}, true)
-	if reply == nil { return }
+	if reply == nil do return
 	defer lpf_action_drop_reply(reply, 0)
 	if !testing.expect(t, lpf_action_commit(app, reply), "start the disk transition") { return }
 	if !testing.expect(t, tasks.wait_rest(&app.io, 5 * time.Second), "finish the disk write before handling the reply") { return }
@@ -152,7 +152,7 @@ lpf_action_transaction_entry_changed_before_publication :: proc(t: ^testing.T) {
 	d := current_doc(app)
 	app.lpf.entry.active, app.lpf.entry.requested = d.id, d.id
 	reply := action_transaction_test_reply(t, app, {closed}, true)
-	if reply == nil { return }
+	if reply == nil do return
 	defer lpf_action_drop_reply(reply, 0)
 	if !testing.expect(t, lpf_action_commit(app, reply), "start the disk transition") { return }
 	if !testing.expect(t, tasks.wait_rest(&app.io, 5 * time.Second), "finish the disk write before clearing the entry") { return }
@@ -171,7 +171,7 @@ lpf_action_transaction_opens_restored_file :: proc(t: ^testing.T) {
 	session.wait_until(s, app, doc_ready, "the origin is ready")
 	origin := current_doc(app)
 	reply  := action_transaction_test_reply(t, app, {closed}, true)
-	if reply == nil { return }
+	if reply == nil do return
 	defer lpf_action_drop_reply(reply, 0)
 	if !testing.expect(t, lpf_action_commit(app, reply), "start the disk transition") { return }
 	if !testing.expect(t, tasks.wait_rest(&app.io, 5 * time.Second), "finish the disk write before handling the reply") { return }
@@ -194,7 +194,7 @@ lpf_action_transaction_closed_only_history :: proc(t: ^testing.T) {
 	d        := current_doc(app)
 	revision := d.revision
 	reply    := action_transaction_test_reply(t, app, {closed}, false)
-	if reply == nil { return }
+	if reply == nil do return
 	defer lpf_action_drop_reply(reply, 0)
 	if !testing.expect(t, lpf_action_commit(app, reply), "start a change with no open targets") { return }
 	action_transaction_test_wait(s, app)
@@ -221,13 +221,13 @@ lpf_action_transaction_shutdown_restores_unpublished_files :: proc(t: ^testing.T
 	open   := write_file(t, "open.fm", transmute([]u8) string("old\n"))
 	closed := write_file(t, "closed.fm", transmute([]u8) string("old\n"))
 	app    := app_open({paths = {{path = open}}, headless = true, size = {900, 640}})
-	if !testing.expect(t, app != nil, "open headless Plume") { return }
+	if !testing.expect(t, app != nil, "open headless Plume") do return
 	defer if app != nil { app_close(app) }
 	if !testing.expect(t, tasks.wait_rest(&app.io, 5 * time.Second), "finish reading the origin") { return }
 	app_step(app)
-	if !testing.expect(t, doc_ready(nil, app), "publish the origin") { return }
+	if !testing.expect(t, doc_ready(nil, app), "publish the origin") do return
 	reply := action_transaction_test_reply(t, app, {closed}, true)
-	if reply == nil { return }
+	if reply == nil do return
 	defer lpf_action_drop_reply(reply, 0)
 	if !testing.expect(t, lpf_action_commit(app, reply), "start the disk transition") { return }
 	if !testing.expect(t, tasks.wait_rest(&app.io, 5 * time.Second), "finish the disk write before handling the reply") { return }
@@ -249,16 +249,16 @@ lpf_action_transaction_successive_history :: proc(t: ^testing.T) {
 
 	for replacement in ([]string { "B\n", "C\n" }) {
 		reply := action_transaction_test_reply(t, app, files, true, replacement)
-		if reply == nil { return }
+		if reply == nil do return
 		ok := lpf_action_commit(app, reply)
 		lpf_action_drop_reply(reply, 0)
-		if !testing.expect(t, ok, "apply the next change to the same files") { return }
+		if !testing.expect(t, ok, "apply the next change to the same files") do return
 		action_transaction_test_wait(s, app)
 
 		for file in files { action_transaction_test_disk(t, file, replacement) }
 	}
 
-	if !testing.expect_value(t, d.undo.count, 2) { return }
+	if !testing.expect_value(t, d.undo.count, 2) do return
 	first_b := d.undo.data[d.undo.count - 2].workspace.disk_versions[0].after.identity
 
 	for expected, i in ([]string { "B\n", "A\n", "B\n", "C\n" }) {
@@ -286,7 +286,7 @@ lpf_action_transaction_same_bytes_external_replacement :: proc(t: ^testing.T) {
 
 	for replacement, i in ([]string { "B\n", "C\n" }) {
 		reply := action_transaction_test_reply(t, app, {closed}, true, replacement)
-		if reply == nil { return }
+		if reply == nil do return
 		ok := lpf_action_commit(app, reply)
 		lpf_action_drop_reply(reply, 0)
 		if !testing.expect(t, ok, "commit an action from a fresh disk snapshot") { return }
@@ -294,7 +294,7 @@ lpf_action_transaction_same_bytes_external_replacement :: proc(t: ^testing.T) {
 		action_transaction_test_disk(t, closed, replacement)
 		if i == 0 {
 			identity := lpf_action_file_identity(closed)
-			if !testing.expect_value(t, os.rename(external, closed), .None) { return }
+			if !testing.expect_value(t, os.rename(external, closed), .None) do return
 			testing.expect(t, lpf_action_file_identity(closed) != identity, "the external replacement has a different identity")
 		}
 	}

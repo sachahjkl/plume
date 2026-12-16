@@ -20,8 +20,8 @@ Scheme :: struct {
 	dark, light: Scheme_Colors,
 }
 
-SCHEME_IDS    := [7]string {"theme", "plume", "ink", "harbour", "orchard", "ember", "contrast"}
-SCHEME_LABELS := [7]string {"Theme", "Plume", "Ink", "Harbour", "Orchard", "Ember", "High contrast"}
+SCHEME_IDS    := ["theme", "plume", "ink", "harbour", "orchard", "ember", "contrast"]
+SCHEME_LABELS := ["Theme", "Plume", "Ink", "Harbour", "Orchard", "Ember", "High contrast"]
 
 SCHEMES := [6]Scheme {
 	{id = "plume", label = "Plume",
@@ -91,7 +91,7 @@ Palette :: struct {
 
 // The palette of the scheme "id" in the theme shown (light or dark). An unknown id is the first scheme.
 palette_of :: proc(id: string, light: bool) -> (p: Palette) {
-	if id == "theme" { return palette_of_theme() }
+	if id == "theme" do return palette_of_theme()
 	s := &SCHEMES[0]
 
 	for &x in SCHEMES { if x.id == id { s = &x } }

@@ -60,7 +60,7 @@ lpf_action_file_retain :: proc(file: ^Lpf_Action_File) -> ^Lpf_Action_File {
 }
 
 lpf_action_file_release :: proc(file: ^Lpf_Action_File) {
-	if file == nil || file.refs.sub(1, .Acq_Rel) > 1 { return }
+	if file == nil || file.refs.sub(1, .Acq_Rel) > 1 do return
 	a := os.heap_allocator()
 	text.release(file.source)
 	memory.free(file.path, a)
@@ -92,12 +92,12 @@ lpf_action_file_name :: proc(root, relative: string) -> string {
 		start = end + 1
 	}
 
-	if lpf_project_canonical(root) != root { return "" }
+	if lpf_project_canonical(root) != root do return ""
 	normalized := relative
 	if os.Path_Separator == '\\' {
 		normalized = strings.replace_all(relative, "\\", "/", context.temp_allocator) or_else ""
 	}
-	if normalized == "" { return "" }
+	if normalized == "" do return ""
 	return fsx.path_join(root, normalized, '/')
 }
 
@@ -105,9 +105,9 @@ lpf_action_file_name :: proc(root, relative: string) -> string {
 lpf_action_file_path :: proc(root, relative: string, allocator: Allocator = context.temp_allocator) -> string {
 	trame_base.blocking("lpf_action_file_path", #location())
 	path := lpf_action_file_name(root, relative)
-	if path == "" { return "" }
+	if path == "" do return ""
 	disk, err := lpf_action_disk_open(path, len(root))
-	if err != .None { return "" }
+	if err != .None do return ""
 	defer lpf_action_disk_close(&disk)
 	return path_clean(path, allocator)
 }
@@ -115,19 +115,17 @@ lpf_action_file_path :: proc(root, relative: string, allocator: Allocator = cont
 // Synchronous worker only. The caller receives one reference on success.
 lpf_action_file_load :: proc(root, relative: string, max_bytes: int) -> (^Lpf_Action_File, Lpf_Action_File_Error) {
 	trame_base.blocking("lpf_action_file_load", #location())
-	if max_bytes < 0 { return nil, .Too_Large }
+	if max_bytes < 0 do return nil, .Too_Large
 	path := lpf_action_file_name(root, relative)
-	if path == "" { return nil, .Invalid_Path }
-	disk, err := lpf_action_disk_open(path, len(root))
-	if err != .None { return nil, err }
+	if path == "" do return nil, .Invalid_Path
+	disk := lpf_action_disk_open(path, len(root)) or_return
 	defer lpf_action_disk_close(&disk)
-	heap := os.heap_allocator()
-	bytes, read_err := lpf_action_disk_read(&disk, max_bytes, heap)
-	if read_err != .None { return nil, read_err }
-	kept := false
+	heap  := os.heap_allocator()
+	bytes := lpf_action_disk_read(&disk, max_bytes, heap) or_return
+	kept  := false
 	defer if !kept { memory.free(bytes, heap) }
 	stamp, stamped := lpf_action_file_stamp(path, disk.identity)
-	if !stamped { return nil, .Conflict }
+	if !stamped do return nil, .Conflict
 
 	a := context.temp_allocator
 	mixed: bool
@@ -138,14 +136,14 @@ lpf_action_file_load :: proc(root, relative: string, max_bytes: int) -> (^Lpf_Ac
 	defer if !kept { text.release(source) }
 	joined         := text.whole_text(source, text.ending_text(ending), a)
 	encoded, exact := text.encode(joined, encoding, a)
-	if !exact || string(encoded) != string(bytes) { return nil, .Not_Text }
+	if !exact || string(encoded) != string(bytes) do return nil, .Not_Text
 
 	file, alloc_err := memory.new(Lpf_Action_File, heap)
-	if alloc_err != .None { return nil, .IO }
+	if alloc_err != .None do return nil, .IO
 	path_copy := path_clean(path, heap)
 	if path_copy == "" { memory.free(file, heap); return nil, .IO }
-	file^ = {path = path_copy, source = source, identity = disk.identity, stamp = stamp, parent = disk.parent,
-		before = bytes, encoding = encoding, ending = ending, max_bytes = max_bytes, root_len = len(root)}
+	file^ = {path = path_copy, .source, identity = disk.identity, .stamp, parent = disk.parent,
+		before = bytes, .encoding, .ending, .max_bytes, root_len = len(root)}
 	file.refs.store(1, .Relaxed)
 	kept = true
 	return file, .None
@@ -154,20 +152,20 @@ lpf_action_file_load :: proc(root, relative: string, max_bytes: int) -> (^Lpf_Ac
 // Worker only. The candidate is borrowed; the file keeps only its encoded bytes.
 lpf_action_file_prepare :: proc(file: ^Lpf_Action_File, candidate: ^text.Version) -> Lpf_Action_File_Error {
 	trame_base.blocking("lpf_action_file_prepare", #location())
-	if file == nil || candidate == nil || file.prepared { return .Bad_State }
-	if candidate.bytes / 2 > file.max_bytes { return .Too_Large }
+	if file == nil || candidate == nil || file.prepared do return .Bad_State
+	if candidate.bytes / 2 > file.max_bytes do return .Too_Large
 	a  := context.temp_allocator
 	lf := text.whole_text(candidate, "\n", a)
 	if !utf8.is_valid_string(string(lf)) || strings.index_byte(string(lf), 0) >= 0 { return .Not_Text }
 	joined := lf
 	if file.ending != .Lf { joined = text.whole_text(candidate, text.ending_text(file.ending), a) }
 	encoded, exact := text.encode(joined, file.encoding, a)
-	if !exact { return .Not_Text }
-	if len(encoded) > file.max_bytes { return .Too_Large }
+	if !exact do return .Not_Text
+	if len(encoded) > file.max_bytes do return .Too_Large
 	decoded, _, _, err := text.decode(encoded, a)
-	if err != .None || decoded != string(lf) { return .Not_Text }
+	if err != .None || decoded != string(lf) do return .Not_Text
 	bytes, alloc_err := memory.make_slice(u8, len(encoded), os.heap_allocator())
-	if alloc_err != .None { return .IO }
+	if alloc_err != .None do return .IO
 	copy(bytes, encoded)
 	file.after, file.prepared = bytes, true
 	return .None
@@ -189,7 +187,7 @@ lpf_action_files_transition :: proc(files: []^Lpf_Action_File, forward: bool,
 	trame_base.blocking("lpf_action_files_transition", #location())
 	if len(versions) != 0 && len(versions) != len(files) { return { .Bad_State, -1, false } }
 	steps, alloc_err := memory.make_slice(Lpf_Action_File_Step, len(files), context.temp_allocator)
-	if alloc_err != .None { return { .IO, -1, false } }
+	if alloc_err != .None do return { .IO, -1, false }
 	defer {
 		for &step in steps { if step.opened { lpf_action_disk_close(&step.disk) } }
 	}
@@ -216,7 +214,7 @@ lpf_action_files_transition :: proc(files: []^Lpf_Action_File, forward: bool,
 		}
 
 		disk, err := lpf_action_disk_open(file.path, file.root_len)
-		if err != .None { return { err, index, false } }
+		if err != .None do return { err, index, false }
 		step.disk, step.opened  = disk, true
 		current_stamp, stamped := lpf_action_file_stamp(file.path, identity)
 		if disk.identity != identity || disk.parent != file.parent || !stamped || current_stamp != stamp ||
@@ -225,7 +223,7 @@ lpf_action_files_transition :: proc(files: []^Lpf_Action_File, forward: bool,
 	}
 
 	for &step, index in steps {
-		if string(step.expected) == string(step.output) { continue }
+		if string(step.expected) == string(step.output) do continue
 		if !lpf_action_disk_stage(&step.disk, step.output) { return { .IO, index, false } }
 	}
 
@@ -234,13 +232,13 @@ lpf_action_files_transition :: proc(files: []^Lpf_Action_File, forward: bool,
 	}
 
 	for &step, index in steps {
-		if string(step.expected) == string(step.output) { continue }
+		if string(step.expected) == string(step.output) do continue
 		err, published, restore_failed := lpf_action_disk_publish(&step.disk, step.expected, step.output)
 		step.published = published
-		if err == .None { continue }
+		if err == .None do continue
 		if restore_failed { files[index].broken = true }
 		unrestored := lpf_action_files_rollback(files, steps[:index + 1])
-		if !restore_failed && unrestored >= 0 { return { err, unrestored, true } }
+		if !restore_failed && unrestored >= 0 do return { err, unrestored, true }
 		return {err, index, restore_failed}
 	}
 
@@ -274,7 +272,7 @@ lpf_action_files_rollback :: proc(files: []^Lpf_Action_File, steps: []Lpf_Action
 
 	for i := len(steps) - 1; i >= 0; i -= 1 {
 		step := &steps[i]
-		if !step.published { continue }
+		if !step.published do continue
 		restored       := lpf_action_disk_restore(&step.disk, step.expected, step.output)
 		stamp, stamped := lpf_action_file_stamp(files[i].path, step.disk.identity)
 		if restored && stamped {

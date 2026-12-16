@@ -26,28 +26,28 @@ lpf_controls_destroy :: proc(f: ^Lpf_Controls) {
 }
 
 lpf_update_status :: proc(l: ^Lpf_Client, stats: Lpf_Telemetry) {
-	if l.catalog == nil { return }
+	if l.catalog == nil do return
 	rows := collections.to_slice(&l.catalog.rows)
 
 	for row, i in rows {
-		if row.binary != stats.provider_path { continue }
+		if row.binary != stats.provider_path do continue
 		rows[i].stats = stats
 		rows[i].stats.provider_path = row.binary
 	}
 }
 
 lpf_current_stats :: proc(app: ^App) -> Lpf_Telemetry {
-	if app.lpf.catalog == nil { return app.lpf.stats }
-	if app.lpf.catalog.generation != app.lpf.generation { return {} }
+	if app.lpf.catalog == nil do return app.lpf.stats
+	if app.lpf.catalog.generation != app.lpf.generation do return {}
 	d := current_doc(app)
-	if d == nil { return {} }
+	if d == nil do return {}
 	if d.lpf_generation != app.lpf.generation {
 		d.lpf_generation  = app.lpf.generation
 		d.lpf_association = nil
 		ext := filepath.extension(d.path != "" ?d.path: d.title)
 		if len(ext) > 1 { d.lpf_association = lpf_lookup(app.lpf.catalog, ext[1:]) }
 	}
-	if d.lpf_association == nil { return {} }
+	if d.lpf_association == nil do return {}
 	stats := d.lpf_association.stats
 	stats.diag_count = d.lpf_count
 	return stats
@@ -71,7 +71,7 @@ lpf_save_rule :: proc(app: ^App, ext, rule: string) {
 
 lpf_status :: proc(row: Lpf_Association) -> (label, icon: string, colour: ui.Color) {
 	weak := ui.color("weak text")
-	if row.disabled { return tr("Disabled"), lucide.BAN, weak }
+	if row.disabled do return tr("Disabled"), lucide.BAN, weak
 	if row.error != "" { return tr("Failed"), lucide.ALERT_CIRCLE, ui.color("bad text") }
 	switch row.stats.state {
 	case .Stopped: return tr("Idle"), lucide.CIRCLE, weak
@@ -198,7 +198,7 @@ lpf_provider_menu :: proc(app: ^App, row: Lpf_Association, key: ui.Key) {
 		ui.menu_item(tr("Restart provider"), icon = lucide.REFRESH_CW, icon_font = ui.lucide_icons()).clicked {
 			lpf_actions_cancel(app)
 			path, _ := strings.clone(row.binary, os.heap_allocator())
-			lpf_enqueue(app, {kind = .Restart_Provider, path = path})
+			lpf_enqueue(app, {kind = .Restart_Provider, .path})
 		}
 	}
 }
@@ -250,7 +250,7 @@ lpf_draft_field :: proc(id, name, hint: string, value: ^ui.Line_Edit, focus: boo
 	if ui.column(id = fmt.temp("{}_field", id)) {
 		if ui.tags("weak") { ui.label(name) }
 		ui.next({width = ui.fill()})
-		ui.a11y({name = name})
+		ui.a11y({.name})
 		if focus { ui.set_focus(ui.key_from_string(ui.parent_box().key, id)) }
 		return ui.line_edit(id, value, {placeholder = hint, placeholder_focused = true}).committed
 	}

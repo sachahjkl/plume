@@ -145,7 +145,7 @@ shells_follow :: proc(app: ^App) {
 		s.close_due = nil
 
 		for sh, i in collections.to_slice(&s.list) {
-			if sh != closing { continue }
+			if sh != closing do continue
 			active := s.active == i
 			collections.ordered_remove(&s.list, i)
 			shell_free(sh)
@@ -206,10 +206,10 @@ shell_open :: proc(app: ^App, title: string, command: []string, dir: string, env
 	sh, _     := memory.new(Shell, heap)
 	title_copy, _ := strings.clone(title, heap)
 	dir_copy, _   := strings.clone(dir, heap)
-	sh^        = {app = app, id = s.last_id, title = title_copy, dir = dir_copy, recipe = recipe}
+	sh^        = {.app, id = s.last_id, title = title_copy, dir = dir_copy, .recipe}
 	es        := &app.settings.editor
 	sh.colours = shell_colours(palette_of(es.scheme, app.theme_shown.light))
-	sh.t = terminal.start(&app.main.state, {command = command, dir = dir, env = env, user = sh, colours = sh.colours,
+	sh.t = terminal.start(&app.main.state, {.command, .dir, .env, user = sh, colours = sh.colours,
 			on_exit = proc(user: rawptr, code: int) { shell_exited((^Shell)(user), code) },
 			on_fail = proc(user: rawptr, why: string) { say((^Shell)(user).app, "{}", why) } })
 	ui.zoom_zone_set(&terminal.view(sh.t).zone, ui.zoom_zone_value(&app.zone))
@@ -221,9 +221,9 @@ shell_open :: proc(app: ^App, title: string, command: []string, dir: string, env
 }
 
 @(private = "file")
-shells_view :: proc(v: ^ui.View, app: ^App) {
+shells_view :: proc(_: ^ui.View, app: ^App) {
 	s := &app.shells
-	if s.list.count == 0 { return }
+	if s.list.count == 0 do return
 	labels, _ := memory.make_slice(string, s.list.count, context.temp_allocator)
 
 	for sh, i in collections.to_slice(&s.list) { labels[i] = sh.title }
@@ -333,7 +333,7 @@ shell_controls :: proc(app: ^App, sh: ^Shell) {
 			ui.label(fmt.temp("{}###terminal_active_state", label))
 		}
 	}
-	if !sh.recipe { return }
+	if !sh.recipe do return
 	o := ui.Button_Options {size = .Small, height = em * 1.6, width = ui.px(em * 1.6),
 		icon_font = ui.lucide_icons()}
 	if state == .Running {
@@ -390,7 +390,7 @@ shells_build_end :: proc(app: ^App) {
 // terminals first.
 shells_input :: proc(app: ^App, st: ^ui.State, events: []platform.Event) -> []platform.Event {
 	s := &app.shells
-	if s.list.count == 0 { return events }
+	if s.list.count == 0 do return events
 	for_shells := collections.array_make(platform.Event, len(events), context.temp_allocator)
 	for_plume  := collections.array_make(platform.Event, len(events), context.temp_allocator)
 
@@ -416,7 +416,7 @@ command_has_chord :: proc(km: ^ui.Keymap, c: ui.Command, key: platform.Key, mods
 		}
 	}
 
-	for k in c.keys { if k.key == key && k.mods == mods { return true } }
+	for k in c.keys { if k.key == key && k.mods == mods do return true }
 
 	return false
 }
@@ -428,19 +428,19 @@ command_has_chord :: proc(km: ^ui.Keymap, c: ui.Command, key: platform.Key, mods
 // Bare Ctrl with a letter stays the shell's (Ctrl+C, Ctrl+P, Ctrl+N, Ctrl+R, Ctrl+W, Ctrl+U).
 @(private = "file")
 plume_key :: proc(app: ^App, e: platform.Event) -> bool {
-	if e.mods >= { .Ctrl, .Shift } && (e.key == .C || e.key == .V) { return false }
+	if e.mods >= { .Ctrl, .Shift } && (e.key == .C || e.key == .V) do return false
 
 	for a in ([4]Action { .Toggle_Terminal, .Focus_Terminal, .Focus_Editor, .New_Terminal }) {
-		if command_has_chord(&app.keymap, ACTIONS[a], e.key, e.mods) { return true }
+		if command_has_chord(&app.keymap, ACTIONS[a], e.key, e.mods) do return true
 	}
 
 	function := e.key >= .F1 && e.key <= .F12
-	if !function && !(e.mods >= { .Ctrl, .Shift }) { return false }
+	if !function && !(e.mods >= { .Ctrl, .Shift }) do return false
 	if e.mods >= { .Ctrl, .Shift } && command_has_chord(nil, ui.palette_command(), e.key, e.mods) { return true }
 
 	for a in Action {
-		if ACTIONS[a].scope != .Window { continue }
-		if command_has_chord(&app.keymap, ACTIONS[a], e.key, e.mods) { return true }
+		if ACTIONS[a].scope != .Window do continue
+		if command_has_chord(&app.keymap, ACTIONS[a], e.key, e.mods) do return true
 	}
 
 	return false
@@ -462,7 +462,7 @@ place_click :: proc(app: ^App, t: ^terminal.Terminal, at: [2]f32) -> bool {
 	}
 
 	for p in places_in_row(row) {
-		if byte_at < p.from || byte_at >= p.to { continue }
+		if byte_at < p.from || byte_at >= p.to do continue
 		sh := shell_of(app, t)
 		open_request(app, {path = place_path(sh != nil ?sh.dir: app.folder, p.path), line = p.line, col = max(p.col, 1)})
 		return true
@@ -474,7 +474,7 @@ place_click :: proc(app: ^App, t: ^terminal.Terminal, at: [2]f32) -> bool {
 
 @(private = "file")
 shell_of :: proc(app: ^App, t: ^terminal.Terminal) -> ^Shell {
-	for sh in collections.to_slice(&app.shells.list) { if sh.t == t { return sh } }
+	for sh in collections.to_slice(&app.shells.list) { if sh.t == t do return sh }
 
 	return nil
 }
@@ -482,7 +482,7 @@ shell_of :: proc(app: ^App, t: ^terminal.Terminal) -> ^Shell {
 // A path of a row made absolute from the folder its command ran in (temporary memory).
 @(private = "file")
 place_path :: proc(dir, p: string) -> string {
-	if filepath.is_absolute(p) || dir == "" { return path_clean(p) }
+	if filepath.is_absolute(p) || dir == "" do return path_clean(p)
 	return path_join([]string {dir, p})
 }
 
@@ -493,14 +493,14 @@ place_path :: proc(dir, p: string) -> string {
 recipe_run :: proc(app: ^App, name: string) {
 	s := &app.shells
 	i := recipe_index(collections.to_slice(&s.recipes), name)
-	if i < 0 { return }
+	if i < 0 do return
 	r    := collections.to_slice(&s.recipes)[i]
 	heap := os.heap_allocator()
 	memory.free(s.last, heap)
 	s.last, _ = strings.clone(name, heap)
 
 	for sh, k in collections.to_slice(&s.list) {
-		if !sh.recipe || sh.title != r.name { continue }
+		if !sh.recipe || sh.title != r.name do continue
 		if s.close_due == sh { s.close_due = nil }
 		collections.ordered_remove(&s.list, k)
 		collections.append(&s.retired, sh)
@@ -530,7 +530,7 @@ recipe_rerun :: proc(app: ^App) {
 }
 
 @(private = "file")
-recipes_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palette_Question) {
+recipes_read :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palette_Question) {
 	app := (^App)(src.user)
 	a: ui.Palette_Answer
 	al     := ui.palette_answer_allocator(&a)
@@ -539,7 +539,7 @@ recipes_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Pale
 
 	for r in collections.to_slice(&app.shells.recipes) {
 		detail := r.words != "" ?fmt.temp("{} · {}", r.words, ORIGIN[r.origin]): ORIGIN[r.origin]
-		collections.append(&items, ui.palette_item_clone({id = r.name, title = r.name, detail = detail, icon = lucide.PLAY}, al))
+		collections.append(&items, ui.palette_item_clone({id = r.name, title = r.name, .detail, icon = lucide.PLAY}, al))
 	}
 
 	for pr in collections.to_slice(&app.shells.problems) {
@@ -551,21 +551,21 @@ recipes_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Pale
 }
 
 @(private = "file")
-recipes_act :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, c: ui.Palette_Choice) {
+recipes_act :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, c: ui.Palette_Choice) {
 	if c.id != "" { recipe_run((^App)(src.user), c.id) }
 }
 
 // The folder changed: its recipes are read again, never before the first frame (src/md/features/opening.md).
 recipes_follow :: proc(app: ^App) {
 	s := &app.shells
-	if app.phases[.First_Frame] == 0 || app.folder == s.read_for { return }
+	if app.phases[.First_Frame] == 0 || app.folder == s.read_for do return
 	heap := os.heap_allocator()
 	memory.free(s.read_for, heap)
 	s.read_for, _ = strings.clone(app.folder, heap)
 	s.reading    += 1
 	j, _         := memory.new(Recipes_Job, heap)
 	folder_copy, _ := strings.clone(app.folder, heap)
-	j^      = {app = app, folder = folder_copy, serial = s.reading}
+	j^      = {.app, folder = folder_copy, serial = s.reading}
 	j.arena = memory.growing_arena_make(heap)
 	if !tasks.add(&app.pool, recipes_job_run, j) { recipes_job_free(j) }
 }
@@ -599,7 +599,7 @@ recipes_job_run :: proc(data: rawptr) {
 		for n in names {
 			path := path_join([]string {folder, n})
 			data, read_ok := fsx.read_all(path, al)
-			if read_ok { return string(data), true }
+			if read_ok do return string(data), true
 		}
 
 		return
@@ -659,13 +659,13 @@ recipes_job_done :: proc(data: rawptr, _: u64) {
 @(private = "file")
 shell_exited :: proc(sh: ^Shell, code: int) {
 	app := sh.app
-	if !sh.recipe || sh.id != app.shells.last_run { return }
+	if !sh.recipe || sh.id != app.shells.last_run do return
 	heap         := os.heap_allocator()
 	j, _         := memory.new(Places_Job, heap)
 	text_copy, _ := strings.clone(terminal.text(sh.t), heap)
 	dir_copy, _  := strings.clone(sh.dir, heap)
 	name_copy, _ := strings.clone(sh.title, heap)
-	j^      = {app = app, id = sh.id, text = text_copy, dir = dir_copy, code = code, name = name_copy, stopped = sh.stop_asked}
+	j^      = {.app, id = sh.id, text = text_copy, dir = dir_copy, .code, name = name_copy, stopped = sh.stop_asked}
 	j.arena = memory.growing_arena_make(heap)
 	// (the finders' patterns, for the worker to compile: a regular expression is not shared between threads)
 	finders     := collections.to_slice(&app.shells.finders)
@@ -729,13 +729,13 @@ places_job_run :: proc(data: rawptr) {
 	for row, k in rows {
 		for p in places_in_row_with(row, ready) {
 			path := place_path(j.dir, p.path)
-			if !os.exists(path) { continue } // (a name that is no file of this machine is no place)
+			if !os.exists(path) do continue // (a name that is no file of this machine is no place)
 			// (the indented rows under it: the compiler's code and caret, a few at most)
 			detail := strings.builder_make(0, context.temp_allocator)
 
 			for n in k + 1..<min(k + 1 + PLACE_DETAIL_ROWS, len(rows)) {
 				r := rows[n]
-				if r == "" || (r[0] != ' ' && r[0] != '\t') { break }
+				if r == "" || (r[0] != ' ' && r[0] != '\t') do break
 				if len(strings.to_string(&detail)) > 0 { strings.builder_write_byte(&detail, '\n') }
 				strings.builder_write_string(&detail, strings.trim_right_space(r))
 			}
@@ -802,7 +802,7 @@ places_job_done :: proc(data: rawptr, _: u64) {
 place_step :: proc(app: ^App, back: bool) {
 	s := &app.shells
 	n := s.places.count
-	if n == 0 { return }
+	if n == 0 do return
 	s.place_at = back ? (s.place_at <= 0 ?n - 1: s.place_at - 1): (s.place_at + 1) % n
 	p         := collections.to_slice(&s.places)[s.place_at]
 	open_request(app, {path = p.path, line = p.line, col = max(p.col, 1)})

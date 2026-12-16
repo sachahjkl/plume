@@ -9,11 +9,11 @@ session :: #import "trame:testkit/session"
 markdown_layout_switch_selects_each_mode :: proc(t: ^testing.T) {
 	prose  := strings.repeat("## Heading\n\nSome text.\n\n", 50, context.temp_allocator) or_else ""
 	path   := write_file(t, "layout.md", transmute([]u8) prose)
-	s, app := start(t, []Open_Request {{path = path}}, {700, 500})
+	s, app := start(t, []Open_Request {{.path}}, {700, 500})
 	session.wait_until(s, app, doc_ready, "the Markdown file is ready")
 	d   := current_doc(app)
 	box := ui.box_of(s.state, ui.Key(d.view.box_key))
-	if !testing.expect(t, box != nil, "the source scroll box is visible") { return }
+	if !testing.expect(t, box != nil, "the source scroll box is visible") do return
 	ui.view_jump(box, 320)
 	session.wait_until(s, d, proc(s: ^session.Session, d: ^Doc) -> bool { return d.scroll.y >= 300 },
 		"the source is scrolled")

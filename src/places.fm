@@ -34,7 +34,7 @@ places_in_row :: proc(row: string, allocator: Allocator = context.temp_allocator
 				digits  := rest[len(", line "):]
 				n, used := leading_int(digits)
 				if used > 0 {
-					collections.append(&out, Place {path = path, line = n, kind = .Error, from = i, to = start + q + 1 + len(", line ") + used})
+					collections.append(&out, Place {.path, line = n, kind = .Error, from = i, to = start + q + 1 + len(", line ") + used})
 					return collections.to_slice(&out)
 				}
 			}
@@ -52,7 +52,7 @@ places_in_row :: proc(row: string, allocator: Allocator = context.temp_allocator
 		line, col, stop, ok := numbers_after(row, end)
 		if !ok { i = end; continue }
 		kind, message := kind_after(row[stop:])
-		collections.append(&out, Place {path = path, line = line, col = col, kind = kind, message = message, from = i, to = stop})
+		collections.append(&out, Place {.path, .line, .col, .kind, .message, from = i, to = stop})
 		i = stop
 	}
 
@@ -69,9 +69,9 @@ path_end :: proc(row: string, i: int) -> int {
 	for j < len(row) {
 		c := row[j]
 		if c == ' ' || c == '\t' || c == '"' || c == '\'' || c == ')' || c == ',' { break }
-		if c == '(' { break }
-		if c == ':' && j + 1 < len(row) && is_digit(row[j + 1]) { break }
-		if c == ':' { break }
+		if c == '(' do break
+		if c == ':' && j + 1 < len(row) && is_digit(row[j + 1]) do break
+		if c == ':' do break
 		j += 1
 	}
 
@@ -82,32 +82,32 @@ path_end :: proc(row: string, i: int) -> int {
 @(private = "file")
 path_like :: proc(p: string) -> bool {
 	dot := strings.last_index_byte(p, '.')
-	if dot <= 0 || dot == len(p) - 1 { return false }
+	if dot <= 0 || dot == len(p) - 1 do return false
 	slash := max(strings.last_index_byte(p, '/'), strings.last_index_byte(p, '\\'))
-	if dot < slash { return false }
+	if dot < slash do return false
 	return is_letter(p[dot + 1])
 }
 
 // "(12:5)", "(12,5)", ":12:5", ":12": the line and the column after a path, and where they end.
 @(private = "file")
 numbers_after :: proc(row: string, i: int) -> (line, col, stop: int, ok: bool) {
-	if i >= len(row) { return }
+	if i >= len(row) do return
 	switch row[i] {
 	case '(':
 		n, used := leading_int(row[i + 1:])
-		if used == 0 { return }
+		if used == 0 do return
 		j := i + 1 + used
 		if j < len(row) && (row[j] == ':' || row[j] == ',') {
 			c, cu := leading_int(row[j + 1:])
-			if cu == 0 { return }
+			if cu == 0 do return
 			col = c
 			j  += 1 + cu
 		}
-		if j >= len(row) || row[j] != ')' { return }
+		if j >= len(row) || row[j] != ')' do return
 		return n, col, j + 1, true
 	case ':':
 		n, used := leading_int(row[i + 1:])
-		if used == 0 { return }
+		if used == 0 do return
 		j := i + 1 + used
 		if j + 1 < len(row) && row[j] == ':' && is_digit(row[j + 1]) {
 			c, cu := leading_int(row[j + 1:])
@@ -115,7 +115,7 @@ numbers_after :: proc(row: string, i: int) -> (line, col, stop: int, ok: bool) {
 			j     += 1 + cu
 		}
 		// (a time "12:30:00" has no path; a number glued to letters is no line)
-		if j < len(row) && is_letter(row[j]) { return }
+		if j < len(row) && is_letter(row[j]) do return
 		return n, col, j, true
 	}
 	return
@@ -145,7 +145,7 @@ kind_after :: proc(rest: string) -> (kind: Place_Kind, message: string) {
 leading_int :: proc(s: string) -> (n, used: int) {
 	for used < len(s) && is_digit(s[used]) { used += 1 }
 
-	if used == 0 || used > 9 { return 0, 0 }
+	if used == 0 || used > 9 do return 0, 0
 	v, _ := strconv.parse_int(s[:used])
 	return v, used
 }
@@ -165,9 +165,8 @@ finders_ready :: proc(list: []Finder, allocator: Allocator = context.allocator) 
 	out := collections.array_make(Finder_Ready, len(list), allocator)
 
 	for f in list {
-		re, ok := text.regex_compile(f.source, false, allocator)
-		if !ok { continue }
-		collections.append(&out, Finder_Ready {re = re, roles = f.roles})
+		re := text.regex_compile(f.source, false, allocator) or_continue
+		collections.append(&out, Finder_Ready {.re, roles = f.roles})
 	}
 
 	return collections.to_slice(&out)
@@ -183,15 +182,15 @@ finders_ready_destroy :: proc(list: []Finder_Ready, allocator: Allocator = conte
 places_in_row_with :: proc(row: string, finders: []Finder_Ready, allocator: Allocator = context.temp_allocator) -> []Place {
 	for &f in finders {
 		groups: [text.GROUPS][2]int
-		if !text.regex_find(&f.re, row, 0, &groups, context.temp_allocator) { continue }
+		if !text.regex_find(&f.re, row, 0, &groups, context.temp_allocator) do continue
 		p        := Place {kind = .Error}
 		has_kind := false
 
 		for role, k in f.roles {
 			g := k + 1 // (group 0 is the whole match)
-			if g >= text.GROUPS { break }
+			if g >= text.GROUPS do break
 			lo, hi := groups[g][0], groups[g][1]
-			if lo < 0 || hi < lo || hi > len(row) { continue }
+			if lo < 0 || hi < lo || hi > len(row) do continue
 			v := row[lo:hi]
 			switch role {
 			case .File: p.path = v; p.from = lo; p.to = hi
@@ -204,7 +203,7 @@ places_in_row_with :: proc(row: string, finders: []Finder_Ready, allocator: Allo
 
 		// (no {kind}: what a project's finder finds is a problem; say "note" in the row to make it one)
 		_ = has_kind
-		if p.path == "" || p.line <= 0 { continue }
+		if p.path == "" || p.line <= 0 do continue
 		out, _ := memory.make_slice(Place, 1, allocator)
 		out[0]  = p
 		return out

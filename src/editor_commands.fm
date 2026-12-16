@@ -17,7 +17,7 @@ select_next :: proc(app: ^App, d: ^Doc) {
 	if sel_empty(p) {
 		l      := text.line(d.version, p.head.line)
 		lo, hi := word_at(l, p.head.col)
-		if lo == hi { return }
+		if lo == hi do return
 		sels[d.primary]  = {anchor = {p.head.line, lo}, head = {p.head.line, hi}, cells = -1}
 		app.follow_caret = true
 		return
@@ -37,7 +37,7 @@ select_next :: proc(app: ^App, d: ^Doc) {
 // The next place of a text after a place, around the end (a match spans one line only).
 @(private = "file")
 find_after :: proc(d: ^Doc, needle: string, from: text.Pos) -> (text.Range, bool) {
-	if needle == "" || strings.index_byte(needle, '\n') >= 0 { return {}, false }
+	if needle == "" || strings.index_byte(needle, '\n') >= 0 do return {}, false
 	n    := text.line_count(d.version)
 	sels := collections.to_slice(&d.sels)
 
@@ -45,15 +45,15 @@ find_after :: proc(d: ^Doc, needle: string, from: text.Pos) -> (text.Range, bool
 		line  := (from.line + k) % n
 		l     := text.line(d.version, line)
 		start := k == 0 ?from.col: 0
-		if start > len(l) { continue }
+		if start > len(l) do continue
 		if i := strings.index_string(l[start:], needle); i >= 0 {
 			at := text.Range {{line, start + i}, {line, start + i + len(needle)}}
 
-			for s in sels { if sel_lo(s) == at.from { return {}, false } }
+			for s in sels { if sel_lo(s) == at.from do return {}, false }
 
 			return at, true
 		}
-		if k == n { break }
+		if k == n do break
 	}
 
 	return {}, false
@@ -63,12 +63,12 @@ find_after :: proc(d: ^Doc, needle: string, from: text.Pos) -> (text.Range, bool
 select_all_matches :: proc(app: ^App, d: ^Doc) {
 	p := doc_primary(d)
 	if sel_empty(p) { select_next(app, d); p = doc_primary(d) }
-	if sel_empty(p) || sel_lo(p).line != sel_hi(p).line { return }
+	if sel_empty(p) || sel_lo(p).line != sel_hi(p).line do return
 	transform_ask(app, d, .Matches, needle = text.text_between(d.version, sel_lo(p), sel_hi(p), context.temp_allocator))
 }
 
 // A caret at the end of each line a selection covers.
-split_lines :: proc(app: ^App, d: ^Doc) {
+split_lines :: proc(_: ^App, d: ^Doc) {
 	out := collections.array_make(Sel, 0, context.temp_allocator)
 
 	for s in collections.to_slice(&d.sels) {
@@ -97,9 +97,8 @@ select_line :: proc(app: ^App, d: ^Doc) {
 		lo       := sel_lo(s^)
 		hi       := sel_hi(s^)
 		start    := text.Pos {lo.line, 0}
-		end_line := hi.line
-		if !sel_empty(s^) && hi.col == 0 { end_line = hi.line } else { end_line = hi.line + 1 }
-		end := end_line < n ?text.Pos {end_line, 0}: text.end_pos(d.version)
+		end_line := !sel_empty(s^) && hi.col == 0 ?hi.line: hi.line + 1
+		end      := end_line < n ?text.Pos {end_line, 0}: text.end_pos(d.version)
 		s.anchor, s.head, s.cells = start, end, -1
 	}
 
@@ -170,7 +169,7 @@ duplicate :: proc(app: ^App, d: ^Doc) {
 			collections.append(&edits, text.Edit {sel_hi(s), sel_hi(s), t})
 		}
 	}
-	if !doc_apply(d, collections.to_slice(&edits), .Other) { return }
+	if !doc_apply(d, collections.to_slice(&edits), .Other) do return
 	if whole {
 		// (the carets go down with their lines' copies)
 		collections.clear(&d.sels)
@@ -202,8 +201,8 @@ line_ranges_of :: proc(sels: []Sel) -> [][2]int {
 move_lines :: proc(app: ^App, d: ^Doc, dir: int) {
 	n      := text.line_count(d.version)
 	ranges := line_ranges(d)
-	if dir < 0 && ranges[0][0] == 0 { return }
-	if dir > 0 && ranges[len(ranges) - 1][1] >= n - 1 { return }
+	if dir < 0 && ranges[0][0] == 0 do return
+	if dir > 0 && ranges[len(ranges) - 1][1] >= n - 1 do return
 	edits := collections.array_make(text.Edit, 0, context.temp_allocator)
 
 	for r in ranges {
@@ -223,7 +222,7 @@ move_lines :: proc(app: ^App, d: ^Doc, dir: int) {
 	sels    := collections.to_slice(&d.sels)
 	keep, _ := memory.make_slice(Sel, len(sels), context.temp_allocator)
 	copy(keep, sels)
-	if !doc_apply(d, collections.to_slice(&edits), .Other) { return }
+	if !doc_apply(d, collections.to_slice(&edits), .Other) do return
 	collections.clear(&d.sels)
 
 	for s in keep { collections.append(&d.sels, Sel { anchor = { s.anchor.line + dir, s.anchor.col }, head = { s.head.line + dir, s.head.col }, cells = s.cells }) }
@@ -242,18 +241,18 @@ toggle_comment :: proc(app: ^App, d: ^Doc) {
 
 	for line in lines {
 		l := text.line(d.version, line)
-		if text.blank(l) { continue }
+		if text.blank(l) do continue
 		_, bytes  := text.indent_of(l, d.view.tab)
 		min_indent = min(min_indent, bytes)
 		if !strings.has_prefix(l[bytes:], mark) { all = false }
 	}
 
-	if min_indent == max(int) { return }
+	if min_indent == max(int) do return
 	edits := collections.array_make(text.Edit, 0, context.temp_allocator)
 
 	for line in lines {
 		l := text.line(d.version, line)
-		if text.blank(l) { continue }
+		if text.blank(l) do continue
 		if all {
 			_, bytes := text.indent_of(l, d.view.tab)
 			n        := len(mark)
@@ -269,7 +268,7 @@ toggle_comment :: proc(app: ^App, d: ^Doc) {
 	sels    := collections.to_slice(&d.sels)
 	keep, _ := memory.make_slice(Sel, len(sels), context.temp_allocator)
 	copy(keep, sels)
-	if !doc_apply(d, collections.to_slice(&edits), .Other) { return }
+	if !doc_apply(d, collections.to_slice(&edits), .Other) do return
 	collections.clear(&d.sels)
 
 	for s in keep { collections.append(&d.sels, Sel { anchor = text.clamp_pos(d.version, s.anchor), head = text.clamp_pos(d.version, s.head), cells = -1 }) }
@@ -285,7 +284,7 @@ join_lines :: proc(app: ^App, d: ^Doc) {
 
 	for r in line_ranges(d) {
 		last := r[1] > r[0] ?r[1]: r[0] + 1
-		if last >= n { continue }
+		if last >= n do continue
 
 		for line in r[0]..<last {
 			l      := text.line(d.version, line)
@@ -320,7 +319,7 @@ open_line :: proc(app: ^App, d: ^Doc, above: bool) {
 		}
 	}
 
-	if !doc_apply(d, collections.to_slice(&edits), .Other) { return }
+	if !doc_apply(d, collections.to_slice(&edits), .Other) do return
 	if above {
 		sels := collections.to_slice(&d.sels)
 
@@ -335,7 +334,7 @@ open_line :: proc(app: ^App, d: ^Doc, above: bool) {
 
 go_to_bracket :: proc(app: ^App, d: ^Doc) {
 	_, pair, ok := doc_bracket(d)
-	if !ok { return }
+	if !ok do return
 	navigation_leave(app, d, doc_primary(d))
 	doc_caret(d, pair)
 	app.follow_caret = true
@@ -364,7 +363,7 @@ change_case :: proc(app: ^App, d: ^Doc, upper: bool) {
 
 	keep, _ := memory.make_slice(Sel, len(sels), context.temp_allocator)
 	copy(keep, sels)
-	if !doc_apply(d, collections.to_slice(&edits), .Other) { return }
+	if !doc_apply(d, collections.to_slice(&edits), .Other) do return
 	collections.clear(&d.sels)
 
 	for s in keep { collections.append(&d.sels, Sel { anchor = text.clamp_pos(d.version, s.anchor), head = text.clamp_pos(d.version, s.head), cells = -1 }) }
@@ -374,7 +373,7 @@ change_case :: proc(app: ^App, d: ^Doc, upper: bool) {
 
 // The selected lines sorted (by their text; the whole text with no selection), by a worker.
 sort_lines :: proc(app: ^App, d: ^Doc) {
-	if !doc_writable(d) { return }
+	if !doc_writable(d) do return
 	p := doc_primary(d)
 	first, last := 0, text.line_count(d.version) - 1
 	if !sel_empty(p) {
@@ -385,7 +384,7 @@ sort_lines :: proc(app: ^App, d: ^Doc) {
 }
 
 // The block the caret is in folded (by the nearest line above it that starts a fold), or the fold there opened.
-fold_here :: proc(app: ^App, d: ^Doc, fold: bool) {
+fold_here :: proc(_: ^App, d: ^Doc, fold: bool) {
 	line := doc_primary(d).head.line
 	if !fold {
 		for f, i in collections.to_slice(&d.folds) { if f.line <= line && line <= f.end { collections.ordered_remove(&d.folds, i); d.revision += 1; return } }
@@ -403,7 +402,7 @@ fold_here :: proc(app: ^App, d: ^Doc, fold: bool) {
 }
 
 // Every block of the outermost level folded.
-fold_all :: proc(app: ^App, d: ^Doc) {
+fold_all :: proc(_: ^App, d: ^Doc) {
 	tab := max(d.view.tab, 1)
 	n   := text.line_count(d.version)
 
@@ -423,7 +422,7 @@ folds_open_at :: proc(d: ^Doc, line: int) {
 	kept  := 0
 
 	for f in folds {
-		if line > f.line && line <= f.end { continue }
+		if line > f.line && line <= f.end do continue
 		folds[kept] = f
 		kept       += 1
 	}
@@ -433,10 +432,10 @@ folds_open_at :: proc(d: ^Doc, line: int) {
 
 // The current tab moved to a pane beside the one it is in (a new pane when there is none).
 split_move :: proc(app: ^App, d: ^Doc, side: ui.Dock_Place) {
-	if d == nil { return }
+	if d == nil do return
 	others := 0
 	if leaf := ui.dock_leaf_of(&app.dock, d.id); leaf != ui.DOCK_NONE { others = len(ui.dock_tabs(&app.dock, leaf)) - 1 }
-	if others == 0 { return }
+	if others == 0 do return
 	ui.dock_move(&app.dock, d.id, ui.dock_beside(&app.dock, d.id, side))
 	ui.dock_activate(&app.dock, d.id)
 	focus_editor(app)

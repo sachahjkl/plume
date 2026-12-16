@@ -29,11 +29,11 @@ lpf_actions_workspace_budget :: proc(t: ^testing.T) {
 	original := strings.repeat("x", run, context.temp_allocator) or_else ""
 	source   := text.from_text(original)
 	defer text.release(source)
-	ticket := Lpf_Action_Ticket {origin = {doc_id = 1, revision = 1, source = source, tab = 4}}
+	ticket := Lpf_Action_Ticket {origin = {doc_id = 1, revision = 1, .source, tab = 4}}
 	ticket.refs.store(1, .Relaxed)
 	ticket.documents = collections.array_make(Lpf_Action_Source, 1, context.temp_allocator)
 	defer collections.destroy(&ticket.documents)
-	collections.append(&ticket.documents, {doc_id = 2, revision = 1, source = source, tab = 4})
+	collections.append(&ticket.documents, {doc_id = 2, revision = 1, .source, tab = 4})
 	worker        := Lpf_Worker {action_caps = LPF_ACTION_CAPS}
 	first, second := wire.doc_id_make(0, 1), wire.doc_id_make(1, 1)
 	worker.docs[0] = {active = true, action_synced = true, plume_id = 1, lpf_id = first, rev = 1, version = source}
@@ -45,18 +45,18 @@ lpf_actions_workspace_budget :: proc(t: ^testing.T) {
 		{doc_id = second, base_rev = 1, edits = {{old_len = 1, new_text = "x"}}},
 	}
 	storage: [4096]u8
-	payload, ok := wire.encode_action_result(storage[:], docs, nil)
+	payload, ok := wire.encode_action_result(storage, docs, nil)
 	if !testing.expect(t, ok, "encode a duplicate and an unchanged document") { return }
 	reply := lpf_action_reply_new(nil, &ticket)
 	defer lpf_action_drop_reply(reply, 0)
 	if !testing.expect_value(t, lpf_action_prepare_preview(reply, request, payload, &worker), .None) { return }
-	if !testing.expect_value(t, len(reply.previews), 1) { return }
+	if !testing.expect_value(t, len(reply.previews), 1) do return
 	testing.expect_value(t, reply.previews[0].input.doc_id, u32(1))
 	testing.expect_value(t, len(reply.previews[0].ops), 1)
 
 	docs[1].edits = {edit}
-	payload, ok   = wire.encode_action_result(storage[:], docs, nil)
-	if !testing.expect(t, ok, "encode edits exceeding the shared budget") { return }
+	payload, ok   = wire.encode_action_result(storage, docs, nil)
+	if !testing.expect(t, ok, "encode edits exceeding the shared budget") do return
 	over_budget := lpf_action_reply_new(nil, &ticket)
 	defer lpf_action_drop_reply(over_budget, 0)
 	testing.expect_value(t, lpf_action_prepare_preview(over_budget, request, payload, &worker), .Preview_Limit)

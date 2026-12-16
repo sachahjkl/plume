@@ -58,7 +58,7 @@ a_recipe_runs_and_its_error_opens :: proc(t: ^testing.T) {
 	for y in 0..<v.rows { if strings.contains(terminal.row_text(sh.t, y), "main.odin(4:7)") { row = y } }
 
 	testing.expect(t, row >= 0, "the row of the error is shown")
-	if row < 0 { return }
+	if row < 0 do return
 	col := strings.index_string(terminal.row_text(sh.t, row), "main.odin")
 	at  := v.origin + {(f32(col) + 2.5) * v.metrics.cell_w, (f32(row) + 0.5) * v.metrics.cell_h}
 	session.event(s, {kind = .Mouse_Press, button = .Left, pos = at, mods = {.Ctrl}, buttons = {.Left}})
@@ -92,7 +92,7 @@ a_run_s_error_is_a_hint_in_its_file :: proc(t: ^testing.T) {
 	recipe_run(app, "check")
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return app.shells.diagnostics.count == 1 }, "the run's place")
 	testing.expect_value(t, d.hints.count, 1)
-	if d.hints.count != 1 { return }
+	if d.hints.count != 1 do return
 	h := collections.to_slice(&d.hints)[0]
 	testing.expectf(t, h.line == 3 && h.col == 6 && h.kind == .Error && h.message == "Undeclared name: nmae" && strings.contains(h.detail, "^~~~") && h.recipe == "check", "line={} col={} msg={} recipe={}", h.line, h.col, h.message, h.recipe)
 	// the file shown again (the run's terminal took the keyboard), the pointer on the wavy word: the tooltip, once it rests
@@ -100,7 +100,7 @@ a_run_s_error_is_a_hint_in_its_file :: proc(t: ^testing.T) {
 	session.frames(s, 3)
 	ui.use(&app.main.state)
 	c := ui.box_from_key(app.editor_key)
-	if !testing.expect(t, c != nil, "the text's box") { return }
+	if !testing.expect(t, c != nil, "the text's box") do return
 	v  := &d.view
 	l  := text.line(d.version, 3)
 	at := c.rect.min + {v.pad + (f32(text.cells_at(l, 7, v.tab)) + 0.5) * v.cell, v.pad + (f32(vrow_of_line(d, 3)) + 0.5) * v.line_h}
@@ -110,17 +110,17 @@ a_run_s_error_is_a_hint_in_its_file :: proc(t: ^testing.T) {
 	// an edit above moves it; an edit on its line takes it away
 	// (through doc_apply, every edit's way: the run's terminal may hold the keyboard)
 	above := [1]text.Edit {{from = {1, 0}, to = {1, 0}, text = "\n"}}
-	testing.expect(t, doc_apply(d, above[:], .Insert), "an edit above")
+	testing.expect(t, doc_apply(d, above, .Insert), "an edit above")
 	testing.expect_value(t, collections.to_slice(&d.hints)[0].line, 4)
 	on_line := [1]text.Edit {{from = {4, 1}, to = {4, 1}, text = "y"}}
-	testing.expect(t, doc_apply(d, on_line[:], .Insert), "an edit on its line")
+	testing.expect(t, doc_apply(d, on_line, .Insert), "an edit on its line")
 	testing.expect_value(t, d.hints.count, 0)
 }
 
 @(test)
 terminal_below_editor :: proc(t: ^testing.T) {
 	path   := write_file(t, "terminal.fm", transmute([]u8) string("main :: proc() {}\n"))
-	s, app := start(t, []Open_Request {{path = path}})
+	s, app := start(t, []Open_Request {{.path}})
 	session.wait_until(s, app, doc_ready, "editor ready")
 	d := current_doc(app)
 	files_show(app)
@@ -149,9 +149,9 @@ terminal_below_editor :: proc(t: ^testing.T) {
 
 @(test)
 terminal_tabs_keep_processes_while_hidden :: proc(t: ^testing.T) {
-	if target.OS != .Linux { return }
+	if target.OS != .Linux do return
 	path   := write_file(t, "terminal.fm", transmute([]u8) string("main :: proc() {\n\t// Run a command in the terminal below.\n}\n"))
-	s, app := start(t, []Open_Request {{path = path}})
+	s, app := start(t, []Open_Request {{.path}})
 	session.wait_until(s, app, doc_ready, "the file")
 	folder_set(app, filepath.parent(current_doc(app).path))
 
@@ -185,7 +185,7 @@ terminal_tabs_keep_processes_while_hidden :: proc(t: ^testing.T) {
 	session.key(s, .N1, {.Ctrl})
 	session.key(s, .Grave, {.Ctrl})
 	testing.expect(t, !terminal_is_open(app) && session.find(s, "term_box") == nil, "Ctrl+` hides the grid from the editor")
-	if !testing.expect_value(t, app.shells.list.count, 2) { return }
+	if !testing.expect_value(t, app.shells.list.count, 2) do return
 	testing.expect_value(t, app.main.state.focus_key, app.editor_key)
 	terminal.write(first.t, "seq 30; printf 'CWD:<%s>\\n' \"$PWD\"\n")
 	session.wait_until(s, first, proc(s: ^session.Session, sh: ^Shell) -> bool {
@@ -235,7 +235,7 @@ terminal_tabs_keep_processes_while_hidden :: proc(t: ^testing.T) {
 @(test)
 focus_terminal_focus_editor_toggle_and_clicks :: proc(t: ^testing.T) {
 	path   := write_file(t, "focus_cmd.c", transmute([]u8) string("abc\n"))
-	s, app := start(t, []Open_Request {{path = path}})
+	s, app := start(t, []Open_Request {{.path}})
 	session.wait_until(s, app, doc_ready, "the file")
 	session.frames(s, 3)
 
@@ -257,7 +257,7 @@ focus_terminal_focus_editor_toggle_and_clicks :: proc(t: ^testing.T) {
 
 	// Clicking inside the editor moves focus to the editor while keeping the terminal open.
 	ed := ui.box_from_key(app.editor_key)
-	if !testing.expect(t, ed != nil, "editor box exists") { return }
+	if !testing.expect(t, ed != nil, "editor box exists") do return
 	ed_pt := (ed.rect.min + ed.rect.max) * 0.5
 	session.event(s, {kind = .Mouse_Press, button = .Left, pos = ed_pt, buttons = {.Left}})
 	session.event(s, {kind = .Mouse_Release, button = .Left, pos = ed_pt})

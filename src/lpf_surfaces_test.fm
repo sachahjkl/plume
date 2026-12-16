@@ -26,7 +26,7 @@ calculate :: proc() -> int {
 }
 `
 	path  := write_file(t, "sample.fm", transmute([]u8) body)
-	s, app = start(t, []Open_Request {{path = path, line = 14, col = 23}}, size, prefs, loc)
+	s, app = start(t, []Open_Request {{.path, line = 14, col = 23}}, size, prefs, loc)
 	session.wait_until(s, app, doc_ready, "sample.fm loaded")
 	lpf_start(app)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
@@ -39,7 +39,7 @@ calculate :: proc() -> int {
 
 @(test)
 lpf_code_surfaces :: proc(t: ^testing.T) {
-	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" { return }
+	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" do return
 	s, app := lpf_surfaces_start(t, {920, 640}, []string {"--pref", "appearance.mode=dark"})
 	d      := current_doc(app)
 
@@ -93,7 +93,7 @@ lpf_code_surfaces :: proc(t: ^testing.T) {
 
 @(test)
 lpf_code_surfaces_light :: proc(t: ^testing.T) {
-	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" { return }
+	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" do return
 	s, app := lpf_surfaces_start(t, {480, 420}, []string {"--pref", "appearance.mode=light", "--pref", "editor.scheme=harbour"})
 	d      := current_doc(app)
 	doc_caret(d, {13, 10})
@@ -105,7 +105,7 @@ lpf_code_surfaces_light :: proc(t: ^testing.T) {
 
 	doc_caret(d, {13, 20})
 	edits := [1]text.Edit {{{13, 20}, {13, 22}, "\"bad\""}}
-	if !testing.expect(t, doc_apply_and_notify(app, d, edits[:], .Insert), "insert an argument of the wrong type") { return }
+	if !testing.expect(t, doc_apply_and_notify(app, d, edits, .Insert), "insert an argument of the wrong type") { return }
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
 			return current_doc(app).hints.count > 0
 		}, "Formula reports a type error")

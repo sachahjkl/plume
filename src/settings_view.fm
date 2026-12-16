@@ -84,7 +84,7 @@ SETTINGS_PAGES := [12]prefs_page.Page_Info {
 	{category = "rendering", title = i18n.later("Rendering"), icon = lucide.MONITOR},
 }
 
-CUSTOM_PREFS := [2]string {RULERS_PREF, LPF_PREF}
+CUSTOM_PREFS := [RULERS_PREF, LPF_PREF]
 
 // The page, as large as the body.
 settings_build :: proc(app: ^App) {

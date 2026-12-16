@@ -125,7 +125,7 @@ search_start :: proc(app: ^App) {
 	folder_c, _ := strings.clone(app.folder, heap)
 	needle_c, _ := strings.clone(needle, heap)
 	j^ = {
-		app = app, serial = s.serial, folder = folder_c, context_lines = app.settings.find_context,
+		.app, serial = s.serial, folder = folder_c, context_lines = app.settings.find_context,
 		options = {needle = needle_c, regex = s.regex, match_case = s.match_case, whole_word = s.whole_word},
 	}
 	j.stop, _ = memory.new(Atomic(bool), heap)
@@ -255,14 +255,12 @@ search_run :: proc(data: rawptr) {
 	Matched :: struct { line: int, ranges: collections.Array(text.Range) }
 
 	for path in collections.to_slice(&files) {
-		if j.stop.load(.Acquire) { break }
+		if j.stop.load(.Acquire) do break
 		b.searched  += 1
 		size, _, ok := fsx.stat(path)
-		if !ok || size > SEARCH_FILE_MAX || size == 0 { continue }
-		bytes, read_ok := fsx.read_all(path, context.temp_allocator)
-		if !read_ok { continue }
-		decoded, _, _, derr := text.decode(bytes, context.temp_allocator)
-		if derr != .None { continue }
+		if !ok || size > SEARCH_FILE_MAX || size == 0 do continue
+		bytes         := fsx.read_all(path, context.temp_allocator) or_continue
+		decoded, _, _ := text.decode(bytes, context.temp_allocator) or_continue
 		// the lines of the file, then the matched ones
 		lines, _ := strings.split(decoded, "\n", context.temp_allocator)
 		matched  := collections.array_make(Matched, 0, context.temp_allocator)
@@ -270,17 +268,16 @@ search_run :: proc(data: rawptr) {
 		for l, n in lines {
 			collections.clear(&found)
 			text.find_in_line(&f, n, l, &found)
-			if found.count == 0 { continue }
+			if found.count == 0 do continue
 			m := Matched {line = n, ranges = collections.array_make(text.Range, found.count, context.temp_allocator)}
 			collections.append_slice(&m.ranges, collections.to_slice(&found))
 			collections.append(&matched, m)
 			total += found.count
-			if total >= SEARCH_MATCH_MAX { break }
+			if total >= SEARCH_MATCH_MAX do break
 		}
 
 		if matched.count > 0 {
-			rel, rok := path_rel(j.folder, path, context.temp_allocator)
-			if !rok { rel = path }
+			rel := path_rel(j.folder, path, context.temp_allocator) or_else path
 			fmt.write(&b.body, "\n{}:\n", rel)
 			b.lines   += 2
 			b.files   += 1
@@ -306,7 +303,7 @@ search_run :: proc(data: rawptr) {
 				text_at := write_line(b, m.line, lines[m.line], true)
 
 				for r in collections.to_slice(&m.ranges) {
-					if r.from.col > SEARCH_LINE_MOST { continue }
+					if r.from.col > SEARCH_LINE_MOST do continue
 					to := min(r.to.col, SEARCH_LINE_MOST)
 					collections.append(&b.ranges, text.Range {from = {at, text_at + r.from.col}, to = {at, text_at + to}})
 					collections.append(&b.places, Found_Place {path = path_c, line = m.line + 1, col = r.from.col + 1, kind = .Other})
@@ -318,13 +315,13 @@ search_run :: proc(data: rawptr) {
 				next := k + 1 < len(ms) ?ms[k + 1].line - ctx: len(lines)
 
 				for n in m.line + 1..<min(m.line + 1 + ctx, len(lines), max(next, m.line + 1)) {
-					if n == len(lines) - 1 && lines[n] == "" { break } // (the file's last line break)
+					if n == len(lines) - 1 && lines[n] == "" do break // (the file's last line break)
 					write_line(b, n, lines[n], false)
 					last = n
 				}
 			}
 
-			collections.append(&b.sections, Search_Section {first = first, end = b.lines, path = path_c})
+			collections.append(&b.sections, Search_Section {.first, end = b.lines, path = path_c})
 		}
 		memory.free_all(context.temp_allocator)
 		found = collections.array_make(text.Range, 0, context.temp_allocator)
@@ -332,7 +329,7 @@ search_run :: proc(data: rawptr) {
 			batch_post(j, b)
 			b = batch_new(j)
 		}
-		if total >= SEARCH_MATCH_MAX { break }
+		if total >= SEARCH_MATCH_MAX do break
 	}
 
 	b.done = true
@@ -350,19 +347,19 @@ search_files :: proc(folder: string) -> collections.Array(string) {
 		for line in git_lines {
 			// (git writes '/' on every system, and "\r\n" may end its lines on Windows: the path made the system's)
 			name := strings.trim_right(line, "\r")
-			if name == "" { continue }
+			if name == "" do continue
 			collections.append(&out, path_join({folder, name}, heap))
 		}
 
 		// (no file at all: a repository above the folder that leaves it out, as a home folder kept in git with "*"
 		// ignored; the folder's own files are walked)
-		if out.count > 0 { return out }
+		if out.count > 0 do return out
 	}
 	walk :: proc(dir: string, out: ^collections.Array(string), depth: int) {
-		if depth > 32 { return }
+		if depth > 32 do return
 		heap := os.heap_allocator()
 		entries, rerr := fsx.read_folder(dir, context.temp_allocator)
-		if rerr != .None { return }
+		if rerr != .None do return
 
 		for e in entries {
 			// (a name that starts with a dot is hidden on every system: Windows marks only by an attribute)
@@ -387,7 +384,7 @@ search_batch_done :: proc(data: rawptr, _: u64) {
 	defer batch_free(b)
 	app := b.app
 	s   := &app.search
-	if b.serial != s.serial { return }
+	if b.serial != s.serial do return
 	d := doc_by_id(app, s.doc)
 	if b.done {
 		total := s.matches + b.matches
@@ -407,7 +404,7 @@ search_batch_done :: proc(data: rawptr, _: u64) {
 		at    := text.Pos {base, 0}
 		edits := [1]text.Edit {{from = at, to = at, text = strings.to_string(&b.body)}}
 		afters: [1]text.Pos
-		v := text.replace_many(d.version, edits[:], afters[:])
+		v := text.replace_many(d.version, edits, afters)
 		doc_set_version(d, v, true)
 		text.release(v)
 		if d.find.ranges.allocator.procedure == nil { d.find.ranges = collections.array_make(text.Range, 0, os.heap_allocator()) }
@@ -447,14 +444,14 @@ search_batch_done :: proc(data: rawptr, _: u64) {
 results_place :: proc(app: ^App, d: ^Doc, line: int) -> (r: Open_Request, ok: bool) {
 	if d.id != app.search.doc || d.version == nil || line >= text.line_count(d.version) { return }
 	l := text.line(d.version, line)
-	if len(l) == 0 || (l[0] != ' ' && (l[0] < '0' || l[0] > '9')) { return }
+	if len(l) == 0 || (l[0] != ' ' && (l[0] < '0' || l[0] > '9')) do return
 	digits := strings.trim_left(l, " ")
 	end    := 0
 
 	for end < len(digits) && digits[end] >= '0' && digits[end] <= '9' { end += 1 }
 
 	n, nok := strconv.parse_int(digits[:end])
-	if !nok { return }
+	if !nok do return
 
 	sections := collections.to_slice(&app.search.sections)
 	lo, hi   := 0, len(sections)
@@ -464,7 +461,7 @@ results_place :: proc(app: ^App, d: ^Doc, line: int) -> (r: Open_Request, ok: bo
 		if sections[mid].end <= line { lo = mid + 1 } else { hi = mid }
 	}
 
-	if lo == len(sections) || sections[lo].first > line { return }
+	if lo == len(sections) || sections[lo].first > line do return
 
 	col := 1
 	if at := find_first_on(d, line); at >= 0 {
@@ -476,8 +473,7 @@ results_place :: proc(app: ^App, d: ^Doc, line: int) -> (r: Open_Request, ok: bo
 
 // Enter, a double click or Ctrl and a click on a line of the results: its file at its line.
 results_go :: proc(app: ^App, d: ^Doc, line: int) -> bool {
-	r, ok := results_place(app, d, line)
-	if !ok { return false }
+	r := results_place(app, d, line) or_return
 	open_request(app, r)
 	return true
 }
@@ -485,7 +481,7 @@ results_go :: proc(app: ^App, d: ^Doc, line: int) -> bool {
 // Keep the search action in the same place when it becomes a stop action.
 search_bar_build :: proc(app: ^App, em: f32) {
 	s := &app.search
-	if !s.open { return }
+	if !s.open do return
 	room    := ui.parent_box().size.x
 	compact := room > 0 && room < em * 40
 	button  := ui.dense(em * 1.85)
@@ -529,7 +525,7 @@ search_bar_build :: proc(app: ^App, em: f32) {
 				label    := compact ?"": tr("Search")
 				apply |= ui.button("search_start", label, lucide.SEARCH, {
 						size = .Small, face = .Raised, intent = .Primary, icon_font = ui.lucide_icons(),
-						tip = ui.key_tip(tr("Search"), {.Return, {}}), disabled = disabled,
+						tip = ui.key_tip(tr("Search"), {.Return, {}}), .disabled,
 					}).clicked
 			}
 			close |= search_tool("search_close", lucide.X, ui.key_tip(tr("Close"), {.Escape, {}}), button)

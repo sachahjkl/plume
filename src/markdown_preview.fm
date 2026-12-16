@@ -48,19 +48,19 @@ Markdown_Preview :: struct {
 }
 
 is_markdown_path :: proc(path: string) -> bool {
-	if path == "" { return false }
+	if path == "" do return false
 	ext := (ascii.lower(filepath.extension(path), context.temp_allocator) or_else "")
 	return ext == ".md" || ext == ".markdown" || ext == ".mdown" || ext == ".mkd"
 }
 
 doc_is_markdown :: proc(d: ^Doc) -> bool {
-	if d == nil { return false }
-	if d.has_language && d.language.label == "Markdown" { return true }
+	if d == nil do return false
+	if d.has_language && d.language.label == "Markdown" do return true
 	return is_markdown_path(d.path)
 }
 
 markdown_layout_switch :: proc(app: ^App, d: ^Doc, em: f32) {
-	if !doc_is_markdown(d) || d.version == nil { return }
+	if !doc_is_markdown(d) || d.version == nil do return
 	modes    := [3]Preview_Mode {.Off, .Side_By_Side, .Preview}
 	selected := d.preview.mode == .Off ?0: (d.preview.mode == .Side_By_Side ?1: 2)
 	icons    := []string {lucide.FILE_CODE, lucide.COLUMNS_2, lucide.EYE}
@@ -89,7 +89,7 @@ markdown_preview_destroy :: proc(p: ^Markdown_Preview) {
 }
 
 markdown_preview_set_mode :: proc(app: ^App, d: ^Doc, mode: Preview_Mode, refocus: bool = true) {
-	if d == nil || d.preview.mode == mode { return }
+	if d == nil || d.preview.mode == mode do return
 	// Each layout has its own widget keys. Carry the offsets across those keys.
 	d.restore_scroll         = mode != .Preview
 	d.preview.restore_scroll = mode == .Preview
@@ -108,18 +108,18 @@ markdown_preview_set_mode :: proc(app: ^App, d: ^Doc, mode: Preview_Mode, refocu
 }
 
 markdown_preview_toggle :: proc(app: ^App, d: ^Doc) {
-	if d == nil { return }
+	if d == nil do return
 	markdown_preview_set_mode(app, d, d.preview.mode == .Preview ? .Off: .Preview)
 }
 
 markdown_preview_toggle_split :: proc(app: ^App, d: ^Doc) {
-	if d == nil { return }
+	if d == nil do return
 	markdown_preview_set_mode(app, d, d.preview.mode == .Side_By_Side ? .Off: .Side_By_Side)
 }
 
 // Marks the preview dirty after an edit or reload; reparsed on a worker after PREVIEW_DEBOUNCE_MS.
 markdown_preview_dirty :: proc(app: ^App, d: ^Doc) {
-	if d == nil || d.preview.mode == .Off || d.version == nil { return }
+	if d == nil || d.preview.mode == .Off || d.version == nil do return
 	d.preview.dirty  = true
 	d.preview.due_ms = ui.now_ms() + PREVIEW_DEBOUNCE_MS
 	ui.wake_within(&app.main.state, PREVIEW_DEBOUNCE_MS + 1)
@@ -131,7 +131,7 @@ markdown_preview_follow :: proc(app: ^App) {
 
 	for d in collections.to_slice(&app.docs) {
 		p := &d.preview
-		if p.mode == .Off || !p.dirty || p.busy || d.version == nil { continue }
+		if p.mode == .Off || !p.dirty || p.busy || d.version == nil do continue
 		if now < p.due_ms {
 			ui.wake_within(&app.main.state, int(p.due_ms - now + 1))
 			continue
@@ -160,10 +160,10 @@ markdown_job_free :: proc(j: ^Markdown_Job) {
 
 @(private = "file")
 markdown_preview_dispatch :: proc(app: ^App, d: ^Doc) {
-	if d.version == nil || d.preview.busy { return }
+	if d.version == nil || d.preview.busy do return
 	heap := os.heap_allocator()
 	j, _ := memory.new(Markdown_Job, heap)
-	j^    = {app = app, id = d.id, rev = d.revision, version = text.retain(d.version)}
+	j^    = {.app, id = d.id, rev = d.revision, version = text.retain(d.version)}
 	d.preview.dirty = false
 	d.preview.busy  = true
 	if !tasks.add(&app.bg, markdown_preview_run, j, { urgent = true }) {
@@ -194,7 +194,7 @@ markdown_preview_done :: proc(data: rawptr, _: u64) {
 		if !tasks.add(&j.app.bg, preview_retire, j) { markdown_job_free(j) }
 	}
 	d := doc_by_id(j.app, j.id)
-	if d == nil { return }
+	if d == nil do return
 	p     := &d.preview
 	p.busy = false
 	if j.rev == d.revision {
@@ -281,7 +281,7 @@ markdown_preview_pane :: proc(app: ^App, d: ^Doc) {
 				if d.version != nil && d.version.bytes > PREVIEW_MAX_BYTES {
 					if ui.tags("weak") { ui.label(tr("The file is too large to preview.")) }
 				} else if p.doc != nil {
-					opts := markdown.View_Options {mono = mono, line_ratio = 1.5, user = app, link = markdown_open_link}
+					opts := markdown.View_Options {.mono, line_ratio = 1.5, user = app, link = markdown_open_link}
 					_, _  = markdown.viewport(p.doc, fmt.temp("mdp{}", d.id), sb, opts, size = prose_size)
 				} else {
 					if ui.tags("weak") { ui.label(tr("Rendering preview…")) }
@@ -308,7 +308,7 @@ markdown_sync_scroll :: proc(d: ^Doc) {
 	p     := &d.preview
 	sb_ed := ui.box_from_key(ui.Key(d.view.box_key))
 	sb_pv := ui.box_from_key(ui.Key(p.scroll_key))
-	if sb_ed == nil || sb_pv == nil { return }
+	if sb_ed == nil || sb_pv == nil do return
 	ed_lim := ui.view_limit(sb_ed, .Y)
 	pv_lim := ui.view_limit(sb_pv, .Y)
 	if ed_lim <= 1 || pv_lim <= 1 {

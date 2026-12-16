@@ -30,16 +30,16 @@ Step_Samples :: struct {
 @(private = "file")
 parse_start_step_line :: proc(line: string) -> (what: string, ms: f64, ok: bool) {
 	rest := strings.trim_space(line)
-	if !strings.has_prefix(rest, "start:") { return }
+	if !strings.has_prefix(rest, "start:") do return
 	rest = strings.trim_left_space(rest[len("start:"):])
 	sp  := strings.index_byte(rest, ' ')
-	if sp <= 0 { return }
+	if sp <= 0 do return
 	v, parsed := strconv.parse_f64(rest[:sp])
-	if !parsed { return }
+	if !parsed do return
 	rest = strings.trim_left_space(rest[sp:])
-	if !strings.has_prefix(rest, "ms") { return }
+	if !strings.has_prefix(rest, "ms") do return
 	rest = strings.trim_space(rest[len("ms"):])
-	if len(rest) == 0 { return }
+	if len(rest) == 0 do return
 	return rest, v, true
 }
 
@@ -61,7 +61,7 @@ record_step_sample :: proc(all: ^collections.Array(Step_Samples), what: string, 
 }
 
 run_scroll :: proc(args: []string) -> cli.Exit {
-	if len(args) > 1 { return .Usage }
+	if len(args) > 1 do return .Usage
 	file := fmt.temp("{}/src/ui/text_edit.fm", toolbox.toolkit_dir(project()))
 	if len(args) == 1 { file = args[0] }
 	r := tk_process.run({PROGRAM, "--probe-scroll", file}, {}, context.temp_allocator)

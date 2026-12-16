@@ -53,7 +53,7 @@ Regex :: struct {
 
 @(private = "file")
 re_fold :: proc(r: rune, ci: bool) -> rune {
-	if !ci { return r }
+	if !ci do return r
 	return rune(unicode.to_lower(r))
 }
 
@@ -105,18 +105,10 @@ Re_Parser :: struct {
 }
 
 @(private = "file")
-re_peek :: proc(p: ^Re_Parser) -> (r: rune, ok: bool) {
-	if p.pos >= len(p.src) { return 0, false }
-	cp, sz := utf8.decode_rune(p.src[p.pos:])
-	if sz <= 0 { return 0, false }
-	return rune(cp), true
-}
-
-@(private = "file")
 re_next :: proc(p: ^Re_Parser) -> (r: rune, ok: bool) {
-	if p.pos >= len(p.src) { return 0, false }
+	if p.pos >= len(p.src) do return 0, false
 	cp, sz := utf8.decode_rune(p.src[p.pos:])
-	if sz <= 0 { return 0, false }
+	if sz <= 0 do return 0, false
 	p.pos += sz
 	return rune(cp), true
 }
@@ -132,7 +124,7 @@ re_emit :: proc(p: ^Re_Parser, inst: Regex_Inst) -> int {
 re_parse_alt :: proc(p: ^Re_Parser) {
 	start := p.insts.count
 	re_parse_concat(p)
-	if p.err { return }
+	if p.err do return
 
 	for p.pos < len(p.src) && p.src[p.pos] == '|' {
 		p.pos += 1
@@ -155,7 +147,7 @@ re_parse_alt :: proc(p: ^Re_Parser) {
 		rhs_start := p.insts.count
 		p.insts.data[start] = Regex_Inst {op = .Split, x = start + 1, y = rhs_start}
 		re_parse_concat(p)
-		if p.err { return }
+		if p.err do return
 		p.insts.data[jmp_idx].x = p.insts.count
 	}
 }
@@ -164,9 +156,9 @@ re_parse_alt :: proc(p: ^Re_Parser) {
 re_parse_concat :: proc(p: ^Re_Parser) {
 	for p.pos < len(p.src) {
 		c := p.src[p.pos]
-		if c == '|' || c == ')' { break }
+		if c == '|' || c == ')' do break
 		re_parse_quantified(p)
-		if p.err { return }
+		if p.err do return
 	}
 }
 
@@ -181,35 +173,19 @@ re_parse_uint :: proc(p: ^Re_Parser) -> (val: int, ok: bool) {
 		p.pos += 1
 	}
 
-	if p.pos == start { return 0, false }
+	if p.pos == start do return 0, false
 	return v, true
-}
-
-@(private = "file")
-re_clone_range :: proc(p: ^Re_Parser, from, to: int) {
-	delta := p.insts.count - from
-
-	for i in from..<to {
-		inst := p.insts.data[i]
-		if inst.op == .Jmp || inst.op == .Split {
-			if inst.x >= from && inst.x <= to { inst.x += delta }
-		}
-		if inst.op == .Split {
-			if inst.y >= from && inst.y <= to { inst.y += delta }
-		}
-		re_emit(p, inst)
-	}
 }
 
 @(private = "file")
 re_parse_quantified :: proc(p: ^Re_Parser) {
 	atom_start := p.insts.count
 	re_parse_atom(p)
-	if p.err { return }
+	if p.err do return
 	atom_end := p.insts.count
-	if p.pos >= len(p.src) { return }
+	if p.pos >= len(p.src) do return
 	c := p.src[p.pos]
-	if c != '*' && c != '+' && c != '?' && c != '{' { return }
+	if c != '*' && c != '+' && c != '?' && c != '{' do return
 	if atom_end == atom_start { p.err = true; return }
 
 	min_rep, max_rep := 0, -1
@@ -392,18 +368,18 @@ re_parse_class :: proc(p: ^Re_Parser) {
 		negated = true
 		p.pos  += 1
 	}
-	ranges   := collections.array_make(Char_Range, 4, p.alloc)
-	flags: u8 = 0
-	first    := true
+	ranges := collections.array_make(Char_Range, 4, p.alloc)
+	flags: u8
+	first := true
 
 	for p.pos < len(p.src) {
 		if !first && p.src[p.pos] == ']' {
 			p.pos += 1
 			idx   := p.classes.count
 			collections.append(&p.classes, Char_Class {
-					negated = negated,
-					ranges  = collections.to_slice(&ranges),
-					flags   = flags,
+					.negated,
+					ranges = collections.to_slice(&ranges),
+					.flags,
 				})
 			_ = re_emit(p, Regex_Inst {op = .Class, x = idx})
 			return
@@ -441,9 +417,9 @@ re_parse_class :: proc(p: ^Re_Parser) {
 				if !ok { p.err = true; collections.destroy(&ranges); return }
 			}
 			if hi < lo { p.err = true; collections.destroy(&ranges); return }
-			collections.append(&ranges, Char_Range {lo = lo, hi = hi})
+			collections.append(&ranges, Char_Range {.lo, .hi})
 		} else {
-			collections.append(&ranges, Char_Range {lo = lo, hi = lo})
+			collections.append(&ranges, Char_Range {.lo, hi = lo})
 		}
 	}
 
@@ -454,7 +430,7 @@ re_parse_class :: proc(p: ^Re_Parser) {
 
 @(private = "file")
 re_parse_atom :: proc(p: ^Re_Parser) {
-	if p.pos >= len(p.src) { return }
+	if p.pos >= len(p.src) do return
 	c := p.src[p.pos]
 	switch c {
 	case '(':
@@ -471,7 +447,7 @@ re_parse_atom :: proc(p: ^Re_Parser) {
 			if g < GROUPS { _ = re_emit(p, Regex_Inst { op = .Save, x = 2 * g }) }
 		}
 		re_parse_alt(p)
-		if p.err { return }
+		if p.err do return
 		if p.pos >= len(p.src) || p.src[p.pos] != ')' { p.err = true; return }
 		p.pos += 1
 		if capturing && g >= 0 && g < GROUPS {
@@ -497,7 +473,7 @@ re_parse_atom :: proc(p: ^Re_Parser) {
 		if p.src[p.pos] == 'b' { p.pos += 1; _ = re_emit(p, Regex_Inst { op = .Word_Bound }); return }
 		if p.src[p.pos] == 'B' { p.pos += 1; _ = re_emit(p, Regex_Inst { op = .Non_Word_Bound }); return }
 		r, fl, ok := re_parse_escape_rune(p)
-		if !ok { return }
+		if !ok do return
 		if fl != 0 {
 			idx := p.classes.count
 			collections.append(&p.classes, Char_Class {flags = fl})
@@ -539,12 +515,12 @@ regex_compile :: proc(pattern: string, case_insensitive: bool, allocator: Alloca
 		insts      = collections.to_slice(&p.insts),
 		classes    = collections.to_slice(&p.classes),
 		num_groups = min(p.num_groups, GROUPS),
-		case_insensitive = case_insensitive,
+		.case_insensitive,
 	}, true
 }
 
 regex_destroy :: proc(re: ^Regex, allocator: Allocator) {
-	if re == nil { return }
+	if re == nil do return
 
 	for cls in re.classes {
 		memory.free(cls.ranges, allocator)
@@ -595,7 +571,7 @@ re_add_thread :: proc(
 	s: string,
 	pos: int,
 ) {
-	if pc < 0 || pc >= len(re.insts) || visited[pc] == gen { return }
+	if pc < 0 || pc >= len(re.insts) || visited[pc] == gen do return
 	visited[pc] = gen
 	inst       := re.insts[pc]
 	switch inst.op {
@@ -617,14 +593,14 @@ re_add_thread :: proc(
 	case .Non_Word_Bound:
 		if !re_is_word_boundary(s, pos) { re_add_thread(re, list, visited, gen, pc + 1, slots, s, pos) }
 	case .Match, .Rune, .Any, .Class:
-		collections.append(list, Re_Thread {pc = pc, slots = slots})
+		collections.append(list, Re_Thread {.pc, .slots})
 	}
 }
 
 // Finds the leftmost-first match of `re` in line `s` starting at or after byte offset `at`.
 // Anchors (`^`, `$`, `\b`, `\B`) inspect the full line `s`. Writes capture group spans to `groups`.
 regex_find :: proc(re: ^Regex, s: string, at: int, groups: ^[GROUPS][2]int, scratch: Allocator) -> bool {
-	if re == nil || len(re.insts) == 0 || at < 0 || at > len(s) { return false }
+	if re == nil || len(re.insts) == 0 || at < 0 || at > len(s) do return false
 	n_insts    := len(re.insts)
 	cur        := collections.array_make(Re_Thread, n_insts, scratch)
 	nxt        := collections.array_make(Re_Thread, n_insts, scratch)
@@ -646,7 +622,7 @@ regex_find :: proc(re: ^Regex, s: string, at: int, groups: ^[GROUPS][2]int, scra
 		step   := 0
 		if pos < len(s) {
 			cp, sz := utf8.decode_rune(s[pos:])
-			if sz <= 0 { break }
+			if sz <= 0 do break
 			r    = rune(cp)
 			step = sz
 		}
@@ -662,7 +638,7 @@ regex_find :: proc(re: ^Regex, s: string, at: int, groups: ^[GROUPS][2]int, scra
 		}
 
 		if cur.count == 0 {
-			if matched || pos >= len(s) { break }
+			if matched || pos >= len(s) do break
 			pos += step
 			continue
 		}
@@ -697,11 +673,11 @@ regex_find :: proc(re: ^Regex, s: string, at: int, groups: ^[GROUPS][2]int, scra
 		}
 
 		cur, nxt = nxt, cur
-		if pos >= len(s) { break }
+		if pos >= len(s) do break
 		pos += step
 	}
 
-	if !matched { return false }
+	if !matched do return false
 
 	for g in 0..<GROUPS {
 		groups[g] = {best[2 * g], best[2 * g + 1]}

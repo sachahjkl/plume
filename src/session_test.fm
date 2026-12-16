@@ -19,7 +19,7 @@ step_until :: proc(app: ^App, done: proc(app: ^App) -> bool) -> bool {
 	start_tick := time.monotonic_now()
 
 	for !done(app) {
-		if time.monotonic_since(start_tick) > 10 * time.Second { return false }
+		if time.monotonic_since(start_tick) > 10 * time.Second do return false
 		app_step(app)
 		platform.precise_sleep(time.Millisecond)
 	}
@@ -37,7 +37,7 @@ folder_open_restores_unsaved_tabs :: proc(t: ^testing.T) {
 	incoming  := parse_place(fmt.temp("{}:2:2", file))
 	{
 		app := app_open({headless = true, session_dir = dir})
-		if !testing.expect(t, app != nil, "the fixture window opens") { return }
+		if !testing.expect(t, app != nil, "the fixture window opens") do return
 		defer app_close(app)
 		if !testing.expect(t, step_until(app, proc(app: ^App) -> bool { return !app.session.reading }), "the fixture starts with an empty session") { return }
 		folder_set(app, saved)
@@ -45,7 +45,7 @@ folder_open_restores_unsaved_tabs :: proc(t: ^testing.T) {
 		insert_text(app, doc, "unsaved draft", .Insert)
 	}
 	app := app_open({paths = []Open_Request {workspace}, headless = true, session_dir = dir})
-	if !testing.expect(t, app != nil, "the folder opens") { return }
+	if !testing.expect(t, app != nil, "the folder opens") do return
 	defer app_close(app)
 	testing.expect(t, app.session.reading && files_shown(app), "the explicit folder opens while the session is read")
 	message := app_message_make("", []Open_Request {incoming}, false)
@@ -95,9 +95,9 @@ the_session_keeps_the_tabs_and_their_unsaved_text :: proc(t: ^testing.T) {
 			frame = proc(user: rawptr) { app_step((^App)(user)) } })
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
 			docs := collections.to_slice(&app.docs)
-			if len(docs) != 3 { return false }
+			if len(docs) != 3 do return false
 
-			for d in docs { if d.state != .Ready { return false } }
+			for d in docs { if d.state != .Ready do return false }
 
 			return true
 		}, "the three tabs, read")
@@ -120,10 +120,10 @@ the_session_keeps_the_tabs_and_their_unsaved_text :: proc(t: ^testing.T) {
 two_runs :: proc(t: ^testing.T, dir: string, paths: []Open_Request, edit: proc(app: ^App), between: proc(t: ^testing.T) = nil) -> (^session.Session, ^App) {
 	heap := os.heap_allocator()
 	{
-		app := app_open({paths = paths, headless = true, size = {900, 640}})
+		app := app_open({.paths, headless = true, size = {900, 640}})
 		app.session.dir, _ = strings.clone(dir, heap)
 		ok := step_until(app, proc(app: ^App) -> bool {
-				for d in collections.to_slice(&app.docs) { if d.state != .Ready { return false } }
+				for d in collections.to_slice(&app.docs) { if d.state != .Ready do return false }
 
 				return true
 			})
@@ -140,9 +140,9 @@ two_runs :: proc(t: ^testing.T, dir: string, paths: []Open_Request, edit: proc(a
 			frame = proc(user: rawptr) { app_step((^App)(user)) } })
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
 			docs := collections.to_slice(&app.docs)
-			if len(docs) == 0 { return false }
+			if len(docs) == 0 do return false
 
-			for d in docs { if d.state != .Ready { return false } }
+			for d in docs { if d.state != .Ready do return false }
 
 			return true
 		}, "the tabs, read")
@@ -173,7 +173,7 @@ the_session_keeps_every_byte_and_the_encoding :: proc(t: ^testing.T) {
 		})
 	_     = s
 	u, l := doc_by_path(app, utf), doc_by_path(app, latin)
-	if !testing.expect(t, u != nil && l != nil, "both files are back") { return }
+	if !testing.expect(t, u != nil && l != nil, "both files are back") do return
 	testing.expect_value(t, u.encoding, text.Encoding.Utf8)
 	testing.expect_value(t, l.encoding, text.Encoding.Latin1)
 	testing.expect_value(t, text.line(u.version, 0)[16384:], "é")
@@ -193,14 +193,14 @@ a_file_changed_since_the_session_is_not_written_over :: proc(t: ^testing.T) {
 	path := write_file(t, "f.txt", transmute([]u8) string("first\n"))
 	session_test_shared_path = path
 	dir := testkit.temp_folder(t, "plume-session-changed")
-	s, app := two_runs(t, dir, []Open_Request { { path = path } }, proc(app: ^App) {
+	s, app := two_runs(t, dir, []Open_Request { { .path } }, proc(app: ^App) {
 			insert_text(app, collections.to_slice(&app.docs)[0], "mine ", .Insert)
 		}, proc(t: ^testing.T) {
 			testing.expect(t, os.write_entire_file(session_test_shared_path, transmute([]u8) string("theirs\n")) == .None, "another program writes it")
 			_ = test_bump_mtime(session_test_shared_path, 10)
 		})
 	d := doc_by_path(app, path)
-	if !testing.expect(t, d != nil, "the tab is back") { return }
+	if !testing.expect(t, d != nil, "the tab is back") do return
 	testing.expect(t, d.disk_changed, "the person is told")
 	testing.expect_value(t, text.line(d.version, 0), "mine first")
 	save_ask(app, d, d.path)

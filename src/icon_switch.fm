@@ -9,10 +9,10 @@ icon_switch :: proc(id, name: string, icons, tips: []string, selected: ^int, em:
 	changed := false
 	if ui.style({ font = ui.lucide_icons(), text_pad = 0 }) {
 		ui.next({width = ui.px(em * 2.2 * f32(len(icons))), height = ui.px(em * 1.8)})
-		ui.a11y({name = name})
+		ui.a11y({.name})
 		changed = ui.segmented(id, icons, selected, tips)
 	}
-	if len(keys) == 0 && !ui.a11y_wanted() { return changed }
+	if len(keys) == 0 && !ui.a11y_wanted() do return changed
 	inner := ui.key_from_string(ui.key_from_string(group, "###seg_lane"), "###seg_inner")
 
 	for tip, i in tips {

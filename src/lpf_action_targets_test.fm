@@ -45,7 +45,7 @@ lpf_formula_rename_new_reference :: proc(t: ^testing.T) {
 Lpf_Rename_Case :: enum { Reference, Declaration, External_Edit, New_Reference }
 
 lpf_test_rename :: proc(t: ^testing.T, scenario: Lpf_Rename_Case) {
-	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" { return }
+	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" do return
 	from_declaration := scenario == .Declaration
 	entry_text :: "#module main\n#import \"./dependency\"\nmain :: proc() -> int { return dependency.call() }\n// calculate\nlabel :: \"calculate\"\n"
 	declaration :: "#module dependency\ncalculate :: proc() -> int { return 1 }\n"
@@ -54,7 +54,7 @@ lpf_test_rename :: proc(t: ^testing.T, scenario: Lpf_Rename_Case) {
 	heap  := os.heap_allocator()
 	dir   := path_join({path.parent(entry), "dependency"}, heap)
 	defer memory.free(dir, heap)
-	if !testing.expect_value(t, os.make_directory_all(dir), .None) { return }
+	if !testing.expect_value(t, os.make_directory_all(dir), .None) do return
 	decl := path_join({dir, "declaration.fm"}, heap)
 	defer memory.free(decl, heap)
 	ref := path_join({dir, "reference.fm"}, heap)
@@ -131,7 +131,7 @@ lpf_test_rename :: proc(t: ^testing.T, scenario: Lpf_Rename_Case) {
 		return
 	}
 	if !from_declaration { session.save_png(s, "closed-file-preview.png") }
-	if !testing.expect(t, lpf_action_apply(app), "apply the checked plan") { return }
+	if !testing.expect(t, lpf_action_apply(app), "apply the checked plan") do return
 	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
 			return app.lpf_action_transaction == nil && (app.lpf.actions.phase == .Idle || app.lpf.actions.phase == .Failed)
 		}, "publish files and buffer")

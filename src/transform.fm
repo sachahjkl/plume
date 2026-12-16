@@ -35,19 +35,19 @@ Transform :: struct {
 
 // Whether `d` holds Formula source (by detected language or `.fm` extension).
 doc_is_formula :: proc(d: ^Doc) -> bool {
-	if d == nil { return false }
-	if d.has_language && d.language.label == "Formula" { return true }
+	if d == nil do return false
+	if d.has_language && d.language.label == "Formula" do return true
 	return strings.has_suffix(d.path, ".fm")
 }
 
 transform_ask :: proc(app: ^App, d: ^Doc, kind: Transform_Kind, first: int = 0, last: int = 0, needle: string = "") {
-	if d.version == nil { return }
+	if d.version == nil do return
 	heap := os.heap_allocator()
 	j, _ := memory.new(Transform, heap)
 	needle_clone, _ := strings.clone(needle, heap)
 	j^ = {
-		app = app, id = d.id, kind = kind, revision = d.revision,
-		version = text.retain(d.version), first = first, last = last,
+		.app, id = d.id, .kind, revision = d.revision,
+		version = text.retain(d.version), .first, .last,
 		tab = d_tab(app, d), needle = needle_clone,
 		ranges = collections.array_make(text.Range, 0, heap),
 	}
@@ -84,7 +84,7 @@ transform_run :: proc(data: rawptr) {
 		for i in 0..<n {
 			l := text.line(v, i)
 			cells, bytes := text.indent_of(l, j.tab)
-			if bytes == 0 { continue }
+			if bytes == 0 do continue
 			want: string
 			if j.kind == .Indent_Spaces {
 				want, _ = strings.repeat(" ", cells, context.temp_allocator)
@@ -135,7 +135,7 @@ transform_done :: proc(data: rawptr, _: u64) {
 	defer transform_free(j)
 	app := j.app
 	d   := doc_by_id(app, j.id)
-	if d == nil { return }
+	if d == nil do return
 	if d.revision != j.revision { say(app, tr("The text changed meanwhile: nothing was done")); return }
 	switch j.kind {
 	case .Sort:
@@ -145,11 +145,11 @@ transform_done :: proc(data: rawptr, _: u64) {
 		d.primary = 0
 		after_command(app, d)
 	case .Indent_Spaces, .Indent_Tabs:
-		if j.result == nil { return }
+		if j.result == nil do return
 		doc_take_version(d, j.result)
 		after_command(app, d)
 	case .Matches:
-		if j.ranges.count == 0 { return }
+		if j.ranges.count == 0 do return
 		collections.clear(&d.sels)
 
 		for r in collections.to_slice(&j.ranges) { collections.append(&d.sels, Sel { anchor = r.from, head = r.to, cells = -1 }) }

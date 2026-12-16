@@ -28,15 +28,15 @@ lpf_action_files_refuses_links_and_replaced_inodes :: proc(t: ^testing.T) {
 	sym_c    := strings.clone_to_cstring(symlink, context.temp_allocator) or_else nil
 	if !testing.expect(t, linux.file_symlink(([^]u8)(cstring("dir")), ([^]u8)(sym_c)) == 0, "link a parent") { return }
 	testing.expect_value(t, lpf_action_file_path(root, "symlink/file"), "")
-	if !testing.expect_value(t, link(path_c, hard_c), i32(0)) { return }
+	if !testing.expect_value(t, link(path_c, hard_c), i32(0)) do return
 	file, alias := lpf_action_file_load(root, "dir/file", 32)
 	lpf_action_file_release(file)
 	testing.expect_value(t, alias, Lpf_Action_File_Error.Alias)
 	testing.expect_value(t, lpf_action_file_path(root, "hardlink"), "")
-	if !testing.expect(t, fsx.delete_file(hardlink), "remove the alias") { return }
+	if !testing.expect(t, fsx.delete_file(hardlink), "remove the alias") do return
 
 	disk, err := lpf_action_disk_open(path, len(root))
-	if !testing.expect_value(t, err, Lpf_Action_File_Error.None) { return }
+	if !testing.expect_value(t, err, Lpf_Action_File_Error.None) do return
 	defer lpf_action_disk_close(&disk)
 	before := []u8 {1}
 	after  := []u8 {2}
@@ -58,7 +58,7 @@ lpf_action_files_restores_the_original_inode :: proc(t: ^testing.T) {
 	after  := []u8 {2}
 	if !testing.expect_value(t, os.write_entire_file(path, before), os.Error.None) { return }
 	disk, err := lpf_action_disk_open(path, len(root))
-	if !testing.expect_value(t, err, Lpf_Action_File_Error.None) { return }
+	if !testing.expect_value(t, err, Lpf_Action_File_Error.None) do return
 	defer lpf_action_disk_close(&disk)
 	if !testing.expect(t, lpf_action_disk_stage(&disk, after), "stage the change") { return }
 	publish, replaced, _ := lpf_action_disk_publish(&disk, before, after)

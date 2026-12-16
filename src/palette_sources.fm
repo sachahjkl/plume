@@ -52,7 +52,7 @@ palette_files_destroy :: proc(ps: ^Palette_Sources) { ui.palette_files_destroy(&
 // the session waits for it. Called at each step: nothing to do but a check while the folder does not change.
 go_to_file_follow :: proc(app: ^App) {
 	ps := &app.palette_state.sources
-	if !ps.files_due || app.phases[.First_Frame] == 0 { return }
+	if !ps.files_due || app.phases[.First_Frame] == 0 do return
 	ps.files_due = false
 	// (a test writes nothing in the person's data folder, and its folder is gone at its end: no frecency, no watcher)
 	frecency := app.headless ?"": ui.palette_files_frecency_dir()
@@ -66,7 +66,7 @@ GO_TO_FILE_TEST_WAIT_MS :: 5_000
 go_to_file_chosen :: proc(app: ^App, path: string) {
 	ps := &app.palette_state.sources
 	if !app.headless { ui.palette_files_opened(&app.main.state, ps.files.index, path) }
-	open_request(app, {path = path})
+	open_request(app, {.path})
 }
 
 palette_sources_add :: proc(app: ^App) {
@@ -91,12 +91,12 @@ parse_line_col :: proc(q: string) -> (line, col: int, ok: bool) {
 	s        := strings.trim_space(q)
 	s         = strings.trim_prefix(s, ":")
 	parts, _ := strings.split(s, ":", context.temp_allocator)
-	if len(parts) == 0 || len(parts) > 2 { return }
+	if len(parts) == 0 || len(parts) > 2 do return
 	line, ok = strconv.parse_int(strings.trim_space(parts[0]))
-	if !ok || line <= 0 { return 0, 0, false }
+	if !ok || line <= 0 do return 0, 0, false
 	if len(parts) == 2 {
 		c, cok := strconv.parse_int(strings.trim_space(parts[1]))
-		if !cok || c <= 0 { return 0, 0, false }
+		if !cok || c <= 0 do return 0, 0, false
 		col = c
 	}
 	return
@@ -112,7 +112,7 @@ location_preview :: proc(l: string, al: Allocator) -> string {
 }
 
 @(private = "file")
-go_to_poll :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source) {
+go_to_poll :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source) {
 	app      := (^App)(src.user)
 	ps       := &app.palette_state.sources
 	d        := current_doc(app)
@@ -126,7 +126,7 @@ go_to_poll :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source) {
 }
 
 @(private = "file")
-go_to_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palette_Question) {
+go_to_read :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palette_Question) {
 	app := (^App)(src.user)
 	a: ui.Palette_Answer
 	al    := ui.palette_answer_allocator(&a)
@@ -164,8 +164,8 @@ go_to_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palett
 			line   = clamp(line, 1, n)
 			title := col > 0 ?fmt.to_string(i18n.tr("Go to line {}, column {}"), line, col, allocator = al): fmt.to_string(i18n.tr("Go to line {}"), line, allocator = al)
 			collections.append(&items, ui.Palette_Item {
-					id     = fmt.to_string("{}:{}", line, max(col, 1), allocator = al),
-					title  = title,
+					id = fmt.to_string("{}:{}", line, max(col, 1), allocator = al),
+					.title,
 					detail = location_preview(text.line(d.version, line - 1), al),
 					icon   = lucide.LOCATE_FIXED,
 				})
@@ -183,12 +183,12 @@ go_to_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palett
 }
 
 @(private = "file")
-go_to_act :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, c: ui.Palette_Choice) {
+go_to_act :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, c: ui.Palette_Choice) {
 	app  := (^App)(src.user)
 	peek := &app.palette_state.sources.peek
 	d    := current_doc(app)
 	line, col, ok := parse_line_col(c.id)
-	if d == nil || !ok { return }
+	if d == nil || !ok do return
 	peek.committed = true
 	peek.active    = false
 	peek.peek_line = -1
@@ -203,7 +203,7 @@ go_to_act :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, c: ui.Palette
 @(private = "file")
 go_to_peek_restore :: proc(app: ^App) {
 	peek := &app.palette_state.sources.peek
-	if !peek.active { return }
+	if !peek.active do return
 	if !peek.committed {
 		if d := doc_by_id(app, peek.doc_id); d != nil && d.version != nil {
 			collections.clear(&d.sels)
@@ -244,7 +244,7 @@ go_to_peek_follow :: proc(app: ^App) {
 	}
 	line, col, parsed := parse_line_col(id)
 	d := current_doc(app)
-	if !parsed || d == nil || d.version == nil { return }
+	if !parsed || d == nil || d.version == nil do return
 	if !peek.active || peek.doc_id != d.id {
 		collections.clear(&peek.orig_sels)
 		collections.append_slice(&peek.orig_sels, collections.to_slice(&d.sels))
@@ -276,7 +276,7 @@ go_to_peek_follow :: proc(app: ^App) {
 }
 
 @(private = "file")
-recent_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palette_Question) {
+recent_read :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palette_Question) {
 	app := (^App)(src.user)
 	a: ui.Palette_Answer
 	al     := ui.palette_answer_allocator(&a)
@@ -293,13 +293,13 @@ recent_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palet
 }
 
 @(private = "file")
-recent_poll :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source) {
+recent_poll :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source) {
 	app := (^App)(src.user)
 	ps  := &app.palette_state.sources
 	if app.memory.version != ps.recent_for { ps.recent_for = app.memory.version; src.version += 1 }
 }
 
 @(private = "file")
-recent_act :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, c: ui.Palette_Choice) {
+recent_act :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, c: ui.Palette_Choice) {
 	open_request((^App)(src.user), {path = c.id})
 }

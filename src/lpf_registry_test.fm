@@ -61,13 +61,13 @@ lpf_edit_association :: proc(t: ^testing.T) {
 
 @(test)
 lpf_independent_providers :: proc(t: ^testing.T) {
-	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" { return }
+	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" do return
 	fm     := write_file(t, "one.fm", transmute([]u8) string("#module one\nvalue :: 123\n"))
 	lex    := write_file(t, "two.lex", transmute([]u8) string("123\n"))
 	other  := write_file(t, "three.unknown", transmute([]u8) string("not code"))
 	s, app := start(t, []Open_Request {{path = fm}, {path = lex}, {path = other}}, {1240, 850})
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-			for d in collections.to_slice(&app.docs) { if d.state != .Ready { return false } }
+			for d in collections.to_slice(&app.docs) { if d.state != .Ready do return false }
 
 			return app.docs.count == 3
 		}, "three files open")
@@ -83,7 +83,7 @@ lpf_independent_providers :: proc(t: ^testing.T) {
 	testing.expect(t, first != second, "different processes")
 	testing.expect_value(t, lpf_current_stats(app).provider_pid, u32(0))
 	path, _ := strings.clone(b.binary, os.heap_allocator())
-	lpf_enqueue(app, {kind = .Restart_Provider, path = path})
+	lpf_enqueue(app, {kind = .Restart_Provider, .path})
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
 			row := lpf_lookup(app.lpf.catalog, "lex")
 			return row.stats.restarts == 1 && row.stats.state == .Ready && row.stats.active_docs == 1

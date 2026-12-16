@@ -58,11 +58,11 @@ Lpf_Project :: struct {
 LPF_INSPECTION_LIMIT :: 4 * 1024 * 1024
 
 lpf_project_digest :: proc(value: string) -> bool {
-	if len(value) != 71 || value[:7] != "blake3:" { return false }
+	if len(value) != 71 || value[:7] != "blake3:" do return false
 
 	for i in 7..<len(value) {
 		c := value[i]
-		if !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f') { return false }
+		if !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f') do return false
 	}
 
 	return true
@@ -70,7 +70,7 @@ lpf_project_digest :: proc(value: string) -> bool {
 
 lpf_project_path :: proc(value: string) -> bool {
 	if value == "" || strings.index_byte(value, 0) >= 0 || !utf8.is_valid_string(value) { return false }
-	if os.Path_Separator != '\\' { return value[0] == '/' }
+	if os.Path_Separator != '\\' do return value[0] == '/'
 	// A single leading separator on Windows uses the current drive.
 	return (len(value) > 2 && value[1] == ':' && filepath.is_absolute(value)) ||
 	strings.has_prefix(value, "//") || strings.has_prefix(value, "\\\\")
@@ -79,13 +79,13 @@ lpf_project_path :: proc(value: string) -> bool {
 lpf_inspection_paths :: proc(object: ^json.Object, key: string, a: Allocator) -> ([]string, bool) {
 	value, _  := json.object_get(object, key)
 	array, ok := value.(json.Array)
-	if !ok { return nil, false }
+	if !ok do return nil, false
 	paths, err := memory.make_slice(string, json.array_len(&array), a)
-	if err != .None { return nil, false }
+	if err != .None do return nil, false
 
 	for item, i in json.array_slice(&array) {
 		p, valid := item.(string)
-		if !valid || !lpf_project_path(p) { return nil, false }
+		if !valid || !lpf_project_path(p) do return nil, false
 		paths[i] = p
 	}
 
@@ -98,16 +98,16 @@ lpf_inspection_parse :: proc(body, root: string, a: Allocator) -> (Lpf_Project_I
 
 	for {
 		token, err := json.scanner_next(&scanner)
-		if err.kind != .None { return {}, false }
-		if token.kind == .End_Of_Input { break }
+		if err.kind != .None do return {}, false
+		if token.kind == .End_Of_Input do break
 		if token.is_key { keys += 1 }
 	}
 
-	if keys != 5 { return {}, false }
+	if keys != 5 do return {}, false
 	decoded, err := json.parse_string(body, allocator = a)
-	if err.kind != .None { return {}, false }
+	if err.kind != .None do return {}, false
 	object, ok := decoded.(json.Object)
-	if !ok || json.object_len(&object) != 5 { return {}, false }
+	if !ok || json.object_len(&object) != 5 do return {}, false
 	root_value, _        := json.object_get(&object, "root")
 	compiler_value, _    := json.object_get(&object, "compiler")
 	fingerprint_value, _ := json.object_get(&object, "fingerprint")
@@ -119,12 +119,12 @@ lpf_inspection_parse :: proc(body, root: string, a: Allocator) -> (Lpf_Project_I
 	!fingerprint_ok || !lpf_project_digest(fingerprint) {return {}, false}
 	packs, packs_ok   := lpf_inspection_paths(&object, "packs", a)
 	inputs, inputs_ok := lpf_inspection_paths(&object, "inputs", a)
-	if !packs_ok || !inputs_ok || len(inputs) == 0 { return {}, false }
+	if !packs_ok || !inputs_ok || len(inputs) == 0 do return {}, false
 	return {root, compiler, fingerprint, packs, inputs}, true
 }
 
 lpf_project_canonical :: proc(path: string, a: Allocator = context.temp_allocator) -> string {
-	if !lpf_project_path(path) { return "" }
+	if !lpf_project_path(path) do return ""
 	result, err := os.canonical_path(path, a)
 	return result if err == .None else ""
 }
@@ -142,29 +142,29 @@ lpf_project_binary :: proc(c: ^Lpf_Catalog, a: Allocator) -> string {
 
 lpf_project_inspect :: proc(binary, root: string, a: Allocator) -> (Lpf_Project_Inspection, bool) {
 	dir, dir_err := os.make_directory_temp("", "plume-inspection-", a)
-	if dir_err != .None { return {}, false }
+	if dir_err != .None do return {}, false
 	defer _ = os.remove_all(dir)
 	output         := fsx.path_join(dir, "inspection.json", allocator = a)
 	file, file_err := os.create(output)
-	if file_err != .None { return {}, false }
-	args := [4]string {binary, "lpf", "--inspect-project", root}
+	if file_err != .None do return {}, false
+	args := [binary, "lpf", "--inspect-project", root]
 	child, child_err := os.process_start({
 			command = args[:], kill_tree = true, stdout = file,
 			stdin = os.null_file, stderr = os.null_file,
 		})
 	_ = os.close(file)
-	if child_err != .None { return {}, false }
+	if child_err != .None do return {}, false
 	defer _ = os.process_close(&child)
 	result, wait_err := os.process_wait(&child, time.from_seconds(5))
-	if wait_err != .None || !result.success { return {}, false }
+	if wait_err != .None || !result.success do return {}, false
 	body, read_ok := fsx.read_all(output, a, LPF_INSPECTION_LIMIT)
-	if !read_ok { return {}, false }
+	if !read_ok do return {}, false
 	inspection, parsed := lpf_inspection_parse(transmute(string) body, root, a)
-	if !parsed { return {}, false }
+	if !parsed do return {}, false
 	seen := collections.map_make(string, bool, len(inspection.inputs), a)
 
 	for path in inspection.inputs {
-		if collections.map_set(&seen, path, true) != .None { return {}, false }
+		if collections.map_set(&seen, path, true) != .None do return {}, false
 	}
 
 	if !collections.map_has(&seen, root) || !collections.map_has(&seen, binary) ||
@@ -192,34 +192,34 @@ lpf_project_stamp :: proc(path: string, a: Allocator = context.temp_allocator) -
 }
 
 lpf_project_store :: proc(app: ^App, root: string, a: Allocator) -> string {
-	if !lpf_project_path(root) { return "" }
+	if !lpf_project_path(root) do return ""
 	dir := ""
 	if app.headless {
-		if app.session.dir == "" { return "" }
+		if app.session.dir == "" do return ""
 		dir = fsx.path_join(app.session.dir, "lpf-grants", allocator = a)
 	} else {
 		dir = state_path("lpf-grants", a)
 	}
-	if !lpf_project_path(dir) { return "" }
+	if !lpf_project_path(dir) do return ""
 	probe := dir
 
 	for {
 		resolved := lpf_project_canonical(probe, a)
 		if resolved != "" {
-			if vendor.analyzer_inside(resolved, root) { return "" }
+			if vendor.analyzer_inside(resolved, root) do return ""
 			break
 		}
 		parent := filepath.parent(probe)
-		if parent == "" || parent == probe { return "" }
+		if parent == "" || parent == probe do return ""
 		probe = parent
 	}
 
-	if !fsx.private_dir(dir) { return "" }
+	if !fsx.private_dir(dir) do return ""
 	canonical := lpf_project_canonical(dir, a)
 	if canonical == "" || canonical == root || vendor.analyzer_inside(canonical, root) { return "" }
 	key  := blake3.hash(transmute([]u8) root)
 	name := vendor.pins_format_hash(key, a)
-	if !lpf_project_digest(name) { return "" }
+	if !lpf_project_digest(name) do return ""
 	return fsx.path_join(canonical, name[7:], allocator = a)
 }
 
@@ -228,21 +228,21 @@ lpf_project_grant_bytes :: proc(p: Lpf_Project_Inspection, a: Allocator) -> stri
 }
 
 lpf_project_grant_matches :: proc(store: string, p: Lpf_Project_Inspection, a: Allocator) -> bool {
-	if store == "" { return false }
+	if store == "" do return false
 	info, err := os.lstat(store, a)
-	if err != .None || info.type != .Regular { return false }
+	if err != .None || info.type != .Regular do return false
 	bytes, ok := fsx.read_all(store, a, LPF_INSPECTION_LIMIT)
 	return ok && transmute(string) bytes == lpf_project_grant_bytes(p, a)
 }
 
 lpf_project_forget :: proc(store: string) -> bool {
-	if store == "" { return true }
+	if store == "" do return true
 	err := os.remove(store)
 	return err == .None || err == .Not_Found
 }
 
 lpf_project_view_free :: proc(view: ^Lpf_Project_View) {
-	if view == nil { return }
+	if view == nil do return
 	memory.growing_arena_destroy(&view.arena)
 	memory.free(view, os.heap_allocator())
 }
@@ -266,8 +266,8 @@ lpf_project_publish :: proc(r: ^Lpf_Router, phase: Lpf_Project_Phase) {
 	p         := r.project.inspection
 	heap      := os.heap_allocator()
 	view, err := memory.new(Lpf_Project_View, heap)
-	if err != .None { return }
-	view^ = {app = c.app, generation = c.generation, phase = phase, arena = memory.growing_arena_make(heap)}
+	if err != .None do return
+	view^ = {app = c.app, generation = c.generation, .phase, arena = memory.growing_arena_make(heap)}
 	a    := memory.growing_arena_allocator(&view.arena)
 	view.root, _        = strings.clone(p.root, a)
 	view.compiler, _    = strings.clone(p.compiler, a)
@@ -341,14 +341,14 @@ lpf_project_configure :: proc(r: ^Lpf_Router, cmd: Lpf_Cmd) {
 
 lpf_project_stopped :: proc(raw: rawptr, generation: u64) {
 	app := (^App)(raw)
-	if !app.lpf.started || app.lpf.generation != generation { return }
+	if !app.lpf.started || app.lpf.generation != generation do return
 	lpf_configure(app)
 	say(app, tr("Native packs stopped. Plume is using built-in checks."))
 }
 
 lpf_project_lost :: proc(r: ^Lpf_Router) {
 	p := &r.project
-	if p.endpoint == nil || r.project_lost { return }
+	if p.endpoint == nil || r.project_lost do return
 	r.project_lost = true
 	app := r.catalog.app
 	app.lpf.blocked_generation.store(r.catalog.generation, .Release)
@@ -362,7 +362,7 @@ lpf_project_lost :: proc(r: ^Lpf_Router) {
 	}
 
 	for i := r.routes.count - 1; i >= 0; i -= 1 {
-		if r.routes.data[i].endpoint != ep { continue }
+		if r.routes.data[i].endpoint != ep do continue
 		lpf_route_free(r.routes.data[i])
 		_ = collections.unordered_remove(&r.routes, i)
 	}
@@ -379,21 +379,21 @@ lpf_project_lost :: proc(r: ^Lpf_Router) {
 
 lpf_project_stop_unsaved :: proc(raw: rawptr, generation: u64) {
 	app := (^App)(raw)
-	if !app.lpf.started || app.lpf.generation != generation { return }
+	if !app.lpf.started || app.lpf.generation != generation do return
 	lpf_configure(app)
 	say(app, tr("Native packs stopped, but Plume could not remove the saved permission."))
 }
 
 lpf_project_poll :: proc(r: ^Lpf_Router) {
 	p := &r.project
-	if p.endpoint == nil { return }
+	if p.endpoint == nil do return
 	if p.endpoint.disconnected.load(.Acquire) { lpf_project_lost(r); return }
 	if !p.ready && p.endpoint.ready.load(.Acquire) {
 		p.ready = true
 		lpf_project_publish(r, .Active)
 	}
 	now := time.monotonic_now()
-	if time.to_milliseconds(time.monotonic_diff(p.last_check, now)) < 100 { return }
+	if time.to_milliseconds(time.monotonic_diff(p.last_check, now)) < 100 do return
 	p.last_check = now
 	snapshot    := p.inspection
 	if lpf_project_canonical(p.opened) != snapshot.root || lpf_project_binary(r.catalog, context.temp_allocator) != p.binary {
@@ -419,7 +419,7 @@ lpf_project_poll :: proc(r: ^Lpf_Router) {
 		}
 	}
 
-	if !changed { return }
+	if !changed do return
 	p.last_inspection = now
 	fresh, ok        := lpf_project_inspect(p.binary, snapshot.root, context.temp_allocator)
 	if !ok || fresh.compiler != snapshot.compiler || fresh.fingerprint != snapshot.fingerprint ||

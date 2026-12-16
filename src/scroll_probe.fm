@@ -10,17 +10,17 @@ time :: #import "std:temporal"
 
 probe_scroll :: proc(paths: []Open_Request, prefs: []string) -> cli.Exit {
 	if len(paths) != 1 || paths[0].directory { fmt.eprintln("Pass one long source file to --probe-scroll."); return .Usage }
-	app := app_open({paths = paths, pref_args = prefs, headless = true, headless_gpu = true, size = {3840, 2160}})
-	if app == nil { return .Failed }
+	app := app_open({.paths, pref_args = prefs, headless = true, headless_gpu = true, size = {3840, 2160}})
+	if app == nil do return .Failed
 	defer app_close(app)
 	started := time.monotonic_now()
 
 	for time.monotonic_since(started) < 10 * time.Second {
 		app_step(app)
 		d := current_doc(app)
-		if d == nil || d.state != .Ready || d.view.box_key == 0 { continue }
-		if d.has_language && d.view.colours == 0 { continue }
-		if scroll_frames(app) { return .Done }
+		if d == nil || d.state != .Ready || d.view.box_key == 0 do continue
+		if d.has_language && d.view.colours == 0 do continue
+		if scroll_frames(app) do return .Done
 		fmt.eprintln("Scrolling stopped. Use a longer file.")
 		return .Failed
 	}
@@ -50,7 +50,7 @@ scroll_frames :: proc(app: ^App) -> bool {
 		app_step(app)
 		elapsed := time.duration_milliseconds(time.monotonic_since(t0))
 		offset  := ui.box_from_key(key).view_off.y
-		if offset <= previous { return false }
+		if offset <= previous do return false
 		previous = offset
 		if i >= 12 {
 			frames[i - 12]  = elapsed
@@ -61,11 +61,11 @@ scroll_frames :: proc(app: ^App) -> bool {
 		}
 	}
 
-	slice.sort(frames[:])
-	slice.sort(builds[:])
-	slice.sort(draws[:])
-	slice.sort(submits[:])
-	slice.sort(gpu[:])
+	slice.sort(frames)
+	slice.sort(builds)
+	slice.sort(draws)
+	slice.sort(submits)
+	slice.sort(gpu)
 	P50 :: N / 2 - 1
 	P95 :: N * 95 / 100 - 1
 	fmt.println("3840x2160, {} scroll frames, final offset {} px. Times in ms (p50 / p95):", N, previous)

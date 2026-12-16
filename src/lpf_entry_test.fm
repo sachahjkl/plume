@@ -13,7 +13,7 @@ lpf_entry_checks_canonical_scope_and_routes :: proc(t: ^testing.T) {
 	dir     := lpf_project_canonical(testkit.temp_folder(t, "lpf-entry-routes"))
 	root    := fmt.temp("{}/project", dir)
 	sibling := fmt.temp("{}/project-other", dir)
-	folders := [2]string {root, sibling}
+	folders := [root, sibling]
 
 	for folder in folders {
 		if !testing.expect_value(t, os.make_directory_all(folder), os.Error.None) { return }
@@ -22,7 +22,7 @@ lpf_entry_checks_canonical_scope_and_routes :: proc(t: ^testing.T) {
 	main    := fmt.temp("{}/main.fm", root)
 	helper  := fmt.temp("{}/helper.fm", root)
 	outside := fmt.temp("{}/main.fm", sibling)
-	paths   := [3]string {main, helper, outside}
+	paths   := [main, helper, outside]
 
 	for path in paths {
 		if !testing.expect_value(t, os.write_entire_file(path, nil), os.Error.None) { return }
@@ -60,11 +60,11 @@ lpf_entry_checks_canonical_scope_and_routes :: proc(t: ^testing.T) {
 
 @(test)
 lpf_entry_selection_lifecycle :: proc(t: ^testing.T) {
-	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" { return }
+	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" do return
 	folder := lpf_project_canonical(testkit.temp_folder(t, "lpf-entry-ui"))
 	path   := fmt.temp("{}/main.fm", folder)
 	if !testing.expect_value(t, os.write_entire_file(path, transmute([]u8) "#module sample\nvalue :: 1\n"), os.Error.None) { return }
-	s, app := start(t, []Open_Request {{path = path}}, {1200, 680})
+	s, app := start(t, []Open_Request {{.path}}, {1200, 680})
 	session.wait_until(s, app, doc_ready, "the entry document is loaded")
 	lpf_start(app)
 	d := current_doc(app)

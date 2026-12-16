@@ -61,7 +61,7 @@ FIND_SEED_MAX :: 1024
 // Ctrl+F, Ctrl+H: the bar over the current document, its needle the selection's text (one line, short) and selected.
 find_open :: proc(app: ^App, replace: bool) {
 	d := current_doc(app)
-	if d == nil { return }
+	if d == nil do return
 	f := &app.find
 	f.open, f.focus = true, true
 	f.replace       = f.replace || replace
@@ -87,7 +87,7 @@ find_close :: proc(app: ^App) {
 // The matches found again when they may have changed (the needle, a switch, the text).
 find_refresh :: proc(app: ^App, d: ^Doc) {
 	f := &app.find
-	if !f.open || d == nil || d.version == nil { return }
+	if !f.open || d == nil || d.version == nil do return
 	needle := ui.line_edit_string(&f.needle)
 	opts   := [4]bool {f.regex, f.match_case, f.whole_word, f.in_selection}
 	if f.doc == d.id && f.asked == needle && f.asked_opts == opts && f.asked_rev == d.revision { return }
@@ -107,7 +107,7 @@ find_refresh :: proc(app: ^App, d: ^Doc) {
 	j, _        := memory.new(Find_Job, heap)
 	needle_c, _ := strings.clone(needle, heap)
 	j^ = {
-		app = app, id = d.id, serial = f.serial, revision = d.revision, version = text.retain(d.version),
+		.app, id = d.id, serial = f.serial, revision = d.revision, version = text.retain(d.version),
 		options = {needle = needle_c, regex = f.regex, match_case = f.match_case, whole_word = f.whole_word},
 		scope   = collections.array_make(text.Range, 0, heap),
 		ranges  = collections.array_make(text.Range, 0, heap),
@@ -181,10 +181,10 @@ find_done :: proc(data: rawptr, _: u64) {
 	defer find_job_free(j)
 	app := j.app
 	f   := &app.find
-	if j.serial != f.serial { return }
+	if j.serial != f.serial do return
 	if f.stop == j.stop { f.stop = nil }
 	d := doc_by_id(app, j.id)
-	if d == nil { return }
+	if d == nil do return
 	f.error = j.error
 	r      := &d.find
 	collections.destroy(&r.ranges)
@@ -218,11 +218,11 @@ find_first_on :: proc(d: ^Doc, line: int) -> int {
 // F3, Shift+F3, Enter in the bar: the next match after the caret (or before it), selected and brought into view.
 find_step :: proc(app: ^App, dir: int) {
 	d := current_doc(app)
-	if d == nil { return }
+	if d == nil do return
 	if !app.find.open { find_open(app, false); return }
 	r  := &d.find
 	rs := collections.to_slice(&r.ranges)
-	if !find_ready(app, d) { return }
+	if !find_ready(app, d) do return
 	p := doc_primary(d)
 	i := find_bound(rs, sel_lo(p), dir > 0 && !sel_empty(p))
 	if dir < 0 { i -= 1 }
@@ -252,9 +252,9 @@ find_ready :: proc(app: ^App, d: ^Doc) -> bool {
 }
 
 @(private = "file")
-find_select :: proc(app: ^App, d: ^Doc, i: int) {
+find_select :: proc(_: ^App, d: ^Doc, i: int) {
 	r := &d.find
-	if i < 0 || i >= r.ranges.count { return }
+	if i < 0 || i >= r.ranges.count do return
 	r.current = i
 	m        := r.ranges.data[i]
 	collections.clear(&d.sels)
@@ -269,7 +269,7 @@ find_replace_one :: proc(app: ^App) {
 	d := current_doc(app)
 	f := &app.find
 	// (matches of a version before this one are places of another text: the find under way gives this one's)
-	if !find_ready(app, d) || !doc_writable(d) { return }
+	if !find_ready(app, d) || !doc_writable(d) do return
 	i := d.find.current
 	if i < 0 { find_step(app, 1); return }
 	m := d.find.ranges.data[i]
@@ -277,10 +277,10 @@ find_replace_one :: proc(app: ^App) {
 	if sel_lo(p) != m.from || sel_hi(p) != m.to { find_select(app, d, i); return }
 	finder, err := text.finder_make({needle = ui.line_edit_string(&f.needle), regex = f.regex, match_case = f.match_case, whole_word = f.whole_word})
 	defer text.finder_destroy(&finder)
-	if err != .None { return }
+	if err != .None do return
 	with  := text.replacement(&finder, text.line(d.version, m.from.line), m.from.col, m.to.col, ui.line_edit_string(&f.with), context.temp_allocator)
 	edits := [1]text.Edit {{m.from, m.to, with}}
-	if doc_apply(d, edits[:], .Other) {
+	if doc_apply(d, edits, .Other) {
 		after_command(app, d)
 		d.find.current = i
 	}
@@ -290,13 +290,13 @@ find_replace_one :: proc(app: ^App) {
 find_replace_all :: proc(app: ^App) {
 	d := current_doc(app)
 	f := &app.find
-	if !find_ready(app, d) || !doc_writable(d) { return }
+	if !find_ready(app, d) || !doc_writable(d) do return
 	heap        := os.heap_allocator()
 	j, _        := memory.new(Replace_Job, heap)
 	with_c, _   := strings.clone(ui.line_edit_string(&f.with), heap)
 	needle_c, _ := strings.clone(ui.line_edit_string(&f.needle), heap)
 	j^ = {
-		app = app, id = d.id, revision = d.revision, version = text.retain(d.version),
+		.app, id = d.id, revision = d.revision, version = text.retain(d.version),
 		with    = with_c,
 		options = {needle = needle_c, regex = f.regex, match_case = f.match_case, whole_word = f.whole_word},
 		ranges  = collections.array_make(text.Range, d.find.ranges.count, heap),
@@ -350,7 +350,7 @@ replace_done :: proc(data: rawptr, _: u64) {
 	j := (^Replace_Job)(data)
 	defer replace_job_free(j)
 	d := doc_by_id(j.app, j.id)
-	if d == nil || j.result == nil { return }
+	if d == nil || j.result == nil do return
 	if d.revision != j.revision { say(j.app, tr("The text changed meanwhile: nothing was replaced")); return }
 	n := j.ranges.count
 	doc_take_version(d, j.result)
@@ -364,14 +364,14 @@ replace_done :: proc(data: rawptr, _: u64) {
 search_tool :: proc(id, icon, tip: string, width: f32, disabled: bool = false) -> bool {
 	ui.next({width = ui.px(width), height = ui.px(width), radius = width * 0.18})
 	return ui.button(id, icon = icon, o = {
-			face = .Ghost, tip = tip, icon_font = ui.lucide_icons(), disabled = disabled,
+			face = .Ghost, .tip, icon_font = ui.lucide_icons(), .disabled,
 		}).clicked
 }
 
 search_option :: proc(id, icon, tip: string, on: ^bool, width: f32) -> bool {
 	ui.next({width = ui.px(width), height = ui.px(width), radius = width * 0.18})
 	if !ui.button(id, icon = icon, o = {
-			face = on^?ui.Button_Face.Toggled: .Ghost, tip = tip,
+			face = on^?ui.Button_Face.Toggled: .Ghost, .tip,
 			icon_font = ui.lucide_icons(), intent = on^?ui.Intent.Primary: .Neutral,
 		}).clicked {return false}
 	on^ = !on^
@@ -419,7 +419,7 @@ find_navigation :: proc(app: ^App, d: ^Doc, em, button: f32, compact: bool) {
 // Keep the options beside the query. In a split pane, move them to the result row.
 find_bar_build :: proc(app: ^App, d: ^Doc) {
 	f := &app.find
-	if !f.open { return }
+	if !f.open do return
 	em      := ui.font_size()
 	h       := ui.dense(em * 2.15)
 	button  := ui.dense(em * 1.85)
@@ -484,12 +484,12 @@ find_bar_build :: proc(app: ^App, d: ^Doc) {
 				one, all := "", ""
 				if !compact { one, all = tr("Replace"), d.find.full ?tr("Replace listed"): tr("Replace all") }
 				replace_one |= ui.button("replace_one", one, lucide.REPLACE, {
-						size = .Small, intent = .Primary, face = .Raised, icon_font = ui.lucide_icons(), disabled = disabled,
+						size = .Small, intent = .Primary, face = .Raised, icon_font = ui.lucide_icons(), .disabled,
 						tip = ui.key_tip(tr("Replace the current match"), {.Return, {}}),
 					}).clicked
 				all_tip := d.find.full ?tr("Replace the matches shown as one undo step"): tr("Replace all matches as one undo step")
 				if ui.button("replace_all", all, lucide.REPLACE_ALL, {
-						size = .Small, face = .Ghost, icon_font = ui.lucide_icons(), disabled = disabled,
+						size = .Small, face = .Ghost, icon_font = ui.lucide_icons(), .disabled,
 						tip = all_tip,
 					}).clicked {find_replace_all(app)}
 				ui.spacer(ui.px(em * 0.35), exact = true)
@@ -510,7 +510,7 @@ scope_take :: proc(app: ^App, d: ^Doc) {
 	f := &app.find
 	if f.scope.allocator.procedure == nil { f.scope = collections.array_make(text.Range, 0, os.heap_allocator()) }
 	collections.clear(&f.scope)
-	if !f.in_selection { return }
+	if !f.in_selection do return
 
 	for s in collections.to_slice(&d.sels) { if !sel_empty(s) { collections.append(&f.scope, text.Range { sel_lo(s), sel_hi(s) }) } }
 

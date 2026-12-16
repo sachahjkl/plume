@@ -181,7 +181,7 @@ app_message :: proc(user: rawptr, message: []byte) {
 	heap := os.heap_allocator()
 	m, _ := memory.new(App_Message, heap)
 	t, _ := strings.clone(string(message), heap)
-	m^    = {app = app, text = t}
+	m^    = {.app, text = t}
 	if !ui.post(&app.main.state, app_message_open, m) { app_message_free(m) }
 }
 

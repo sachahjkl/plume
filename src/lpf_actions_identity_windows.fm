@@ -6,15 +6,15 @@
 lpf_action_file_identity :: proc(path: string) -> Lpf_Action_File_Identity {
 	scratch: utf16.Scratch
 	name, err := utf16.scratch_encode(&scratch, path, context.temp_allocator)
-	if err != .None { return {} }
+	if err != .None do return {}
 	defer utf16.scratch_release(&scratch)
 	share := windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE
 	handle, opened := windows.file_open(windows.wstring(raw_data(name)), 0, share, windows.OPEN_EXISTING, 0)
-	if !opened { return {} }
+	if !opened do return {}
 	defer _ = windows.file_close(handle)
-	if windows.GetFileType(handle) != windows.FILE_TYPE_DISK { return {} }
+	if windows.GetFileType(handle) != windows.FILE_TYPE_DISK do return {}
 	info: windows.BY_HANDLE_FILE_INFORMATION
-	if !bool(windows.GetFileInformationByHandle(handle, &info)) { return {} }
+	if !bool(windows.GetFileInformationByHandle(handle, &info)) do return {}
 	index := (u64(info.nFileIndexHigh) << 32) | u64(info.nFileIndexLow)
 	return {u64(info.dwVolumeSerialNumber), index, index != 0}
 }

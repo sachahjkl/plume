@@ -31,7 +31,7 @@ ruler_clear :: proc(f: ^Ruler_Field) {
 }
 
 ruler_cancel :: proc(f: ^Ruler_Field) -> bool {
-	if f.parent == 0 || !ui.key_pressed_peek(.Escape) { return false }
+	if f.parent == 0 || !ui.key_pressed_peek(.Escape) do return false
 
 	for b := ui.box_from_key(ui.focus_key()); b != nil; b = b.parent {
 		if b.key == f.parent {
@@ -46,10 +46,10 @@ ruler_cancel :: proc(f: ^Ruler_Field) -> bool {
 
 ruler_sync :: proc(app: ^App, own_write: bool) {
 	f := &app.ruler_field
-	if f.version == app.prefs.version && f.build != 0 { return }
+	if f.version == app.prefs.version && f.build != 0 do return
 	f.version = app.prefs.version
 	raw      := config.string_of(&app.prefs, RULERS_PREF)
-	if raw == f.saved { return }
+	if raw == f.saved do return
 	if !own_write { ruler_clear(f) }
 	heap := os.heap_allocator()
 	collections.destroy(&f.items)
@@ -65,7 +65,7 @@ ruler_sync :: proc(app: ^App, own_write: bool) {
 	}
 }
 
-ruler_control :: proc(user: rawptr, name: string, em: f32) {
+ruler_control :: proc(user: rawptr, name: string, _: f32) {
 	app   := (^App)(user)
 	f     := &app.ruler_field
 	build := ui.current_state().build_index
@@ -81,7 +81,7 @@ ruler_control :: proc(user: rawptr, name: string, em: f32) {
 				return ""
 			},
 		})
-	if result.remove == 0 && len(result.candidates) == 0 { return }
+	if result.remove == 0 && len(result.candidates) == 0 do return
 
 	// The ID indexes the original parts, including ignored ones. Remove only this occurrence.
 	parts, _ := strings.split(f.saved, ",", context.temp_allocator)

@@ -3,7 +3,6 @@
 // The program's tests: the whole program, headless (no window of the system, no system dialog), on files the tests
 // write into their own folders. One interface at a time (plumetool test runs them serially).
 
-#import "std:collections"
 fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
@@ -18,7 +17,7 @@ text :: #import "text"
 // The program on files, in a session that ends with the test.
 start :: proc(t: ^testing.T, paths: []Open_Request = nil, size := [2]int { 900, 640 }, prefs: []string = nil, loc := #caller_location) -> (s: ^session.Session, app: ^App) {
 	heap := os.heap_allocator()
-	app   = app_open({paths = paths, headless = true, size = size, pref_args = prefs})
+	app   = app_open({.paths, headless = true, .size, pref_args = prefs})
 	if !testing.expect(t, app != nil, "plume opens", loc = loc) { session.stop_test(t, "no application", loc) }
 	testing.cleanup(t, proc(p: rawptr) { app_close((^App)(p)) }, app)
 	s = session.attach(t, {win = app.main.win, state = &app.main.state, renderer = &app.shared.r, user = app, allocator = heap,
@@ -40,7 +39,7 @@ write_file :: proc(t: ^testing.T, name: string, bytes: []u8) -> string {
 }
 
 // The current document once its text is there.
-doc_ready :: proc(s: ^session.Session, app: ^App) -> bool {
+doc_ready :: proc(_: ^session.Session, app: ^App) -> bool {
 	d := current_doc(app)
 	return d != nil && d.state == .Ready && d.version != nil
 }
@@ -56,7 +55,7 @@ test_read_file :: proc(path: string, allocator: Allocator = context.temp_allocat
 @(test)
 a_file_opens_edits_saves_and_reopens :: proc(t: ^testing.T) {
 	path   := write_file(t, "notes.odin", transmute([]u8) string("package notes\n\nmain :: proc() {\n}\n"))
-	s, app := start(t, []Open_Request {{path = path, line = 3, col = 17}})
+	s, app := start(t, []Open_Request {{.path, line = 3, col = 17}})
 	session.wait_until(s, app, doc_ready, "the file is read")
 	d := current_doc(app)
 	testing.expect_value(t, doc_primary(d).head, text.Pos {2, 16})

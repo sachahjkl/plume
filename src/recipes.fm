@@ -37,7 +37,7 @@ recipes_parse :: proc(text: string, allocator: Allocator = context.allocator) ->
 	env      := collections.array_make(string, 0, context.temp_allocator)
 	current  := -1
 	close :: proc(out: ^collections.Array(Recipe), current: int, commands, env: ^collections.Array(string), allocator: Allocator) {
-		if current < 0 { return }
+		if current < 0 do return
 		cs := collections.to_slice(commands)
 		out.data[current].commands, _ = memory.make_slice(string, len(cs), allocator)
 		copy(out.data[current].commands, cs)
@@ -54,7 +54,7 @@ recipes_parse :: proc(text: string, allocator: Allocator = context.allocator) ->
 		n       += 1
 		l       := strings.trim_right(line, " \t\r")
 		trimmed := strings.trim_left(l, " \t")
-		if trimmed == "" || trimmed[0] == '#' { continue }
+		if trimmed == "" || trimmed[0] == '#' do continue
 		if l[0] == ' ' || l[0] == '\t' {
 			if current < 0 { collections.append(&problems, Recipe_Problem { line = n, what = "a command before any recipe" }); continue }
 			switch {
@@ -74,7 +74,7 @@ recipes_parse :: proc(text: string, allocator: Allocator = context.allocator) ->
 		name, words := l, ""
 		if i := strings.index_any(l, " \t"); i >= 0 { name, words = l[:i], strings.trim_space(l[i:]) }
 		if recipe_index(collections.to_slice(&out), name) >= 0 { collections.append(&problems, Recipe_Problem { line = n, what = "a second recipe of this name" }) }
-		collections.append(&out, Recipe {name = name, words = words, origin = .Plume})
+		collections.append(&out, Recipe {.name, .words, origin = .Plume})
 		current = out.count - 1
 	}
 
@@ -86,7 +86,7 @@ recipes_parse :: proc(text: string, allocator: Allocator = context.allocator) ->
 }
 
 recipe_index :: proc(list: []Recipe, name: string) -> int {
-	for r, i in list { if r.name == name { return i } }
+	for r, i in list { if r.name == name do return i }
 
 	return -1
 }
@@ -100,14 +100,14 @@ recipes_of_just :: proc(text: string, out: ^collections.Array(Recipe), allocator
 	for line in strings.lines_iterator(&rest) {
 		l := strings.trim_right(line, " \t\r")
 		if strings.has_prefix(l, "# ") { words = l[2:]; continue }
-		if strings.has_prefix(l, "[") { continue } // (an attribute keeps the comment above it)
+		if strings.has_prefix(l, "[") do continue // (an attribute keeps the comment above it)
 		said := words
 		words = ""
-		if l == "" || l[0] == ' ' || l[0] == '\t' || l[0] == '#' { continue }
+		if l == "" || l[0] == ' ' || l[0] == '\t' || l[0] == '#' do continue
 		colon := strings.index_byte(l, ':')
-		if colon <= 0 || (colon + 1 < len(l) && l[colon + 1] == '=') { continue }
+		if colon <= 0 || (colon + 1 < len(l) && l[colon + 1] == '=') do continue
 		head, _ := strings.fields(l[:colon], context.temp_allocator)
-		if len(head) == 0 { continue }
+		if len(head) == 0 do continue
 		name := strings.trim_prefix(head[0], "@")
 		switch name {
 		case "set", "export", "alias", "import", "mod": continue
@@ -142,13 +142,13 @@ recipes_of_make :: proc(text: string, out: ^collections.Array(Recipe), allocator
 // package.json's scripts, run by the package manager its lock file names (`manager`: bun, pnpm, yarn or npm).
 recipes_of_package :: proc(text, manager: string, out: ^collections.Array(Recipe), allocator: Allocator = context.allocator) {
 	v, err := json.parse(text, allocator = context.temp_allocator)
-	if err.kind != .None { return }
+	if err.kind != .None do return
 	root, ok := v.(json.Object)
-	if !ok { return }
+	if !ok do return
 	sv, has_scripts := json.object_get(&root, "scripts")
-	if !has_scripts { return }
+	if !has_scripts do return
 	scripts, sok := sv.(json.Object)
-	if !sok { return }
+	if !sok do return
 	names := collections.array_make(string, json.object_len(&scripts), context.temp_allocator)
 
 	for e in json.object_entries(&scripts) {
@@ -161,7 +161,7 @@ recipes_of_package :: proc(text, manager: string, out: ^collections.Array(Recipe
 	for i in 1..<len(ns) { for j := i; j > 0 && ns[j] < ns[j - 1]; j -= 1 { ns[j], ns[j - 1] = ns[j - 1], ns[j] } }
 
 	for k in ns {
-		if recipe_index(collections.to_slice(out), k) >= 0 { continue }
+		if recipe_index(collections.to_slice(out), k) >= 0 do continue
 		val, _    := json.object_get(&scripts, k)
 		said, _   := val.(string)
 		k_c, _    := strings.clone(k, allocator)
@@ -172,7 +172,7 @@ recipes_of_package :: proc(text, manager: string, out: ^collections.Array(Recipe
 
 @(private = "file")
 recipe_name_like :: proc(s: string) -> bool {
-	if s == "" { return false }
+	if s == "" do return false
 
 	for c in s { if !(c == '-' || c == '_' || c == ':' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) { return false } }
 
@@ -226,13 +226,13 @@ finders_parse :: proc(text: string, allocator: Allocator = context.allocator) ->
 	for line in strings.lines_iterator(&rest) {
 		n += 1
 		l := strings.trim_space(line)
-		if l == "" || l[0] == '#' { continue }
+		if l == "" || l[0] == '#' do continue
 		i := strings.index_any(l, " \t")
 		if i < 0 { collections.append(&problems, Recipe_Problem { file = ".plume/finders", line = n, what = "a name with no pattern" }); continue }
 		name, pattern      := l[:i], strings.trim_space(l[i:])
 		source, roles, why := finder_regex(pattern, allocator)
 		if why != "" { collections.append(&problems, Recipe_Problem { file = ".plume/finders", line = n, what = why }); continue }
-		collections.append(&out, Finder {name = name, pattern = pattern, source = source, roles = roles})
+		collections.append(&out, Finder {.name, .pattern, .source, .roles})
 	}
 
 	return
@@ -249,7 +249,7 @@ finder_regex :: proc(pattern: string, allocator: Allocator = context.allocator) 
 		c := pattern[i]
 		if c == '{' {
 			end := strings.index_byte(pattern[i:], '}')
-			if end < 0 { return "", nil, "a { with no }" }
+			if end < 0 do return "", nil, "a { with no }"
 			hole := pattern[i + 1:i + end]
 			i    += end + 1
 			role: Finder_Role

@@ -7,7 +7,6 @@
 #import "std:collections"
 #import "std:memory"
 #import "std:os"
-#import "std:slice"
 #import "std:strings"
 
 // A block is cut at about this many bytes, and never inside a line: an edit copies one block or two.
@@ -100,9 +99,9 @@ end_pos :: proc(v: ^Version) -> Pos {
 
 // `p` moved inside the text: a line that exists, a byte of it, on a character's start.
 clamp_pos :: proc(v: ^Version, p: Pos) -> Pos {
-	if p.line < 0 { return { 0, 0 } }
+	if p.line < 0 do return { 0, 0 }
 	n := line_count(v)
-	if p.line >= n { return end_pos(v) }
+	if p.line >= n do return end_pos(v)
 	l := line(v, p.line)
 	c := clamp(p.col, 0, len(l))
 
@@ -118,7 +117,7 @@ retain :: proc(v: ^Version) -> ^Version {
 
 // Lets `v` go: its blocks too when it was their last holder. Any thread.
 release :: proc(v: ^Version) {
-	if v == nil || v.refs.sub(1, .Acq_Rel) > 1 { return }
+	if v == nil || v.refs.sub(1, .Acq_Rel) > 1 do return
 
 	for b in v.blocks { block_release(b) }
 
@@ -131,7 +130,7 @@ release :: proc(v: ^Version) {
 block_retain :: proc(b: ^Block) { _ = b.refs.add(1, .Relaxed) }
 
 block_release :: proc(b: ^Block) {
-	if b.refs.sub(1, .Acq_Rel) > 1 { return }
+	if b.refs.sub(1, .Acq_Rel) > 1 do return
 	memory.free(b.text, heap())
 	memory.free(b.starts, heap())
 	memory.free(b, heap())
@@ -201,7 +200,7 @@ version_make :: proc(blocks: []^Block) -> ^Version {
 
 // Converts a (line, col) place to its UTF-8 byte offset in the LF-joined text in O(log blocks).
 pos_to_byte :: proc(v: ^Version, p: Pos) -> int {
-	if v == nil || len(v.blocks) == 0 { return 0 }
+	if v == nil || len(v.blocks) == 0 do return 0
 	q     := clamp_pos(v, p)
 	bi, k := block_of(v, q.line)
 	return v.first_byte[bi] + int(v.blocks[bi].starts[k]) + q.col
@@ -209,7 +208,7 @@ pos_to_byte :: proc(v: ^Version, p: Pos) -> int {
 
 // Converts a UTF-8 byte offset in the LF-joined text to a (line, col) place in O(log blocks).
 byte_to_pos :: proc(v: ^Version, offset: int) -> Pos {
-	if v == nil || len(v.blocks) == 0 { return { 0, 0 } }
+	if v == nil || len(v.blocks) == 0 do return { 0, 0 }
 	off    := clamp(offset, 0, v.bytes)
 	lo, hi := 0, len(v.blocks) - 1
 
@@ -293,7 +292,7 @@ whole_text :: proc(v: ^Version, ending: string, allocator: Allocator = context.a
 replace :: proc(v: ^Version, from, to: Pos, text: string) -> (out: ^Version, after: Pos) {
 	afters: [1]Pos
 	edits := [1]Edit {{from, to, text}}
-	out    = replace_many(v, edits[:], afters[:])
+	out    = replace_many(v, edits, afters)
 	return out, afters[0]
 }
 
@@ -309,7 +308,7 @@ Edit :: struct {
 // blocks, every other block is shared, so 200 000 carets cost the bytes of the blocks they touch, not 200 000 versions.
 replace_many :: proc(v: ^Version, edits: []Edit, afters: []Pos = nil) -> ^Version {
 	n := len(edits)
-	if n == 0 { return retain(v) }
+	if n == 0 do return retain(v)
 	from, _  := memory.make_slice(Pos, n, context.temp_allocator)
 	to, _    := memory.make_slice(Pos, n, context.temp_allocator)
 	order, _ := memory.make_slice(int, n, context.temp_allocator)
@@ -385,7 +384,7 @@ replace_many :: proc(v: ^Version, edits: []Edit, afters: []Pos = nil) -> ^Versio
 		for {
 			for kz < n {
 				b, _ := block_of(v, from[order[kz]].line)
-				if b > bz { break }
+				if b > bz do break
 				e, _ := block_of(v, to[order[kz]].line)
 				bz    = max(bz, e)
 				kz   += 1
@@ -398,7 +397,7 @@ replace_many :: proc(v: ^Version, edits: []Edit, afters: []Pos = nil) -> ^Versio
 
 			for j in k..<kz { size += len(edits[order[j]].text) }
 
-			if size >= BLOCK_MERGE || bz + 1 >= nb { break }
+			if size >= BLOCK_MERGE || bz + 1 >= nb do break
 			bz += 1
 		}
 
@@ -454,7 +453,7 @@ run_write :: proc(w: ^Run_Writer, s: string) {
 // The text of `v` from "a" to "z" (a before z), its lines joined by '\n'.
 @(private = "file")
 run_between :: proc(w: ^Run_Writer, v: ^Version, a, z: Pos) {
-	if !pos_less(a, z) { return }
+	if !pos_less(a, z) do return
 	if a.line == z.line { run_write(w, line(v, a.line)[a.col:z.col]); return }
 	run_write(w, line(v, a.line)[a.col:])
 

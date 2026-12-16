@@ -34,14 +34,14 @@ document_drag_out :: proc(app: ^App) {
 		return
 	}
 	dr := &app.dock.drag
-	if dr.panel == 0 || (dr.state != .Pressed && dr.state != .Dragging) { return }
+	if dr.panel == 0 || (dr.state != .Pressed && dr.state != .Dragging) do return
 	s := ui.current_state()
 	p := ui.mouse_pos()
 	if p.x >= 0 && p.y >= 0 && p.x < s.window_size.x && p.y < s.window_size.y { return }
-	if ui.active_key() != dr.key && s.released_key[.Left] != dr.key { return }
+	if ui.active_key() != dr.key && s.released_key[.Left] != dr.key do return
 	b    := ui.box_from_key(dr.key)
 	leaf := ui.dock_leaf_of(&app.dock, dr.panel)
-	if b == nil || leaf == ui.DOCK_NONE { return }
+	if b == nil || leaf == ui.DOCK_NONE do return
 
 	for id, i in ui.dock_tabs(&app.dock, leaf) {
 		if id == dr.panel && ui.tab_out_press(&app.tab_out, app.main.win, u64(leaf), i, u64(id), b.rect, dr.from) {
@@ -54,7 +54,7 @@ document_drag_out :: proc(app: ^App) {
 // A lost capture clears the button too. Only a release on the original key commits the drop.
 document_check_press :: proc(m: ^ui.Tab_Out, key: ui.Key) {
 	// The system owns the press until its drag loop returns.
-	if m.started && m.transport != .Window { return }
+	if m.started && m.transport != .Window do return
 	if ui.active_key() != key && ui.current_state().released_key[.Left] != key { ui.tab_out_cancel(m) }
 }
 
@@ -80,7 +80,7 @@ document_drag_card_surface :: proc(user: rawptr, tab: u64) -> ui.Tab_Surface {
 document_drag_card :: proc(user: rawptr, tab: u64) {
 	app := (^App)(user)
 	d   := doc_by_id(app, u32(tab))
-	if d == nil { return }
+	if d == nil do return
 	em := ui.font_size()
 	ui.spacer(ui.px(math.round(em * ui.DOCK_TAB_PAD_EM)))
 	document_tab_icon(d, em, true)
@@ -101,7 +101,7 @@ document_bar :: proc(app: ^App, bar: ^ui.Box) {
 document_tab :: proc(user: rawptr, tab: ui.Dock_Tab) {
 	app := (^App)(user)
 	d   := doc_by_id(app, tab.panel)
-	if d == nil { return }
+	if d == nil do return
 	em := ui.font_size()
 	if !tab.active { ui.push_tags("weak") }
 	defer { if !tab.active { ui.pop_tags() } }
@@ -143,14 +143,14 @@ document_tab_state :: proc(d: ^Doc, em: f32) {
 }
 
 document_add_button :: proc(user: rawptr, dock: ^ui.Dock, leaf: i32, grab: ^ui.Box) {
-	if leaf != dock.main { return }
+	if leaf != dock.main do return
 	app := (^App)(user)
 	grab.layout_axis, grab.cross = .X, .Center
 	if ui.parent(grab) {
 		// The add button follows the last tab, including a tab shifted by an earlier insertion.
 		shift := ui.tab_out_shift(&app.tab_out, app.main.win, u64(leaf), ui.dock_tab_count(dock, leaf))
 		if shift > 0 {
-			if shift + grab.size.y > grab.size.x { return }
+			if shift + grab.size.y > grab.size.x do return
 			ui.spacer(ui.px(shift), exact = true)
 		}
 		if ui.button("add_tab", icon = lucide.PLUS, o = { face = .Ghost, icon_font = ui.lucide_icons(), tip = ui.command_tip(ACTIONS[.New]) }).clicked {
@@ -165,7 +165,7 @@ document_tab_face :: proc(app: ^App, id: u32, r: ui.Rect, active, ghost: bool) {
 	b := ui.build_box({}, ghost ?"###tab_out_marker": fmt.temp("###shifted_tab_{}", id))
 	ui.tab_face(b, active, preview = ghost)
 	if ui.parent(b) { if ui.tab_body() {
-			document_tab(app, {panel = id, active = active, box = b})
+			document_tab(app, {panel = id, .active, box = b})
 		}}
 }
 
@@ -182,19 +182,19 @@ document_strip :: proc(user: rawptr, dock: ^ui.Dock, leaf: i32) {
 		if b := ui.box_from_key(dock.drag.key); b != nil { b.transparency = DOCUMENT_TAB_FADE }
 	}
 	m := &app.tab_out
-	if app.document_windows.count == 0 && m.phase == .Idle { return }
+	if app.document_windows.count == 0 && m.phase == .Idle do return
 	tabs  := ui.dock_tabs(dock, leaf)
 	edges := memory.make_slice(f32, len(tabs) + 1, context.temp_allocator) or_else nil
 
 	for id, i in tabs {
 		b := ui.box_from_key(ui.dock_tab_key(dock, leaf, id))
-		if b == nil { return }
+		if b == nil do return
 		edges[i], edges[i + 1] = b.rect.min.x, b.rect.max.x
 	}
 
 	win, bar := app.main.win, u64(leaf)
 	ui.tab_out_bar(m, win, bar, ui.parent_box().rect, edges)
-	if m.phase != .Lifted { return }
+	if m.phase != .Lifted do return
 
 	for id, i in tabs {
 		b := ui.box_from_key(ui.dock_tab_key(dock, leaf, id))
@@ -202,7 +202,7 @@ document_strip :: proc(user: rawptr, dock: ^ui.Dock, leaf: i32) {
 			b.transparency = DOCUMENT_TAB_FADE
 		} else if m.place.window == win && m.place.bar == bar {
 			shift := ui.tab_out_shift(m, win, bar, i)
-			if shift == 0 { continue }
+			if shift == 0 do continue
 			b.transparency = 1
 			r       := b.rect
 			r.min.x += shift
@@ -228,7 +228,7 @@ document_empty_strip :: proc(app: ^App) {
 document_drop :: proc(user: rawptr, e: ui.Tab_Out_End) {
 	app := (^App)(user)
 	d   := doc_by_id(app, u32(e.tab))
-	if d == nil || app.quit { return }
+	if d == nil || app.quit do return
 	switch e.kind {
 	case .Cancelled, .Taken: return
 	case .New_Window:
@@ -259,7 +259,7 @@ document_drop :: proc(user: rawptr, e: ui.Tab_Out_End) {
 
 document_window_destroy :: proc(app: ^App, d: ^Doc) {
 	w := d.window
-	if w == nil { return }
+	if w == nil do return
 	if state := ui.view_window_state(&w.views, DOCUMENT_VIEW); state != nil {
 		lpf_action_collect_draw(&app.lpf, state)
 		if app.lpf.actions.window == state { lpf_actions_cancel(app) }
@@ -279,7 +279,7 @@ document_return :: proc(app: ^App, d: ^Doc, target: ui.Dock_Target) {
 	if !ui.dock_has(&app.dock, d.id) {
 		dest := target
 		if !ui.dock_is_leaf(&app.dock, dest.node) { dest = ui.dock_with(&app.dock, app.current) }
-		if !ui.dock_add(&app.dock, d.id, dest) { return }
+		if !ui.dock_add(&app.dock, d.id, dest) do return
 		d.restore_scroll = true
 	}
 	document_window_destroy(app, d)
@@ -293,7 +293,7 @@ document_windows_step :: proc(app: ^App) {
 	for i := app.document_windows.count - 1; i >= 0; i -= 1 {
 		w := app.document_windows.data[i]
 		d := w.doc
-		if app.docs_gone.count > 0 && doc_by_id(app, d.id) == nil { continue }
+		if app.docs_gone.count > 0 && doc_by_id(app, d.id) == nil do continue
 		info, open := ui.view_info(&w.views, DOCUMENT_VIEW)
 		st         := ui.view_window_state(&w.views, DOCUMENT_VIEW)
 		// A main-window request for an already open file brings its existing editor back.
@@ -301,7 +301,7 @@ document_windows_step :: proc(app: ^App) {
 			document_return(app, d, w.home)
 			continue
 		}
-		if w.win != nil { continue }
+		if w.win != nil do continue
 		w.win = st.window
 		if !app.headless { platform.drop_target_enable(w.win, true) }
 		ui.set_logo(st, {ICON_PNGS[0].png, ICON_PNGS[1].png, ICON_PNGS[2].png})
@@ -329,7 +329,7 @@ document_window_build :: proc(v: ^ui.View, w: ^Document_Window) {
 	if v.presentation != .External || (app.docs_gone.count > 0 && doc_by_id(app, d.id) == nil) { return }
 	title := document_label(d)
 	ui.view_title(v, title)
-	if w.win == nil { return }
+	if w.win == nil do return
 	em := ui.font_size()
 	if ui.view_header_tools(v) {
 		bar := ui.parent_box()

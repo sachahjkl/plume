@@ -22,11 +22,11 @@ Whitespace_Mode :: enum u8 { Off, Selection, Trailing, All }
 Cursor_Style :: enum u8 { Line, Block, Underline }
 Autosave_Mode :: enum u8 { Off, Focus, Delay }
 
-WRAP_CHOICES       := [3]string {"off", "window", "column"}
-NUMBERS_CHOICES    := [3]string {"absolute", "relative", "off"}
-WHITESPACE_CHOICES := [4]string {"off", "selection", "trailing", "all"}
-CURSOR_CHOICES     := [3]string {"line", "block", "underline"}
-AUTOSAVE_CHOICES   := [3]string {"off", "focus", "delay"}
+WRAP_CHOICES       := ["off", "window", "column"]
+NUMBERS_CHOICES    := ["absolute", "relative", "off"]
+WHITESPACE_CHOICES := ["off", "selection", "trailing", "all"]
+CURSOR_CHOICES     := ["line", "block", "underline"]
+AUTOSAVE_CHOICES   := ["off", "focus", "delay"]
 
 FONT_SIZE_PREF :: "editor.font_size"
 SCHEME_PREF :: "editor.scheme"
@@ -132,7 +132,7 @@ state_path :: proc(name: string, allocator: Allocator = context.temp_allocator) 
 prefs_open :: proc(p: ^config.Prefs, args: []string, read_file: bool = true, descriptions: Allocator = context.allocator) -> (problems: collections.Array(string)) {
 	p^ = config.prefs_make()
 	prefs_page.standard_register(p, prefs_page.STANDARD_ALL, standard_defaults(), descriptions)
-	config.register(p, PREF_DEFS[:])
+	config.register(p, PREF_DEFS)
 	prefs_page.changelog_register(p) // (the version last started: What's new after an update)
 	file_problems: collections.Array(string)
 	if read_file { _, file_problems = config.load_file(p, prefs_file(), .User) }
@@ -154,7 +154,7 @@ prefs_read :: proc(p: ^config.Prefs, allocator: Allocator = context.allocator) -
 	e.tab_width     = int(config.int_of(p, "editor.tab_width"))
 	e.insert_spaces = config.bool_of(p, "editor.insert_spaces")
 	e.detect_indent = config.bool_of(p, "editor.detect_indent")
-	e.whitespace    = Whitespace_Mode(choice_index(config.string_of(p, "editor.whitespace"), WHITESPACE_CHOICES[:]))
+	e.whitespace    = Whitespace_Mode(choice_index(config.string_of(p, "editor.whitespace"), WHITESPACE_CHOICES))
 	e.indent_guides = config.bool_of(p, "editor.indent_guides")
 	e.rulers        = collections.array_make(int, 0, allocator)
 	ruler_parts, _ := strings.split(config.string_of(p, RULERS_PREF), ",", context.temp_allocator)
@@ -163,20 +163,20 @@ prefs_read :: proc(p: ^config.Prefs, allocator: Allocator = context.allocator) -
 		if n := ruler_column(part); n > 0 { collections.append(&e.rulers, n) }
 	}
 
-	e.wrap = Wrap_Mode(choice_index(config.string_of(p, "editor.wrap"), WRAP_CHOICES[:]))
+	e.wrap = Wrap_Mode(choice_index(config.string_of(p, "editor.wrap"), WRAP_CHOICES))
 	e.preview_width = int(config.int_of(p, "editor.preview_width"))
 	e.wrap_column   = int(config.int_of(p, "editor.wrap_column"))
-	e.numbers       = Numbers_Mode(choice_index(config.string_of(p, "editor.line_numbers"), NUMBERS_CHOICES[:]))
+	e.numbers       = Numbers_Mode(choice_index(config.string_of(p, "editor.line_numbers"), NUMBERS_CHOICES))
 	e.current_line  = config.bool_of(p, "editor.current_line")
 	e.brackets      = config.bool_of(p, "editor.brackets")
 	e.minimap       = config.bool_of(p, "editor.minimap")
 	e.folding       = config.bool_of(p, "editor.folding")
 	e.git_gutter    = config.bool_of(p, "editor.git_gutter")
-	e.cursor        = Cursor_Style(choice_index(config.string_of(p, "editor.cursor"), CURSOR_CHOICES[:]))
+	e.cursor        = Cursor_Style(choice_index(config.string_of(p, "editor.cursor"), CURSOR_CHOICES))
 	e.cursor_blink  = config.bool_of(p, "editor.cursor_blink")
 	e.scroll_past_end = config.bool_of(p, "editor.scroll_past_end")
 	s.restore         = config.bool_of(p, RESTORE_PREF)
-	s.autosave        = Autosave_Mode(choice_index(config.string_of(p, "files.autosave"), AUTOSAVE_CHOICES[:]))
+	s.autosave        = Autosave_Mode(choice_index(config.string_of(p, "files.autosave"), AUTOSAVE_CHOICES))
 	s.autosave_ms     = int(config.int_of(p, "files.autosave_delay"))
 	s.find_context    = int(config.int_of(p, "find.context_lines"))
 	s.trim_whitespace = config.bool_of(p, "files.trim_whitespace")
@@ -190,7 +190,7 @@ prefs_read :: proc(p: ^config.Prefs, allocator: Allocator = context.allocator) -
 
 @(private = "file")
 choice_index :: proc(v: string, choices: []string) -> int {
-	for c, i in choices { if c == v { return i } }
+	for c, i in choices { if c == v do return i }
 
 	return 0
 }

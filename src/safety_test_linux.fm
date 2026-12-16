@@ -28,7 +28,7 @@ AT_FDCWD :: i32(-100)
 test_bump_mtime :: proc(path: string, secs: i64) -> bool {
 	target_ns := i64(time.instant_to_unix_nanoseconds(time.instant_now())) + secs * i64(time.Second)
 	ts        := posix.timespec {tv_sec = target_ns / 1_000_000_000, tv_nsec = target_ns % 1_000_000_000}
-	times     := [2]posix.timespec {ts, ts}
+	times     := [ts, ts]
 	cpath, _  := strings.clone_to_cstring(path, context.temp_allocator)
 	return utimensat(AT_FDCWD, cpath, &times, 0) == 0
 }

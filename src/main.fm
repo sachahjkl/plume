@@ -94,7 +94,7 @@ run :: proc(given: []string) -> cli.Exit {
 	// A second start hands its paths to the running instance and ends.
 	message        := app_message_make(platform.activation_token_from_env(context.temp_allocator), path_slice, setup_asked)
 	outcome, owner := instance.acquire({name = app_instance_name()}, transmute([]u8) message)
-	if outcome == .Forwarded { return .Done }
+	if outcome == .Forwarded do return .Done
 
 	// (host.program_start restricts DLL search and preloads the graphics device on a thread: src/md/features/opening.md)
 	p         := host.program_start({name = APP_NAME, folder = APP_FOLDER, version = APP_VERSION})
@@ -137,9 +137,9 @@ parse_place :: proc(a: string) -> Open_Request {
 
 		for count < 2 {
 			i := strings.last_index_byte(rest, ':')
-			if i <= 0 { break }
+			if i <= 0 do break
 			n, ok := strconv.parse_int(rest[i + 1:])
-			if !ok || n <= 0 { break }
+			if !ok || n <= 0 do break
 			nums[count] = n
 			count      += 1
 			rest        = rest[:i]
@@ -162,7 +162,7 @@ parse_place :: proc(a: string) -> Open_Request {
 // the text (or the first frame when no file is given), and prints the times from the process's start via base.start_steps
 // (both the toolkit's steps, including the early device, and plume's; src/md/features/opening.md).
 probe_start :: proc(paths: []Open_Request, prefs: []string) -> cli.Exit {
-	app := app_open({paths = paths, pref_args = prefs, headless = true, size = {1100, 800}})
+	app := app_open({.paths, pref_args = prefs, headless = true, size = {1100, 800}})
 	if app == nil { _ = os.write_standard_error("plume: no window could be opened\n"); return .Failed }
 	want_text := app.docs.count > 0
 	deadline  := time.monotonic_now()
@@ -173,7 +173,7 @@ probe_start :: proc(paths: []Open_Request, prefs: []string) -> cli.Exit {
 	}
 
 	steps_buf: [trame_base.START_STEPS_MAX]trame_base.Start_Step
-	steps := trame_base.start_steps(steps_buf[:])
+	steps := trame_base.start_steps(steps_buf)
 	window_ms, has_window := start_step_ms(steps, "host: renderer")
 	if !has_window { window_ms, _ = start_step_ms(steps, "plume: window") }
 	first_ms, _ := start_step_ms(steps, want_text ?"plume: first text frame": "plume: first frame")

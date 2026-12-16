@@ -56,7 +56,7 @@ session_folder :: proc(app: ^App, allocator: Allocator = context.temp_allocator)
 
 // A change the session keeps: written once the changes rest.
 session_dirty :: proc(app: ^App) {
-	if app.headless && app.session.dir == "" { return }
+	if app.headless && app.session.dir == "" do return
 	app.session.dirty  = true
 	app.session.due_ms = ui.now_ms() + SESSION_REST_MS
 	ui.wake_within(&app.main.state, SESSION_REST_MS + 1)
@@ -65,7 +65,7 @@ session_dirty :: proc(app: ^App) {
 // At each build: the session written when it is due.
 session_follow :: proc(app: ^App) {
 	s := &app.session
-	if !s.dirty || s.writing || s.reading { return }
+	if !s.dirty || s.writing || s.reading do return
 	now := ui.now_ms()
 	if now < s.due_ms { ui.wake_within(&app.main.state, int(s.due_ms - now + 1)); return }
 	s.dirty   = false
@@ -76,8 +76,8 @@ session_follow :: proc(app: ^App) {
 
 // At the end: written now, on the worker, waited for (tasks.stop waits for it).
 session_write_now :: proc(app: ^App) {
-	if app.headless && app.session.dir == "" { return }
-	if app.session.reading { return }
+	if app.headless && app.session.dir == "" do return
+	if app.session.reading do return
 	j     := session_job_make(app)
 	j.post = false
 	if !tasks.add(&app.io, session_write_run, j) { session_job_free(j) }
@@ -121,13 +121,13 @@ session_job_make :: proc(app: ^App) -> ^Session_Job {
 	j, _        := memory.new(Session_Job, heap)
 	folder_c, _ := strings.clone(app.folder, heap)
 	j^ = {
-		app = app, folder = folder_c, active = app.current,
+		.app, folder = folder_c, active = app.current,
 		dir = session_folder(app, heap), tabs = collections.array_make(Session_Tab, app.docs.count, heap), post = true,
 	}
 	j.dock = ui.dock_format(&app.dock, session_panel_name, app, heap)
 
 	for d in collections.to_slice(&app.docs) {
-		if d.results { continue } // (a find's answer, not a text of the person's)
+		if d.results do continue // (a find's answer, not a text of the person's)
 		path_c, _ := strings.clone(d.path, heap)
 		t         := Session_Tab {id = d.id, path = path_c, encoding = d.encoding, ending = d.ending, stamp = d.stamp}
 		if d.version != nil {
@@ -151,7 +151,7 @@ session_job_make :: proc(app: ^App) -> ^Session_Job {
 }
 
 // A document's name in the session's layout: its id. (The side panels are views: the views keep their own places.)
-session_panel_name :: proc(user: rawptr, panel: u32) -> string {
+session_panel_name :: proc(_: rawptr, panel: u32) -> string {
 	return fmt.temp("d{}", panel)
 }
 
@@ -234,7 +234,7 @@ session_written :: proc(data: rawptr, _: u64) {
 	}
 
 	for t in tabs {
-		if !t.written { continue }
+		if !t.written do continue
 		if prev, ok := collections.get(&s.kept, t.id); ok { text.release(prev) }
 		collections.set(&s.kept, t.id, text.retain(t.unsaved))
 	}
@@ -271,7 +271,7 @@ Session_Entry :: struct {
 session_read_ask :: proc(app: ^App) {
 	heap := os.heap_allocator()
 	r, _ := memory.new(Session_Read, heap)
-	r^    = {app = app, dir = session_folder(app, heap), tabs = collections.array_make(Session_Entry, 0, heap)}
+	r^    = {.app, dir = session_folder(app, heap), tabs = collections.array_make(Session_Entry, 0, heap)}
 	app.session.reading = tasks.add(&app.io, session_read_run, r, {urgent = true})
 	if !app.session.reading { session_read_free(r) }
 }
@@ -306,17 +306,17 @@ session_read_run :: proc(data: rawptr) {
 session_parse :: proc(r: ^Session_Read, s: string) {
 	heap     := os.heap_allocator()
 	lines, _ := strings.split_lines(s, context.temp_allocator)
-	if len(lines) == 0 || lines[0] != SESSION_VERSION { return }
+	if len(lines) == 0 || lines[0] != SESSION_VERSION do return
 
 	for line in lines[1:] {
 		parts, _ := strings.split(line, "\t", context.temp_allocator)
-		if len(parts) == 0 { continue }
+		if len(parts) == 0 do continue
 		switch parts[0] {
 		case "folder": if len(parts) > 1 { r.folder, _ = strings.clone(parts[1], heap) }
 		case "dock": if len(parts) > 1 { r.dock, _ = strings.clone(parts[1], heap) }
 		case "active": if len(parts) > 1 { n, _ := strconv.parse_int(parts[1]); r.active = u32(n) }
 		case "tab":
-			if len(parts) < 10 { continue }
+			if len(parts) < 10 do continue
 			e: Session_Entry
 			n, _ := strconv.parse_int(parts[1])
 			e.id  = u32(n)
@@ -332,7 +332,7 @@ session_parse :: proc(r: ^Session_Read, s: string) {
 			e.stamp    = st
 			// (a name of the folder alone: the list cannot point a read elsewhere)
 			if parts[6] != "" && parts[6] == filepath.base_name(parts[6]) { e.unsaved = path_join({ r.dir, "unsaved", parts[6] }, heap) }
-			if parts[2] == "" && e.unsaved == "" { continue }
+			if parts[2] == "" && e.unsaved == "" do continue
 			e.path, _ = strings.clone(parts[2], heap)
 			collections.append(&r.tabs, e)
 		}
@@ -350,9 +350,9 @@ session_read_done :: proc(data: rawptr, _: u64) {
 		open_batches_follow(app)
 	}
 	heap := os.heap_allocator()
-	if app.docs.count > 0 { return } // (a file opened meanwhile: the session waits for another start)
+	if app.docs.count > 0 do return // (a file opened meanwhile: the session waits for another start)
 	if app.folder == "" && r.folder_there { folder_set(app, r.folder) }
-	if r.tabs.count == 0 { return }
+	if r.tabs.count == 0 do return
 	ids := collections.map_make(u32, u32, r.tabs.count, context.temp_allocator) // the session's ids to the new ones
 	active: ^Doc
 
@@ -395,7 +395,7 @@ session_read_done :: proc(data: rawptr, _: u64) {
 
 // After the first frame that drew the text: the session's other tabs read, one after the other.
 session_lazy_follow :: proc(app: ^App) {
-	if !app.session.lazy || app.first_text_frame == 0 { return }
+	if !app.session.lazy || app.first_text_frame == 0 do return
 	app.session.lazy = false
 
 	for d in collections.to_slice(&app.docs) { if d.state == .Lazy { load_ask(app, d) } }

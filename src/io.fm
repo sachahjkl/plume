@@ -48,14 +48,14 @@ Load :: struct {
 
 // The document's file asked of a worker.
 load_ask :: proc(app: ^App, d: ^Doc) {
-	if lpf_action_transaction_defer_load(app, d) { return }
+	if lpf_action_transaction_defer_load(app, d) do return
 	heap         := os.heap_allocator()
 	d.state       = .Loading
 	d.opened_ms   = ui.now_ms()
 	l, _         := memory.new(Load, heap)
 	path_c, _    := strings.clone(d.path, heap)
 	restore_c, _ := strings.clone(d.restore, heap)
-	l^ = {app = app, id = d.id, path = path_c, restore = restore_c, encoding = d.encoding, ending = d.ending, kept_stamp = d.stamp}
+	l^ = {.app, id = d.id, path = path_c, restore = restore_c, encoding = d.encoding, ending = d.ending, kept_stamp = d.stamp}
 	if !tasks.add(&app.io, load_run, l, { urgent = true }) { load_free(l) }
 }
 
@@ -157,7 +157,7 @@ load_run :: proc(data: rawptr) {
 // The language of a text the name does not say: its start read (trame:syntax's guess).
 @(private = "file")
 guess :: proc(l: ^Load, decoded: string) {
-	if l.has_language { return }
+	if l.has_language do return
 	head := decoded[:min(len(decoded), GUESS_BYTES)]
 	if lang, ok := syntax.guess(head); ok && lang.highlight { l.language, l.has_language = lang, true }
 }
@@ -166,7 +166,7 @@ guess :: proc(l: ^Load, decoded: string) {
 // can write a file of mode 444: it is not read-only for root. A test sets App.writable to give the fact.
 writable :: proc(path: string) -> bool {
 	f, err := os.open(path, {.Write})
-	if err != .None { return false }
+	if err != .None do return false
 	_ = os.close(f)
 	return true
 }
@@ -188,7 +188,7 @@ load_done :: proc(data: rawptr, _: u64) {
 	defer load_free(l)
 	app := l.app
 	d   := doc_by_id(app, l.id)
-	if d == nil { return }
+	if d == nil do return
 	if l.failure != .None {
 		d.definition_byte  = nil
 		d.state, d.failure = .Failed, l.failure
@@ -272,8 +272,8 @@ save_ask :: proc(app: ^App, d: ^Doc, path: string, quiet: bool = false, over: bo
 	s, _ := memory.new(Save, heap)
 	mine := !over && paths_same(path_clean(path), d.path)
 	s^ = {
-		app = app, id = d.id, path = path_clean(path, heap), version = text.retain(d.version), encoding = d.encoding, ending = d.ending,
-		trim = app.settings.trim_whitespace, final = app.settings.final_newline, expect = mine ?d.stamp: 0, absent = mine && d.stamp == 0, quiet = quiet,
+		.app, id = d.id, path = path_clean(path, heap), version = text.retain(d.version), encoding = d.encoding, ending = d.ending,
+		trim = app.settings.trim_whitespace, final = app.settings.final_newline, expect = mine ?d.stamp: 0, absent = mine && d.stamp == 0, .quiet,
 	}
 	doc_break_group(d)
 	app.saving += 1
@@ -352,7 +352,7 @@ save_done :: proc(data: rawptr, _: u64) {
 	app        := s.app
 	app.saving -= 1
 	d := doc_by_id(app, s.id)
-	if d == nil { return }
+	if d == nil do return
 	switch s.result {
 	case .Written:
 	case .Failed:
@@ -439,16 +439,16 @@ highlight_ask :: proc(app: ^App, d: ^Doc, first, last: int) {
 
 	for b in bf..=bl {
 		info := info_of(v, ver.blocks[b])
-		if (info.spans != nil && !info.spans_stale) || info.asked { continue }
+		if (info.spans != nil && !info.spans_stale) || info.asked do continue
 		info.asked = true
 		if lo < 0 { lo = b }
 		hi = b
 	}
 
-	if lo < 0 { return }
+	if lo < 0 do return
 	heap := os.heap_allocator()
 	h, _ := memory.new(Highlight, heap)
-	h^    = {app = app, id = d.id, version = text.retain(ver), first = lo, last = hi, language = d.language, spans = collections.array_make([][]syntax.Span, hi - lo + 1, heap)}
+	h^    = {.app, id = d.id, version = text.retain(ver), first = lo, last = hi, language = d.language, spans = collections.array_make([][]syntax.Span, hi - lo + 1, heap)}
 	if !tasks.add(&app.bg, highlight_run, h, { urgent = true }) { highlight_free(h) }
 }
 
@@ -492,14 +492,14 @@ highlight_done :: proc(data: rawptr, _: u64) {
 	h := (^Highlight)(data)
 	defer highlight_free(h)
 	d := doc_by_id(h.app, h.id)
-	if d == nil { return }
+	if d == nil do return
 	label := d.has_language ?d.language.label: ""
-	if label != h.language.label { return }
+	if label != h.language.label do return
 
 	for b in h.first..=h.last {
 		blk      := h.version.blocks[b]
 		info, ok := collections.get(&d.view.cache, blk)
-		if !ok || info.serial != blk.serial { continue }
+		if !ok || info.serial != blk.serial do continue
 		spans_free(info.spans)
 		info.spans         = h.spans.data[b - h.first]
 		info.span_revision = d.view.colours + 1

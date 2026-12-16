@@ -53,7 +53,7 @@ actions_shortcuts_do_not_collide :: proc(t: ^testing.T) {
 
 	for a in Action {
 		for k in ACTIONS[a].keys {
-			if k.key == .None { continue }
+			if k.key == .None do continue
 			if prev, dup := collections.get(&seen, k); dup {
 				testing.expectf(t, false, "actions {} and {} share shortcut key {}", int(prev), int(a), int(k.key))
 			}
@@ -73,7 +73,7 @@ actions_shortcuts_do_not_collide :: proc(t: ^testing.T) {
 @(test)
 settings_opens_in_a_modal_over_the_editor :: proc(t: ^testing.T) {
 	path   := write_file(t, "behind.odin", transmute([]u8) string("package behind\n\nmain :: proc() {\n\tx := 1\n}\n"))
-	s, app := start(t, []Open_Request {{path = path}}, {1200, 760})
+	s, app := start(t, []Open_Request {{.path}}, {1200, 760})
 	session.wait_until(s, app, doc_ready, "the file is ready")
 	d := current_doc(app)
 
@@ -182,7 +182,7 @@ rulers_in_settings :: proc(t: ^testing.T) {
 	pref_set_string(app, RULERS_PREF, "60,100,132,144")
 	session.frames(s, 2)
 	testing.expect_value(t, app.ruler_field.field.selected, u64(0))
-	modes := [2]string {"light", "dark"}
+	modes := ["light", "dark"]
 
 	for mode in modes {
 		pref_set_string(app, "appearance.mode", mode)

@@ -38,7 +38,7 @@ navigation_clear :: proc(stack: ^Navigation_Stack) {
 
 @(private = "file")
 navigation_push :: proc(stack: ^Navigation_Stack, d: ^Doc, sel: Sel) {
-	if d == nil || d.version == nil { return }
+	if d == nil || d.version == nil do return
 	if stack.count > 0 {
 		last := stack.points[stack.count - 1]
 		if last.doc_id == d.id && last.sel.head == sel.head && last.sel.anchor == sel.anchor { return }
@@ -66,7 +66,7 @@ navigation_leave :: proc(app: ^App, d: ^Doc, sel: Sel, step := false) {
 // Tab clicks, keyboard shortcuts and asynchronous opens all converge on the active document.
 navigation_follow :: proc(app: ^App) {
 	n := &app.navigation
-	if n.active == app.current { return }
+	if n.active == app.current do return
 	if old := doc_by_id(app, n.active); old != nil && app.current != 0 {
 		navigation_leave(app, old, doc_primary(old))
 	}
@@ -86,7 +86,7 @@ navigation_travel :: proc(app: ^App, forward: bool) {
 		defer memory.free(p.path, os.heap_allocator())
 		d := doc_by_id(app, p.doc_id)
 		if d == nil && p.path != "" { d = doc_by_path(app, p.path) }
-		if d == nil && p.path == "" { continue }
+		if d == nil && p.path == "" do continue
 		if d != nil && d == current && doc_primary(d).head == p.sel.head && doc_primary(d).anchor == p.sel.anchor { continue }
 		if current != nil { navigation_push(to, current, doc_primary(current)) }
 		if d == nil || d.state == .Lazy {

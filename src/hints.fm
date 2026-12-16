@@ -35,11 +35,11 @@ Hint_Action :: struct {
 
 lpf_hint_action_at :: proc(d: ^Doc, line: int) -> (Hint_Action, bool) {
 	first := hint_at(d, line)
-	if first < 0 { return {}, false }
+	if first < 0 do return {}, false
 
 	for i in first..<d.hints.count {
 		h := &d.hints.data[i]
-		if h.line != line { break }
+		if h.line != line do break
 		if action, ok := h.action.?; ok && action.revision == d.revision { return action, true }
 	}
 
@@ -72,7 +72,7 @@ place_kind_name :: proc(k: Place_Kind) -> string {
 
 @(private = "file")
 expand_tabs :: proc(s: string, tab: int, allocator: Allocator) -> string {
-	if strings.index_byte(s, '\t') < 0 { return s }
+	if strings.index_byte(s, '\t') < 0 do return s
 	b   := strings.builder_make(len(s) + 16, allocator)
 	col := 0
 
@@ -117,11 +117,11 @@ hints_apply_all :: proc(app: ^App) {
 // A document's hints: the run's places in its file, sorted by line.
 hints_apply :: proc(app: ^App, d: ^Doc) {
 	hints_clear(d)
-	if d.path == "" || d.results { return }
+	if d.path == "" || d.results do return
 	heap := os.heap_allocator()
 
 	for p in collections.to_slice(&app.shells.diagnostics) {
-		if p.kind == .Other || !paths_same(p.path, d.path) { continue }
+		if p.kind == .Other || !paths_same(p.path, d.path) do continue
 		msg_c, _ := strings.clone(p.message, heap)
 		det_c, _ := strings.clone(p.detail, heap)
 		rec_c, _ := strings.clone(p.recipe, heap)
@@ -142,7 +142,7 @@ hints_apply :: proc(app: ^App, d: ^Doc) {
 
 // An edit moves the hints below it; an edit on a hint's own line takes it away (what it said may no longer hold).
 hints_follow :: proc(d: ^Doc, edits: []text.Edit) {
-	if d.hints.count == 0 { return }
+	if d.hints.count == 0 do return
 	hs   := collections.to_slice(&d.hints)
 	kept := 0
 
@@ -227,14 +227,14 @@ hint_wave :: proc(dc: ^draw.Context, x0, x1, y: f32, c: ui.Color) {
 
 // A hint's message after its line's end, cut at `right`.
 hint_message_draw :: proc(dc: ^draw.Context, e: ^Editor_Draw, h: Hint, x, baseline, right: f32) {
-	if x >= right { return }
+	if x >= right do return
 	c   := hint_colour(e.pal, h.kind)
 	c.a *= 0.75
 	msg := h.message != "" ?h.message: place_kind_name(h.kind)
 	// (the first line of the message only, cut by whole characters at the view's right edge)
 	if i := strings.index_byte(msg, '\n'); i >= 0 { msg = msg[:i] }
 	room := int((right - x) / e.cell) - 1
-	if room <= 1 { return }
+	if room <= 1 do return
 	if utf8.rune_count(msg) > room {
 		k, n := 0, 0
 
@@ -287,7 +287,7 @@ hints_hover :: proc(app: ^App, d: ^Doc, c, g: ^ui.Box, e: ^Editor_Draw) {
 		if hv.doc == d.id { hv^ = { index = -1 } }
 		return
 	}
-	if hv.doc != d.id || hv.index != index { hv^ = { doc = d.id, index = index, since = now } }
+	if hv.doc != d.id || hv.index != index { hv^ = { doc = d.id, .index, since = now } }
 	hv.at = at
 	if now - hv.since < HINT_TIP_MS {
 		ui.wake_within(&app.main.state, int(HINT_TIP_MS - (now - hv.since)) + 1)
@@ -352,7 +352,7 @@ hint_detail :: proc(detail: string, e: ^Editor_Draw, em: f32) {
 	shared  := max(int)
 
 	for row in rows {
-		if strings.trim_space(row) == "" { continue }
+		if strings.trim_space(row) == "" do continue
 		shared = min(shared, len(row) - len(strings.trim_left(row, " ")))
 	}
 

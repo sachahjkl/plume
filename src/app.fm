@@ -204,7 +204,7 @@ phase :: proc(app: ^App, p: Phase) {
 // Finds a step's time in milliseconds in a snapshot from trame_base.start_steps.
 start_step_ms :: proc(steps: []trame_base.Start_Step, what: string) -> (ms: f64, ok: bool) {
 	for s in steps {
-		if s.what == what { return s.ms, true }
+		if s.what == what do return s.ms, true
 	}
 
 	return 0, false
@@ -263,7 +263,7 @@ app_open :: proc(o: App_Options) -> ^App {
 		if app.docs.count == 0 && app.settings.restore && (!o.headless || o.session_dir != "") { session_read_ask(app) }
 
 		if !o.headless {
-			prefs_page.language_start(&app.prefs, PROGRAM_CATALOGUES[:])
+			prefs_page.language_start(&app.prefs, PROGRAM_CATALOGUES)
 			app.prefs_path = prefs_file(heap)
 			config.user_writer_start(&app.prefs_writer, &app.prefs, app.prefs_path)
 		}
@@ -273,7 +273,7 @@ app_open :: proc(o: App_Options) -> ^App {
 		if !o.headless { platform.set_app_id(APP_NAME) }
 		size := o.size != {}?o.size: app.settings.size
 		if !host.host_open(&app.main, &app.shared, {
-				title = APP_TITLE, size = size, integrated_title = !o.headless && !app.settings.system_title,
+				title = APP_TITLE, .size, integrated_title = !o.headless && !app.settings.system_title,
 				headless = o.headless, headless_gpu = o.headless_gpu,
 			}, view_build, app) {
 			ready_signal(&app.ready, false)
@@ -341,7 +341,7 @@ app_open :: proc(o: App_Options) -> ^App {
 
 // After the first frame: what can wait (the setup modal's logo, the updates, the other tabs of the session).
 app_after_first_frame :: proc(app: ^App) {
-	if app.headless { return }
+	if app.headless do return
 	if app.install.logo == nil {
 		if l, ok := setup.logo_make(&app.shared.r, ICON_PNGS[4].png); ok {
 			app.install.logo = l
@@ -382,7 +382,7 @@ CLOSED_KEPT :: 20
 
 // The last tab closed, opened again at its place (a file opened since is shown).
 reopen_tab :: proc(app: ^App) {
-	if app.closed.count == 0 { return }
+	if app.closed.count == 0 do return
 	r, _ := collections.pop(&app.closed)
 	defer memory.free(r.path, os.heap_allocator())
 	open_request(app, r)
@@ -529,7 +529,7 @@ say :: proc(app: ^App, format: string, args: ..any) {
 // Documents
 
 doc_by_id :: proc(app: ^App, id: u32) -> ^Doc {
-	for d in collections.to_slice(&app.docs) { if d.id == id { return d } }
+	for d in collections.to_slice(&app.docs) { if d.id == id do return d }
 
 	return nil
 }
@@ -537,10 +537,10 @@ doc_by_id :: proc(app: ^App, id: u32) -> ^Doc {
 // The document of a file. Its path and the one asked are both in their one form (path_clean); on Windows the case does
 // not count (a string step: an 8.3 name of a folder is not resolved here, it reads the disk).
 doc_by_path :: proc(app: ^App, path: string) -> ^Doc {
-	if path == "" { return nil }
+	if path == "" do return nil
 	p := path_clean(path)
 
-	for d in collections.to_slice(&app.docs) { if paths_same(d.path, p) { return d } }
+	for d in collections.to_slice(&app.docs) { if paths_same(d.path, p) do return d }
 
 	return nil
 }
@@ -782,12 +782,12 @@ doc_uses_spaces :: proc(app: ^App, d: ^Doc) -> bool {
 
 		for i in 0..<n {
 			l := text.line(d.version, i)
-			if len(l) == 0 { continue }
+			if len(l) == 0 do continue
 			if l[0] == '\t' { tabs += 1 } else if l[0] == ' ' { spaces += 1 }
 		}
 
-		if tabs > spaces { return false }
-		if spaces > tabs { return true }
+		if tabs > spaces do return false
+		if spaces > tabs do return true
 	}
 	return app.settings.editor.insert_spaces
 }
@@ -891,7 +891,7 @@ path_join :: proc(parts: []string, allocator: Allocator = context.temp_allocator
 	}
 
 	for p in parts {
-		if p == "" { continue }
+		if p == "" do continue
 		if len(strings.to_string(&b)) > 0 { strings.builder_write_byte(&b, sep) }
 		strings.builder_write_string(&b, p)
 	}

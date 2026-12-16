@@ -27,10 +27,10 @@ lpf_action_same_plan :: proc(review, current: ^Lpf_Action_Reply) -> bool {
 		} else if b.file != nil || a.doc_id != b.doc_id || a.source != b.source || a.revision != b.revision {
 			return false
 		}
-		if len(item.ops) != len(fresh.ops) { return false }
+		if len(item.ops) != len(fresh.ops) do return false
 
 		for op, j in item.ops {
-			if op != fresh.ops[j] { return false }
+			if op != fresh.ops[j] do return false
 		}
 	}
 
@@ -41,7 +41,7 @@ worker_action_targets_clear :: proc(w: ^Lpf_Worker) {
 	t := &w.action_targets
 
 	for file, i in t.files[:t.count] {
-		if file == nil { continue }
+		if file == nil do continue
 		d := worker_find_doc_by_lpf(w, t.bindings[i].doc_id)
 		if d != nil && d.plume_id == 0 {
 			if w.sup.channel.ctrl != nil {
@@ -64,7 +64,7 @@ worker_action_targets_clear :: proc(w: ^Lpf_Worker) {
 // An open can fail when all wire slots are in use. Routing alone cannot prove
 // that the provider received every buffer, even after a slot becomes free.
 worker_action_mirrors_complete :: proc(w: ^Lpf_Worker, expected: int) -> bool {
-	if expected == 0 { return true }
+	if expected == 0 do return true
 	count := 0
 
 	for d in w.docs {
@@ -79,7 +79,7 @@ worker_action_entry :: proc(w: ^Lpf_Worker) -> ^Lpf_Worker_Doc {
 	!wire.action_targets_enabled(w.action_caps) {return nil}
 
 	for d in w.docs {
-		if d.active && !d.action_synced { return nil }
+		if d.active && !d.action_synced do return nil
 	}
 
 	return worker_find_doc_by_plume(w, w.client.entry_id)
@@ -101,14 +101,14 @@ worker_action_discover :: proc(w: ^Lpf_Worker, d: ^Lpf_Worker_Doc, input: ^Lpf_A
 worker_action_bind :: proc(w: ^Lpf_Worker, origin: ^Lpf_Worker_Doc, relative: string, remaining: ^int) -> Lpf_Action_Failure {
 	root := w.client.analysis_root
 	path := lpf_action_file_path(root, relative)
-	if path == "" { return .Target }
+	if path == "" do return .Target
 	identity := lpf_action_file_identity(path)
-	if !identity.valid { return .Target }
+	if !identity.valid do return .Target
 	t := &w.action_targets
 	d: ^Lpf_Worker_Doc
 
 	for &existing in w.docs {
-		if !existing.active || existing.path == "" { continue }
+		if !existing.active || existing.path == "" do continue
 		if paths_same(path_clean(existing.path), path) {
 			if d != nil || existing.plume_id == 0 || existing.lpf_id == origin.lpf_id { return .Invalid }
 			d = &existing
@@ -119,10 +119,10 @@ worker_action_bind :: proc(w: ^Lpf_Worker, origin: ^Lpf_Worker_Doc, relative: st
 		capture := lpf_action_find_source(w.action_ticket, d.plume_id)
 		if !d.action_synced || capture.source != d.version || capture.revision != d.rev { return .Stale }
 
-		for binding in t.bindings[:t.count] { if binding.doc_id == d.lpf_id { return .Invalid } }
+		for binding in t.bindings[:t.count] { if binding.doc_id == d.lpf_id do return .Invalid }
 	} else {
 		file, err := lpf_action_file_load(root, relative, remaining^)
-		if err != .None { return .Target }
+		if err != .None do return .Target
 		if file.identity != identity { lpf_action_file_release(file); return .Stale }
 		canonical := lpf_project_canonical(file.path, os.heap_allocator())
 		if canonical == "" || !paths_same(path_clean(canonical), file.path) {
@@ -143,15 +143,15 @@ worker_action_bind :: proc(w: ^Lpf_Worker, origin: ^Lpf_Worker_Doc, relative: st
 	}
 	t.bindings[t.count] = {doc_id = d.lpf_id, rev = d.rev}
 	t.count += 1
-	if !d.action_synced { return .Provider }
+	if !d.action_synced do return .Provider
 	return .None
 }
 
 worker_action_bind_targets :: proc(w: ^Lpf_Worker, request: wire.Msg_Header, payload: []u8) -> Lpf_Action_Failure {
 	result, ok := wire.decode_action_targets_result(payload)
-	if !ok || result.target_count >= wire.MAX_ACTION_DOCUMENTS { return .Invalid }
+	if !ok || result.target_count >= wire.MAX_ACTION_DOCUMENTS do return .Invalid
 	d := worker_find_doc_by_lpf(w, request.doc_id)
-	if d == nil || worker_action_entry(w) == nil { return .Stale }
+	if d == nil || worker_action_entry(w) == nil do return .Stale
 	scratch := memory.growing_arena_make(os.heap_allocator())
 	defer memory.growing_arena_destroy(&scratch)
 	c := context
@@ -160,15 +160,15 @@ worker_action_bind_targets :: proc(w: ^Lpf_Worker, request: wire.Msg_Header, pay
 		remaining := 64 * 1024 * 1024
 
 		for i in 0..<result.target_count {
-			if w.action_ticket.invalid.load(.Acquire) { return .Stale }
+			if w.action_ticket.invalid.load(.Acquire) do return .Stale
 			relative, valid := wire.action_target(result, i)
-			if !valid { return .Invalid }
+			if !valid do return .Invalid
 			if failure := worker_action_bind(w, d, relative, &remaining); failure != .None { return failure }
 		}
 	}
 	t := &w.action_targets
 	bindings, encoded := wire.encode_resolve_targeted_action(w.tx_buf, request.req_id, t.bindings[:t.count])
-	if !encoded || w.action_ticket.invalid.load(.Acquire) { return .Stale }
+	if !encoded || w.action_ticket.invalid.load(.Acquire) do return .Stale
 	worker_action_send(w, .Resolve_Targeted_Action, .Resolve_Action, d, bindings)
 	return .None
 }

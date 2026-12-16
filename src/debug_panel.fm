@@ -58,7 +58,7 @@ watch_val :: proc(label: string, val: $T) {
 @(private = "file")
 panel_opening :: proc(app: ^App) {
 	steps_buf: [trame_base.START_STEPS_MAX]trame_base.Start_Step
-	steps := trame_base.start_steps(steps_buf[:])
+	steps := trame_base.start_steps(steps_buf)
 	first_text_ms, has_first := start_step_ms(steps, "plume: first text frame")
 	watch_val("first text frame (ms)", has_first ?first_text_ms: ms(app.first_text_frame))
 	watch_val("first build (ms)", ms(app.first_build))
@@ -132,7 +132,7 @@ panel_editor :: proc(app: ^App) {
 		host.host_settle(&app.main)
 	}
 	d := current_doc(app)
-	if d == nil { return }
+	if d == nil do return
 	if debug.section("View") {
 		watch_val("cached blocks", d.view.cache.count)
 		watch_val("rows shown", d.view.visible)
@@ -168,7 +168,7 @@ panel_workers :: proc(app: ^App) {
 	if debug.act("Colour again") {
 		if d := current_doc(app); d != nil {
 			for e in d.view.cache.entries {
-				if e.state != .Occupied { continue }
+				if e.state != .Occupied do continue
 				info := e.value
 				spans_free(info.spans)
 				info.spans       = nil
@@ -193,7 +193,7 @@ panel_find :: proc(app: ^App) {
 	if changed { f.asked_rev = 0 }
 	watch_val("not a pattern", f.error)
 	d := current_doc(app)
-	if d == nil { return }
+	if d == nil do return
 	watch_val("matches", d.find.ranges.count)
 	watch_val("current", d.find.current)
 	watch_val("busy", d.find.busy)
@@ -272,7 +272,7 @@ ring_bar :: proc(data: Ring_Bar_Data) {
 @(private = "file")
 ring_bar_draw :: proc(box: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	rd := (^Ring_Bar_Data)(user)
-	if rd == nil || box.size.x <= 4 { return }
+	if rd == nil || box.size.x <= 4 do return
 	r      := box.rect
 	bg     := ui.color("well")
 	border := ui.color("border")

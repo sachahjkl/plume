@@ -14,7 +14,7 @@ session :: #import "trame:testkit/session"
 @(test)
 document_drag_card_capture :: proc(t: ^testing.T) {
 	path   := write_file(t, "format_os.fm", transmute([]u8) string("#module format\n"))
-	s, app := start(t, []Open_Request {{path = path}})
+	s, app := start(t, []Open_Request {{.path}})
 	session.wait_until(s, app, doc_ready, "the file")
 	current_doc(app).read_only = true
 	app.tab_out.transport_set  = .Icon

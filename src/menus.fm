@@ -31,7 +31,7 @@ status_format_button :: proc(h: f32) -> ui.Key {
 }
 
 // Opens a dedicated scoped picker anchored above its status bar button (toggles closed if already open).
-picker_open :: proc(app: ^App, menu_id: string, anchor_key: ui.Key) {
+picker_open :: proc(_: ^App, menu_id: string, anchor_key: ui.Key) {
 	if ui.menu_is_open(menu_id) { ui.menu_close(); return }
 	if b := ui.box_from_key(anchor_key); b != nil && b.rect.max.x > b.rect.min.x {
 		ui.menu_open(menu_id, b.rect, b.key, from_keyboard = true, align = .End)
@@ -83,7 +83,7 @@ menus_build :: proc(app: ^App, em: f32) {
 @(private = "file")
 picker_menus_build :: proc(app: ^App, em: f32) {
 	d := current_doc(app)
-	if d == nil || d.version == nil { return }
+	if d == nil || d.version == nil do return
 	if ui.menu(LANGUAGE_MENU, em * 15) {
 		ui.menu_heading(i18n.tr("Language"))
 		if ui.menu_item(i18n.tr("Plain text"), checked = !d.has_language).clicked {
@@ -92,7 +92,7 @@ picker_menus_build :: proc(app: ^App, em: f32) {
 		}
 
 		for l in syntax.LANGUAGES {
-			if !l.highlight && l.label != "Markdown" { continue }
+			if !l.highlight && l.label != "Markdown" do continue
 			if ui.menu_item(l.label, checked = d.has_language && d.language.label == l.label).clicked {
 				d.language, d.has_language = l, true
 				focus_editor(app)
@@ -168,9 +168,9 @@ item :: proc(app: ^App, a: Action) {
 @(private = "file")
 clip_item :: proc(app: ^App, label, id: string, cut: bool) {
 	d := current_doc(app)
-	if d == nil || d.version == nil { return }
+	if d == nil || d.version == nil do return
 	sig := ui.menu_item(label, "", disabled = cut && !doc_writable(d))
-	if !sig.clicked { return }
+	if !sig.clicked do return
 	switch id {
 	case "cut": copy_selection(app, d, true)
 	case "copy": copy_selection(app, d, false)
@@ -180,7 +180,7 @@ clip_item :: proc(app: ^App, label, id: string, cut: bool) {
 
 @(private = "file")
 open_with_items :: proc(app: ^App) {
-	if !ui.open_with_items(&app.open_with, "ow") { return }
+	if !ui.open_with_items(&app.open_with, "ow") do return
 	if h, ok := ui.open_with_chosen(&app.open_with); ok { launch(app, .Open_With, app.open_with.path, h.id, h.name) }
 }
 

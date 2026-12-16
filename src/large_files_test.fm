@@ -46,7 +46,7 @@ report :: proc(what: string, f: Frames) {
 @(private = "file")
 open_large :: proc(t: ^testing.T, name, body: string, prefs: []string = nil) -> (^session.Session, ^App) {
 	path   := write_file(t, name, transmute([]u8) body)
-	s, app := start(t, []Open_Request {{path = path}}, size = {1100, 800}, prefs = prefs)
+	s, app := start(t, []Open_Request {{.path}}, size = {1100, 800}, prefs = prefs)
 	session.wait_until(s, app, doc_ready, "the whole file", 60 * time.Second)
 	session.frames(s, 5)
 	return s, app
@@ -54,7 +54,7 @@ open_large :: proc(t: ^testing.T, name, body: string, prefs: []string = nil) -> 
 
 @(test)
 scroll_code_4k :: proc(t: ^testing.T) {
-	if trame_base.perf_skip("scroll code at 3840x2160") { return }
+	if trame_base.perf_skip("scroll code at 3840x2160") do return
 	source :: #load("io.fm", string)
 	b := strings.builder_make(0, os.heap_allocator())
 	defer strings.destroy(&b)
@@ -62,7 +62,7 @@ scroll_code_4k :: proc(t: ^testing.T) {
 	for _ in 0..<4 { strings.builder_write_string(&b, source) }
 
 	path   := write_file(t, "scroll.fm", transmute([]u8) strings.to_string(&b))
-	s, app := start(t, []Open_Request {{path = path}}, size = {3840, 2160})
+	s, app := start(t, []Open_Request {{.path}}, size = {3840, 2160})
 	session.wait_until(s, app, doc_ready, "the whole file", 60 * time.Second)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
 			return current_doc(app).view.colours > 0
@@ -72,7 +72,7 @@ scroll_code_4k :: proc(t: ^testing.T) {
 
 @(test)
 frames_over_large_files_read_the_view :: proc(t: ^testing.T) {
-	if trame_base.perf_skip("frames over large files") { return }
+	if trame_base.perf_skip("frames over large files") do return
 	_     = os.write_standard_output("frames over large files (median of 20):\n")
 	heap := os.heap_allocator()
 	b    := strings.builder_make(0, heap)

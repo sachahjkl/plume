@@ -22,7 +22,7 @@ Lpf_Action_Diff_Draw :: struct {
 }
 
 lpf_action_step :: proc(s: ^Lpf_Actions_State, direction: int) {
-	if s.reply.changes < 2 { return }
+	if s.reply.changes < 2 do return
 	s.change_index += direction
 	s.change_number = (s.change_number + s.reply.changes + direction) % s.reply.changes
 	if s.change_index < 0 || s.change_index >= len(s.preview.changes) {
@@ -35,7 +35,7 @@ lpf_action_step :: proc(s: ^Lpf_Actions_State, direction: int) {
 }
 
 lpf_action_documents_build :: proc(s: ^Lpf_Actions_State, em: f32) {
-	if len(s.reply.previews) < 2 { return }
+	if len(s.reply.previews) < 2 do return
 	ui.next({width = ui.fill(), height = ui.px(em * 2.2)})
 	if ui.row(.Center, id = "###action_documents") {
 		ui.space(ui.SPACE_1)
@@ -57,7 +57,7 @@ lpf_action_documents_build :: proc(s: ^Lpf_Actions_State, em: f32) {
 lpf_action_changes_build :: proc(app: ^App, em: f32) {
 	s := &app.lpf.actions
 	n := s.reply.changes
-	if n < 2 { return }
+	if n < 2 do return
 	if ui.command_pressed(ACTIONS[.Previous_Change]) { lpf_action_step(s, -1) }
 	if ui.command_pressed(ACTIONS[.Next_Change]) { lpf_action_step(s, 1) }
 	ui.next({text_pad = 0})
@@ -87,7 +87,7 @@ lpf_actions_diff_build :: proc(app: ^App, d: ^Doc, em: f32) {
 		_ = lpf_action_apply(app)
 		return
 	}
-	if s.phase != .Preview { return }
+	if s.phase != .Preview do return
 	lpf_action_documents_build(s, em)
 	preview := s.preview
 	mono    := editor_mono_face(&app.shared.fonts, ui.current_state(), app.shared.font)
@@ -123,8 +123,8 @@ lpf_actions_diff_build :: proc(app: ^App, d: ^Doc, em: f32) {
 		data := ui.frame_new(Lpf_Action_Diff_Draw)
 		data^ = {
 			active_first = start, active_end = end, accent = ui.color("accent"),
-			preview = preview, scroll = box, numbers = numbers, gutter = gutter, tab = preview.input.tab, split = split,
-			editor = {app = app, d = d, mono = mono, size = size, cell = cell, lh = height,
+			.preview, scroll = box, .numbers, .gutter, tab = preview.input.tab, .split,
+			editor = {.app, .d, .mono, .size, .cell, lh = height,
 				baseline = math.round((height + metrics.ascent - metrics.descent) * 0.5), pal = palette},
 		}
 		if ui.tags("diff") {
@@ -251,7 +251,7 @@ lpf_action_diff_columns :: proc(row: Lpf_Action_Diff_Row, left, right, tab: int)
 }
 
 lpf_action_diff_number :: proc(dc: ^draw.Context, e: ^Editor_Draw, number: int, right, baseline: f32) {
-	if number == 0 { return }
+	if number == 0 do return
 	label := fmt.temp("{}", number)
 	draw.text(dc, e.mono, e.size, {right - e.cell * f32(len(label)), baseline}, e.pal.gutter_text, label)
 }

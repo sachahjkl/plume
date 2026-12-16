@@ -19,7 +19,7 @@ write_as_another :: proc(t: ^testing.T, path, s: string) {
 }
 
 @(private = "file")
-saves_done :: proc(s: ^session.Session, app: ^App) -> bool { return app.saving == 0 }
+saves_done :: proc(_: ^session.Session, app: ^App) -> bool { return app.saving == 0 }
 
 @(private = "file")
 file_text :: proc(path: string) -> string {
@@ -30,7 +30,7 @@ file_text :: proc(path: string) -> string {
 @(test)
 a_save_never_writes_over_a_change_it_did_not_see :: proc(t: ^testing.T) {
 	path   := write_file(t, "a.txt", transmute([]u8) string("one\n"))
-	s, app := start(t, []Open_Request {{path = path}})
+	s, app := start(t, []Open_Request {{.path}})
 	session.wait_until(s, app, doc_ready, "the file is read")
 	d := current_doc(app)
 	session.type_text(s, "mine ")
@@ -52,7 +52,7 @@ a_save_never_writes_over_a_change_it_did_not_see :: proc(t: ^testing.T) {
 @(test)
 a_character_its_encoding_cannot_hold_is_not_written :: proc(t: ^testing.T) {
 	path   := write_file(t, "latin.txt", []u8 {'c', 'a', 'f', 0xe9, '\n'})
-	s, app := start(t, []Open_Request {{path = path}})
+	s, app := start(t, []Open_Request {{.path}})
 	session.wait_until(s, app, doc_ready, "the file is read")
 	d := current_doc(app)
 	testing.expect_value(t, d.encoding, text.Encoding.Latin1)
@@ -74,7 +74,7 @@ a_name_with_no_file_opens_empty_and_the_save_makes_it :: proc(t: ^testing.T) {
 	heap := os.heap_allocator()
 	path := path_join([]string {dir, "new.md"}, heap)
 	defer memory.free(path, heap)
-	s, app := start(t, []Open_Request {{path = path}})
+	s, app := start(t, []Open_Request {{.path}})
 	session.wait_until(s, app, doc_ready, "an empty text")
 	d := current_doc(app)
 	testing.expect(t, !doc_edited(d), "nothing to save yet")
@@ -94,7 +94,7 @@ a_name_with_no_file_opens_empty_and_the_save_makes_it :: proc(t: ^testing.T) {
 @(test)
 bytes_that_would_change_are_not_opened :: proc(t: ^testing.T) {
 	path   := write_file(t, "odd16.txt", []u8 {0xff, 0xfe, 'a', 0, 'b'})
-	s, app := start(t, []Open_Request {{path = path}})
+	s, app := start(t, []Open_Request {{.path}})
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { d := current_doc(app); return d != nil && d.state == .Failed }, "the file is refused")
 	testing.expect_value(t, current_doc(app).failure, Failure.Not_Exact)
 }

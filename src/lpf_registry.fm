@@ -29,12 +29,12 @@ Lpf_Catalog :: struct {
 }
 
 lpf_identifier :: proc(s: string) -> bool {
-	if s == "" { return false }
+	if s == "" do return false
 
 	for i in 0..<len(s) {
 		c := s[i]
 		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') { continue }
-		if c != '-' && c != '_' && c != '+' { return false }
+		if c != '-' && c != '_' && c != '+' do return false
 	}
 
 	return true
@@ -47,28 +47,28 @@ lpf_command_valid :: proc(s: string) -> bool {
 
 lpf_manifest :: proc(body: string) -> (row: Lpf_Association, ok: bool) {
 	if len(body) > LPF_MANIFEST_LIMIT || strings.index_byte(body, 0) >= 0 || !utf8.is_valid_string(body) { return {}, false }
-	keys := [6]string {"format", "name", "version", "language", "extensions", "executable"}
+	keys := ["format", "name", "version", "language", "extensions", "executable"]
 	values: [6]string
 	rest := body
 
 	for rest != "" {
 		line, tail, _ := strings.cut(rest, "\n")
 		rest = tail
-		if strings.trim_space(line) == "" { continue }
+		if strings.trim_space(line) == "" do continue
 		key, value, _ := strings.cut(line, "=")
 		key, value     = strings.trim_space(key), strings.trim_space(value)
-		if value == "" { return {}, false }
+		if value == "" do return {}, false
 		found := false
 
 		for k, i in keys {
-			if k != key { continue }
-			if values[i] != "" { return {}, false }
+			if k != key do continue
+			if values[i] != "" do return {}, false
 			values[i] = value
 			found     = true
 			break
 		}
 
-		if !found { return {}, false }
+		if !found do return {}, false
 	}
 
 	if values[0] != "1" || values[1] == "" || values[2] == "" || !lpf_identifier(values[3]) || !lpf_command_valid(values[5]) { return {}, false }
@@ -76,8 +76,8 @@ lpf_manifest :: proc(body: string) -> (row: Lpf_Association, ok: bool) {
 
 	for {
 		ext, tail, more := strings.cut(rest, ",")
-		if !lpf_identifier(strings.trim_space(ext)) { return {}, false }
-		if !more { break }
+		if !lpf_identifier(strings.trim_space(ext)) do return {}, false
+		if !more do break
 		rest = tail
 	}
 
@@ -85,17 +85,17 @@ lpf_manifest :: proc(body: string) -> (row: Lpf_Association, ok: bool) {
 }
 
 lpf_lookup :: proc(c: ^Lpf_Catalog, ext: string) -> ^Lpf_Association {
-	if c == nil || ext == "" { return nil }
+	if c == nil || ext == "" do return nil
 
 	for &row in collections.to_slice(&c.rows) {
-		if strings.ascii_equal_fold(row.extension, ext) { return &row }
+		if strings.ascii_equal_fold(row.extension, ext) do return &row
 	}
 
 	return nil
 }
 
 lpf_resolve :: proc(command, bin: string, dirs: []string, a: Allocator) -> string {
-	if filepath.is_absolute(command) { return os.is_file(command) ?command: "" }
+	if filepath.is_absolute(command) do return os.is_file(command) ?command: ""
 	name := command
 	#if target.OS == .Windows {
 		if !strings.ascii_equal_fold(filepath.extension(command), ".exe") { name = fmt.to_string("{}.exe", command, allocator = a) }
@@ -106,18 +106,18 @@ lpf_resolve :: proc(command, bin: string, dirs: []string, a: Allocator) -> strin
 	}
 
 	for dir in dirs {
-		if !filepath.is_absolute(dir) { continue }
+		if !filepath.is_absolute(dir) do continue
 		file := fmt.to_string("{}/{}", dir, name, allocator = a)
-		if os.is_file(file) { return file }
+		if os.is_file(file) do return file
 	}
 
 	return ""
 }
 
 lpf_read_manifest :: proc(path: string, a: Allocator) -> (Lpf_Association, bool) {
-	if !os.is_file(path) { return {}, false }
+	if !os.is_file(path) do return {}, false
 	file, err := os.open(path)
-	if err != .None { return {}, false }
+	if err != .None do return {}, false
 	defer os.close(file)
 	size, size_err := os.file_size(file)
 	if size_err != .None || size <= 0 || size > LPF_MANIFEST_LIMIT { return {}, false }
@@ -126,7 +126,7 @@ lpf_read_manifest :: proc(path: string, a: Allocator) -> (Lpf_Association, bool)
 
 	for at < len(data) {
 		n, read_err := os.read(file, data[at:])
-		if read_err != .None || n == 0 { return {}, false }
+		if read_err != .None || n == 0 do return {}, false
 		at += n
 	}
 
@@ -137,7 +137,7 @@ lpf_scan :: proc(c: ^Lpf_Catalog, dir, bin: string, dirs: []string, a: Allocator
 	entries, _ := os.read_directory(dir, a)
 
 	for entry in entries {
-		if filepath.extension(entry.name) != ".lpf" { continue }
+		if filepath.extension(entry.name) != ".lpf" do continue
 		item, ok := lpf_read_manifest(entry.fullpath, a)
 		if !ok {
 			collections.append(&c.issues, fmt.to_string("Invalid manifest: {}", entry.fullpath, allocator = a))
@@ -181,7 +181,7 @@ lpf_discover :: proc(c: ^Lpf_Catalog, preferences, search, path: string) {
 	rules, _ := strings.split(preferences, ";", a)
 
 	for rule in rules {
-		if strings.trim_space(rule) == "" { continue }
+		if strings.trim_space(rule) == "" do continue
 		row := lpf_override(rule)
 		if !lpf_identifier(row.extension) || lpf_lookup(c, row.extension) != nil {
 			collections.append(&c.issues, fmt.to_string("Invalid or duplicate association: {}", rule, allocator = a))
@@ -201,7 +201,7 @@ lpf_discover :: proc(c: ^Lpf_Catalog, preferences, search, path: string) {
 	}
 
 	for dir in dirs {
-		if !filepath.is_absolute(dir) { continue }
+		if !filepath.is_absolute(dir) do continue
 		lpf_scan(c, fmt.to_string("{}/share/lpf/providers", dir, allocator = a), dir, dirs, a)
 		if strings.ascii_equal_fold(filepath.base_name(dir), "bin") {
 			lpf_scan(c, fmt.to_string("{}/share/lpf/providers", filepath.parent(dir), allocator = a), dir, dirs, a)

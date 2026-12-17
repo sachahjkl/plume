@@ -34,7 +34,7 @@ places_in_row :: proc(row: string, allocator: Allocator = context.temp_allocator
 				digits  := rest[len(", line "):]
 				n, used := leading_int(digits)
 				if used > 0 {
-					collections.append(&out, Place {.path, line = n, kind = .Error, from = i, to = start + q + 1 + len(", line ") + used})
+					_ = collections.append(&out, Place {.path, line = n, kind = .Error, from = i, to = start + q + 1 + len(", line ") + used})
 					return collections.to_slice(&out)
 				}
 			}
@@ -52,7 +52,7 @@ places_in_row :: proc(row: string, allocator: Allocator = context.temp_allocator
 		line, col, stop, ok := numbers_after(row, end)
 		if !ok { i = end; continue }
 		kind, message := kind_after(row[stop:])
-		collections.append(&out, Place {.path, .line, .col, .kind, .message, from = i, to = stop})
+		_ = collections.append(&out, Place {.path, .line, .col, .kind, .message, from = i, to = stop})
 		i = stop
 	}
 
@@ -166,7 +166,7 @@ finders_ready :: proc(list: []Finder, allocator: Allocator = context.allocator) 
 
 	for f in list {
 		re := text.regex_compile(f.source, false, allocator) or_continue
-		collections.append(&out, Finder_Ready {.re, roles = f.roles})
+		_ = collections.append(&out, Finder_Ready {.re, roles = f.roles})
 	}
 
 	return collections.to_slice(&out)

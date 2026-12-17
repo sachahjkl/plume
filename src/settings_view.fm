@@ -51,7 +51,7 @@ settings_toggle :: proc(app: ^App) {
 	}
 }
 
-@(private = "file")
+@(private = "file", active, nonblocking)
 settings_dialog_view :: proc(v: ^ui.View, app: ^App) {
 	if ui.command_pressed(ACTIONS[.Settings]) {
 		ui.view_end(v, 0)
@@ -112,7 +112,7 @@ settings_options :: proc(app: ^App) -> prefs_page.Page_Options {
 
 // A preference was set or reset: plume's read again (the standard ones are applied by standard_watch already); the
 // menu's and the session's switches are made so on the desktop.
-@(private = "file")
+@(private = "file", active, nonblocking)
 settings_changed :: proc(user: rawptr, name: string) {
 	app := (^App)(user)
 	settings_reread(app)

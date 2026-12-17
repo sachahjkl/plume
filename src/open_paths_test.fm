@@ -22,7 +22,9 @@ folder_open_alone_draws_the_tree :: proc(t: ^testing.T) {
 	testing.expect_value(t, os.make_directory_all(dir), os.Error.None)
 	file := path_join({dir, "workspace.txt"}, context.temp_allocator)
 	testing.expect_value(t, os.write_entire_file(file, transmute([]u8) string("text in the workspace\n")), os.Error.None)
-	s, app := start(t, []Open_Request {parse_place(dir)})
+	paths: [1]Open_Request
+	if !test_parse_places(t, {dir}, paths) do return
+	s, app := start(t, paths)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
 			return files_shown(app) && session.find(s, "files") != nil && app.files.file_rows.count > 0
 		}, "the Files panel lists a file")
@@ -43,18 +45,15 @@ folder_open_from_cli :: proc(t: ^testing.T) {
 	_        = os.make_directory_all(branch)
 	_        = os.write_entire_file(file, transmute([]u8) string("first\nsecond\n"))
 	_        = os.write_entire_file(another, transmute([]u8) string("other\n"))
-	dot, relative: Open_Request
-	{
-		cwd, err := os.working_directory(context.temp_allocator)
-		if !testing.expect(t, err == .None && os.change_directory(dir) == .None, "enter the fixture directory") { return }
-		defer { testing.expect_value(t, os.change_directory(cwd), os.Error.None) }
-		dot      = parse_place(".")
-		relative = parse_place("branch")
-	}
+	relative_paths: [2]Open_Request
+	if !test_parse_places(t, {".", "branch"}, relative_paths, dir) do return
+	dot, relative := relative_paths[0], relative_paths[1]
 	testing.expect(t, dot.directory && relative.directory, "both relative paths name folders")
 	testing.expect_value(t, dot.path, path_clean(dir))
-	testing.expect_value(t, parse_place(branch), relative)
-	s, app := start(t, []Open_Request {dot, parse_place(fmt.temp("{}:2:3", file)), relative, parse_place(another)})
+	absolute_paths: [3]Open_Request
+	if !test_parse_places(t, {branch, fmt.temp("{}:2:3", file), another}, absolute_paths) do return
+	testing.expect_value(t, absolute_paths[0], relative)
+	s, app := start(t, []Open_Request {dot, absolute_paths[1], relative, absolute_paths[2]})
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
 			return app.first_text_frame > 0 && app.docs.count == 2 && app.docs.data[0].state == .Ready
 		}, "both files open in the first window")
@@ -96,7 +95,7 @@ folder_open_from_instance_message :: proc(t: ^testing.T) {
 @(private = "file")
 inject_path_drop :: proc(t: ^testing.T, win: ^platform.Window, paths: []string) {
 	data := platform.Drag_Data {files = collections.array_make(string, len(paths), context.temp_allocator)}
-	collections.append_slice(&data.files, paths)
+	_ = collections.append_slice(&data.files, paths)
 	testing.expect(t, platform.drop_inject(win, .Drop_Enter, {80, 120}, &data), "the drag enters the window")
 	testing.expect(t, platform.drop_inject(win, .Drop, {80, 120}), "the paths drop on the window")
 }

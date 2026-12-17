@@ -82,7 +82,7 @@ action_transaction_test_wait :: proc(s: ^session.Session, app: ^App) {
 
 @(private = "file")
 action_transaction_test_disk :: proc(t: ^testing.T, path, expected: string) {
-	bytes, ok := test_read_file(path)
+	bytes, ok := test_read_file(t, path)
 	if testing.expect(t, ok, "read the file without a tab") { testing.expect_value(t, string(bytes), expected) }
 }
 
@@ -220,7 +220,7 @@ lpf_action_transaction_closed_only_history :: proc(t: ^testing.T) {
 lpf_action_transaction_shutdown_restores_unpublished_files :: proc(t: ^testing.T) {
 	open   := write_file(t, "open.fm", transmute([]u8) string("old\n"))
 	closed := write_file(t, "closed.fm", transmute([]u8) string("old\n"))
-	app    := app_open({paths = {{path = open}}, headless = true, size = {900, 640}})
+	app    := test_app_open(t, {paths = {{path = open}}, headless = true, size = {900, 640}})
 	if !testing.expect(t, app != nil, "open headless Plume") do return
 	defer if app != nil { app_close(app) }
 	if !testing.expect(t, tasks.wait_rest(&app.io, 5 * time.Second), "finish reading the origin") { return }

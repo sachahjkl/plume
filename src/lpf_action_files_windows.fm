@@ -106,7 +106,7 @@ lpf_action_disk_open :: proc(name: string, _: int) -> (Lpf_Action_File_Disk, Lpf
 		if end == 2 { prefix = parent[:end + 1] }
 		dir := lpf_action_win_open(prefix, win.FILE_READ_ATTRIBUTES, win.FILE_SHARE_READ, win.FILE_FLAG_BACKUP_SEMANTICS)
 		if dir == win.INVALID_HANDLE_VALUE do return {}, .Invalid_Path
-		collections.append(&disk.dirs, dir)
+		_ = collections.append(&disk.dirs, dir)
 		info: win.BY_HANDLE_FILE_INFORMATION
 		if !lpf_action_win_info(dir, &info) || info.dwFileAttributes & win.FILE_ATTRIBUTE_DIRECTORY == 0 {
 			return {}, .Invalid_Path
@@ -135,7 +135,7 @@ lpf_action_disk_open :: proc(name: string, _: int) -> (Lpf_Action_File_Disk, Lpf
 	if !disk.identity.valid || disk.original.nNumberOfLinks != 1 || lpf_project_canonical(path) != path { return {}, .Alias }
 	if disk.identity != lpf_action_win_identity(writable) do return {}, .Conflict
 	keep = true
-	return disk, .None
+	return disk
 }
 
 lpf_action_disk_close :: proc(disk: ^Lpf_Action_File_Disk) {
@@ -174,7 +174,7 @@ lpf_action_win_read :: proc(handle: win.HANDLE, info: win.BY_HANDLE_FILE_INFORMA
 		memory.free(buf, a)
 		return nil, .Conflict
 	}
-	return buf, .None
+	return buf
 }
 
 @(private = "file")
@@ -197,7 +197,7 @@ lpf_action_disk_read :: proc(disk: ^Lpf_Action_File_Disk, limit: int, a: Allocat
 	bytes, err := lpf_action_win_read(disk.target, disk.original, limit, a)
 	if err != .None do return nil, err
 	if !lpf_action_disk_matches(disk, bytes) { memory.free(bytes, a); return nil, .Conflict }
-	return bytes, .None
+	return bytes
 }
 
 lpf_action_disk_matches :: proc(disk: ^Lpf_Action_File_Disk, expected: []u8) -> bool {

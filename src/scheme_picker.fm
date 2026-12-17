@@ -6,6 +6,7 @@ fmt :: #import "std:format"
 #import "trame:font"
 #import "trame:ui"
 
+@(active, nonblocking)
 editor_settings_control :: proc(user: rawptr, name: string, em: f32) {
 	if name != SCHEME_PREF { settings_control(user, name, em); return }
 	app    := (^App)(user)
@@ -15,9 +16,9 @@ editor_settings_control :: proc(user: rawptr, name: string, em: f32) {
 		if app.settings.editor.scheme == id { choice^ = i; break }
 	}
 
-	mono     := editor_mono_face(&app.shared.fonts, ui.current_state(), app.shared.font)
+	mono     := app.editor_mono.face
 	size     := math.round(em * 0.94)
-	cell     := font.text_width(&app.shared.fonts, mono, size, "0")
+	cell     := app.editor_mono.cell_em * size
 	metrics  := font.metrics(&app.shared.fonts, mono, size)
 	height   := math.round(em * 2.2)
 	baseline := math.round((height + metrics.ascent - metrics.descent) * 0.5)

@@ -16,6 +16,7 @@ time :: #import "std:temporal"
 thread :: #import "std:threads"
 fsx :: #import "trame:fsx"
 host :: #import "trame:host"
+tasks :: #import "trame:tasks"
 #import "trame:ui"
 
 Doc_Watch :: struct {
@@ -24,6 +25,8 @@ Doc_Watch :: struct {
 	app:    ^App,
 	mutex:  sync.Mutex,
 	files:  collections.Map(string, i64), // each open file and its time as last read or written (heap)
+	dirty: bool,
+	requested, applied: u64,
 }
 
 doc_watch_start :: proc(app: ^App) {
@@ -41,44 +44,84 @@ doc_watch_stop :: proc(app: ^App) {
 	thread.join(d.thread)
 	thread.destroy(d.thread)
 	fsx.watch_close(&d.watch)
-	files_clear(d)
-	collections.destroy(&d.files)
+	watched_files_destroy(&d.files)
 	d^ = {}
 }
 
 @(private = "file")
-files_clear :: proc(d: ^Doc_Watch) {
+watched_files_destroy :: proc(files: ^collections.Map(string, i64)) {
 	heap := os.heap_allocator()
 
-	for e in d.files.entries {
+	for e in files.entries {
 		if e.state == .Occupied { memory.free(e.key, heap) }
 	}
 
-	collections.clear(&d.files)
+	collections.destroy(files)
 }
 
-// The open files and their times handed to the thread; their folders watched. No system call here.
+// Several edits in a frame need only one snapshot of the watched paths.
 doc_watch_follow :: proc(app: ^App) {
+	if app.doc_watch.thread == nil do return
+	app.doc_watch.dirty = true
+	ui.wake_within(&app.main.state, 1)
+}
+
+@(private = "file")
+Doc_Watch_Snapshot :: struct {
+	watcher: ^Doc_Watch,
+	generation: u64,
+	files: collections.Map(string, i64),
+}
+
+doc_watch_submit :: proc(app: ^App) {
 	d := &app.doc_watch
-	if d.thread == nil do return
-	heap    := os.heap_allocator()
-	folders := collections.array_make(string, 0, context.temp_allocator)
-	sync.mutex_lock(&d.mutex)
-	files_clear(d)
+	if !d.dirty do return
+	heap := os.heap_allocator()
+	snapshot := memory.new(Doc_Watch_Snapshot, heap) or { return }
+	snapshot^ = {watcher = d, generation = d.requested + 1, files = collections.map_make(string, i64, app.docs.count, heap)}
 
 	for doc in collections.to_slice(&app.docs) {
 		if doc.path == "" || doc.stamp == 0 do continue
 		p_clone, _ := strings.clone(doc.path, heap)
-		collections.set(&d.files, p_clone, doc.stamp)
-		dir  := filepath.parent(doc.path)
+		_ = collections.set(&snapshot.files, p_clone, doc.stamp)
+	}
+
+	generation := snapshot.generation
+	if tasks.submit(&app.io, doc_watch_apply, snapshot) {
+		d.requested = generation
+		d.dirty = false
+	} else {
+		watched_files_destroy(&snapshot.files)
+		memory.free(snapshot, heap)
+		ui.wake_within(&app.main.state, 4)
+	}
+}
+
+@(private = "file")
+doc_watch_apply :: proc(data: rawptr) {
+	snapshot := (^Doc_Watch_Snapshot)(data)
+	defer memory.free(snapshot, os.heap_allocator())
+	d := snapshot.watcher
+	sync.mutex_lock(&d.mutex)
+	defer sync.mutex_unlock(&d.mutex)
+	if snapshot.generation <= d.applied {
+		watched_files_destroy(&snapshot.files)
+		return
+	}
+	watched_files_destroy(&d.files)
+	d.files = snapshot.files
+	d.applied = snapshot.generation
+	folders := collections.array_make(string, 0, context.temp_allocator)
+	for entry in d.files.entries {
+		if entry.state != .Occupied do continue
+		dir  := filepath.parent(entry.key)
 		seen := false
 
 		for f in collections.to_slice(&folders) { if f == dir { seen = true } }
 
-		if !seen { collections.append(&folders, dir) }
+		if !seen { _ = collections.append(&folders, dir) }
 	}
 
-	sync.mutex_unlock(&d.mutex)
 	fsx.watch_set(&d.watch, collections.to_slice(&folders))
 }
 
@@ -99,12 +142,13 @@ doc_watch_check :: proc(d: ^Doc_Watch) {
 	sync.mutex_lock(&d.mutex)
 	paths  := collections.array_make(string, d.files.count, context.temp_allocator)
 	stamps := collections.array_make(i64, d.files.count, context.temp_allocator)
+	generation := d.applied
 
 	for e in d.files.entries {
 		if e.state != .Occupied do continue
 		k_clone, _ := strings.clone(e.key, context.temp_allocator)
-		collections.append(&paths, k_clone)
-		collections.append(&stamps, e.value)
+		_ = collections.append(&paths, k_clone)
+		_ = collections.append(&stamps, e.value)
 	}
 
 	sync.mutex_unlock(&d.mutex)
@@ -113,8 +157,11 @@ doc_watch_check :: proc(d: ^Doc_Watch) {
 		_, now, ok := fsx.stat(p)
 		if !ok || now == stamps.data[i] do continue
 		sync.mutex_lock(&d.mutex)
-		if vp := collections.get_ptr(&d.files, p); vp != nil { vp^ = now } // (told once)
+		stamp := collections.get_ptr(&d.files, p)
+		changed := d.applied == generation && stamp != nil && stamp^ == stamps.data[i]
+		if changed { stamp^ = now }
 		sync.mutex_unlock(&d.mutex)
+		if !changed do continue
 		heap       := os.heap_allocator()
 		c, _       := memory.new(Doc_Changed, heap)
 		p_clone, _ := strings.clone(p, heap)
@@ -182,11 +229,21 @@ disk_bar_build :: proc(app: ^App, d: ^Doc) {
 Workspace_Watch :: struct {
 	thread:    ^thread.Thread,
 	app:       ^App,
-	mutex:     sync.Mutex,
-	folder:    string, // currently watched workspace root (heap)
-	gen:       u64, // incremented whenever `folder` changes
+	pending:   Atomic(^Workspace_Watch_Request),
+	gen:       u64, // interface thread only
 	armed_gen: Atomic(u64), // latest `gen` armed with an OS watcher
 	stop_flag: Atomic(bool),
+}
+
+@(private = "file")
+Workspace_Watch_Request :: struct { folder: string, generation: u64 }
+
+@(private = "file")
+workspace_watch_request_free :: proc(request: ^Workspace_Watch_Request) {
+	if request == nil do return
+	heap := os.heap_allocator()
+	memory.free(request.folder, heap)
+	memory.free(request, heap)
 }
 
 workspace_watch_start :: proc(app: ^App) {
@@ -205,7 +262,7 @@ workspace_watch_stop :: proc(app: ^App) {
 		thread.join(w.thread)
 		thread.destroy(w.thread)
 	}
-	memory.free(w.folder, os.heap_allocator())
+	workspace_watch_request_free(w.pending.exchange(nil, .Acq_Rel))
 	w^ = {}
 }
 
@@ -213,13 +270,12 @@ workspace_watch_stop :: proc(app: ^App) {
 workspace_watch_set :: proc(app: ^App, folder: string) {
 	w    := &app.workspace_watch
 	heap := os.heap_allocator()
-	sync.mutex_lock(&w.mutex)
-	if w.folder != folder {
-		memory.free(w.folder, heap)
-		w.folder, _ = strings.clone(folder, heap)
-		w.gen      += 1
-	}
-	sync.mutex_unlock(&w.mutex)
+	if w.thread == nil do return
+	request := memory.new(Workspace_Watch_Request, heap) or { return }
+	w.gen += 1
+	request.folder, _ = strings.clone(folder, heap)
+	request.generation = w.gen
+	workspace_watch_request_free(w.pending.exchange(request, .Acq_Rel))
 }
 
 @(private = "file")
@@ -227,32 +283,33 @@ workspace_watch_run :: proc(w: ^Workspace_Watch) {
 	heap := os.heap_allocator()
 	watcher: watch.Watcher
 	has_watcher := false
-	active_gen  := u64(0)
+	active_folder := ""
+	active_generation := u64(0)
 	defer {
 		if has_watcher { watch.watcher_destroy(&watcher) }
+		memory.free(active_folder, heap)
 	}
 
 	for !w.stop_flag.load(.Acquire) {
-		cur_folder     := ""
-		changed_folder := false
-		sync.mutex_lock(&w.mutex)
-		if w.gen != active_gen {
-			active_gen     = w.gen
-			cur_folder, _  = strings.clone(w.folder, context.temp_allocator)
-			changed_folder = true
-		}
-		sync.mutex_unlock(&w.mutex)
-		if changed_folder {
-			if has_watcher {
-				watch.watcher_destroy(&watcher)
-				has_watcher = false
-			}
-			if cur_folder != "" {
-				nw, err := watch.watcher_create(cur_folder, heap)
-				if err == .None {
-					watcher     = nw
-					has_watcher = true
-					w.armed_gen.store(active_gen, .Release)
+		if request := w.pending.exchange(nil, .Acq_Rel); request != nil {
+			defer workspace_watch_request_free(request)
+			active_generation = request.generation
+			if has_watcher && active_folder == request.folder {
+				w.armed_gen.store(request.generation, .Release)
+			} else {
+				if has_watcher {
+					watch.watcher_destroy(&watcher)
+					has_watcher = false
+				}
+				memory.free(active_folder, heap)
+				active_folder, request.folder = request.folder, ""
+				if active_folder != "" {
+					nw, err := watch.watcher_create(active_folder, heap)
+					if err == .None {
+						watcher     = nw
+						has_watcher = true
+						w.armed_gen.store(request.generation, .Release)
+					}
 				}
 			}
 		}
@@ -265,7 +322,7 @@ workspace_watch_run :: proc(w: ^Workspace_Watch) {
 		if err == .None && len(events) > 0 && !w.stop_flag.load(.Acquire) {
 			if w.app.doc_watch.thread != nil { doc_watch_check(&w.app.doc_watch) }
 			msg, _ := memory.new(Workspace_Changed, heap)
-			msg^    = {app = w.app}
+			msg^    = {app = w.app, generation = active_generation}
 			if !ui.post(&w.app.main.state, workspace_changed_on_disk, msg) {
 				memory.free(msg, heap)
 			}
@@ -278,14 +335,15 @@ workspace_watch_run :: proc(w: ^Workspace_Watch) {
 @(private = "file")
 Workspace_Changed :: struct {
 	app: ^App,
+	generation: u64,
 }
 
 @(private = "file")
 workspace_changed_on_disk :: proc(data: rawptr, _: u64) {
 	m   := (^Workspace_Changed)(data)
 	app := m.app
-	memory.free(m, os.heap_allocator())
-	if app.folder == "" do return
+	defer memory.free(m, os.heap_allocator())
+	if app.folder == "" || m.generation != app.workspace_watch.gen do return
 	lpf_actions_invalidate(app)
 	app.workspace_watch_events += 1
 	ui.file_tree_refresh(&app.files)

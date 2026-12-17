@@ -26,6 +26,7 @@ Keep settings, status and restart bound to the same executable. Use the same com
 
 - **Lazy startup:** LPF never starts before the first frame (`app_after_first_frame` starts it lazily so the opening budget is unchanged; headless tests opt in via `lpf_start`).
 - **Dedicated worker:** all shared-memory setup (`memfd`), provider child spawning (`transport.Supervisor`), ring pushes/pops, and crash recovery run on a dedicated background worker thread. The UI thread only retains an immutable `^text.Version` and enqueues a command.
+- **Router ingress:** the interface publishes commands in order without taking a lock or waking a thread. The router polls for commands. Its endpoints still use the provider doorbell.
 - **UI delivery:** `ui.post` delivers results before input. Diagnostics also have a bounded queue for the draw pass.
 
 ## Diagnostics before paint
@@ -88,6 +89,18 @@ An external location has no open document ID. Convert its offset only when the f
 Definitions and references use the editor's navigation history. Remember the caller before opening a file,
 not the temporary caret at the start of the loading tab. A delayed definition must not move a different document.
 Module documentation uses the same hover fields as other symbols. The provider owns lookup and extracts the comments.
+
+Keep compiler evidence separate from documentation. Negotiate structured evidence with the provider.
+Never parse an English sentence to decide whether a call blocks. A search limit says nothing about safety.
+File access and blocking are independent. Accept file contracts and evidence only when the provider also negotiates
+`CAP_HOVER_FILESYSTEM`. A missing record says nothing about file access. Keep each jump tied to its own evidence.
+Show a shared call path or search limit once when both searches stop at the same place for the same reason.
+Show the effect, the strength of the conclusion and the reason for an incomplete search in the editor's language.
+For a known path, preserve the order of calls and bindings. Give each source a compact location and a direct jump.
+Keep full paths available on demand. Do not repeat the declaration as both the heading and a one-step trace.
+
+Long signatures wrap at argument boundaries before splitting an identifier. Keep syntax colours, the active parameter
+and the original bytes for copying. Bound the height so evidence and navigation remain reachable on a short screen.
 Prepare Markdown on the provider worker. Keep the source with the parsed blocks because runs borrow its bytes.
 Scroll the documentation independently so long examples leave the definition action accessible.
 

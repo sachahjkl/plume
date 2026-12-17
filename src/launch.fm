@@ -22,6 +22,7 @@ tasks :: #import "trame:tasks"
 Launch_Kind :: enum u8 {
 	Url, // a web page in the browser
 	Folder, // a folder in the file manager
+	Settings_Folder,
 	Open_With, // the file with the application `id`
 	Reveal, // the file shown in its folder, selected
 	New_Window, // plume again, with no file
@@ -33,6 +34,7 @@ launch_kind_name :: proc(k: Launch_Kind) -> string {
 	switch k {
 	case .Url: return "Url"
 	case .Folder: return "Folder"
+	case .Settings_Folder: return "Settings_Folder"
 	case .Open_With: return "Open_With"
 	case .Reveal: return "Reveal"
 	case .New_Window: return "New_Window"
@@ -53,13 +55,13 @@ Launch :: struct {
 
 launch :: proc(app: ^App, kind: Launch_Kind, path: string, id: string = "", name: string = "") {
 	heap := os.heap_allocator() // (the task frees what it is given: the heap's, whoever calls)
-	if app.headless { collections.append(&app.opened, fmt.to_string("{}:{}", launch_kind_name(kind), path, allocator = heap)) }
+	if app.headless { _ = collections.append(&app.opened, fmt.to_string("{}:{}", launch_kind_name(kind), path, allocator = heap)) }
 	l, _        := memory.new(Launch, heap)
 	p_clone, _  := strings.clone(path, heap)
 	id_clone, _ := strings.clone(id, heap)
 	name_clone, _ := strings.clone(name, heap)
 	l^ = {.app, .kind, path = p_clone, id = id_clone, name = name_clone, headless = app.headless}
-	if !tasks.add(&app.pool, launch_run, l) { launch_free(l) }
+	if !tasks.submit(&app.pool, launch_run, l) { launch_free(l) }
 }
 
 @(private = "file")
@@ -70,6 +72,9 @@ launch_run :: proc(data: rawptr) {
 		switch l.kind {
 		case .Url: ok = platform.open_url(l.path)
 		case .Folder: ok = platform.open_path(l.path)
+		case .Settings_Folder:
+			l.path = platform.user_dir(.Config, APP_FOLDER, os.heap_allocator())
+			ok = platform.open_path(l.path)
 		case .Open_With: ok = desktop.open_with(l.path, l.id)
 		case .Reveal: ok = platform.reveal_in_folder(l.path)
 		case .New_Window: ok = setup.launch(l.path)
@@ -87,7 +92,7 @@ launch_failed :: proc(data: rawptr, _: u64) {
 	app := l.app
 	switch l.kind {
 	case .Url: say(app, i18n.tr("No browser opens {}"), l.path)
-	case .Folder: say(app, i18n.tr("No file manager opens {}"), l.path)
+	case .Folder, .Settings_Folder: say(app, i18n.tr("No file manager opens {}"), l.path)
 	case .Open_With: say(app, i18n.tr("{} cannot start"), l.name)
 	case .Reveal: say(app, i18n.tr("{} cannot be shown in its folder"), filepath.base_name(l.path))
 	case .New_Window: say(app, i18n.tr("No window could be started"))

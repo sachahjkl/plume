@@ -8,12 +8,15 @@
 fmt :: #import "std:format"
 #import "std:math"
 #import "std:memory"
+#import "std:os"
+#import "std:strings"
 utf8 :: #import "std:text/utf8"
 #import "trame:draw"
 #import "trame:font"
 host :: #import "trame:host"
 lucide :: #import "trame:lucide"
 syntax :: #import "trame:syntax"
+tasks :: #import "trame:tasks"
 #import "trame:ui"
 text :: #import "text"
 
@@ -74,21 +77,93 @@ Editor_Draw :: struct {
 editor_mono_face :: proc(fonts: ^font.State, state: ^ui.State, fallback: font.Font_Id) -> font.Font_Id {
 	mono := ui.state_text_face(state, .Mono)
 	if mono == 0 { mono = fallback }
-	if mono == 0 || font.family_of(fonts, mono) != font.PAPER_MONO_FAMILY { return mono }
-	plain        := font.features_base(fonts, mono)
 	spec, chosen := ui.text_features(state, .Mono)
+	return editor_mono_grid(fonts, mono, spec, chosen)
+}
+
+@(private = "file")
+editor_mono_grid :: proc(fonts: ^font.State, mono: font.Font_Id, spec: string, chosen: bool) -> font.Font_Id {
+	if mono == 0 || font.family_of(fonts, mono) != font.PAPER_MONO_FAMILY { return mono }
+	plain := font.features_base(fonts, mono)
 	if !chosen { return font.with_features(fonts, plain, font.PAPER_MONO_GRID_FEATURES) }
 	parsed := font.features_parse(spec, context.temp_allocator)
 	feats  := collections.array_make(font.Feature, len(parsed) + 2, context.temp_allocator)
 
 	for f in parsed {
 		if f.tag == { 's', 's', '0', '2' } || f.tag == { 's', 's', '0', '3' } { continue }
-		collections.append(&feats, f)
+		_ = collections.append(&feats, f)
 	}
 
-	collections.append(&feats, font.Feature {tag = {'s', 's', '0', '2'}, value = 0})
-	collections.append(&feats, font.Feature {tag = {'s', 's', '0', '3'}, value = 0})
+	_ = collections.append(&feats, font.Feature {tag = {'s', 's', '0', '2'}, value = 0})
+	_ = collections.append(&feats, font.Feature {tag = {'s', 's', '0', '3'}, value = 0})
 	return font.with_features(fonts, plain, collections.to_slice(&feats))
+}
+
+Editor_Mono :: struct {
+	base, face: font.Font_Id,
+	features: string,
+	cell_em: f32,
+	pending: bool,
+}
+
+@(private = "file")
+Editor_Mono_Job :: struct {
+	app: ^App,
+	base, face: font.Font_Id,
+	features: string,
+	cell_em: f32,
+	chosen: bool,
+}
+
+editor_mono_prepare :: proc(app: ^App) {
+	editor := &app.editor_mono
+	if editor.pending do return
+	base := ui.state_text_face(&app.main.state, .Mono)
+	if base == 0 { base = app.shared.font }
+	features, chosen := ui.text_features(&app.main.state, .Mono)
+	if base == editor.base && features == editor.features do return
+	heap := os.heap_allocator()
+	job := memory.new(Editor_Mono_Job, heap) or { return }
+	owned, _ := strings.clone(features, heap)
+	job^ = {.app, .base, features = owned, .chosen}
+	editor.pending = tasks.submit(&app.bg, editor_mono_prepare_run, job)
+	if !editor.pending {
+		memory.free(owned, heap)
+		memory.free(job, heap)
+		ui.wake_within(&app.main.state, 4)
+	}
+}
+
+@(private = "file")
+editor_mono_prepare_run :: proc(data: rawptr) {
+	job := (^Editor_Mono_Job)(data)
+	job.face = editor_mono_grid(&job.app.shared.fonts, job.base, job.features, job.chosen)
+	job.cell_em = font.text_width(&job.app.shared.fonts, job.face, 1, "0")
+	if !ui.post(&job.app.main.state, editor_mono_prepared, job) {
+		memory.free(job.features, os.heap_allocator())
+		memory.free(job, os.heap_allocator())
+	}
+}
+
+@(private = "file")
+editor_mono_prepared :: proc(data: rawptr, _: u64) {
+	job := (^Editor_Mono_Job)(data)
+	heap := os.heap_allocator()
+	defer memory.free(job, heap)
+	app := job.app
+	editor := &app.editor_mono
+	editor.pending = false
+	base := ui.state_text_face(&app.main.state, .Mono)
+	if base == 0 { base = app.shared.font }
+	features, _ := ui.text_features(&app.main.state, .Mono)
+	if base != job.base || features != job.features {
+		memory.free(job.features, heap)
+		host.host_settle(&app.main)
+		return
+	}
+	memory.free(editor.features, heap)
+	editor^ = {base = job.base, face = job.face, features = job.features, cell_em = job.cell_em}
+	host.host_settle(&app.main)
 }
 
 // The editor of "d", filling its parent. Returns its text's box (the keyboard's).
@@ -97,9 +172,9 @@ editor_build :: proc(app: ^App, d: ^Doc) {
 	es    := &app.settings.editor
 	zoom  := ui.zoom_zone(&app.zone, "editor")
 	fonts := &app.shared.fonts
-	mono  := editor_mono_face(fonts, &app.main.state, app.shared.font)
+	mono  := app.editor_mono.face
 	size  := math.round(es.font_size * zoom * ui.scale()) / ui.scale()
-	cell  := font.text_width(fonts, mono, size, "0")
+	cell  := app.editor_mono.cell_em * size
 	if cell <= 0 { cell = size * 0.6 }
 	lh := math.round(size * es.line_height)
 	m  := font.metrics(fonts, mono, size)
@@ -138,7 +213,7 @@ editor_build :: proc(app: ^App, d: ^Doc) {
 	// the fold's chevron; then the text's own padding. Each part only when it is shown: no space kept for nothing.
 	digits := max(len(fmt.temp("{}", text.line_count(d.version))), 2)
 	nsize  := math.round(margin_size * 0.9)
-	ncell  := font.text_width(fonts, mono, nsize, "0")
+	ncell  := app.editor_mono.cell_em * nsize
 	g      := &draw_data.g
 	g.size  = margin_size
 	g.lead  = math.round(g.size * 0.9)
@@ -1237,15 +1312,15 @@ ticks_make :: proc(d: ^Doc) {
 		case .Changed: k = .Changed
 		case .Removed: k = .Removed
 		}
-		collections.append(&v.ticks, Tick {f32(vrow_of_line(d, min(r.line, text.line_count(d.version) - 1))) / total, k})
+		_ = collections.append(&v.ticks, Tick {f32(vrow_of_line(d, min(r.line, text.line_count(d.version) - 1))) / total, k})
 	}
 
 	n    := len(ranges)
 	step := max(n / TICKS_MAX, 1)
 
-	for i := 0; i < n; i += step { collections.append(&v.ticks, Tick { f32(vrow_of_line(d, ranges[i].from.line)) / total, .Match }) }
+	for i := 0; i < n; i += step { _ = collections.append(&v.ticks, Tick { f32(vrow_of_line(d, ranges[i].from.line)) / total, .Match }) }
 
-	if c := d.find.current; c >= 0 && c < n { collections.append(&v.ticks, Tick { f32(vrow_of_line(d, ranges[c].from.line)) / total, .Current }) }
+	if c := d.find.current; c >= 0 && c < n { _ = collections.append(&v.ticks, Tick { f32(vrow_of_line(d, ranges[c].from.line)) / total, .Current }) }
 }
 
 // The ticks over the text's scroll bar (a box over the track, built after the scroll box: drawn over the bar, and

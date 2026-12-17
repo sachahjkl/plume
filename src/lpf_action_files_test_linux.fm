@@ -6,7 +6,6 @@
 #import "std:sys/linux"
 #import "std:testing"
 fsx :: #import "trame:fsx"
-testkit :: #import "trame:testkit"
 
 @(private = "file") action_test_libc :: #foreign "system:c"
 @(private = "file", default_calling_convention = "c")
@@ -14,58 +13,126 @@ testkit :: #import "trame:testkit"
 	link :: proc(from, to: cstring) -> i32 ---
 }
 
+@(private = "file")
+Lpf_Action_Disk_Test_Publish :: struct {
+	open, publish: Lpf_Action_File_Error,
+	staged, replaced: bool,
+}
+
+@(private = "file")
+lpf_action_disk_test_publish :: proc(path: string, root_len: int, before, after: []u8,
+	disk: ^Lpf_Action_File_Disk, result: ^Lpf_Action_Disk_Test_Publish) -> bool {
+	opened, err := lpf_action_disk_open(path, root_len)
+	disk^, result.open = opened, err
+	if err != .None do return false
+	result.staged = lpf_action_disk_stage(disk, after)
+	if !result.staged do return false
+	result.publish, result.replaced, _ = lpf_action_disk_publish(disk, before, after)
+	return result.publish == .None && result.replaced
+}
+
+@(private = "file")
+lpf_action_disk_test_expect_publish :: proc(t: ^testing.T, result: Lpf_Action_Disk_Test_Publish) -> bool {
+	return testing.expect_value(t, result.open, Lpf_Action_File_Error.None) &&
+		testing.expect(t, result.staged, "stage the change") &&
+		testing.expect_value(t, result.publish, Lpf_Action_File_Error.None) &&
+		testing.expect(t, result.replaced, "publish the staged change")
+}
+
 @(test)
 lpf_action_files_refuses_links_and_replaced_inodes :: proc(t: ^testing.T) {
-	root := lpf_project_canonical(testkit.temp_folder(t, "lpf-action-alias"))
-	dir  := fsx.path_join(root, "dir")
-	path := fsx.path_join(dir, "file")
-	if !testing.expect(t, fsx.make_dirs(dir), "create the real parent") ||
-	!testing.expect_value(t, os.write_entire_file(path, []u8 {1}), os.Error.None) {return}
-	symlink  := fsx.path_join(root, "symlink")
-	hardlink := fsx.path_join(root, "hardlink")
-	path_c   := strings.clone_to_cstring(path, context.temp_allocator) or_else nil
-	hard_c   := strings.clone_to_cstring(hardlink, context.temp_allocator) or_else nil
-	sym_c    := strings.clone_to_cstring(symlink, context.temp_allocator) or_else nil
-	if !testing.expect(t, linux.file_symlink(([^]u8)(cstring("dir")), ([^]u8)(sym_c)) == 0, "link a parent") { return }
-	testing.expect_value(t, lpf_action_file_path(root, "symlink/file"), "")
-	if !testing.expect_value(t, link(path_c, hard_c), i32(0)) do return
-	file, alias := lpf_action_file_load(root, "dir/file", 32)
-	lpf_action_file_release(file)
-	testing.expect_value(t, alias, Lpf_Action_File_Error.Alias)
-	testing.expect_value(t, lpf_action_file_path(root, "hardlink"), "")
-	if !testing.expect(t, fsx.delete_file(hardlink), "remove the alias") do return
+	Result :: struct {
+		made_parent, linked_parent, refused_symlink, refused_hardlink, deleted_link: bool,
+		write: os.Error,
+		hardlink: i32,
+		alias: Lpf_Action_File_Error,
+		publish: Lpf_Action_Disk_Test_Publish,
+		external_write, restored: bool,
+		bytes: Lpf_Action_Disk_Test_Bytes,
+	}
+	result: Result
+	if !lpf_action_disk_fixture(t, "lpf-action-alias-", proc(root: string, data: rawptr) {
+		r := (^Result)(data)
+		dir  := fsx.path_join(root, "dir")
+		path := fsx.path_join(dir, "file")
+		before := []u8 {1}
+		after  := []u8 {2}
+		r.made_parent = fsx.make_dirs(dir)
+		if !r.made_parent do return
+		r.write = os.write_entire_file(path, before)
+		if r.write != .None do return
+		symlink  := fsx.path_join(root, "symlink")
+		hardlink := fsx.path_join(root, "hardlink")
+		path_c   := strings.clone_to_cstring(path, context.temp_allocator) or_else nil
+		hard_c   := strings.clone_to_cstring(hardlink, context.temp_allocator) or_else nil
+		sym_c    := strings.clone_to_cstring(symlink, context.temp_allocator) or_else nil
+		r.linked_parent = linux.file_symlink(([^]u8)(cstring("dir")), ([^]u8)(sym_c)) == 0
+		if !r.linked_parent do return
+		r.refused_symlink = lpf_action_file_path(root, "symlink/file") == ""
+		r.hardlink = link(path_c, hard_c)
+		if r.hardlink != 0 do return
+		file, alias := lpf_action_file_load(root, "dir/file", 32)
+		lpf_action_file_release(file)
+		r.alias = alias
+		r.refused_hardlink = lpf_action_file_path(root, "hardlink") == ""
+		r.deleted_link = fsx.delete_file(hardlink)
+		if !r.deleted_link do return
 
-	disk, err := lpf_action_disk_open(path, len(root))
-	if !testing.expect_value(t, err, Lpf_Action_File_Error.None) do return
-	defer lpf_action_disk_close(&disk)
-	before := []u8 {1}
-	after  := []u8 {2}
-	if !testing.expect(t, lpf_action_disk_stage(&disk, after), "stage the change") { return }
-	publish, replaced, _ := lpf_action_disk_publish(&disk, before, after)
-	if !testing.expect_value(t, publish, Lpf_Action_File_Error.None) ||
-	!testing.expect(t, replaced, "publish the staged change") {return}
-	if !testing.expect(t, fsx.write_atomic(path, after), "replace the target with the same bytes and a different inode") { return }
-	testing.expect(t, !lpf_action_disk_restore(&disk, before, after), "do not restore over another inode")
-	bytes, ok := fsx.read_all(path, context.temp_allocator)
-	testing.expect(t, ok && string(bytes) == string(after), "preserve the external file")
+		disk: Lpf_Action_File_Disk
+		published := lpf_action_disk_test_publish(path, len(root), before, after, &disk, &r.publish)
+		if r.publish.open != .None do return
+		defer lpf_action_disk_close(&disk)
+		if !published do return
+		r.external_write = fsx.write_atomic(path, after)
+		if !r.external_write do return
+		r.restored = lpf_action_disk_restore(&disk, before, after)
+		r.bytes = lpf_action_disk_test_read(path, string(after))
+	}, &result) do return
+
+	if !testing.expect(t, result.made_parent, "create the real parent") ||
+	!testing.expect_value(t, result.write, os.Error.None) ||
+	!testing.expect(t, result.linked_parent, "link a parent") do return
+	testing.expect(t, result.refused_symlink, "refuse a symlink parent")
+	if !testing.expect_value(t, result.hardlink, i32(0)) do return
+	testing.expect_value(t, result.alias, Lpf_Action_File_Error.Alias)
+	testing.expect(t, result.refused_hardlink, "refuse a hard link")
+	if !testing.expect(t, result.deleted_link, "remove the alias") ||
+	!lpf_action_disk_test_expect_publish(t, result.publish) ||
+	!testing.expect(t, result.external_write, "replace the target with the same bytes and a different inode") do return
+	testing.expect(t, !result.restored, "do not restore over another inode")
+	testing.expect(t, result.bytes.read && result.bytes.matched, "preserve the external file")
 }
 
 @(test)
 lpf_action_files_restores_the_original_inode :: proc(t: ^testing.T) {
-	root   := lpf_project_canonical(testkit.temp_folder(t, "lpf-action-rollback"))
-	path   := fsx.path_join(root, "file")
-	before := []u8 {1}
-	after  := []u8 {2}
-	if !testing.expect_value(t, os.write_entire_file(path, before), os.Error.None) { return }
-	disk, err := lpf_action_disk_open(path, len(root))
-	if !testing.expect_value(t, err, Lpf_Action_File_Error.None) do return
-	defer lpf_action_disk_close(&disk)
-	if !testing.expect(t, lpf_action_disk_stage(&disk, after), "stage the change") { return }
-	publish, replaced, _ := lpf_action_disk_publish(&disk, before, after)
-	if !testing.expect_value(t, publish, Lpf_Action_File_Error.None) ||
-	!testing.expect(t, replaced, "publish the staged change") {return}
-	testing.expect(t, lpf_action_disk_restore(&disk, before, after), "restore the original")
-	testing.expect_value(t, lpf_action_file_identity(path), disk.identity)
-	bytes, ok := fsx.read_all(path, context.temp_allocator)
-	testing.expect(t, ok && string(bytes) == string(before), "restore the original bytes")
+	Result :: struct {
+		write: os.Error,
+		publish: Lpf_Action_Disk_Test_Publish,
+		restored: bool,
+		identity, original: Lpf_Action_File_Identity,
+		bytes: Lpf_Action_Disk_Test_Bytes,
+	}
+	result: Result
+	if !lpf_action_disk_fixture(t, "lpf-action-rollback-", proc(root: string, data: rawptr) {
+		r := (^Result)(data)
+		path   := fsx.path_join(root, "file")
+		before := []u8 {1}
+		after  := []u8 {2}
+		r.write = os.write_entire_file(path, before)
+		if r.write != .None do return
+		disk: Lpf_Action_File_Disk
+		published := lpf_action_disk_test_publish(path, len(root), before, after, &disk, &r.publish)
+		if r.publish.open != .None do return
+		defer lpf_action_disk_close(&disk)
+		if !published do return
+		r.restored = lpf_action_disk_restore(&disk, before, after)
+		r.identity, r.original = lpf_action_file_identity(path), disk.identity
+		r.bytes = lpf_action_disk_test_read(path, string(before))
+	}, &result) do return
+
+	if !testing.expect_value(t, result.write, os.Error.None) ||
+	!lpf_action_disk_test_expect_publish(t, result.publish) do return
+	testing.expect(t, result.restored, "restore the original")
+	testing.expect_value(t, result.identity, result.original)
+	testing.expect(t, result.bytes.read && result.bytes.matched, "restore the original bytes")
 }

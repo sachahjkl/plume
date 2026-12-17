@@ -55,7 +55,7 @@ a_save_keeps_the_mode_and_writes_through_the_links :: proc(t: ^testing.T) {
 	session.key(s, .Return)
 	session.key(s, .S, {.Ctrl})
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return !doc_edited(current_doc(app)) }, "written")
-	data, _ := test_read_file(path, context.temp_allocator)
+	data, _ := test_read_file(t, path, context.temp_allocator)
 	testing.expect_value(t, string(data), "#!/bin/sh\necho one\n")
 	st: posix.stat_t
 	cpath, _ := strings.clone_to_cstring(path, context.temp_allocator)

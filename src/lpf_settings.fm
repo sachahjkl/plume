@@ -60,10 +60,10 @@ lpf_save_rule :: proc(app: ^App, ext, rule: string) {
 
 	for part in parts {
 		if strings.trim_space(part) == "" || strings.ascii_equal_fold(lpf_override(part).extension, ext) { continue }
-		collections.append(&out, part)
+		_ = collections.append(&out, part)
 	}
 
-	if rule != "" { collections.append(&out, rule) }
+	if rule != "" { _ = collections.append(&out, rule) }
 	value := strings.join(collections.to_slice(&out), ";", context.temp_allocator) or { return }
 	pref_set_string(app, LPF_PREF, value)
 	lpf_configure(app)
@@ -84,6 +84,7 @@ lpf_status :: proc(row: Lpf_Association) -> (label, icon: string, colour: ui.Col
 	return "", "", weak
 }
 
+@(active, nonblocking)
 settings_control :: proc(user: rawptr, name: string, em: f32) {
 	if name == RULERS_PREF { ruler_control(user, name, em); return }
 	app     := (^App)(user)

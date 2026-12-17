@@ -10,8 +10,8 @@ tasks :: #import "trame:tasks"
 #import "trame:ui"
 
 // Keep special files distinct from missing names when the CLI checks for a caret suffix.
-open_path_kind :: proc(path: string) -> fsx.Path_Kind {
-	kind := fsx.path_kind(path)
+open_path_kind :: proc(path: string, loc := #caller_location) -> fsx.Path_Kind {
+	kind := fsx.path_kind(path, loc = loc)
 	if kind == .Link {
 		if target, _ := fsx.stat_follow(path); target == .Directory { return .Directory }
 	}
@@ -65,7 +65,7 @@ open_external :: proc(app: ^App, paths: []Open_Request, drop := false, raise_mai
 	for &r in owned { r.path, _ = strings.clone(r.path, heap) }
 
 	b^ = {.app, paths = owned, state = drop ? .Needs_Check: .Ready, .raise_main}
-	collections.append(&app.open_batches, b)
+	_ = collections.append(&app.open_batches, b)
 	open_batches_follow(app)
 }
 
@@ -89,7 +89,7 @@ open_batches_follow :: proc(app: ^App) {
 		case .Checking:
 			return
 		case .Needs_Check:
-			if tasks.add(&app.io, open_drop_run, b, { urgent = true }) {
+			if tasks.submit(&app.io, open_drop_run, b, { urgent = true }) {
 				b.state = .Checking
 				return
 			}

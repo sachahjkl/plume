@@ -11,6 +11,7 @@ filepath :: #import "std:path"
 #import "std:slice"
 #import "std:strings"
 #import "std:testing"
+trame_base :: #import "trame:base"
 #import "trame:draw"
 #import "trame:font"
 host :: #import "trame:host"
@@ -77,7 +78,7 @@ document_window_append_preview :: proc(t: ^testing.T) {
 document_window_round_trip :: proc(t: ^testing.T) {
 	b := strings.builder_make(0, context.temp_allocator)
 
-	for i in 0..<200 { fmt.write(&b, "line {}\n", i) }
+	for i in 0..<200 { _, _ = fmt.write(&b, "line {}\n", i) }
 
 	s, app, d := open_text(t, strings.to_string(&b))
 	app.tab_out.transport_set = .Window
@@ -150,9 +151,12 @@ editor_zoom_survives_immediate_close :: proc(t: ^testing.T) {
 	path := write_file(t, "zoom.txt", nil)
 	file := write_file(t, "sample.md", transmute([]u8) string("one\n\ntwo"))
 	base, value: f32
+	trame_base.interface_thread_mark()
+	before := trame_base.blocking_count_here()
+	defer testing.expect_value(t, trame_base.blocking_count_here(), before)
 
 	for pass in 0..<3 {
-		app := app_open({headless = true, paths = []Open_Request {{path = file}}, zoom_path = path})
+		app := test_app_open(t, {headless = true, paths = []Open_Request {{path = file}}, zoom_path = path})
 		if !testing.expect(t, app != nil, "the editor opens") do return
 		defer app_close(app)
 
@@ -616,7 +620,7 @@ encodings_and_endings_survive_an_edit :: proc(t: ^testing.T) {
 	session.type_text(s, "b")
 	session.key(s, .S, {.Ctrl})
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return !doc_edited(current_doc(app)) }, "saved")
-	out, _ := test_read_file(path, context.temp_allocator)
+	out, _ := test_read_file(t, path, context.temp_allocator)
 	want1  := []u8 {0xff, 0xfe, 'b', 0, 'a', 0, '\r', 0, '\n', 0, 0xe9, 0, '\r', 0, '\n', 0}
 	testing.expect_value(t, string(out), string(want1))
 	// the ending switched: the file is written with LF
@@ -624,7 +628,7 @@ encodings_and_endings_survive_an_edit :: proc(t: ^testing.T) {
 	testing.expect(t, doc_edited(d), "a new ending is an edit")
 	session.key(s, .S, {.Ctrl})
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return !doc_edited(current_doc(app)) }, "saved again")
-	out, _ = test_read_file(path, context.temp_allocator)
+	out, _ = test_read_file(t, path, context.temp_allocator)
 	want2 := []u8 {0xff, 0xfe, 'b', 0, 'a', 0, '\n', 0, 0xe9, 0, '\n', 0}
 	testing.expect_value(t, string(out), string(want2))
 }
@@ -637,7 +641,7 @@ saving_trims_and_ends_with_a_line_break_when_asked :: proc(t: ^testing.T) {
 	session.type_text(s, "x")
 	session.key(s, .S, {.Ctrl})
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return !doc_edited(current_doc(app)) }, "saved")
-	out, _ := test_read_file(path, context.temp_allocator)
+	out, _ := test_read_file(t, path, context.temp_allocator)
 	testing.expect_value(t, string(out), "xa\nb\n")
 	testing.expect_value(t, whole(current_doc(app)), "xa\nb\n")
 }
@@ -675,7 +679,7 @@ editor_scrollbar_stays_above_status_during_resize :: proc(t: ^testing.T) {
 	short := write_file(t, "short.txt", transmute([]u8) string("one\ntwo\nthree\n"))
 	b     := strings.builder_make(0, context.temp_allocator)
 
-	for i in 0..<120 { fmt.write(&b, "line {}\n", i) }
+	for i in 0..<120 { _, _ = fmt.write(&b, "line {}\n", i) }
 
 	long   := write_file(t, "long.txt", transmute([]u8) strings.to_string(&b))
 	s, app := start(t, []Open_Request {{path = short}}, {1200, 680})
@@ -727,7 +731,7 @@ editor_scrollbar_layout_ready :: proc(_: ^session.Session, app: ^App) -> bool {
 the_caret_glides_with_the_text_not_the_scroll :: proc(t: ^testing.T) {
 	b := strings.builder_make(0, context.temp_allocator)
 
-	for i in 0..<200 { fmt.write(&b, "line {}\n", i) }
+	for i in 0..<200 { _, _ = fmt.write(&b, "line {}\n", i) }
 
 	s, _, d := open_text(t, strings.to_string(&b))
 	doc_caret(d, {12, 0}) // (in view before and after the scroll)
@@ -891,7 +895,7 @@ moving_lines_keeps_syntax_highlighting_without_blinking :: proc(t: ^testing.T) {
 markdown_width_and_viewport :: proc(t: ^testing.T) {
 	b := strings.builder_make(0, context.temp_allocator)
 
-	for _ in 0..<1024 { strings.builder_write_string(&b, "A paragraph.\n\n") }
+	for _ in 0..<1024 { _, _ = strings.builder_write_string(&b, "A paragraph.\n\n") }
 
 	s, app, d := open_text(t, strings.to_string(&b), "long.md")
 	pref_set_string(app, "editor.preview_width", "420")
@@ -992,7 +996,7 @@ markdown_preview_and_side_by_side_update_live :: proc(t: ^testing.T) {
 go_to_line_searches_peeks_jumps_and_restores :: proc(t: ^testing.T) {
 	b := strings.builder_make(0, context.temp_allocator)
 
-	for i in 1..=100 { fmt.write(&b, "line {} content here\n", i) }
+	for i in 1..=100 { _, _ = fmt.write(&b, "line {} content here\n", i) }
 
 	s, app, d := open_text(t, strings.to_string(&b), "lines.txt")
 	doc_caret(d, {0, 0})
@@ -1047,8 +1051,8 @@ open_menu_texts :: proc(app: ^App) -> string {
 	sb := strings.builder_make(0, context.temp_allocator)
 	walk :: proc(b: ^ui.Box, sb: ^strings.Builder) {
 		if b.text != "" {
-			strings.builder_write_string(sb, b.text)
-			strings.builder_write_byte(sb, '\n')
+			_, _ = strings.builder_write_string(sb, b.text)
+			_ = strings.builder_write_byte(sb, '\n')
 		}
 
 		for c := b.first; c != nil; c = c.next { walk(c, sb) }
@@ -1184,7 +1188,7 @@ syntax_spans_align_to_exact_cell_grid_at_fractional_dpi :: proc(t: ^testing.T) {
 
 			for m in collections.to_slice(&marks) {
 				if m.pos.x >= sb.rect.min.x && m.pos.x < sb.rect.max.x && m.pos.y >= y_lo && m.pos.y < y_hi {
-					collections.append(&row_marks, m)
+					_ = collections.append(&row_marks, m)
 				}
 			}
 
@@ -1207,9 +1211,13 @@ syntax_spans_align_to_exact_cell_grid_at_fractional_dpi :: proc(t: ^testing.T) {
 	}
 
 	// Even when user-configured mono_features enables ss02/ss03, the editor keeps strict 1-cell advances.
-	ui.use_text_features(&app.main.state, .Mono, "cv01,zero,ss01,ss02,ss03")
-	session.frames(s, 2)
-	mono_custom := editor_mono_face(&app.shared.fonts, &app.main.state, app.shared.font)
+	custom_features :: "cv01,zero,ss01,ss02,ss03"
+	ui.use_text_features(&app.main.state, .Mono, custom_features)
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+		features, _ := ui.text_features(&app.main.state, .Mono)
+		return features != "" && app.editor_mono.features == features && !app.editor_mono.pending
+	}, "the custom grid face is ready")
+	mono_custom := app.editor_mono.face
 	cell        := d.view.cell
 	size_2x     := math.round(app.settings.editor.font_size * 2.0) / 2.0
 

@@ -79,6 +79,18 @@ To read output from another tool, add a finder to `.plume/finders`. Each line co
 | F9 | sort the lines |
 | Ctrl+M | go to the matching bracket |
 
+## Inspect a function
+
+Hover over a function to see its signature and documentation. Long signatures wrap at argument boundaries.
+Scroll inside the signature to read additional lines. **Copy signature** copies the original code without the display line breaks.
+
+If the provider supports LPF hover effects, the card also shows the function's contracts.
+For example, `blocking` marks a function that can block. The `nonblocking` contract forbids blocking calls.
+
+If a call reaches a blocking function, the card shows the calls in order.
+Select a row to jump to the call, binding, default argument or declaration. Hover over the row to see its full path.
+If the analysis stops early, the card explains why. A search limit does not prove that the function is safe to call.
+
 ## Language actions
 
 1. Put the caret on the code to change, or select a range.

@@ -34,9 +34,9 @@ act_full_screen :: proc(app: ^App) { platform.set_fullscreen(app.main.win, !plat
 ////////////////////////////////
 // Updates
 
-act_update_check :: proc(app: ^App) { if app.updates.updater != nil { update.check_now(app.updates.updater) } }
+act_update_check :: proc(app: ^App) { if app.updates.updater != nil { _ = prefs_page.update_check(app.updates.updater) } }
 
-act_update_install :: proc(app: ^App) { if app.updates.updater != nil { update.install_now(app.updates.updater) } }
+act_update_install :: proc(app: ^App) { if app.updates.updater != nil { _ = prefs_page.update_install(app.updates.updater) } }
 
 has_updater :: proc(app: ^App) -> bool { return app.updates.updater != nil }
 
@@ -63,13 +63,13 @@ about_diagnostics :: proc(app: ^App) -> string {
 	adapter := a.name != "" ?a.name: "?"
 	b       := strings.builder_make(0, context.temp_allocator)
 	if a.software {
-		fmt.write(&b, "Graphics adapter: {} (software rasterizer)\n", adapter)
+		_, _ = fmt.write(&b, "Graphics adapter: {} (software rasterizer)\n", adapter)
 	} else {
-		fmt.write(&b, "Graphics adapter: {}\n", adapter)
+		_, _ = fmt.write(&b, "Graphics adapter: {}\n", adapter)
 	}
-	fmt.write(&b, "Graphics API: {} ({})", a.api, render.backend_name())
+	_, _ = fmt.write(&b, "Graphics API: {} ({})", a.api, render.backend_name())
 	if w := app.main.win; w != nil {
-		fmt.write(&b, "\nWindow: {}x{} @ {:.2f}x", w.size.x, w.size.y, w.dpi_scale)
+		_, _ = fmt.write(&b, "\nWindow: {}x{} @ {:.2f}x", w.size.x, w.size.y, w.dpi_scale)
 	}
 	return strings.to_string(&b)
 }
@@ -98,11 +98,11 @@ act_changelog :: proc(app: ^App) { launch(app, .Url, REPOSITORY_URL + "/releases
 
 // Where the settings are (prefs_file's folder).
 act_settings_folder :: proc(app: ^App) {
-	launch(app, .Folder, platform.user_dir(.Config, APP_FOLDER, context.temp_allocator))
+	launch(app, .Settings_Folder, "")
 }
 
 act_version_copy :: proc(app: ^App) {
-	if !app.headless { platform.set_clipboard(app.main.win, APP_TITLE + " " + APP_VERSION) }
+	if !app.headless { ui.window_clipboard_set(APP_TITLE + " " + APP_VERSION) }
 	ui.announce(&app.announcer, .Good, i18n.tr("The version is copied"))
 }
 
@@ -188,6 +188,6 @@ act_reveal :: proc(app: ^App) {
 act_copy_path :: proc(app: ^App) {
 	d := current_doc(app)
 	if d == nil || d.path == "" do return
-	if !app.headless { platform.set_clipboard(app.main.win, d.path) }
+	if !app.headless { ui.window_clipboard_set(d.path) }
 	ui.announce(&app.announcer, .Good, i18n.tr("The path is copied"))
 }

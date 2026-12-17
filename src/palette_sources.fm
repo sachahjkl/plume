@@ -125,7 +125,7 @@ go_to_poll :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source) {
 	}
 }
 
-@(private = "file")
+@(private = "file", active, nonblocking)
 go_to_read :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palette_Question) {
 	app := (^App)(src.user)
 	a: ui.Palette_Answer
@@ -139,7 +139,7 @@ go_to_read :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palett
 		cur_col  := text.cells_at(text.line(d.version, cur.line), cur.col, d_tab(app, d)) + 1
 		trimmed  := strings.trim_space(q.query)
 		if trimmed == "" {
-			collections.append(&items, ui.Palette_Item {
+			_ = collections.append(&items, ui.Palette_Item {
 					id     = fmt.to_string("{}:{}", cur_line, cur.col + 1, allocator = al),
 					title  = fmt.to_string(i18n.tr("Type a line number (1..{}) or line:column (e.g. 42:10)"), n, allocator = al),
 					detail = fmt.to_string(i18n.tr("Current: line {}, col {}"), cur_line, cur_col, allocator = al),
@@ -147,13 +147,13 @@ go_to_read :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palett
 				})
 			if n > 1 {
 				first_title, _ := strings.clone(i18n.tr("First line (1)"), al)
-				collections.append(&items, ui.Palette_Item {
+				_ = collections.append(&items, ui.Palette_Item {
 						id     = "1:1",
 						title  = first_title,
 						detail = location_preview(text.line(d.version, 0), al),
 						icon   = lucide.ARROW_UP_TO_LINE,
 					})
-				collections.append(&items, ui.Palette_Item {
+				_ = collections.append(&items, ui.Palette_Item {
 						id     = fmt.to_string("{}:1", n, allocator = al),
 						title  = fmt.to_string(i18n.tr("Last line ({})"), n, allocator = al),
 						detail = location_preview(text.line(d.version, n - 1), al),
@@ -163,14 +163,14 @@ go_to_read :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palett
 		} else if line, col, ok := parse_line_col(trimmed); ok {
 			line   = clamp(line, 1, n)
 			title := col > 0 ?fmt.to_string(i18n.tr("Go to line {}, column {}"), line, col, allocator = al): fmt.to_string(i18n.tr("Go to line {}"), line, allocator = al)
-			collections.append(&items, ui.Palette_Item {
+			_ = collections.append(&items, ui.Palette_Item {
 					id = fmt.to_string("{}:{}", line, max(col, 1), allocator = al),
 					.title,
 					detail = location_preview(text.line(d.version, line - 1), al),
 					icon   = lucide.LOCATE_FIXED,
 				})
 		} else {
-			collections.append(&items, ui.Palette_Item {
+			_ = collections.append(&items, ui.Palette_Item {
 					id       = "",
 					title    = fmt.to_string(i18n.tr("Type a line number (1..{}) or line:column (e.g. 42:10)"), n, allocator = al),
 					icon     = lucide.INFO,
@@ -179,10 +179,10 @@ go_to_read :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palett
 		}
 	}
 	a.items = collections.to_slice(&items)
-	ui.palette_answer(q, &a)
+	_ = ui.palette_answer_here(q, &a)
 }
 
-@(private = "file")
+@(private = "file", active, nonblocking)
 go_to_act :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, c: ui.Palette_Choice) {
 	app  := (^App)(src.user)
 	peek := &app.palette_state.sources.peek
@@ -209,10 +209,10 @@ go_to_peek_restore :: proc(app: ^App) {
 			collections.clear(&d.sels)
 
 			for s in collections.to_slice(&peek.orig_sels) {
-				collections.append(&d.sels, Sel {anchor = text.clamp_pos(d.version, s.anchor), head = text.clamp_pos(d.version, s.head), cells = s.cells})
+				_ = collections.append(&d.sels, Sel {anchor = text.clamp_pos(d.version, s.anchor), head = text.clamp_pos(d.version, s.head), cells = s.cells})
 			}
 
-			if d.sels.count == 0 { collections.append(&d.sels, Sel { cells = -1 }) }
+			if d.sels.count == 0 { _ = collections.append(&d.sels, Sel { cells = -1 }) }
 			d.primary = clamp(peek.orig_primary, 0, d.sels.count - 1)
 			d.go_to   = nil
 			d.center  = false
@@ -247,7 +247,7 @@ go_to_peek_follow :: proc(app: ^App) {
 	if !parsed || d == nil || d.version == nil do return
 	if !peek.active || peek.doc_id != d.id {
 		collections.clear(&peek.orig_sels)
-		collections.append_slice(&peek.orig_sels, collections.to_slice(&d.sels))
+		_ = collections.append_slice(&peek.orig_sels, collections.to_slice(&d.sels))
 		peek.orig_primary = d.primary
 		peek.doc_id       = d.id
 		peek.active       = true
@@ -275,7 +275,7 @@ go_to_peek_follow :: proc(app: ^App) {
 	}
 }
 
-@(private = "file")
+@(private = "file", active, nonblocking)
 recent_read :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palette_Question) {
 	app := (^App)(src.user)
 	a: ui.Palette_Answer
@@ -285,11 +285,11 @@ recent_read :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palet
 
 	for path in recent {
 		name, folder := recent_label(path)
-		collections.append(&items, ui.palette_item_clone({id = path, title = name, detail = folder, icon = ui.file_icon(name, false)}, al))
+		_ = collections.append(&items, ui.palette_item_clone({id = path, title = name, detail = folder, icon = ui.file_icon(name, false)}, al))
 	}
 
 	a.items = collections.to_slice(&items)
-	ui.palette_answer(q, &a)
+	_ = ui.palette_answer_here(q, &a)
 }
 
 @(private = "file")
@@ -299,7 +299,7 @@ recent_poll :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source) {
 	if app.memory.version != ps.recent_for { ps.recent_for = app.memory.version; src.version += 1 }
 }
 
-@(private = "file")
+@(private = "file", active, nonblocking)
 recent_act :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, c: ui.Palette_Choice) {
 	open_request((^App)(src.user), {path = c.id})
 }

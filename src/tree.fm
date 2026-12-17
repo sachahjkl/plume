@@ -142,6 +142,7 @@ files_header :: proc(app: ^App) {
 }
 
 // The folder's files.
+@(active, nonblocking)
 files_view :: proc(v: ^ui.View, app: ^App) {
 	ui.view_title(v, app.folder != "" ?filepath.base_name(app.folder): tr("Files"))
 	t := &app.files
@@ -232,7 +233,7 @@ git_status_ask :: proc(app: ^App) {
 	j, _        := memory.new(Git_Status_Job, heap)
 	folder_c, _ := strings.clone(app.folder, heap)
 	j^ = {.app, serial = app.git_status.serial, folder = folder_c, letters = collections.map_make(string, u8, 0, heap)}
-	if !tasks.add(&app.bg, git_status_run, j) { git_status_job_free(j) }
+	if !tasks.submit(&app.bg, git_status_run, j) { git_status_job_free(j) }
 }
 
 @(private = "file")
@@ -271,7 +272,7 @@ git_status_run :: proc(data: rawptr) {
 				c   := y != ' ' ?y: x
 				if x == '?' { c = '?' } else if x == 'A' { c = 'A' } else if x == 'R' { c = 'R' }
 				path_c, _ := strings.clone(path, heap)
-				collections.set(&j.letters, path_c, c)
+				_ = collections.set(&j.letters, path_c, c)
 			}
 		}
 	}
@@ -289,7 +290,7 @@ git_status_done :: proc(data: rawptr, _: u64) {
 	g.branch, j.branch = j.branch, ""
 
 	for e in j.letters.entries {
-		if e.state == .Occupied { collections.set(&g.letters, e.key, e.value) }
+		if e.state == .Occupied { _ = collections.set(&g.letters, e.key, e.value) }
 	}
 
 	collections.clear(&j.letters)

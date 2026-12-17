@@ -171,7 +171,7 @@ lpf_action_hold_draw :: proc(app: ^App, reply: ^Lpf_Action_Reply) {
 	holds := &app.lpf.action_draws
 	if holds.data == nil { holds^ = collections.array_make(Lpf_Action_Draw_Hold, 1, os.heap_allocator()) }
 	_ = reply.refs.add(1, .Relaxed)
-	collections.append(holds, {reply, ui.current_state()})
+	_ = collections.append(holds, {reply, ui.current_state()})
 }
 
 Lpf_Action_Draw_Hold :: struct { reply: ^Lpf_Action_Reply, window: ^ui.State }
@@ -214,7 +214,7 @@ lpf_actions_clear :: proc(app: ^App) {
 		if l.action_retired_fields.data == nil {
 			l.action_retired_fields = collections.array_make([]Lpf_Action_Field, 1, os.heap_allocator())
 		}
-		collections.append(&l.action_retired_fields, s.fields)
+		_ = collections.append(&l.action_retired_fields, s.fields)
 	}
 	lpf_action_drop_reply(s.list, 0)
 	lpf_action_drop_reply(s.reply, 0)
@@ -341,7 +341,7 @@ lpf_action_ticket_new :: proc(app: ^App, d: ^Doc) -> ^Lpf_Action_Ticket {
 
 	for document in collections.to_slice(&app.docs) {
 		if document != d && doc_writable(document) && !document.results {
-			collections.append(&ticket.documents, lpf_action_capture(app, document))
+			_ = collections.append(&ticket.documents, lpf_action_capture(app, document))
 		}
 	}
 

@@ -116,7 +116,7 @@ re_next :: proc(p: ^Re_Parser) -> (r: rune, ok: bool) {
 @(private = "file")
 re_emit :: proc(p: ^Re_Parser, inst: Regex_Inst) -> int {
 	idx := p.insts.count
-	collections.append(&p.insts, inst)
+	_ = collections.append(&p.insts, inst)
 	return idx
 }
 
@@ -130,7 +130,7 @@ re_parse_alt :: proc(p: ^Re_Parser) {
 		p.pos += 1
 		// Insert Split at `start` (shift instructions [start..count) right by 1, adjusting internal jump targets).
 		old_count := p.insts.count
-		collections.append(&p.insts, Regex_Inst {})
+		_ = collections.append(&p.insts, Regex_Inst {})
 
 		for i := old_count; i > start; i -= 1 {
 			inst := p.insts.data[i - 1]
@@ -230,7 +230,7 @@ re_parse_quantified :: proc(p: ^Re_Parser) {
 	if min_rep == 0 && max_rep == -1 {
 		// Split at atom_start -> (atom_start+1, after_jmp) or lazy (after_jmp, atom_start+1); Jmp back to atom_start
 		old_count := p.insts.count
-		collections.append(&p.insts, Regex_Inst {})
+		_ = collections.append(&p.insts, Regex_Inst {})
 
 		for i := old_count; i > atom_start; i -= 1 {
 			inst := p.insts.data[i - 1]
@@ -263,7 +263,7 @@ re_parse_quantified :: proc(p: ^Re_Parser) {
 	}
 	if min_rep == 0 && max_rep == 1 {
 		old_count := p.insts.count
-		collections.append(&p.insts, Regex_Inst {})
+		_ = collections.append(&p.insts, Regex_Inst {})
 
 		for i := old_count; i > atom_start; i -= 1 {
 			inst := p.insts.data[i - 1]
@@ -376,7 +376,7 @@ re_parse_class :: proc(p: ^Re_Parser) {
 		if !first && p.src[p.pos] == ']' {
 			p.pos += 1
 			idx   := p.classes.count
-			collections.append(&p.classes, Char_Class {
+			_ = collections.append(&p.classes, Char_Class {
 					.negated,
 					ranges = collections.to_slice(&ranges),
 					.flags,
@@ -417,9 +417,9 @@ re_parse_class :: proc(p: ^Re_Parser) {
 				if !ok { p.err = true; collections.destroy(&ranges); return }
 			}
 			if hi < lo { p.err = true; collections.destroy(&ranges); return }
-			collections.append(&ranges, Char_Range {.lo, .hi})
+			_ = collections.append(&ranges, Char_Range {.lo, .hi})
 		} else {
-			collections.append(&ranges, Char_Range {.lo, hi = lo})
+			_ = collections.append(&ranges, Char_Range {.lo, hi = lo})
 		}
 	}
 
@@ -476,7 +476,7 @@ re_parse_atom :: proc(p: ^Re_Parser) {
 		if !ok do return
 		if fl != 0 {
 			idx := p.classes.count
-			collections.append(&p.classes, Char_Class {flags = fl})
+			_ = collections.append(&p.classes, Char_Class {flags = fl})
 			_ = re_emit(p, Regex_Inst {op = .Class, x = idx})
 		} else {
 			_ = re_emit(p, Regex_Inst {op = .Rune, r = re_fold(r, p.ci)})
@@ -593,7 +593,7 @@ re_add_thread :: proc(
 	case .Non_Word_Bound:
 		if !re_is_word_boundary(s, pos) { re_add_thread(re, list, visited, gen, pc + 1, slots, s, pos) }
 	case .Match, .Rune, .Any, .Class:
-		collections.append(list, Re_Thread {.pc, .slots})
+		_ = collections.append(list, Re_Thread {.pc, .slots})
 	}
 }
 

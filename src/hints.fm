@@ -81,11 +81,11 @@ expand_tabs :: proc(s: string, tab: int, allocator: Allocator) -> string {
 		if c == '\t' {
 			n := tab - (col % tab)
 
-			for _ in 0..<n { strings.builder_write_byte(&b, ' ') }
+			for _ in 0..<n { _ = strings.builder_write_byte(&b, ' ') }
 
 			col += n
 		} else {
-			strings.builder_write_byte(&b, c)
+			_ = strings.builder_write_byte(&b, c)
 			if c == '\n' { col = 0 } else { col += 1 }
 		}
 	}
@@ -125,7 +125,7 @@ hints_apply :: proc(app: ^App, d: ^Doc) {
 		msg_c, _ := strings.clone(p.message, heap)
 		det_c, _ := strings.clone(p.detail, heap)
 		rec_c, _ := strings.clone(p.recipe, heap)
-		collections.append(&d.hints, Hint {
+		_ = collections.append(&d.hints, Hint {
 				line = p.line - 1, col = p.col > 0 ?p.col - 1: -1, kind = p.kind,
 				message = msg_c,
 				detail  = det_c,
@@ -169,7 +169,7 @@ hints_follow :: proc(d: ^Doc, edits: []text.Edit) {
 		kept    += 1
 	}
 
-	collections.resize(&d.hints, kept)
+	_ = collections.resize(&d.hints, kept)
 }
 
 // The first hint at `line` (-1: none).

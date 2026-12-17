@@ -2,129 +2,274 @@
 
 #import "std:os"
 #import "std:testing"
+base :: #import "trame:base"
 fsx :: #import "trame:fsx"
 testkit :: #import "trame:testkit"
+crashsite :: #import "trame:testkit/crashsite"
 text :: #import "text"
 
-@(private = "file")
-lpf_action_disk_test_write :: proc(t: ^testing.T, path, body: string) -> bool {
-	return testing.expect_value(t, os.write_entire_file(path, transmute([]u8) body), os.Error.None)
+@(private)
+lpf_action_disk_fixture :: proc(t: ^testing.T, name: string, work: proc(root: string, data: rawptr), data: rawptr) -> bool {
+	Fixture :: struct {
+		name: string,
+		work: proc(root: string, data: rawptr),
+		data: rawptr,
+		created, removed: os.Error,
+		canonical: bool,
+	}
+	fixture := Fixture {.name, .work, .data}
+	base.interface_thread_mark()
+	before := base.blocking_count_here()
+	if !testing.expect(t, base.BLOCKING_CHECK, "enable the blocking check") do return false
+	ran := testkit.run_worker(t, proc(data: rawptr) {
+		state := (^Fixture)(data)
+		crashsite.arm()
+		folder, err := os.make_directory_temp("", state.name, context.temp_allocator)
+		state.created = err
+		if err != .None do return
+		defer state.removed = os.remove_all(folder)
+		root := lpf_project_canonical(folder)
+		state.canonical = root != ""
+		if state.canonical { state.work(root, state.data) }
+	}, &fixture)
+	quiet := testing.expect_value(t, base.blocking_count_here() - before, 0)
+	return testing.expect(t, ran, "run the disk fixture on a worker") &&
+		testing.expect_value(t, fixture.created, os.Error.None) &&
+		testing.expect(t, fixture.canonical, "canonicalize the fixture folder") &&
+		testing.expect_value(t, fixture.removed, os.Error.None) && quiet
 }
 
 @(private = "file")
-lpf_action_disk_test_expect :: proc(t: ^testing.T, path, body: string) {
+lpf_action_disk_test_write :: proc(path, body: string) -> os.Error {
+	return os.write_entire_file(path, transmute([]u8) body)
+}
+
+@(private)
+Lpf_Action_Disk_Test_Bytes :: struct { read, matched: bool }
+
+@(private)
+lpf_action_disk_test_read :: proc(path, expected: string) -> Lpf_Action_Disk_Test_Bytes {
 	bytes, ok := fsx.read_all(path, context.temp_allocator)
-	if testing.expect(t, ok, "read the target") { testing.expect_value(t, string(bytes), body) }
+	return {ok, ok && string(bytes) == expected}
+}
+
+@(private = "file")
+lpf_action_disk_test_expect :: proc(t: ^testing.T, result: Lpf_Action_Disk_Test_Bytes, message: string) {
+	if testing.expect(t, result.read, "read the target") { testing.expect(t, result.matched, message) }
 }
 
 @(test)
 lpf_action_files_apply_undo_redo :: proc(t: ^testing.T) {
-	root     := lpf_project_canonical(testkit.temp_folder(t, "lpf-action-files"))
-	relative := "nested/one.txt"
-	path     := fsx.path_join(root, relative)
-	if !testing.expect(t, fsx.make_dirs(fsx.path_join(root, "nested")), "create a subfolder") { return }
-	original := "\xef\xbb\xbfavant é\r\nfin\r\n"
-	output   := "\xef\xbb\xbfaprès λ\r\nfin\r\n"
-	if !lpf_action_disk_test_write(t, path, original) do return
-	testing.expect(t, paths_same(lpf_action_file_path(root, relative), path_clean(path)), "resolve the existing path")
-	mode := os.Permissions {.Read_User, .Write_User, .Execute_User, .Read_Group}
-	if os.Path_Separator != '\\' {
-		if !testing.expect_value(t, os.chmod(path, mode), os.Error.None) do return
+	Mode :: os.Permissions {.Read_User, .Write_User, .Execute_User, .Read_Group}
+	Has_Mode :: os.Path_Separator != '\\'
+	Step :: struct {
+		transition: Lpf_Action_File_Error,
+		bytes: Lpf_Action_Disk_Test_Bytes,
+		stat: os.Error,
+		mode: os.Permissions,
 	}
-	file, err := lpf_action_file_load(root, relative, 1024)
-	if !testing.expect_value(t, err, Lpf_Action_File_Error.None) || file == nil { return }
-	defer lpf_action_file_release(file)
-	testing.expect_value(t, file.encoding, text.Encoding.Utf8_Bom)
-	testing.expect_value(t, file.ending, text.Ending.Crlf)
-	testing.expect_value(t, string(text.whole_text(file.source, "\n", context.temp_allocator)), "avant é\nfin\n")
-	candidate := text.from_text("après λ\nfin\n")
-	defer text.release(candidate)
-	if !testing.expect_value(t, lpf_action_file_prepare(file, candidate), Lpf_Action_File_Error.None) { return }
-	lpf_action_disk_test_expect(t, path, original)
+	Result :: struct {
+		made_nested, resolved, loaded, decoded: bool,
+		write, chmod: os.Error,
+		load, prepare: Lpf_Action_File_Error,
+		encoding: text.Encoding,
+		ending: text.Ending,
+		before: Lpf_Action_Disk_Test_Bytes,
+		steps: [3]Step,
+	}
+	result: Result
+	if !lpf_action_disk_fixture(t, "lpf-action-files-", proc(root: string, data: rawptr) {
+		r := (^Result)(data)
+		relative := "nested/one.txt"
+		path     := fsx.path_join(root, relative)
+		r.made_nested = fsx.make_dirs(fsx.path_join(root, "nested"))
+		if !r.made_nested do return
+		original := "\xef\xbb\xbfavant é\r\nfin\r\n"
+		output   := "\xef\xbb\xbfaprès λ\r\nfin\r\n"
+		r.write = lpf_action_disk_test_write(path, original)
+		if r.write != .None do return
+		r.resolved = paths_same(lpf_action_file_path(root, relative), path_clean(path))
+		#if Has_Mode {
+			r.chmod = os.chmod(path, Mode)
+			if r.chmod != .None do return
+		}
+		file, err := lpf_action_file_load(root, relative, 1024)
+		defer lpf_action_file_release(file)
+		r.load, r.loaded = err, file != nil
+		if err != .None || file == nil do return
+		r.encoding, r.ending = file.encoding, file.ending
+		r.decoded = string(text.whole_text(file.source, "\n", context.temp_allocator)) == "avant é\nfin\n"
+		candidate := text.from_text("après λ\nfin\n")
+		defer text.release(candidate)
+		r.prepare = lpf_action_file_prepare(file, candidate)
+		if r.prepare != .None do return
+		r.before = lpf_action_disk_test_read(path, original)
 
-	for forward in ([3]bool { true, false, true }) {
-		result := lpf_action_files_transition([]^Lpf_Action_File {file}, forward)
-		if !testing.expect_value(t, result.error, Lpf_Action_File_Error.None) do return
-		lpf_action_disk_test_expect(t, path, forward ?output: original)
-		if os.Path_Separator != '\\' {
-			info, stat_err := os.stat(path, context.temp_allocator)
-			if testing.expect_value(t, stat_err, os.Error.None) { testing.expect_value(t, info.mode, mode) }
+		for forward, i in ([3]bool {true, false, true}) {
+			step := &r.steps[i]
+			step.transition = lpf_action_files_transition([]^Lpf_Action_File {file}, forward).error
+			if step.transition != .None do return
+			step.bytes = lpf_action_disk_test_read(path, forward ?output: original)
+			#if Has_Mode {
+				info, stat_err := os.stat(path, context.temp_allocator)
+				step.stat, step.mode = stat_err, info.mode
+			}
+		}
+	}, &result) do return
+
+	if !testing.expect(t, result.made_nested, "create a subfolder") ||
+	!testing.expect_value(t, result.write, os.Error.None) do return
+	testing.expect(t, result.resolved, "resolve the existing path")
+	#if Has_Mode {
+		if !testing.expect_value(t, result.chmod, os.Error.None) do return
+	}
+	if !testing.expect_value(t, result.load, Lpf_Action_File_Error.None) ||
+	!testing.expect(t, result.loaded, "load the target") do return
+	testing.expect_value(t, result.encoding, text.Encoding.Utf8_Bom)
+	testing.expect_value(t, result.ending, text.Ending.Crlf)
+	testing.expect(t, result.decoded, "decode the original text")
+	if !testing.expect_value(t, result.prepare, Lpf_Action_File_Error.None) do return
+	lpf_action_disk_test_expect(t, result.before, "keep the original bytes during preparation")
+
+	for step in result.steps {
+		if !testing.expect_value(t, step.transition, Lpf_Action_File_Error.None) do return
+		lpf_action_disk_test_expect(t, step.bytes, "match the expected bytes after the transition")
+		#if Has_Mode {
+			if testing.expect_value(t, step.stat, os.Error.None) { testing.expect_value(t, step.mode, Mode) }
 		}
 	}
 }
 
 @(test)
 lpf_action_files_conflict_second_target :: proc(t: ^testing.T) {
-	root  := lpf_project_canonical(testkit.temp_folder(t, "lpf-action-conflict"))
-	paths := [2]string {fsx.path_join(root, "one"), fsx.path_join(root, "two")}
-	if !lpf_action_disk_test_write(t, paths[0], "before") || !lpf_action_disk_test_write(t, paths[1], "before") { return }
-	files: [2]^Lpf_Action_File
-	defer { for file in files { lpf_action_file_release(file) } }
-	candidate := text.from_text("after")
-	defer text.release(candidate)
-
-	for name, i in ([2]string { "one", "two" }) {
-		file, err := lpf_action_file_load(root, name, 32)
-		files[i]   = file
-		if !testing.expect_value(t, err, Lpf_Action_File_Error.None) || file == nil { return }
-		if !testing.expect_value(t, lpf_action_file_prepare(file, candidate), Lpf_Action_File_Error.None) { return }
+	Capture :: struct {
+		load, prepare: Lpf_Action_File_Error,
+		loaded: bool,
 	}
+	Result :: struct {
+		initial_writes: [2]os.Error,
+		captures: [3]Capture,
+		aliased, conflict, applied, undo, restore: Lpf_Action_File_Result,
+		edit, reset, undo_edit: os.Error,
+		conflicted, restored: [2]Lpf_Action_Disk_Test_Bytes,
+		after_undo: Lpf_Action_Disk_Test_Bytes,
+	}
+	result: Result
+	if !lpf_action_disk_fixture(t, "lpf-action-conflict-", proc(root: string, data: rawptr) {
+		r := (^Result)(data)
+		paths := [2]string {fsx.path_join(root, "one"), fsx.path_join(root, "two")}
+		for path, i in paths {
+			r.initial_writes[i] = lpf_action_disk_test_write(path, "before")
+			if r.initial_writes[i] != .None do return
+		}
+		files: [2]^Lpf_Action_File
+		defer { for file in files { lpf_action_file_release(file) } }
+		candidate := text.from_text("after")
+		defer text.release(candidate)
 
-	aliased := lpf_action_files_transition([]^Lpf_Action_File {files[0], files[0]}, true)
-	testing.expect_value(t, aliased.error, Lpf_Action_File_Error.Alias)
-	if !lpf_action_disk_test_write(t, paths[1], "edited") do return
-	conflict := lpf_action_files_transition(files, true)
-	testing.expect_value(t, conflict.error, Lpf_Action_File_Error.Conflict)
-	testing.expect_value(t, conflict.index, 1)
-	testing.expect(t, !conflict.restore_failed, "the failed prevalidation did not publish anything")
-	lpf_action_disk_test_expect(t, paths[0], "before")
-	lpf_action_disk_test_expect(t, paths[1], "edited")
+		capture :: proc(out: ^Capture, root, name: string, candidate: ^text.Version, target: ^^Lpf_Action_File) -> bool {
+			file, err := lpf_action_file_load(root, name, 32)
+			target^ = file
+			out.load, out.loaded = err, file != nil
+			if err != .None || file == nil do return false
+			out.prepare = lpf_action_file_prepare(file, candidate)
+			return out.prepare == .None
+		}
+		for name, i in ([2]string {"one", "two"}) {
+			if !capture(&r.captures[i], root, name, candidate, &files[i]) do return
+		}
 
-	if !lpf_action_disk_test_write(t, paths[1], "before") do return
-	// Recheck the file because the earlier capture predates both disk edits.
-	lpf_action_file_release(files[1])
-	file, loaded := lpf_action_file_load(root, "two", 32)
-	files[1]      = file
-	if !testing.expect_value(t, loaded, Lpf_Action_File_Error.None) || file == nil { return }
-	if !testing.expect_value(t, lpf_action_file_prepare(file, candidate), Lpf_Action_File_Error.None) { return }
-	applied := lpf_action_files_transition(files, true)
-	if !testing.expect_value(t, applied.error, Lpf_Action_File_Error.None) do return
-	if !lpf_action_disk_test_write(t, paths[1], "edited") do return
-	undo := lpf_action_files_transition(files, false)
-	testing.expect_value(t, undo.error, Lpf_Action_File_Error.Conflict)
-	lpf_action_disk_test_expect(t, paths[0], "after")
+		r.aliased = lpf_action_files_transition([]^Lpf_Action_File {files[0], files[0]}, true)
+		r.edit = lpf_action_disk_test_write(paths[1], "edited")
+		if r.edit != .None do return
+		r.conflict = lpf_action_files_transition(files, true)
+		r.conflicted = {lpf_action_disk_test_read(paths[0], "before"), lpf_action_disk_test_read(paths[1], "edited")}
 
-	restore := lpf_action_files_restore(files, true)
-	testing.expect_value(t, restore.error, Lpf_Action_File_Error.Conflict)
-	testing.expect_value(t, restore.index, 1)
-	testing.expect(t, restore.restore_failed, "report the file that could not be restored")
-	lpf_action_disk_test_expect(t, paths[0], "before")
-	lpf_action_disk_test_expect(t, paths[1], "edited")
+		r.reset = lpf_action_disk_test_write(paths[1], "before")
+		if r.reset != .None do return
+		// Recheck the file because the earlier capture predates both disk edits.
+		lpf_action_file_release(files[1])
+		if !capture(&r.captures[2], root, "two", candidate, &files[1]) do return
+		r.applied = lpf_action_files_transition(files, true)
+		if r.applied.error != .None do return
+		r.undo_edit = lpf_action_disk_test_write(paths[1], "edited")
+		if r.undo_edit != .None do return
+		r.undo = lpf_action_files_transition(files, false)
+		r.after_undo = lpf_action_disk_test_read(paths[0], "after")
+
+		r.restore = lpf_action_files_restore(files, true)
+		r.restored = {lpf_action_disk_test_read(paths[0], "before"), lpf_action_disk_test_read(paths[1], "edited")}
+	}, &result) do return
+
+	for err in result.initial_writes {
+		if !testing.expect_value(t, err, os.Error.None) do return
+	}
+	expect_capture :: proc(t: ^testing.T, capture: Capture) -> bool {
+		return testing.expect_value(t, capture.load, Lpf_Action_File_Error.None) &&
+			testing.expect(t, capture.loaded, "load the target") &&
+			testing.expect_value(t, capture.prepare, Lpf_Action_File_Error.None)
+	}
+	for capture in result.captures[:2] {
+		if !expect_capture(t, capture) do return
+	}
+	testing.expect_value(t, result.aliased.error, Lpf_Action_File_Error.Alias)
+	if !testing.expect_value(t, result.edit, os.Error.None) do return
+	testing.expect_value(t, result.conflict.error, Lpf_Action_File_Error.Conflict)
+	testing.expect_value(t, result.conflict.index, 1)
+	testing.expect(t, !result.conflict.restore_failed, "the failed prevalidation did not publish anything")
+	lpf_action_disk_test_expect(t, result.conflicted[0], "keep the first target unchanged after the conflict")
+	lpf_action_disk_test_expect(t, result.conflicted[1], "keep the external edit after the conflict")
+
+	if !testing.expect_value(t, result.reset, os.Error.None) || !expect_capture(t, result.captures[2]) ||
+	!testing.expect_value(t, result.applied.error, Lpf_Action_File_Error.None) ||
+	!testing.expect_value(t, result.undo_edit, os.Error.None) do return
+	testing.expect_value(t, result.undo.error, Lpf_Action_File_Error.Conflict)
+	lpf_action_disk_test_expect(t, result.after_undo, "keep the applied change after the failed undo")
+	testing.expect_value(t, result.restore.error, Lpf_Action_File_Error.Conflict)
+	testing.expect_value(t, result.restore.index, 1)
+	testing.expect(t, result.restore.restore_failed, "report the file that could not be restored")
+	lpf_action_disk_test_expect(t, result.restored[0], "restore the first target")
+	lpf_action_disk_test_expect(t, result.restored[1], "keep the external edit during restoration")
 }
 
 @(test)
 lpf_action_files_refuses_unsafe_targets :: proc(t: ^testing.T) {
-	root := lpf_project_canonical(testkit.temp_folder(t, "lpf-action-targets"))
-	path := fsx.path_join(root, "file")
-	if !lpf_action_disk_test_write(t, path, "before") do return
-
-	for name in ([]string { "", "../file", "./file", "dir/../file", "file/", "dir//file", "/file", "file\x00extra" }) {
-		testing.expect_value(t, lpf_action_file_path(root, name), "")
+	Names :: [8]string {"", "../file", "./file", "dir/../file", "file/", "dir//file", "/file", "file\x00extra"}
+	Result :: struct {
+		write, write_mixed: os.Error,
+		refused: [len(Names)]bool,
+		large, read_only, mixed: Lpf_Action_File_Error,
 	}
+	result: Result
+	if !lpf_action_disk_fixture(t, "lpf-action-targets-", proc(root: string, data: rawptr) {
+		r := (^Result)(data)
+		path := fsx.path_join(root, "file")
+		r.write = lpf_action_disk_test_write(path, "before")
+		if r.write != .None do return
 
-	file, large := lpf_action_file_load(root, "file", 5)
-	lpf_action_file_release(file)
-	testing.expect_value(t, large, Lpf_Action_File_Error.Too_Large)
+		for name, i in Names { r.refused[i] = lpf_action_file_path(root, name) == "" }
+		file, large := lpf_action_file_load(root, "file", 5)
+		lpf_action_file_release(file)
+		r.large = large
 
-	set_read_only(path, true)
-	defer set_read_only(path, false)
-	file, read_only := lpf_action_file_load(root, "file", 32)
-	lpf_action_file_release(file)
-	testing.expect_value(t, read_only, Lpf_Action_File_Error.Read_Only)
-	set_read_only(path, false)
+		set_read_only(path, true)
+		defer set_read_only(path, false)
+		file, read_only := lpf_action_file_load(root, "file", 32)
+		lpf_action_file_release(file)
+		r.read_only = read_only
+		set_read_only(path, false)
 
-	if !lpf_action_disk_test_write(t, path, "one\nmixed\r\n") do return
-	file, mixed := lpf_action_file_load(root, "file", 32)
-	lpf_action_file_release(file)
-	testing.expect_value(t, mixed, Lpf_Action_File_Error.Not_Text)
+		r.write_mixed = lpf_action_disk_test_write(path, "one\nmixed\r\n")
+		if r.write_mixed != .None do return
+		file, mixed := lpf_action_file_load(root, "file", 32)
+		lpf_action_file_release(file)
+		r.mixed = mixed
+	}, &result) do return
+
+	if !testing.expect_value(t, result.write, os.Error.None) do return
+	for name, i in Names { testing.expect(t, result.refused[i], name) }
+	testing.expect_value(t, result.large, Lpf_Action_File_Error.Too_Large)
+	testing.expect_value(t, result.read_only, Lpf_Action_File_Error.Read_Only)
+	if !testing.expect_value(t, result.write_mixed, os.Error.None) do return
+	testing.expect_value(t, result.mixed, Lpf_Action_File_Error.Not_Text)
 }

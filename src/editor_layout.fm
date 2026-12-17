@@ -116,7 +116,7 @@ info_of :: proc(v: ^Doc_View, b: ^text.Block) -> ^Block_Info {
 	info, _ := memory.new(Block_Info, heap)
 	text.block_retain(b)
 	info^ = {block = b, serial = b.serial}
-	collections.set(&v.cache, b, info)
+	_ = collections.set(&v.cache, b, info)
 	return info
 }
 
@@ -183,7 +183,7 @@ view_count :: proc(d: ^Doc) {
 	total := 0
 
 	for b in ver.blocks {
-		collections.append(&v.prefix, total)
+		_ = collections.append(&v.prefix, total)
 		n := len(b.starts)
 		if v.wrap > 0 {
 			if info, ok := collections.get(&v.cache, b); ok && info.serial == b.serial && info.rows != nil { n = int(info.rows[len(info.rows) - 1]) }
@@ -191,7 +191,7 @@ view_count :: proc(d: ^Doc) {
 		total += n
 	}
 
-	collections.append(&v.prefix, total)
+	_ = collections.append(&v.prefix, total)
 	// (before the folds: they read the prefix through urow_of_line)
 	v.made_for, v.dirty = d.revision, false
 	// the cache keeps the blocks of this version, and a few more (an undo comes back to them)
@@ -205,7 +205,7 @@ view_count :: proc(d: ^Doc) {
 		end   := urow_of_line(d, min(f.end + 1, text.line_count(ver)))
 		if f.end + 1 >= text.line_count(ver) { end = total }
 		if end > start {
-			collections.append(&v.folds, Fold_Rows {start, end - start})
+			_ = collections.append(&v.folds, Fold_Rows {start, end - start})
 			hidden += end - start
 		}
 	}
@@ -242,14 +242,14 @@ cache_trim :: proc(d: ^Doc) {
 	v    := &d.view
 	keep := collections.map_make(^text.Block, bool, len(d.version.blocks), context.temp_allocator)
 
-	for b in d.version.blocks { collections.set(&keep, b, true) }
+	for b in d.version.blocks { _ = collections.set(&keep, b, true) }
 
 	gone := collections.array_make(^text.Block, 0, context.temp_allocator)
 
 	for e in v.cache.entries {
 		if e.state != .Occupied do continue
 		if _, kept := collections.get(&keep, e.key); !kept {
-			collections.append(&gone, e.key)
+			_ = collections.append(&gone, e.key)
 			info_free(e.value)
 		}
 	}
@@ -412,7 +412,7 @@ view_measure_blocks :: proc(d: ^Doc, first, last: int) {
 // The byte where each row of a line starts (the first is 0), for the line drawn or a place found.
 row_starts :: proc(d: ^Doc, s: string, allocator: Allocator = context.temp_allocator) -> []int {
 	starts := collections.array_make(int, 4, allocator)
-	collections.append(&starts, 0)
+	_ = collections.append(&starts, 0)
 	if d.view.wrap > 0 { text.wrap_starts(s, d.view.wrap, d.view.tab, &starts) }
 	return collections.to_slice(&starts)
 }
@@ -460,7 +460,7 @@ folds_follow :: proc(d: ^Doc, edits: []text.Edit) {
 		kept       += 1
 	}
 
-	collections.resize(&d.folds, kept)
+	_ = collections.resize(&d.folds, kept)
 }
 
 count_newlines :: proc(s: string) -> int {
@@ -489,8 +489,8 @@ fold_toggle :: proc(d: ^Doc, line: int) -> bool {
 		kept       += 1
 	}
 
-	collections.resize(&d.folds, kept)
-	collections.append(&d.folds, Fold {line, end})
+	_ = collections.resize(&d.folds, kept)
+	_ = collections.append(&d.folds, Fold {line, end})
 	slice.sort_by(collections.to_slice(&d.folds), proc(a, b: Fold) -> bool { return a.line < b.line })
 	d.revision += 1
 	// (a caret in what is hidden comes to the fold's line)
@@ -593,7 +593,7 @@ view_carry_spans :: proc(d: ^Doc, old_ver, new_ver: ^text.Version, edits: []text
 		}
 		before    := cum_delta
 		cum_delta += d_lines
-		collections.append(&intervals, Span_Edit {
+		_ = collections.append(&intervals, Span_Edit {
 				old_lo = lo.line, old_hi = hi.line,
 				new_lo = lo.line + before, new_hi = hi.line + cum_delta,
 				delta_before = before, delta_after = cum_delta,

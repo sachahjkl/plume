@@ -42,6 +42,7 @@ Git_Marks :: struct {
 	dirty:    bool, // an edit since: the runs are made again at due_ms
 	due_ms:   f64,
 	busy:     bool, // a worker compares
+	read_base: bool, // the next comparison must read the commit first
 	line:     int, // (unused)
 }
 
@@ -92,7 +93,7 @@ git_follow :: proc(app: ^App) {
 		m := &d.marks
 		if !m.dirty || m.busy do continue
 		if now < m.due_ms { ui.wake_within(&app.main.state, int(m.due_ms - now + 1)); continue }
-		git_job(app, d, false)
+		git_job(app, d, m.read_base)
 	}
 }
 
@@ -110,8 +111,12 @@ git_job :: proc(app: ^App, d: ^Doc, read_base: bool) {
 	if !read_base {
 		j.base, j.tracked = text.retain(d.marks.base), d.marks.tracked
 	}
-	d.marks.dirty, d.marks.busy = false, true
-	if !tasks.add(&app.bg, git_run, j) { git_job_free(j); d.marks.busy = false }
+	d.marks.dirty, d.marks.busy, d.marks.read_base = false, true, false
+	if !tasks.submit(&app.bg, git_run, j) {
+		git_job_free(j)
+		d.marks.dirty, d.marks.busy, d.marks.read_base = true, false, read_base
+		ui.wake_within(&app.main.state, 4)
+	}
 }
 
 @(private = "file")
@@ -140,10 +145,10 @@ GIT_SAFE :: ["-c", "core.fsmonitor=false"]
 // on Windows so no console window flashes). Never call on the interface thread.
 git_run_cmd :: proc(dir: string, args: ..string, allocator: Allocator = context.temp_allocator) -> (stdout: string, ok: bool) {
 	cmd := collections.array_make(string, 3 + len(args), context.temp_allocator)
-	collections.append(&cmd, "git")
-	collections.append(&cmd, GIT_SAFE[0])
-	collections.append(&cmd, GIT_SAFE[1])
-	collections.append_slice(&cmd, args)
+	_ = collections.append(&cmd, "git")
+	_ = collections.append(&cmd, GIT_SAFE[0])
+	_ = collections.append(&cmd, GIT_SAFE[1])
+	_ = collections.append_slice(&cmd, args)
 	ran := process.run(collections.to_slice(&cmd), {.dir}, allocator)
 	return ran.stdout, ran.ok
 }
@@ -193,7 +198,7 @@ git_push_delete :: proc(runs: ^collections.Array(Mark_Run), b_pos, a_lo, a_hi: i
 			return
 		}
 	}
-	collections.append(runs, Mark_Run {line = b_pos, count = 0, kind = .Removed, old_lo = a_lo, old_hi = a_hi})
+	_ = collections.append(runs, Mark_Run {line = b_pos, count = 0, kind = .Removed, old_lo = a_lo, old_hi = a_hi})
 }
 
 @(private = "file")
@@ -210,7 +215,7 @@ git_push_insert :: proc(runs: ^collections.Array(Mark_Run), b_lo, b_hi, a_pos: i
 			return
 		}
 	}
-	collections.append(runs, Mark_Run {line = b_lo, count = b_hi - b_lo, kind = .Added, old_lo = a_pos, old_hi = a_pos})
+	_ = collections.append(runs, Mark_Run {line = b_lo, count = b_hi - b_lo, kind = .Added, old_lo = a_pos, old_hi = a_pos})
 }
 
 @(private = "file")
@@ -261,14 +266,13 @@ git_compare :: proc(j: ^Git_Job) {
 	search: for d := 0; d <= max_d; d += 1 {
 		snap, _ := memory.make_slice(int, v_len, context.temp_allocator)
 		copy(snap, v)
-		collections.append(&trace, snap)
+		_ = collections.append(&trace, snap)
 
 		for k := -d; k <= d; k += 2 {
-			x: int
-			if k == -d || (k != d && v[offset + k - 1] < v[offset + k + 1]) {
-				x = v[offset + k + 1]
+			x: int = if k == -d || (k != d && v[offset + k - 1] < v[offset + k + 1]) {
+				v[offset + k + 1]
 			} else {
-				x = v[offset + k - 1] + 1
+				v[offset + k - 1] + 1
 			}
 			y := x - k
 
@@ -300,11 +304,10 @@ git_compare :: proc(j: ^Git_Job) {
 	for d := found_d; d > 0; d -= 1 {
 		prev := trace.data[d]
 		k    := x - y
-		prev_k: int
-		if k == -d || (k != d && prev[offset + k - 1] < prev[offset + k + 1]) {
-			prev_k = k + 1
+		prev_k: int = if k == -d || (k != d && prev[offset + k - 1] < prev[offset + k + 1]) {
+			k + 1
 		} else {
-			prev_k = k - 1
+			k - 1
 		}
 		prev_x := prev[offset + prev_k]
 		prev_y := prev_x - prev_k
@@ -315,10 +318,10 @@ git_compare :: proc(j: ^Git_Job) {
 		}
 
 		if x > prev_x {
-			collections.append(&steps, Step {del = true, x = prev_x, y = prev_y})
+			_ = collections.append(&steps, Step {del = true, x = prev_x, y = prev_y})
 			x = prev_x
 		} else {
-			collections.append(&steps, Step {del = false, x = prev_x, y = prev_y})
+			_ = collections.append(&steps, Step {del = false, x = prev_x, y = prev_y})
 			y = prev_y
 		}
 	}

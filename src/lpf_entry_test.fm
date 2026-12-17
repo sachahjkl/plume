@@ -38,12 +38,12 @@ lpf_entry_checks_canonical_scope_and_routes :: proc(t: ^testing.T) {
 	local   := Lpf_Endpoint {binary = row.binary}
 	r       := Lpf_Router {entry = {id = 1, folder = root, row = &row, endpoint = &project}}
 	r.endpoints = collections.array_make(^Lpf_Endpoint, 2, context.temp_allocator)
-	collections.append(&r.endpoints, &local)
-	collections.append(&r.endpoints, &project)
+	_ = collections.append(&r.endpoints, &local)
+	_ = collections.append(&r.endpoints, &project)
 	r.routes = collections.array_make(Lpf_Route, 3, context.temp_allocator)
-	collections.append(&r.routes, {id = 1, row = &row, endpoint = &project, spelled = main, canonical = main})
-	collections.append(&r.routes, {id = 2, row = &row, endpoint = &local, spelled = helper, dirty = true})
-	collections.append(&r.routes, {id = 3, row = &row, endpoint = &local, spelled = outside, dirty = true})
+	_ = collections.append(&r.routes, {id = 1, row = &row, endpoint = &project, spelled = main, canonical = main})
+	_ = collections.append(&r.routes, {id = 2, row = &row, endpoint = &local, spelled = helper, dirty = true})
+	_ = collections.append(&r.routes, {id = 3, row = &row, endpoint = &local, spelled = outside, dirty = true})
 	target, canonical := lpf_route_destination(&r, &r.routes.data[1])
 	testing.expect(t, target == &project && canonical == helper, "route a sibling to the entry connection")
 	target, canonical = lpf_route_destination(&r, &r.routes.data[2])

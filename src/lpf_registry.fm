@@ -118,7 +118,7 @@ lpf_read_manifest :: proc(path: string, a: Allocator) -> (Lpf_Association, bool)
 	if !os.is_file(path) do return {}, false
 	file, err := os.open(path)
 	if err != .None do return {}, false
-	defer os.close(file)
+	defer _ = os.close(file)
 	size, size_err := os.file_size(file)
 	if size_err != .None || size <= 0 || size > LPF_MANIFEST_LIMIT { return {}, false }
 	data, _ := memory.make_slice(u8, int(size), a)
@@ -140,19 +140,19 @@ lpf_scan :: proc(c: ^Lpf_Catalog, dir, bin: string, dirs: []string, a: Allocator
 		if filepath.extension(entry.name) != ".lpf" do continue
 		item, ok := lpf_read_manifest(entry.fullpath, a)
 		if !ok {
-			collections.append(&c.issues, fmt.to_string("Invalid manifest: {}", entry.fullpath, allocator = a))
+			_ = collections.append(&c.issues, fmt.to_string("Invalid manifest: {}", entry.fullpath, allocator = a))
 			continue
 		}
 		item.binary = lpf_resolve(item.binary, bin, dirs, a)
 		if item.binary == "" {
-			collections.append(&c.issues, fmt.to_string("Executable not found: {}", entry.fullpath, allocator = a))
+			_ = collections.append(&c.issues, fmt.to_string("Executable not found: {}", entry.fullpath, allocator = a))
 			continue
 		}
 		extensions, _ := strings.split(item.extension, ",", a)
 
 		for ext in extensions {
 			item.extension = strings.trim_space(ext)
-			if lpf_lookup(c, item.extension) == nil { collections.append(&c.rows, item) }
+			if lpf_lookup(c, item.extension) == nil { _ = collections.append(&c.rows, item) }
 		}
 	}
 }
@@ -184,14 +184,14 @@ lpf_discover :: proc(c: ^Lpf_Catalog, preferences, search, path: string) {
 		if strings.trim_space(rule) == "" do continue
 		row := lpf_override(rule)
 		if !lpf_identifier(row.extension) || lpf_lookup(c, row.extension) != nil {
-			collections.append(&c.issues, fmt.to_string("Invalid or duplicate association: {}", rule, allocator = a))
+			_ = collections.append(&c.issues, fmt.to_string("Invalid or duplicate association: {}", rule, allocator = a))
 			continue
 		}
 		if !row.disabled && row.error == "" {
 			resolved := lpf_resolve(row.binary, "", dirs, a)
 			if resolved == "" { row.error = i18n.later("Executable not found") } else { row.binary = resolved }
 		}
-		collections.append(&c.rows, row)
+		_ = collections.append(&c.rows, row)
 	}
 
 	custom, _ := strings.split(search, separator, a)

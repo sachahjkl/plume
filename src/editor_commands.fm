@@ -25,7 +25,7 @@ select_next :: proc(app: ^App, d: ^Doc) {
 	needle := text.text_between(d.version, sel_lo(p), sel_hi(p), context.temp_allocator)
 	last   := sel_hi(sels[len(sels) - 1])
 	if at, ok := find_after(d, needle, last); ok {
-		collections.append(&d.sels, Sel {anchor = at.from, head = at.to, cells = -1})
+		_ = collections.append(&d.sels, Sel {anchor = at.from, head = at.to, cells = -1})
 		sels_normalize(d)
 
 		for s, i in collections.to_slice(&d.sels) { if s.head == at.to { d.primary = i } }
@@ -73,16 +73,16 @@ split_lines :: proc(_: ^App, d: ^Doc) {
 
 	for s in collections.to_slice(&d.sels) {
 		lo, hi := sel_lo(s), sel_hi(s)
-		if lo.line == hi.line { collections.append(&out, s); continue }
+		if lo.line == hi.line { _ = collections.append(&out, s); continue }
 
 		for line in lo.line..=hi.line {
 			end := line == hi.line ?hi.col: len(text.line(d.version, line))
-			collections.append(&out, Sel {anchor = {line, end}, head = {line, end}, cells = -1})
+			_ = collections.append(&out, Sel {anchor = {line, end}, head = {line, end}, cells = -1})
 		}
 	}
 
 	collections.clear(&d.sels)
-	collections.append_slice(&d.sels, collections.to_slice(&out))
+	_ = collections.append_slice(&d.sels, collections.to_slice(&out))
 	d.primary = d.sels.count - 1
 	sels_normalize(d)
 }
@@ -122,7 +122,7 @@ line_ranges :: proc(d: ^Doc) -> [][2]int {
 				continue
 			}
 		}
-		collections.append(&out, [2]int {lo.line, last})
+		_ = collections.append(&out, [2]int {lo.line, last})
 	}
 
 	return collections.to_slice(&out)
@@ -138,7 +138,7 @@ delete_lines :: proc(app: ^App, d: ^Doc) {
 			to = text.end_pos(d.version)
 			if r[0] > 0 { from = { r[0] - 1, len(text.line(d.version, r[0] - 1)) } }
 		}
-		collections.append(&edits, text.Edit {from, to, ""})
+		_ = collections.append(&edits, text.Edit {from, to, ""})
 	}
 
 	if doc_apply(d, collections.to_slice(&edits), .Other) { after_command(app, d) }
@@ -158,15 +158,15 @@ duplicate :: proc(app: ^App, d: ^Doc) {
 		for r in line_ranges(d) {
 			b := strings.builder_make(0, context.temp_allocator)
 
-			for l in r[0]..=r[1] { strings.builder_write_byte(&b, '\n'); strings.builder_write_string(&b, text.line(d.version, l)) }
+			for l in r[0]..=r[1] { _ = strings.builder_write_byte(&b, '\n'); _, _ = strings.builder_write_string(&b, text.line(d.version, l)) }
 
 			end := text.Pos {r[1], len(text.line(d.version, r[1]))}
-			collections.append(&edits, text.Edit {end, end, strings.to_string(&b)})
+			_ = collections.append(&edits, text.Edit {end, end, strings.to_string(&b)})
 		}
 	} else {
 		for s in sels {
 			t := text.text_between(d.version, sel_lo(s), sel_hi(s), context.temp_allocator)
-			collections.append(&edits, text.Edit {sel_hi(s), sel_hi(s), t})
+			_ = collections.append(&edits, text.Edit {sel_hi(s), sel_hi(s), t})
 		}
 	}
 	if !doc_apply(d, collections.to_slice(&edits), .Other) do return
@@ -180,7 +180,7 @@ duplicate :: proc(app: ^App, d: ^Doc) {
 			for r in line_ranges_of(keep) { if r[0] <= s.head.line && s.head.line <= r[1] { shift = r[1] - r[0] + 1 } }
 
 			p := text.Pos {s.head.line + shift, s.head.col}
-			collections.append(&d.sels, Sel {anchor = p, head = p, cells = -1})
+			_ = collections.append(&d.sels, Sel {anchor = p, head = p, cells = -1})
 		}
 
 		sels_normalize(d)
@@ -192,7 +192,7 @@ duplicate :: proc(app: ^App, d: ^Doc) {
 line_ranges_of :: proc(sels: []Sel) -> [][2]int {
 	out := collections.array_make([2]int, 0, context.temp_allocator)
 
-	for s in sels { collections.append(&out, [2]int { sel_lo(s).line, sel_hi(s).line }) }
+	for s in sels { _ = collections.append(&out, [2]int { sel_lo(s).line, sel_hi(s).line }) }
 
 	return collections.to_slice(&out)
 }
@@ -210,12 +210,12 @@ move_lines :: proc(app: ^App, d: ^Doc, dir: int) {
 			above  := text.line(d.version, r[0] - 1)
 			block  := text.text_between(d.version, {r[0], 0}, {r[1], len(text.line(d.version, r[1]))}, context.temp_allocator)
 			joined := strings.concatenate([]string {block, "\n", above}, context.temp_allocator) or_else ""
-			collections.append(&edits, text.Edit {{r[0] - 1, 0}, {r[1], len(text.line(d.version, r[1]))}, joined})
+			_ = collections.append(&edits, text.Edit {{r[0] - 1, 0}, {r[1], len(text.line(d.version, r[1]))}, joined})
 		} else {
 			below  := text.line(d.version, r[1] + 1)
 			block  := text.text_between(d.version, {r[0], 0}, {r[1], len(text.line(d.version, r[1]))}, context.temp_allocator)
 			joined := strings.concatenate([]string {below, "\n", block}, context.temp_allocator) or_else ""
-			collections.append(&edits, text.Edit {{r[0], 0}, {r[1] + 1, len(below)}, joined})
+			_ = collections.append(&edits, text.Edit {{r[0], 0}, {r[1] + 1, len(below)}, joined})
 		}
 	}
 
@@ -225,7 +225,7 @@ move_lines :: proc(app: ^App, d: ^Doc, dir: int) {
 	if !doc_apply(d, collections.to_slice(&edits), .Other) do return
 	collections.clear(&d.sels)
 
-	for s in keep { collections.append(&d.sels, Sel { anchor = { s.anchor.line + dir, s.anchor.col }, head = { s.head.line + dir, s.head.col }, cells = s.cells }) }
+	for s in keep { _ = collections.append(&d.sels, Sel { anchor = { s.anchor.line + dir, s.anchor.col }, head = { s.head.line + dir, s.head.col }, cells = s.cells }) }
 
 	sels_normalize(d)
 	after_command(app, d)
@@ -257,11 +257,11 @@ toggle_comment :: proc(app: ^App, d: ^Doc) {
 			_, bytes := text.indent_of(l, d.view.tab)
 			n        := len(mark)
 			if bytes + n < len(l) && l[bytes + n] == ' ' { n += 1 }
-			collections.append(&edits, text.Edit {{line, bytes}, {line, bytes + n}, ""})
+			_ = collections.append(&edits, text.Edit {{line, bytes}, {line, bytes + n}, ""})
 		} else {
 			at     := min(min_indent, len(l))
 			prefix := strings.concatenate([]string {mark, " "}, context.temp_allocator) or_else ""
-			collections.append(&edits, text.Edit {{line, at}, {line, at}, prefix})
+			_ = collections.append(&edits, text.Edit {{line, at}, {line, at}, prefix})
 		}
 	}
 
@@ -271,7 +271,7 @@ toggle_comment :: proc(app: ^App, d: ^Doc) {
 	if !doc_apply(d, collections.to_slice(&edits), .Other) do return
 	collections.clear(&d.sels)
 
-	for s in keep { collections.append(&d.sels, Sel { anchor = text.clamp_pos(d.version, s.anchor), head = text.clamp_pos(d.version, s.head), cells = -1 }) }
+	for s in keep { _ = collections.append(&d.sels, Sel { anchor = text.clamp_pos(d.version, s.anchor), head = text.clamp_pos(d.version, s.head), cells = -1 }) }
 
 	sels_normalize(d)
 	after_command(app, d)
@@ -291,7 +291,7 @@ join_lines :: proc(app: ^App, d: ^Doc) {
 			next   := text.line(d.version, line + 1)
 			_, ind := text.indent_of(next, d.view.tab)
 			end    := len(strings.trim_right(l, " \t"))
-			collections.append(&edits, text.Edit {{line, end}, {line + 1, ind}, " "})
+			_ = collections.append(&edits, text.Edit {{line, end}, {line + 1, ind}, " "})
 		}
 	}
 
@@ -310,12 +310,12 @@ open_line :: proc(app: ^App, d: ^Doc, above: bool) {
 		indent   := l[:bytes]
 		if above {
 			t := strings.concatenate([]string {indent, "\n"}, context.temp_allocator) or_else ""
-			collections.append(&edits, text.Edit {{line, 0}, {line, 0}, t})
+			_ = collections.append(&edits, text.Edit {{line, 0}, {line, 0}, t})
 		} else {
 			before := line_code_prefix(d, line, l)
 			extra  := len(before) > 0 && strings.index_byte("{([:", before[len(before) - 1]) >= 0 ?indent_unit(app, d): ""
 			t      := strings.concatenate([]string {"\n", indent, extra}, context.temp_allocator) or_else ""
-			collections.append(&edits, text.Edit {{line, len(l)}, {line, len(l)}, t})
+			_ = collections.append(&edits, text.Edit {{line, len(l)}, {line, len(l)}, t})
 		}
 	}
 
@@ -358,7 +358,7 @@ change_case :: proc(app: ^App, d: ^Doc, upper: bool) {
 		} else {
 			changed, _ = strings.to_lower(t, context.temp_allocator)
 		}
-		collections.append(&edits, text.Edit {lo, hi, changed})
+		_ = collections.append(&edits, text.Edit {lo, hi, changed})
 	}
 
 	keep, _ := memory.make_slice(Sel, len(sels), context.temp_allocator)
@@ -366,7 +366,7 @@ change_case :: proc(app: ^App, d: ^Doc, upper: bool) {
 	if !doc_apply(d, collections.to_slice(&edits), .Other) do return
 	collections.clear(&d.sels)
 
-	for s in keep { collections.append(&d.sels, Sel { anchor = text.clamp_pos(d.version, s.anchor), head = text.clamp_pos(d.version, s.head), cells = -1 }) }
+	for s in keep { _ = collections.append(&d.sels, Sel { anchor = text.clamp_pos(d.version, s.anchor), head = text.clamp_pos(d.version, s.head), cells = -1 }) }
 
 	after_command(app, d)
 }
@@ -427,7 +427,7 @@ folds_open_at :: proc(d: ^Doc, line: int) {
 		kept       += 1
 	}
 
-	if kept != d.folds.count { collections.resize(&d.folds, kept); d.revision += 1 }
+	if kept != d.folds.count { _ = collections.resize(&d.folds, kept); d.revision += 1 }
 }
 
 // The current tab moved to a pane beside the one it is in (a new pane when there is none).

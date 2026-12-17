@@ -1,0 +1,238 @@
+#module plume
+
+wire :: #import "std:devenv/lpf/wire"
+fmt :: #import "std:format"
+#import "std:math"
+filepath :: #import "std:path"
+lucide :: #import "trame:lucide"
+#import "trame:ui"
+
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+text :: #import "text"
+
+LPF_HOVER_BASE :: wire.CAP_HOVER | wire.CAP_HOVER_EFFECTS
+LPF_HOVER_CAPS :: LPF_HOVER_BASE | wire.CAP_HOVER_FILESYSTEM
+
+lpf_hover_evidence :: proc(w: ^Lpf_Worker, hover: ^wire.Decoded_Hover) -> (contracts: u32, blocking, filesystem: wire.Hover_Effect) {
+	if !hover.has_hover || w.hover_caps & LPF_HOVER_BASE != LPF_HOVER_BASE do return 0, {}, {}
+	contracts = hover.contracts
+	blocking = lpf_effect_copy(w, &hover.effect)
+	if w.hover_caps & wire.CAP_HOVER_FILESYSTEM != 0 {
+		filesystem = lpf_effect_copy(w, &hover.filesystem)
+	} else {
+		contracts &= ~(wire.CONTRACT_FILESYSTEM | wire.CONTRACT_NO_FILESYSTEM)
+	}
+	return contracts, blocking, filesystem
+}
+
+// Wire strings belong to the receive buffer. Resolve document slots before leaving this connection.
+lpf_effect_copy :: proc(w: ^Lpf_Worker, source: ^wire.Hover_Effect) -> wire.Hover_Effect {
+	effect := source^
+	heap := os.heap_allocator()
+	for &step, i in effect.steps[:effect.step_count] {
+		doc := worker_find_doc_by_lpf(w, step.doc_id)
+		step.doc_id = doc != nil ?doc.plume_id: 0
+		// The provider names the resolved target. Show the local operation that led to it.
+		bound := step.role == .Call && i + 1 < int(effect.step_count) && effect.steps[i + 1].role == .Binding
+		if doc != nil && doc.version != nil && (bound || step.role == .Binding || step.role == .Indirect_Call) &&
+			u64(step.start) + u64(step.len) <= u64(doc.version.bytes) {
+			pos := text.byte_to_pos(doc.version, int(step.start))
+			line := text.line(doc.version, pos.line)
+			if len(line) > 0 && len(line) <= 120 {
+				step.module_name = ""
+				step.name = strings.trim_space(line)
+			}
+		}
+		step.module_name, _ = strings.clone(step.module_name, heap)
+		step.name, _ = strings.clone(step.name, heap)
+		step.path, _ = strings.clone(step.path, heap)
+	}
+	return effect
+}
+
+lpf_effect_free :: proc(effect: ^wire.Hover_Effect) {
+	heap := os.heap_allocator()
+	for step in effect.steps[:effect.step_count] {
+		if step.module_name != "" { memory.free(step.module_name, heap) }
+		if step.name != "" { memory.free(step.name, heap) }
+		if step.path != "" { memory.free(step.path, heap) }
+	}
+	effect^ = {}
+}
+
+// A gap describes the limits of the search, never the behaviour of the procedure.
+lpf_effect_gap :: proc(gap: wire.Hover_Effect_Gap) -> string {
+	switch gap {
+	case .Search_Limit: return tr("The hover search reached its limit.")
+	case .Body_Unavailable: return tr("The function body is unavailable.")
+	case .Generated_Body: return tr("The search stopped at generated code.")
+	case .Expanded_Body: return tr("The search stopped at expanded code.")
+	case .Indirect_Call: return tr("The target of an indirect call is unknown.")
+	case .Implicit_Calls: return tr("The search does not cover implicit calls.")
+	case .Source_Unavailable: return tr("The source location is unavailable.")
+	case .Reply_Limit: return tr("The call path exceeded the reply limit.")
+	case .Unchecked: return tr("The provider has not checked this code.")
+	case .None: return tr("The provider could not establish a call path.")
+	}
+	return ""
+}
+
+lpf_effect_role :: proc(role: wire.Hover_Effect_Role) -> (string, string) {
+	switch role {
+	case .Call: return lucide.CORNER_DOWN_RIGHT, tr("Call")
+	case .Declaration: return lucide.CIRCLE_DOT, tr("Declaration")
+	case .Selection: return lucide.SPLIT, tr("Default argument")
+	case .Binding: return lucide.GIT_BRANCH, tr("Binding")
+	case .Indirect_Call: return lucide.UNLINK, tr("Indirect call")
+	case .Implicit_Call: return lucide.WORKFLOW, tr("Implicit call")
+	}
+	return "", ""
+}
+
+lpf_effect_step :: proc(step: wire.Hover_Effect_Step, prefix: string, index: int, em, width: f32) -> bool {
+	icon, role := lpf_effect_role(step.role)
+	name := step.name
+	if step.module_name != "" && name != "" { name = fmt.temp("{}.{}", step.module_name, name) }
+	if name == "" { name = role }
+	file := filepath.base_name(step.path)
+	location := file
+	if step.line != 0 { location = fmt.temp("{}:{}", file, step.line) }
+	if step.path == "" && step.line != 0 { location = fmt.temp(tr("Line {}"), step.line) }
+	tip := step.path
+	if step.line != 0 { tip = fmt.temp("{}:{}:{}", step.path, step.line, step.column) }
+	jump := step.doc_id != 0 || step.path != ""
+	flags := ui.Box_Flags {.Clip}
+	if jump { flags += {.Clickable, .Focusable, .Draw_Hot_Effects} }
+	ui.next({width = ui.fill(), height = ui.px(math.round(em * 1.95)), axis = .X, cross = .Center,
+		radius = em * 0.3, cursor = jump ? .Hand: .Arrow})
+	row := ui.build_box(flags, fmt.temp("###{}_step_{}", prefix, index))
+	clicked := ui.signal(row).clicked
+	if ui.a11y_wanted() { ui.a11y_set(row, {role = .Button, name = fmt.temp("{}: {}", role, name), description = tip}) }
+	if ui.parent(row) {
+		tint := step.role == .Declaration ?ui.color("warn text"): ui.color("weak text")
+		glyph(icon, em * 2.3, tint, em)
+		if width >= em * 26 && name != role {
+			ui.next({width = ui.px(em * (width < em * 32 ?6.2: 8.3)), height = ui.pct(1), font_size = em * 0.88, fg = ui.color("weak text"), text_pad = 0})
+			caption := step.role == .Selection && width < em * 32 ?tr("Default"): role
+			ui.label(fmt.temp("{}###role", caption))
+		}
+		ui.next({width = ui.fill(), height = ui.pct(1), font = ui.text_face(.Mono), font_size = em * 0.93, text_pad = 0})
+		ui.label(fmt.temp("{}###target", ui.text_shown(name)))
+		ui.next({width = ui.px(min(width * 0.34, em * 9.5), strictness = 0), height = ui.pct(1), font_size = em * 0.88,
+			text_align = .Right, fg = ui.color("accent"), text_pad = 0})
+		ui.label(fmt.temp("{}###source", ui.text_shown(location)))
+		if jump { glyph(lucide.ARROW_UP_RIGHT, em * 1.7, ui.color("accent"), em * 0.85) }
+	}
+	if ui.hovered_box_for(row) {
+		if ui.tooltip() {
+			ui.tooltip_text(fmt.temp("{} · {}", role, name))
+			if tip != "" { ui.tooltip_text(tip) }
+		}
+	}
+	return clicked && jump
+}
+
+lpf_effect_summary :: proc(icon, title, detail: string, tint: ui.Color, em: f32, contract: string = "") {
+	ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X, cross = .Center,
+		bg = ui.with_alpha(tint, 0.045), radius = em * 0.38})
+	if ui.parent(ui.build_box({.Draw_Background}, "###effect_summary")) {
+		ui.next({width = ui.px(em * 2.45), height = ui.px(em * 2), text_pad = 0, text_align = .Center,
+			font = ui.lucide_icons(), font_size = em * 1.25, fg = tint})
+		ui.label(icon)
+		ui.next({width = ui.fill(), height = ui.children_sum()})
+		if ui.column(id = "###effect_text") {
+			ui.space(0.45)
+			ui.next({width = ui.fill(), height = ui.text_size(), text_pad = 0, font = ui.styled_face(ui.text_face(.Interface), true, false), fg = tint})
+			ui.build_box({.Draw_Text, .Text_Wrap}, fmt.temp("{}###effect_title", title))
+			if detail != "" {
+				ui.space(0.15)
+				ui.next({width = ui.fill(), height = ui.text_size(), text_pad = 0, font_size = em * 0.92})
+				ui.build_box({.Draw_Text, .Text_Wrap}, fmt.temp("{}###effect_detail", detail))
+			}
+			ui.space(0.45)
+		}
+		if contract != "" {
+			ui.next({width = ui.text_size(), height = ui.px(em * 1.55), text_pad = em * 0.45, font_size = em * 0.88,
+				font = ui.text_face(.Mono), fg = tint, bg = ui.color("well"), radius = em * 0.25})
+			ui.build_box({.Draw_Text, .Draw_Background}, fmt.temp("{}###contract_name", contract))
+		}
+		ui.space(0.65)
+	}
+}
+
+lpf_contract :: proc(icon, title: string, em: f32) {
+	ui.next({width = ui.children_sum(), height = ui.px(em * 1.65)})
+	if ui.row(.Center, id = fmt.temp("###contract_{}", icon)) {
+		glyph(icon, em * 1.65, ui.color("accent"), em * 0.95)
+		ui.next({text_pad = 0, font_size = em * 0.92})
+		ui.label(title)
+		ui.space(0.55)
+	}
+}
+
+lpf_shared_trace :: proc(flags: u32, a, b: ^wire.Hover_Effect) -> bool {
+	if flags & (wire.CONTRACT_BLOCKING | wire.CONTRACT_NONBLOCKING | wire.CONTRACT_FILESYSTEM | wire.CONTRACT_NO_FILESYSTEM) != 0 do return false
+	if a.status != .Path && a.status != .Unknown do return false
+	if a.kind == .None || b.kind == .None || a.status != b.status || a.gap != b.gap || a.step_count != b.step_count do return false
+	for step, i in a.steps[:a.step_count] {
+		if step != b.steps[i] do return false
+	}
+	return true
+}
+
+lpf_hover_analysis :: proc(hv: ^Lpf_Hover_State, em, width: f32) -> ^wire.Hover_Effect_Step {
+	flags := hv.contracts
+	selected: ^wire.Hover_Effect_Step
+	rows_available := clamp(int(ui.current_state().window_size.y / (em * 9)), 1, 5)
+	if !hv.shared_trace && hv.effect.step_count > 0 && hv.filesystem.step_count > 0 {
+		rows_available = (rows_available + 1) / 2
+	}
+	for effect, index in ([]^wire.Hover_Effect {&hv.effect, &hv.filesystem}) {
+		files := index == 1
+		if files && hv.shared_trace do continue
+		prefix := files ?"filesystem": "effect"
+		declared := flags & (files ?wire.CONTRACT_FILESYSTEM: wire.CONTRACT_BLOCKING) != 0
+		forbidden := flags & (files ?wire.CONTRACT_NO_FILESYSTEM: wire.CONTRACT_NONBLOCKING) != 0
+		if effect.kind == .None && !declared && !forbidden do continue
+		ui.space(0.5)
+		ui.next({width = ui.fill(), height = ui.children_sum()})
+		if ui.column(id = fmt.temp("###{}_analysis", prefix)) {
+			if declared || effect.status == .Declared {
+				lpf_effect_summary(files ?lucide.FOLDER: lucide.HOURGLASS, files ?tr("Declared file access"): tr("Declared blocking"), "", ui.color("warn text"), em, files ?"filesystem": "blocking")
+			} else if effect.status == .Path {
+				title := files ?tr("Call path to file access"): tr("Call path to a blocking function")
+				if hv.shared_trace { title = tr("Call path to a blocking file operation") }
+				lpf_effect_summary(lucide.ROUTE, title, "", ui.color("warn text"), em)
+			} else if forbidden {
+				lpf_effect_summary(lucide.SHIELD_CHECK, files ?tr("File access forbidden"): tr("Blocking forbidden"), "", ui.color("accent"), em, files ?"no_filesystem": "nonblocking")
+			} else if effect.status == .Absent {
+				lpf_effect_summary(lucide.CHECK_CIRCLE, files ?tr("No file access"): tr("No blocking calls"), "", ui.color("good text"), em)
+			} else {
+				title := files ?tr("File access undetermined"): tr("Blocking undetermined")
+				if hv.shared_trace { title = tr("Blocking and file access undetermined") }
+				lpf_effect_summary(lucide.CIRCLE_HELP, title, lpf_effect_gap(effect.gap), ui.color("text"), em)
+			}
+			if (effect.status == .Path || effect.status == .Unknown) && effect.step_count > 0 {
+				rows := min(int(effect.step_count), rows_available)
+				ui.next({width = ui.fill(), height = ui.px(math.round(em * 1.95) * f32(rows))})
+				if ui.scroll_y(fmt.temp("###{}_path_{}_{}", prefix, hv.doc_id, hv.word_span.start)) {
+					for step, i in effect.steps[:effect.step_count] {
+						if lpf_effect_step(step, prefix, i, em, width) { selected = &effect.steps[i] }
+					}
+				}
+			}
+		}
+	}
+	if flags & (wire.CONTRACT_ACTIVE | wire.CONTRACT_REQUIRES_ACTIVE | wire.CONTRACT_ALLOCATES | wire.CONTRACT_NO_ALLOC) != 0 {
+		ui.space(0.35)
+		if ui.flow({em * 0.5, em * 0.25}, id = "###contracts") {
+			if flags & wire.CONTRACT_ACTIVE != 0 { lpf_contract(lucide.WAYPOINTS, tr("Provides active state"), em) }
+			if flags & wire.CONTRACT_REQUIRES_ACTIVE != 0 { lpf_contract(lucide.WORKFLOW, tr("Requires active state"), em) }
+			if flags & wire.CONTRACT_ALLOCATES != 0 { lpf_contract(lucide.LAYERS_2, tr("Allocates memory"), em) }
+			if flags & wire.CONTRACT_NO_ALLOC != 0 { lpf_contract(lucide.CIRCLE_OFF, tr("Allocation forbidden"), em) }
+		}
+	}
+	return selected
+}

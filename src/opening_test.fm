@@ -43,7 +43,7 @@ the_text_shows_before_anything_optional :: proc(t: ^testing.T) {
 a_large_file_shows_its_start_at_once :: proc(t: ^testing.T) {
 	b := strings.builder_make(0, context.temp_allocator)
 
-	for i in 0..<400_000 { fmt.write(&b, "{} the quill writes and the ink dries on the page while the window waits\n", i) }
+	for i in 0..<400_000 { _, _ = fmt.write(&b, "{} the quill writes and the ink dries on the page while the window waits\n", i) }
 
 	path   := write_file(t, "large.txt", transmute([]u8) strings.to_string(&b))
 	s, app := start(t, []Open_Request {{.path}})
@@ -74,7 +74,7 @@ the_opening_is_within_its_budget :: proc(t: ^testing.T) {
 	if trame_base.perf_skip("the opening's time") do return
 	body := SAMPLE_ODIN
 	path := write_file(t, "budget.odin", transmute([]u8) body)
-	app  := app_open({paths = []Open_Request {{.path}}, headless = true, size = {1100, 800}})
+	app  := test_app_open(t, {paths = []Open_Request {{.path}}, headless = true, size = {1100, 800}})
 	defer app_close(app)
 	deadline := time.monotonic_now()
 
@@ -109,26 +109,21 @@ a_second_start_opens_its_files_here :: proc(t: ^testing.T) {
 
 @(test)
 places_are_read_from_the_command_line :: proc(t: ^testing.T) {
-	c := context
-	c.allocator = context.temp_allocator // (parse_place's absolute paths: the test's alone)
-	push_context c {
-		dir   := testkit.temp_folder(t, "plume")
-		plain := fmt.temp("{}/a.txt", dir)
-		odd   := fmt.temp("{}/b:2", dir)
-		_      = os.write_entire_file(plain, transmute([]u8) string("x"))
-		_      = os.write_entire_file(odd, transmute([]u8) string("x"))
-		r     := parse_place(fmt.temp("{}:12:5", plain))
-		testing.expect_value(t, r.path, path_clean(plain))
-		testing.expect_value(t, r.line, 12)
-		testing.expect_value(t, r.col, 5)
-		r = parse_place(fmt.temp("{}:7", plain))
-		testing.expect_value(t, r.line, 7)
-		r = parse_place(odd)
-		testing.expect_value(t, r.path, path_clean(odd)) // (a file whose name ends with ":2" is that file)
-		testing.expect_value(t, r.line, 0)
-		line, col, ok := parse_line_col(":120:5")
-		testing.expect(t, ok && line == 120 && col == 5, "the palette's place")
-	}
+	dir   := testkit.temp_folder(t, "plume")
+	plain := fmt.temp("{}/a.txt", dir)
+	odd   := fmt.temp("{}/b:2", dir)
+	_      = os.write_entire_file(plain, transmute([]u8) string("x"))
+	_      = os.write_entire_file(odd, transmute([]u8) string("x"))
+	paths: [3]Open_Request
+	if !test_parse_places(t, {fmt.temp("{}:12:5", plain), fmt.temp("{}:7", plain), odd}, paths) do return
+	testing.expect_value(t, paths[0].path, path_clean(plain))
+	testing.expect_value(t, paths[0].line, 12)
+	testing.expect_value(t, paths[0].col, 5)
+	testing.expect_value(t, paths[1].line, 7)
+	testing.expect_value(t, paths[2].path, path_clean(odd)) // (a file whose name ends with ":2" is that file)
+	testing.expect_value(t, paths[2].line, 0)
+	line, col, ok := parse_line_col(":120:5")
+	testing.expect(t, ok && line == 120 && col == 5, "the palette's place")
 }
 
 // Opt-in (GUI_PERF=1): a second start's hand-over through the single instance (its socket, under a test's own name), and

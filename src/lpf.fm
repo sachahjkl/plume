@@ -82,6 +82,10 @@ Lpf_Cmd :: struct {
 }
 
 Lpf_Hover_State :: struct {
+	contracts: u32,
+	effect: wire.Hover_Effect,
+	filesystem: wire.Hover_Effect,
+	shared_trace: bool,
 	rendered:       ^markdown.Doc,
 	content_height: f32,
 	open:        bool,
@@ -211,6 +215,11 @@ Lpf_Worker_Doc :: struct {
 	lang:    string, // heap owned
 }
 
+Lpf_Command_Link :: struct {
+	command: Lpf_Cmd,
+	next: Atomic(^Lpf_Command_Link),
+}
+
 // UI-thread and shared worker state owned by App.lpf.
 Lpf_Client :: struct {
 	diagnostics:      ui.Post_Queue,
@@ -220,6 +229,7 @@ Lpf_Client :: struct {
 	show_timeline:        bool,
 	app:        ^App,
 	started:    bool,
+	start_requested: bool,
 	generation: u64,
 	catalog:    ^Lpf_Catalog,
 	controls:   Lpf_Controls,
@@ -229,12 +239,9 @@ Lpf_Client :: struct {
 	blocked_generation: Atomic(u64),
 	wanted_generation:  Atomic(u64),
 
-	// Command queue (UI thread pushes, LPF worker pops)
-	mu:     sync.Mutex,
-	cond:   sync.Cond,
-	cmds:   collections.Array(Lpf_Cmd),
+	// Each thread owns its cursor. The consumer keeps the last link as a sentinel.
+	command_head, command_tail: ^Lpf_Command_Link,
 	worker: threads.Thread,
-	worker_alive: bool,
 
 	// UI-thread interactive state
 	hover:   Lpf_Hover_State,
@@ -264,7 +271,8 @@ lpf_init :: proc(app: ^App) {
 	heap  := os.heap_allocator()
 	l     := &app.lpf
 	l.app  = app
-	l.cmds = collections.array_make(Lpf_Cmd, 16, heap)
+	l.command_head = memory.new(Lpf_Command_Link, heap) or { assert(false, "LPF command queue allocation failed"); return }
+	l.command_tail = l.command_head
 	l.symbols.items = collections.array_make(Lpf_Symbol_Entry, 16, heap)
 	l.refs.items    = collections.array_make(Lpf_Ref_Entry, 16, heap)
 }
@@ -290,9 +298,11 @@ lpf_destroy :: proc(app: ^App) {
 	lpf_refs_clear(l)
 	collections.destroy(&l.refs.items)
 
-	for cmd in collections.to_slice(&l.cmds) { lpf_cmd_free(cmd) }
-
-	collections.destroy(&l.cmds)
+	for {
+		cmd := lpf_dequeue(l) or { break }
+		lpf_cmd_free(cmd)
+	}
+	memory.free(l.command_head, heap)
 	lpf_catalog_release(l.catalog)
 	lpf_controls_destroy(&l.controls)
 	lpf_project_view_free(l.project_view)
@@ -312,6 +322,9 @@ lpf_hover_clear :: proc(l: ^Lpf_Client) {
 	if hv.name != "" { memory.free(hv.name, heap); hv.name = "" }
 	if hv.signature != "" { memory.free(hv.signature, heap); hv.signature = "" }
 	preview_free(hv.rendered, hv.doc)
+	lpf_effect_free(&hv.effect)
+	lpf_effect_free(&hv.filesystem)
+	hv.contracts = 0
 	hv.rendered, hv.doc = nil, ""
 	hv.content_height   = 0
 	if hv.def_path != "" { memory.free(hv.def_path, heap); hv.def_path = "" }
@@ -386,10 +399,19 @@ lpf_enqueue :: proc(app: ^App, cmd: Lpf_Cmd) {
 		lpf_cmd_free(cmd)
 		return
 	}
-	sync.mutex_lock(&l.mu)
-	collections.append(&l.cmds, cmd)
-	sync.cond_signal(&l.cond)
-	sync.mutex_unlock(&l.mu)
+	link := memory.new(Lpf_Command_Link, os.heap_allocator()) or { assert(false, "LPF command allocation failed"); return }
+	link.command = cmd
+	l.command_tail.next.store(link, .Release)
+	l.command_tail = link
+}
+
+lpf_dequeue :: proc(l: ^Lpf_Client) -> (Lpf_Cmd, bool) {
+	head := l.command_head
+	next := head.next.load(.Acquire)
+	if next == nil do return {}, false
+	l.command_head = next
+	memory.free(head, os.heap_allocator())
+	return next.command, true
 }
 
 lpf_wait_for_work :: proc(client: ^Lpf_Endpoint, ch: ^lpf_tr.Channel) {
@@ -426,7 +448,6 @@ lpf_start :: proc(app: ^App) {
 	t, ok := threads.thread_spawn(lpf_router_entry, l)
 	if !ok do return
 	l.worker       = t
-	l.worker_alive = true
 	l.started      = true
 	lpf_configure(app, .Discover)
 }
@@ -478,10 +499,7 @@ lpf_stop :: proc(app: ^App) {
 	l := &app.lpf
 	if !l.started do return
 	lpf_enqueue(app, Lpf_Cmd {kind = .Shutdown})
-	if l.worker_alive {
-		_ = threads.thread_join(&l.worker)
-		l.worker_alive = false
-	}
+	_ = threads.thread_join(&l.worker)
 	l.started = false
 }
 
@@ -489,11 +507,7 @@ lpf_stop :: proc(app: ^App) {
 
 lpf_doc_open :: proc(app: ^App, d: ^Doc) {
 	if d == nil || d.version == nil || d.results do return
-	if !app.lpf.started {
-		// In interactive Plume (non-headless), auto-start lazily after first frame.
-		if !app.headless && app.frames > 0 { lpf_start(app) }
-		if !app.lpf.started do return
-	}
+	if !app.lpf.started do return
 	heap      := os.heap_allocator()
 	raw_path  := d.path != "" ?d.path: d.title
 	path_c, _ := strings.clone(raw_path, heap)
@@ -762,7 +776,7 @@ lpf_remove_hints :: proc(d: ^Doc) {
 		kept    += 1
 	}
 
-	collections.resize(&d.hints, kept)
+	_ = collections.resize(&d.hints, kept)
 }
 
 lpf_on_diagnostics :: proc(raw: rawptr, _: u64) {
@@ -799,7 +813,7 @@ lpf_on_diagnostics :: proc(raw: rawptr, _: u64) {
 			action = hint
 			d.lpf_action_markers = true
 		}
-		collections.append(&d.hints, Hint {
+		_ = collections.append(&d.hints, Hint {
 				line = pos.line,
 				col  = pos.col,
 				.kind,
@@ -826,6 +840,10 @@ lpf_on_diagnostics :: proc(raw: rawptr, _: u64) {
 
 @(private = "file")
 Lpf_Hover_Post :: struct {
+	contracts: u32,
+	effect: wire.Hover_Effect,
+	filesystem: wire.Hover_Effect,
+	shared_trace: bool,
 	rendered:    ^markdown.Doc,
 	generation:  u64,
 	app:         ^App,
@@ -850,6 +868,8 @@ lpf_hover_post_free :: proc(m: ^Lpf_Hover_Post) {
 	if m.name != "" { memory.free(m.name, heap) }
 	if m.signature != "" { memory.free(m.signature, heap) }
 	preview_free(m.rendered, m.doc)
+	lpf_effect_free(&m.effect)
+	lpf_effect_free(&m.filesystem)
 	if m.def_path != "" { memory.free(m.def_path, heap) }
 	memory.free(m, heap)
 }
@@ -861,27 +881,30 @@ lpf_on_hover :: proc(raw: rawptr, _: u64) {
 	app := m.app
 	if !lpf_generation_current(app, m.generation) do return
 	d := doc_by_id(app, m.doc_id)
-	if d == nil || d.version == nil || m.rev < d.revision do return
+	if d == nil || d.version == nil || m.rev != d.revision || app.current != d.id do return
 	lpf_hover_clear(&app.lpf)
 	if !m.has_hover {
 		host.host_settle(&app.main)
 		return
 	}
-	heap     := os.heap_allocator()
 	hv       := &app.lpf.hover
+	hv.contracts, hv.effect = m.contracts, m.effect
+	m.effect = {}
+	hv.filesystem, m.filesystem = m.filesystem, {}
+	hv.shared_trace = m.shared_trace
 	hv.open   = true
 	hv.doc_id = m.doc_id
 	hv.rev    = m.rev
 	hv.anchor = m.anchor
 	hv.word_span    = m.word_span
 	hv.symbol_kind  = m.symbol_kind
-	hv.name, _      = strings.clone(m.name, heap)
-	hv.signature, _ = strings.clone(m.signature, heap)
+	hv.name, m.name = m.name, ""
+	hv.signature, m.signature = m.signature, ""
 	hv.rendered, hv.doc = m.rendered, m.doc
 	m.rendered, m.doc   = nil, ""
 	hv.has_def     = m.has_def
 	hv.def_doc_id  = m.def_doc_id
-	hv.def_path, _ = strings.clone(m.def_path, heap)
+	hv.def_path, m.def_path = m.def_path, ""
 	hv.def_start   = m.def_start
 	host.host_settle(&app.main)
 }
@@ -1087,7 +1110,7 @@ lpf_on_symbols :: proc(raw: rawptr, _: u64) {
 		name_c, _ := strings.clone(it.name, heap)
 		det_c, _  := strings.clone(it.detail, heap)
 		pos       := text.byte_to_pos(d.version, int(it.start))
-		collections.append(&sy.items, Lpf_Symbol_Entry {
+		_ = collections.append(&sy.items, Lpf_Symbol_Entry {
 				name   = name_c,
 				detail = det_c,
 				kind   = it.kind,
@@ -1156,7 +1179,7 @@ lpf_on_references :: proc(raw: rawptr, _: u64) {
 		if target_d != nil && target_d.version != nil {
 			pos = text.byte_to_pos(target_d.version, int(it.start))
 		}
-		collections.append(&rf.items, Lpf_Ref_Entry {
+		_ = collections.append(&rf.items, Lpf_Ref_Entry {
 				doc_id = it.doc_id,
 				path   = path_c,
 				.pos,
@@ -1241,6 +1264,7 @@ Lpf_Worker :: struct {
 
 	// Pending query metadata keyed by last issued req_id per query kind
 	hover_req_id: u64,
+	hover_caps: u32,
 	hover_anchor: ui.Rect,
 	hover_t0:     time.Monotonic_Instant,
 	def_req_id:   u64,
@@ -1355,7 +1379,8 @@ worker_alloc_doc :: proc(w: ^Lpf_Worker, plume_id: u32) -> ^Lpf_Worker_Doc {
 worker_send_hello_to :: proc(w: ^Lpf_Worker, sup: ^lpf_tr.Supervisor) {
 	if sup == nil || sup.channel.ctrl == nil do return
 	w.req_id += 1
-	caps     := wire.CAP_DIAGNOSTICS | wire.CAP_TOKENS | wire.CAP_HOVER | wire.CAP_DEFINITION | wire.CAP_COMPLETION | wire.CAP_SIGNATURE | wire.CAP_SYMBOLS | wire.CAP_REFERENCES | worker_action_caps(w)
+	caps     := wire.CAP_DIAGNOSTICS | wire.CAP_TOKENS | LPF_HOVER_CAPS | wire.CAP_DEFINITION | wire.CAP_COMPLETION | wire.CAP_SIGNATURE | wire.CAP_SYMBOLS | wire.CAP_REFERENCES | worker_action_caps(w)
+	w.hover_caps = 0
 	w.hello_req_id = w.req_id
 	w.hello_acked  = false
 	w.action_caps  = 0
@@ -1464,6 +1489,7 @@ worker_drain_ring_b :: proc(w: ^Lpf_Worker) {
 				if hdr.req_id == w.hello_req_id && !w.hello_acked && ack.proto_major == wire.PROTO_MAJOR {
 					w.hello_acked = true
 					w.action_caps = wire.negotiate_action_caps(worker_action_caps(w), ack.caps)
+					w.hover_caps = ack.caps & LPF_HOVER_CAPS
 					if w.action_ticket != nil && w.action_list.req_id == 0 { worker_action_list(w) }
 				}
 				buf: [96]u8
@@ -1507,7 +1533,7 @@ worker_drain_ring_b :: proc(w: ^Lpf_Worker) {
 		case .Hover_Result:
 			hov, ok := wire.decode_hover(payload)
 			d       := worker_find_doc_by_lpf(w, hdr.doc_id)
-			if ok && d != nil && hdr.req_id == w.hover_req_id {
+			if ok && d != nil && hdr.rev == d.rev && hdr.req_id == w.hover_req_id {
 				rtt := time.to_microseconds(time.monotonic_diff(w.hover_t0, time.monotonic_now()))
 				if rtt < 1 { rtt = 1 }
 				w.stats.last_hover_us = rtt
@@ -1536,6 +1562,8 @@ worker_drain_ring_b :: proc(w: ^Lpf_Worker) {
 					def_start   = hov.def_start,
 					def_path    = path_c,
 				}
+				m.contracts, m.effect, m.filesystem = lpf_hover_evidence(w, &hov)
+				m.shared_trace = lpf_shared_trace(m.contracts, &m.effect, &m.filesystem)
 				if doc_c != "" {
 					m.rendered, _ = memory.new(markdown.Doc, heap)
 					markdown.viewport_prepare(m.rendered, doc_c)
@@ -1671,7 +1699,7 @@ worker_drain_ring_b :: proc(w: ^Lpf_Worker) {
 						if !valid || decoded.stop_count > MAX_PARAMETER_STOPS do continue
 						plan = decoded
 					} else if !utf8.is_valid(ins) { continue }
-					collections.append(&m.items, Lpf_Comp_Item {kind = r.kind, score = r.score, label = lbl, detail = det, .plan})
+					_ = collections.append(&m.items, Lpf_Comp_Item {kind = r.kind, score = r.score, label = lbl, detail = det, .plan})
 				}
 
 				if !ui.post(&w.client.app.main.state, lpf_on_completions, m) { lpf_comp_post_free(m) }
@@ -1979,7 +2007,7 @@ lpf_worker_entry :: proc "contextless" (raw: rawptr) {
 			sync.cond_wait(&client.cond, &client.mu)
 		}
 
-		for c in collections.to_slice(&client.cmds) { collections.append(&pending, c) }
+		for c in collections.to_slice(&client.cmds) { _ = collections.append(&pending, c) }
 
 		collections.clear(&client.cmds)
 		sync.mutex_unlock(&client.mu)

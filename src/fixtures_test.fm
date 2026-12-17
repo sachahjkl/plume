@@ -1,0 +1,68 @@
+#module plume
+
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:testing"
+trame_base :: #import "trame:base"
+process :: #import "trame:process"
+#import "trame:testkit"
+
+run_fixture_worker :: proc(t: ^testing.T, work: proc(data: rawptr), data: rawptr, loc := #caller_location) -> bool {
+	before := trame_base.blocking_count_here()
+	ok := testkit.run_worker(t, work, data)
+	unchanged := testing.expect_value(t, trame_base.blocking_count_here(), before, loc = loc)
+	return ok && unchanged
+}
+
+// Paths survive the worker's temporary allocator and the temporary allocator resets during frames.
+test_parse_places :: proc(t: ^testing.T, places: []string, requests: []Open_Request, dir := "") -> bool {
+	Job :: struct {
+		places: []string,
+		requests: []Open_Request,
+		dir: string,
+		entered: bool,
+		restore_error: os.Error,
+	}
+	job := Job {.places, .requests, .dir}
+	ok := run_fixture_worker(t, proc(data: rawptr) {
+		j := (^Job)(data)
+		cwd: string
+		if j.dir != "" {
+			// The relative-path tests run before the window opens. The cwd belongs to the whole process.
+			previous, err := os.working_directory(context.temp_allocator)
+			if err != .None || os.change_directory(j.dir) != .None do return
+			cwd = previous
+			j.entered = true
+		}
+		defer { if j.entered { j.restore_error = os.change_directory(cwd) } }
+		c := context
+		c.allocator = os.heap_allocator()
+		push_context c {
+			for place, i in j.places { j.requests[i] = parse_place(place) }
+		}
+	}, &job)
+	heap := os.heap_allocator()
+	for request in requests {
+		if request.path == "" do continue
+		box, _ := memory.new_clone(request.path, heap)
+		testing.cleanup(t, proc(data: rawptr) {
+			path := (^string)(data)
+			heap := os.heap_allocator()
+			memory.free(path^, heap)
+			memory.free(path, heap)
+		}, box)
+	}
+	if !ok do return false
+	if dir == "" do return true
+	if !testing.expect(t, job.entered, "enter the fixture directory") do return false
+	return testing.expect_value(t, job.restore_error, os.Error.None)
+}
+
+fixture_git :: proc(dir: string, args: ..string) -> bool {
+	cmd := collections.array_make(string, 8, context.temp_allocator)
+	_ = collections.append_slice(&cmd, []string {"git", "-C", dir})
+	_ = collections.append_slice(&cmd, args)
+	ran := process.run(collections.to_slice(&cmd), {}, context.temp_allocator)
+	return ran.started && ran.code == 0
+}

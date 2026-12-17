@@ -135,11 +135,11 @@ app_quit :: proc() -> bool { return instance.quit({ name = app_instance_name() }
 
 app_message_make :: proc(token: string, paths: []Open_Request, setup_asked: bool) -> string {
 	b := strings.builder_make(0, context.temp_allocator)
-	if token != "" { strings.builder_write_string(&b, APP_MESSAGE_TOKEN); strings.builder_write_string(&b, token); strings.builder_write_byte(&b, '\n') }
-	if setup_asked { strings.builder_write_string(&b, APP_MESSAGE_SETUP); strings.builder_write_byte(&b, '\n') }
+	if token != "" { _, _ = strings.builder_write_string(&b, APP_MESSAGE_TOKEN); _, _ = strings.builder_write_string(&b, token); _ = strings.builder_write_byte(&b, '\n') }
+	if setup_asked { _, _ = strings.builder_write_string(&b, APP_MESSAGE_SETUP); _ = strings.builder_write_byte(&b, '\n') }
 
 	for p in paths {
-		fmt.write(&b, "{}\t{}\t{}\t{}\n", p.path, p.line, p.col, p.directory ?1: 0)
+		_, _ = fmt.write(&b, "{}\t{}\t{}\t{}\n", p.path, p.line, p.col, p.directory ?1: 0)
 	}
 
 	return strings.to_string(&b)
@@ -161,7 +161,7 @@ app_message_read :: proc(text: string, allocator: Allocator = context.temp_alloc
 				r.col, _    = strconv.parse_int(parts[2])
 				r.directory = parts[3] == "1"
 			}
-			collections.append(&out, r)
+			_ = collections.append(&out, r)
 		}
 	}
 

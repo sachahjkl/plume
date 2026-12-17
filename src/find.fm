@@ -114,9 +114,9 @@ find_refresh :: proc(app: ^App, d: ^Doc) {
 	}
 	j.stop, _ = memory.new(Atomic(bool), heap)
 	f.stop    = j.stop
-	if f.in_selection { collections.append_slice(&j.scope, collections.to_slice(&f.scope)) }
+	if f.in_selection { _ = collections.append_slice(&j.scope, collections.to_slice(&f.scope)) }
 	d.find.busy = true
-	if !tasks.add(&app.bg, find_run, j, { urgent = true }) {
+	if !tasks.submit(&app.bg, find_run, j, { urgent = true }) {
 		f.stop = nil
 		find_result_clear(&d.find)
 		find_job_free(j)
@@ -169,7 +169,7 @@ find_run :: proc(data: rawptr) {
 				if inside { rs[kept] = r; kept += 1 }
 			}
 
-			collections.resize(&j.ranges, kept)
+			_ = collections.resize(&j.ranges, kept)
 		}
 	}
 	if !ui.post(&j.app.main.state, find_done, j) { find_job_free(j) }
@@ -258,7 +258,7 @@ find_select :: proc(_: ^App, d: ^Doc, i: int) {
 	r.current = i
 	m        := r.ranges.data[i]
 	collections.clear(&d.sels)
-	collections.append(&d.sels, Sel {anchor = m.from, head = m.to, cells = -1})
+	_ = collections.append(&d.sels, Sel {anchor = m.from, head = m.to, cells = -1})
 	d.primary = 0
 	d.go_to   = m.from
 	d.center  = true
@@ -301,8 +301,8 @@ find_replace_all :: proc(app: ^App) {
 		options = {needle = needle_c, regex = f.regex, match_case = f.match_case, whole_word = f.whole_word},
 		ranges  = collections.array_make(text.Range, d.find.ranges.count, heap),
 	}
-	collections.append_slice(&j.ranges, collections.to_slice(&d.find.ranges))
-	if !tasks.add(&app.bg, replace_run, j, { urgent = true }) { replace_job_free(j) }
+	_ = collections.append_slice(&j.ranges, collections.to_slice(&d.find.ranges))
+	if !tasks.submit(&app.bg, replace_run, j, { urgent = true }) { replace_job_free(j) }
 }
 
 Replace_Job :: struct {
@@ -512,7 +512,7 @@ scope_take :: proc(app: ^App, d: ^Doc) {
 	collections.clear(&f.scope)
 	if !f.in_selection do return
 
-	for s in collections.to_slice(&d.sels) { if !sel_empty(s) { collections.append(&f.scope, text.Range { sel_lo(s), sel_hi(s) }) } }
+	for s in collections.to_slice(&d.sels) { if !sel_empty(s) { _ = collections.append(&f.scope, text.Range { sel_lo(s), sel_hi(s) }) } }
 
 	if f.scope.count == 0 { f.in_selection = false }
 }

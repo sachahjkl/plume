@@ -682,6 +682,105 @@ fr Point d’entrée du projet : {}
 en Choose an open file with a language provider in the current folder.
 fr Choisissez un fichier ouvert du dossier courant avec un fournisseur de langage.
 
+en The hover search reached its limit.
+fr L’analyse au survol a atteint sa limite de recherche.
+
+en The function body is unavailable.
+fr Le corps de la fonction est indisponible.
+
+en The search stopped at generated code.
+fr L’analyse s’arrête dans du code généré.
+
+en The search stopped at expanded code.
+fr L’analyse s’arrête dans du code développé.
+
+en The target of an indirect call is unknown.
+fr La cible d’un appel indirect est inconnue.
+
+en The search does not cover implicit calls.
+fr L’analyse ne couvre pas les appels implicites.
+
+en The source location is unavailable.
+fr L’emplacement du code source est inconnu.
+
+en The call path exceeded the reply limit.
+fr La chaîne d’appels dépasse la taille maximale de la réponse.
+
+en The provider has not checked this code.
+fr Le fournisseur n’a pas vérifié ce code.
+
+en The provider could not establish a call path.
+fr Le fournisseur n’a pas pu établir la chaîne d’appels.
+
+en Call
+fr Appel
+
+en Declaration
+fr Déclaration
+
+en Default argument
+fr Argument par défaut
+
+en Binding
+fr Liaison
+
+en Indirect call
+fr Appel indirect
+
+en Implicit call
+fr Appel implicite
+
+en Line {}
+fr Ligne {}
+
+en Declared blocking
+fr Fonction déclarée bloquante
+
+en Call path to a blocking function
+fr Chaîne d’appels bloquante
+
+en Blocking forbidden
+fr Blocage interdit
+
+en No blocking calls
+fr Aucun appel bloquant
+
+en Blocking undetermined
+fr Risque de blocage indéterminé
+
+en Declared file access
+fr Accès aux fichiers déclaré
+
+en Call path to file access
+fr Appels avec accès aux fichiers
+
+en Call path to a blocking file operation
+fr Appels avec accès bloquant aux fichiers
+
+en Blocking and file access undetermined
+fr Blocage et accès aux fichiers indéterminés
+
+en File access forbidden
+fr Accès aux fichiers interdit
+
+en No file access
+fr Aucun accès aux fichiers
+
+en File access undetermined
+fr Accès aux fichiers indéterminé
+
+en Provides active state
+fr Fournit un état actif
+
+en Requires active state
+fr Exige un état actif
+
+en Allocates memory
+fr Alloue de la mémoire
+
+en Allocation forbidden
+fr Allocation interdite
+
 en Native packs stopped. Plume is using built-in checks.
 fr Plume a arrêté les packs natifs et utilise les contrôles intégrés.
 

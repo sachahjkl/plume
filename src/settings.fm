@@ -137,7 +137,7 @@ prefs_open :: proc(p: ^config.Prefs, args: []string, read_file: bool = true, des
 	file_problems: collections.Array(string)
 	if read_file { _, file_problems = config.load_file(p, prefs_file(), .User) }
 	_, problems = config.apply_args(p, args, context.temp_allocator)
-	collections.append_slice(&problems, collections.to_slice(&file_problems))
+	_ = collections.append_slice(&problems, collections.to_slice(&file_problems))
 	return
 }
 
@@ -160,7 +160,7 @@ prefs_read :: proc(p: ^config.Prefs, allocator: Allocator = context.allocator) -
 	ruler_parts, _ := strings.split(config.string_of(p, RULERS_PREF), ",", context.temp_allocator)
 
 	for part in ruler_parts {
-		if n := ruler_column(part); n > 0 { collections.append(&e.rulers, n) }
+		if n := ruler_column(part); n > 0 { _ = collections.append(&e.rulers, n) }
 	}
 
 	e.wrap = Wrap_Mode(choice_index(config.string_of(p, "editor.wrap"), WRAP_CHOICES))

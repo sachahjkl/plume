@@ -1,0 +1,205 @@
+#module plume
+
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+wire :: #import "std:devenv/lpf/wire"
+i18n :: #import "trame:i18n"
+session :: #import "trame:testkit/session"
+text :: #import "text"
+
+@(test)
+lpf_hover_effects :: proc(t: ^testing.T) {
+	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" do return
+
+	source := `#module facture
+#import "std:os"
+
+// Lit le contenu de la facture depuis le disque.
+@(blocking, filesystem)
+lire_facture :: proc(chemin: string) -> ([]u8, os.Error) {
+    return os.read_entire_file(chemin, context.allocator)
+}
+
+ouvrir_facture :: proc(chemin: string) -> ([]u8, os.Error) {
+    return lire_facture(chemin)
+}
+
+// Charge la facture avant de calculer le total.
+charger_facture :: proc(chemin: string) -> ([]u8, os.Error) {
+    return ouvrir_facture(chemin)
+}
+
+@(nonblocking, no_filesystem)
+total :: proc(prix, quantite: int) -> int {
+    return prix * quantite
+}
+
+afficher :: proc() {
+    _, err := charger_facture("facture.txt")
+    if err != .None { return }
+    _ = total(1250, 3)
+}
+
+appliquer :: proc(operation: proc() -> int) -> int {
+    return operation()
+}
+
+lecture :: proc(chemin: string) -> ([]u8, os.Error) {
+    lecteur := lire_facture
+    return lecteur(chemin)
+}
+`
+	path := write_file(t, "facture.fm", transmute([]u8) source)
+	previous := i18n.current()
+	french, _ := i18n.load("fr", PROGRAM_CATALOGUES, allocator = os.heap_allocator())
+	i18n.use(french)
+	defer i18n.use(previous)
+	s, app := start(t, []Open_Request {{.path}}, {1000, 740}, {"--pref", "appearance.mode=dark", "--pref", "editor.font_size=16"})
+	session.wait_until(s, app, doc_ready, "load facture.fm")
+	focus_editor(app)
+	lpf_start(app)
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+		return lpf_current_stats(app).state == .Ready
+	}, "connect to Formula")
+	d := current_doc(app)
+	for pos, index in ([]text.Pos {{10, 14}, {24, 19}, {6, 18}, {26, 10}, {29, 4}, {33, 3}, {10, 14}, {24, 19}}) {
+		lpf_hover_clear(&app.lpf)
+		if index == 6 {
+			edits := [1]text.Edit {{{26, 4}, {26, 4}, "erreur()\n    "}}
+			if !testing.expect(t, doc_apply_and_notify(app, d, edits, .Insert), "insert an unrelated semantic error") { return }
+			session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+				return current_doc(app).hints.count > 0
+			}, "the provider reports the unrelated diagnostic")
+		}
+		doc_caret(d, pos)
+		app.follow_caret = true
+		session.wait_idle(s)
+		lpf_show_hover_at_caret(app, d)
+		session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+			return app.lpf.hover.open
+		}, "receive the hover for this function")
+		hv := &app.lpf.hover
+		session.wait_box(s, "hov_sig")
+		session.wait_idle(s)
+		session.save_png(s, ([]string {"declaration.png", "calls.png", "library.png", "contract.png", "indirect.png", "binding.png",
+			"declaration-after-error.png", "unchecked.png"})[index])
+		testing.expect(t, !strings.contains(hv.doc, "blocking"), "compiler evidence is separate from prose")
+		switch index {
+		case 0, 6:
+			testing.expect_value(t, hv.name, "lire_facture")
+			testing.expect(t, strings.contains(hv.doc, "depuis le disque"), "preserve the author's documentation")
+			testing.expect_value(t, hv.effect.status, wire.Hover_Effect_Status.Declared)
+			testing.expect_value(t, hv.filesystem.status, wire.Hover_Effect_Status.Declared)
+			testing.expect(t, hv.contracts & wire.CONTRACT_FILESYSTEM != 0, "keep the file access declaration")
+			testing.expect(t, session.find(s, "filesystem_step_0") == nil, "the heading already names the declaration")
+		case 1:
+			testing.expect_value(t, hv.name, "charger_facture")
+			testing.expect_value(t, hv.effect.status, wire.Hover_Effect_Status.Path)
+			testing.expect_value(t, hv.filesystem.status, wire.Hover_Effect_Status.Path)
+			testing.expect(t, session.find(s, "filesystem_step_0") == nil, "show the common path only once")
+			if !testing.expect(t, hv.effect.step_count >= 3, "both calls and their declaration") { return }
+			session.click(s, "effect_step_1")
+			testing.expect_value(t, doc_primary(d).head.line, 10)
+		case 2:
+			testing.expect_value(t, hv.name, "read_entire_file")
+			testing.expect_value(t, hv.effect.kind, wire.Hover_Effect_Kind.Blocking)
+			if hv.effect.status == .Unknown { testing.expect(t, hv.effect.gap != .None, "explain the missing proof") }
+		case 3:
+			testing.expect_value(t, hv.name, "total")
+			testing.expect(t, hv.contracts & wire.CONTRACT_NONBLOCKING != 0, "show the explicit nonblocking contract")
+			testing.expect(t, hv.contracts & wire.CONTRACT_NO_FILESYSTEM != 0, "show the file access restriction")
+		case 4:
+			testing.expect_value(t, hv.effect.gap, wire.Hover_Effect_Gap.Indirect_Call)
+			session.click(s, "effect_step_0")
+			testing.expect_value(t, doc_primary(d).head.line, 30)
+		case 5:
+			if !testing.expect(t, hv.effect.step_count >= 3, "the reader binding is visible") { return }
+			testing.expect_value(t, hv.effect.steps[1].role, wire.Hover_Effect_Role.Binding)
+			testing.expect(t, strings.contains(hv.effect.steps[1].name, "lecteur"), "show the local binding")
+		case 7:
+			testing.expect_value(t, hv.effect.status, wire.Hover_Effect_Status.Unknown)
+			testing.expect_value(t, hv.effect.gap, wire.Hover_Effect_Gap.Unchecked)
+			testing.expect_value(t, hv.effect.step_count, u32(0))
+			testing.expect_value(t, hv.filesystem.gap, wire.Hover_Effect_Gap.Unchecked)
+			testing.expect_value(t, hv.filesystem.step_count, u32(0))
+			testing.expect(t, session.find(s, "effect_step_0") == nil, "never reuse a path from the previous revision")
+		}
+	}
+}
+
+@(test)
+lpf_hover_effects_narrow :: proc(t: ^testing.T) {
+	if os.get_env("PLUME_LPF_TEST", context.temp_allocator) != "1" do return
+	source := `#module facture
+
+@(blocking)
+charger :: proc() -> int { return 7 }
+
+montant :: proc(prix: int = charger()) -> int {
+    return prix
+}
+
+// Calcule le total à partir des prix du catalogue.
+calculer :: proc() -> int {
+    verifier(); return montant()
+}
+
+afficher :: proc() {
+    _ = calculer()
+}
+
+@(filesystem)
+verifier :: proc() {}
+`
+	path := write_file(t, "catalogue.fm", transmute([]u8) source)
+	previous := i18n.current()
+	french, _ := i18n.load("fr", PROGRAM_CATALOGUES, allocator = os.heap_allocator())
+	i18n.use(french)
+	defer i18n.use(previous)
+	s, app := start(t, []Open_Request {{.path}}, {438, 440}, {"--pref", "appearance.mode=light", "--pref", "editor.scheme=harbour"})
+	session.wait_until(s, app, doc_ready, "load catalogue.fm")
+	focus_editor(app)
+	lpf_start(app)
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+		return lpf_current_stats(app).state == .Ready
+	}, "connect to Formula")
+	d := current_doc(app)
+	doc_caret(d, {15, 10})
+	session.wait_idle(s)
+	lpf_show_hover_at_caret(app, d)
+	session.wait_box(s, "effect_step_0")
+	session.wait_idle(s)
+	hv := &app.lpf.hover
+	session.save_png(s, "default.png")
+	testing.expect_value(t, hv.effect.status, wire.Hover_Effect_Status.Path)
+	testing.expect_value(t, hv.effect.steps[0].role, wire.Hover_Effect_Role.Selection)
+	panel := session.get(s, "lpf_hover_card")
+	testing.expect(t, panel.rect.min.x > 0 && panel.rect.max.x < 438, "keep a margin on both sides")
+	testing.expect(t, panel.rect.min.y >= 0 && panel.rect.max.y <= 440, "the trace and footer fit in a short window")
+	testing.expect(t, session.get(s, "lpf_hov_goto").rect.max.y <= 440, "the definition action remains reachable")
+	testing.expect_value(t, hv.filesystem.status, wire.Hover_Effect_Status.Path)
+	if !testing.expect(t, session.find(s, "filesystem_step_1") != nil, "show the separate file declaration") { return }
+	session.click(s, "filesystem_step_1")
+	testing.expect_value(t, doc_primary(d).head.line, 19)
+}
+
+@(test)
+lpf_hover_effects_legacy :: proc(t: ^testing.T) {
+	worker := Lpf_Worker {hover_caps = wire.CAP_HOVER | wire.CAP_HOVER_EFFECTS}
+	hover := wire.Decoded_Hover {
+		has_hover = true, contracts = wire.CONTRACT_NONBLOCKING,
+		effect = {kind = .Blocking, status = .Absent},
+	}
+	flags, blocking, files := lpf_hover_evidence(&worker, &hover)
+	testing.expect_value(t, flags, wire.CONTRACT_NONBLOCKING)
+	testing.expect_value(t, blocking.status, wire.Hover_Effect_Status.Absent)
+	testing.expect_value(t, files.kind, wire.Hover_Effect_Kind.None)
+
+	// A provider cannot opt in by sending unsolicited fields.
+	hover.contracts |= wire.CONTRACT_FILESYSTEM
+	hover.filesystem = {kind = .Filesystem, status = .Declared}
+	flags, _, files = lpf_hover_evidence(&worker, &hover)
+	testing.expect_value(t, flags, wire.CONTRACT_NONBLOCKING)
+	testing.expect_value(t, files.kind, wire.Hover_Effect_Kind.None)
+}

@@ -1,8 +1,7 @@
 #module plume
 
 // The program's state: the window, its settings, the documents, the panels, the workers. Everything here belongs to the
-// interface's thread; the workers' answers arrive through ui.post. Reading the preferences and the themes file at the
-// start is the one exception to "no file on this thread": they size and style the window before it is shown. The file
+// interface's thread after startup; the workers' answers arrive through ui.post. The file
 // asked on the command line and the session are read by workers from the start, while the window opens
 // (src/md/features/opening.md).
 
@@ -147,6 +146,8 @@ App :: struct {
 	session:      Session,
 	editor_key:   ui.Key, // the text box of the document built last
 	editor_doc:   u32,
+	editor_mono:  Editor_Mono,
+	after_empty_frame: bool,
 	row_pictures: []Row_Picture,
 	status_lang_key:   ui.Key, // status bar buttons that anchor the scoped document pickers
 	status_enc_key:    ui.Key,
@@ -159,6 +160,7 @@ App :: struct {
 	column_from:   text.Pos,
 	clipboard:     string, // what plume copied last (the tests read it; owned)
 	saving:        int, // saves under way
+	loads_pending: bool,
 	after_save:    After_Save,
 	after_doc:     u32,
 	closing:       u32, // the document whose close waits for an answer (0: none)
@@ -228,14 +230,50 @@ Open_Request :: struct {
 	directory: bool,
 }
 
+App_Startup :: struct {
+	app: ^App,
+	options: App_Options,
+}
+
+// The stores' writers borrow their addresses. Never copy them when handing the app to the host.
+app_startup :: proc(data: rawptr) {
+	job := (^App_Startup)(data)
+	heap := os.heap_allocator()
+	c := context
+	c.allocator = heap
+	context = c
+	app := memory.new(App, heap) or { return }
+	job.app = app
+	o := job.options
+	app.headless = o.headless
+	app.started = time.monotonic_now()
+	app.exe, _ = strings.clone(process.executable_path(), heap)
+	problems := prefs_open(&app.prefs, o.pref_args, read_file = !o.headless)
+	for p in collections.to_slice(&problems) { log.warnf("plume: {}", p) }
+	collections.destroy(&problems)
+	app.settings = prefs_read(&app.prefs)
+	app.session.dir, _ = strings.clone(o.session_dir, heap)
+	if !o.headless {
+		if app.session.dir == "" { app.session.dir = state_path("session", heap) }
+		app.prefs_path = prefs_file(heap)
+	}
+	memory_open(app, o.headless ?o.zoom_path: state_path("zoom.txt"))
+	ui.views_init(&app.views, o.headless ? {}: {path = state_path("views.txt")}, heap)
+}
+
 app_open :: proc(o: App_Options) -> ^App {
+	startup := App_Startup {options = o}
+	if !tasks.run_startup(app_startup, &startup) do return nil
+	return app_open_host(startup)
+}
+
+app_open_host :: proc(startup: App_Startup) -> ^App {
+	app, o := startup.app, startup.options
+	if app == nil do return nil
 	heap := os.heap_allocator()
 	c    := context
 	c.allocator = heap
 	push_context c {
-		app, _      := memory.new(App, heap)
-		app.headless = o.headless
-		app.started  = time.monotonic_now()
 		app.next_id  = DOC_FIRST_ID
 		app.opened   = collections.array_make(string, 0, heap)
 		app.docs     = collections.array_make(^Doc, 0, heap)
@@ -243,33 +281,24 @@ app_open :: proc(o: App_Options) -> ^App {
 		app.document_windows = collections.array_make(^Document_Window, 0, heap)
 		app.closed    = collections.array_make(Open_Request, 0, heap)
 		app.docs_gone = collections.array_make(^Doc, 0, heap)
-		app.exe, _    = strings.clone(process.executable_path(), heap)
 		lpf_init(app)
 		crash_bar.init(&app.crash_bar, o.last_crash)
 		// the workers first: the files asked are read while the window opens
-		tasks.start(&app.io, {threads = 2})
-		tasks.start(&app.bg, {threads = 2})
-		tasks.start(&app.pool, {threads = 1, grow = 2})
-		problems := prefs_open(&app.prefs, o.pref_args, read_file = !o.headless)
-
-		for p in collections.to_slice(&problems) { log.warnf("plume: {}", p) }
-
-		collections.destroy(&problems)
-		app.settings = prefs_read(&app.prefs)
+		tasks.start(&app.io, {threads = 2, submission_capacity = 256})
+		tasks.start(&app.bg, {threads = 2, submission_capacity = 256})
+		tasks.start(&app.pool, {threads = 1, grow = 2, submission_capacity = 64})
+		app.session.run = i64(time.instant_to_unix_nanoseconds(time.instant_now()))
 		phase(app, .Settings)
 		ui.dock_init(&app.dock)
 		folder := open_batch_files(app, o.paths)
-		app.session.dir, _ = strings.clone(o.session_dir, heap)
 		if app.docs.count == 0 && app.settings.restore && (!o.headless || o.session_dir != "") { session_read_ask(app) }
 
 		if !o.headless {
 			prefs_page.language_start(&app.prefs, PROGRAM_CATALOGUES)
-			app.prefs_path = prefs_file(heap)
 			config.user_writer_start(&app.prefs_writer, &app.prefs, app.prefs_path)
 		}
 		prefs_page.themes_file_init(&app.themes_file, o.headless ?"": themes_file(), themes())
 		prefs_page.install_init(&app.install, &app.prefs, setup_options(), &app.announcer)
-		memory_open(app, o.headless ?o.zoom_path: state_path("zoom.txt"))
 		if !o.headless { platform.set_app_id(APP_NAME) }
 		size := o.size != {}?o.size: app.settings.size
 		if !host.host_open(&app.main, &app.shared, {
@@ -280,6 +309,8 @@ app_open :: proc(o: App_Options) -> ^App {
 			tasks.stop(&app.io)
 			tasks.stop(&app.bg)
 			tasks.stop(&app.pool)
+			lpf_destroy(app)
+			ui.views_destroy(&app.views)
 			app_free(app)
 			return nil
 		}
@@ -292,7 +323,6 @@ app_open :: proc(o: App_Options) -> ^App {
 		if !o.headless {
 			if path := config.string_of(&app.prefs, prefs_page.EMOJI_FONT_PREF); path != "" { font.set_emoji_source(&app.shared.fonts, path) }
 		}
-		ui.views_init(&app.views, o.headless ? {}: {path = state_path("views.txt")})
 		ui.set_views(&h.state, &app.views)
 		ui.views_set_windows(&app.views, host.view_windows(h.shared))
 		app.tab_out.renderer = &app.shared.r
@@ -308,6 +338,11 @@ app_open :: proc(o: App_Options) -> ^App {
 		// person's family, when the settings name one, is loaded on a chore and replaces it)
 		mono, _ := font.load_embedded(&app.shared.fonts, font.FALLBACK_MONO_DATA)
 		prefs_page.standard_watch(&app.standard, &app.prefs, &h.state, {renderer = &app.shared.r, fonts = &app.shared.fonts, partial_redraw = &h.partial_redraw, pacer = &h.pacer, keymap = &app.keymap, faces = {.Interface = 0, .Mono = mono, .Prose = 0}})
+		app.editor_mono.face = editor_mono_face(&app.shared.fonts, &h.state, app.shared.font)
+		app.editor_mono.cell_em = font.text_width(&app.shared.fonts, app.editor_mono.face, 1, "0")
+		app.editor_mono.base = ui.state_text_face(&h.state, .Mono)
+		mono_features, _ := ui.text_features(&h.state, .Mono)
+		app.editor_mono.features, _ = strings.clone(mono_features, heap)
 		phase(app, .Watch)
 		h.state.icon_font = ui.lucide_icons()
 		ui.set_logo(&h.state, {ICON_PNGS[0].png, ICON_PNGS[1].png, ICON_PNGS[2].png, ICON_PNGS[3].png, ICON_PNGS[4].png})
@@ -355,6 +390,8 @@ app_after_first_frame :: proc(app: ^App) {
 // One turn of the program's loop after the wait.
 app_step :: proc(app: ^App) {
 	docs_gone_free(app)
+	load_retry(app)
+	editor_mono_prepare(app)
 	if app.updates.updater != nil { app_updates_follow(app) }
 	if !app.headless {
 		prefs_page.placement_track(&app.placement, &app.prefs, app.main.win, ui.now_ms())
@@ -369,6 +406,15 @@ app_step :: proc(app: ^App) {
 	if app.phases[.First_Frame] == 0 { phase(app, .First_Frame) }
 	go_to_file_follow(app)
 	shells_follow(app)
+	doc_watch_submit(app)
+	if app.lpf.start_requested {
+		app.lpf.start_requested = false
+		lpf_start(app)
+	}
+	if app.after_empty_frame {
+		app.after_empty_frame = false
+		app_after_first_frame(app)
+	}
 	// (the first frame that drew a file's text, drawn and shown: the opening's number)
 	if app.text_built && app.first_text_frame == 0 {
 		app.first_text_frame = time.monotonic_since(app.started)
@@ -409,9 +455,9 @@ app_close :: proc(app: ^App) {
 		lpf_action_transaction_cancel(app)
 		ui.post_close(&app.main.state)
 		lpf_destroy(app)
-		doc_watch_stop(app)
 		workspace_watch_stop(app)
 		tasks.stop(&app.io)
+		doc_watch_stop(app)
 		lpf_action_transaction_close_restore(app)
 		tasks.stop(&app.bg)
 		lpf_action_transaction_close_finish(app)
@@ -447,6 +493,7 @@ app_close :: proc(app: ^App) {
 @(private = "file")
 app_free :: proc(app: ^App) {
 	heap := os.heap_allocator()
+	memory.free(app.editor_mono.features, heap)
 	// (the peek first: closing it reaches its document)
 	git_preview_close(app)
 
@@ -588,25 +635,25 @@ path_clean :: proc(p: string, allocator: Allocator = context.temp_allocator) -> 
 			if parts.count > 0 && collections.to_slice(&parts)[parts.count - 1] != ".." {
 				_, _ = collections.pop(&parts)
 			} else if !rooted {
-				collections.append(&parts, seg)
+				_ = collections.append(&parts, seg)
 			}
 		} else {
-			collections.append(&parts, seg)
+			_ = collections.append(&parts, seg)
 		}
 		i = j + 1
 	}
 
 	b := strings.builder_make(0, allocator)
-	strings.builder_write_string(&b, prefix)
-	if rooted && prefix != "\\\\" { strings.builder_write_byte(&b, sep) }
+	_, _ = strings.builder_write_string(&b, prefix)
+	if rooted && prefix != "\\\\" { _ = strings.builder_write_byte(&b, sep) }
 	sl := collections.to_slice(&parts)
 
 	for seg, k in sl {
-		if k > 0 { strings.builder_write_byte(&b, sep) }
-		strings.builder_write_string(&b, seg)
+		if k > 0 { _ = strings.builder_write_byte(&b, sep) }
+		_, _ = strings.builder_write_string(&b, seg)
 	}
 
-	if len(strings.to_string(&b)) == 0 { strings.builder_write_byte(&b, '.') }
+	if len(strings.to_string(&b)) == 0 { _ = strings.builder_write_byte(&b, '.') }
 	return strings.to_string(&b)
 }
 
@@ -635,7 +682,7 @@ doc_new :: proc(app: ^App, path: string) -> ^Doc {
 	d.view.hover_mark = -1
 	d.view.peek_at    = -1
 	d.marks.line      = -1
-	collections.append(&app.docs, d)
+	_ = collections.append(&app.docs, d)
 	target := app.current != 0 && ui.dock_has(&app.dock, app.current) ?ui.dock_with(&app.dock, app.current): ui.dock_with(&app.dock, 0)
 	ui.dock_add(&app.dock, d.id, target)
 	ui.dock_activate(&app.dock, d.id)
@@ -679,7 +726,7 @@ open_request :: proc(app: ^App, r: Open_Request) {
 // The caret at a line and column: now when the text is there, else when it comes (load_done keeps the selections).
 pending_caret :: proc(d: ^Doc, line, col: int) {
 	collections.clear(&d.sels)
-	collections.append(&d.sels, Sel {anchor = {line, col}, head = {line, col}, cells = -1})
+	_ = collections.append(&d.sels, Sel {anchor = {line, col}, head = {line, col}, cells = -1})
 	d.primary = 0
 	if d.version != nil { doc_caret(d, { line, col }) }
 }
@@ -765,9 +812,9 @@ doc_remove :: proc(app: ^App, d: ^Doc) {
 		}
 		head         := doc_primary(d).head
 		path_copy, _ := strings.clone(d.path, heap)
-		collections.append(&app.closed, Open_Request {path = path_copy, line = head.line + 1, col = head.col + 1})
+		_ = collections.append(&app.closed, Open_Request {path = path_copy, line = head.line + 1, col = head.col + 1})
 	}
-	collections.append(&app.docs_gone, d)
+	_ = collections.append(&app.docs_gone, d)
 	doc_titles(app)
 	doc_watch_follow(app)
 	session_dirty(app)
@@ -814,8 +861,8 @@ app_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
 			if e.char == 'ù' && e.mods == { .Ctrl } && !e.super && !e.repeat {
 				if _, bound := collections.get(&app.keymap.bindings, ACTIONS[.Toggle_Terminal].id); !bound {
 					// Layout characters have no release event. Complete the chord here.
-					collections.append(&kept, platform.Event {kind = .Key_Press, key = .Grave, mods = e.mods})
-					collections.append(&kept, platform.Event {kind = .Key_Release, key = .Grave, mods = e.mods})
+					_ = collections.append(&kept, platform.Event {kind = .Key_Press, key = .Grave, mods = e.mods})
+					_ = collections.append(&kept, platform.Event {kind = .Key_Release, key = .Grave, mods = e.mods})
 					continue
 				}
 			}
@@ -835,7 +882,7 @@ app_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
 		case .Activate:
 			if !h.win.active && app.settings.autosave == .Focus { autosave_all(app) }
 		}
-		collections.append(&kept, e)
+		_ = collections.append(&kept, e)
 	}
 
 	return shells_input(app, &h.state, collections.to_slice(&kept))
@@ -892,8 +939,8 @@ path_join :: proc(parts: []string, allocator: Allocator = context.temp_allocator
 
 	for p in parts {
 		if p == "" do continue
-		if len(strings.to_string(&b)) > 0 { strings.builder_write_byte(&b, sep) }
-		strings.builder_write_string(&b, p)
+		if len(strings.to_string(&b)) > 0 { _ = strings.builder_write_byte(&b, sep) }
+		_, _ = strings.builder_write_string(&b, p)
 	}
 
 	return path_clean(strings.to_string(&b), allocator)

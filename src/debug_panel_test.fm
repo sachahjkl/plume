@@ -54,7 +54,7 @@ the_debug_panels_read_and_act :: proc(t: ^testing.T) {
 	testing.expect(t, doc_edited(d), "a new ending is an edit")
 	testing.expect_value(t, debug.press(&app.main.state, PANEL_DOCUMENT + "/Save"), "")
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return !doc_edited(current_doc(app)) }, "saved")
-	data, _ := test_read_file(path, context.temp_allocator)
+	data, _ := test_read_file(t, path, context.temp_allocator)
 	testing.expect(t, strings.contains(string(data), "\r\n"), "written with CRLF")
 	testing.expect_value(t, debug.press(&app.main.state, PANEL_DOCUMENT + "/Simulate an unreadable file"), "")
 	testing.expect_value(t, d.state, Doc_State.Failed)

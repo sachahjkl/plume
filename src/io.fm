@@ -48,15 +48,36 @@ Load :: struct {
 
 // The document's file asked of a worker.
 load_ask :: proc(app: ^App, d: ^Doc) {
+	d.opened_ms = ui.now_ms()
+	load_submit(app, d)
+}
+
+@(private = "file")
+load_submit :: proc(app: ^App, d: ^Doc) {
+	d.load_pending = false
 	if lpf_action_transaction_defer_load(app, d) do return
 	heap         := os.heap_allocator()
 	d.state       = .Loading
-	d.opened_ms   = ui.now_ms()
 	l, _         := memory.new(Load, heap)
 	path_c, _    := strings.clone(d.path, heap)
 	restore_c, _ := strings.clone(d.restore, heap)
 	l^ = {.app, id = d.id, path = path_c, restore = restore_c, encoding = d.encoding, ending = d.ending, kept_stamp = d.stamp}
-	if !tasks.add(&app.io, load_run, l, { urgent = true }) { load_free(l) }
+	if !tasks.submit(&app.io, load_run, l, { urgent = true }) {
+		load_free(l)
+		d.load_pending = true
+		app.loads_pending = true
+		ui.wake_within(&app.main.state, 4)
+	}
+}
+
+load_retry :: proc(app: ^App) {
+	if !app.loads_pending do return
+	app.loads_pending = false
+	for doc in collections.to_slice(&app.docs) {
+		if !doc.load_pending do continue
+		load_submit(app, doc)
+		if app.loads_pending do return
+	}
 }
 
 @(private = "file")
@@ -277,7 +298,10 @@ save_ask :: proc(app: ^App, d: ^Doc, path: string, quiet: bool = false, over: bo
 	}
 	doc_break_group(d)
 	app.saving += 1
-	if !tasks.add(&app.io, save_run, s, { urgent = true }) { save_free(s) }
+	if !tasks.submit(&app.io, save_run, s, { urgent = true }) {
+		s.result = .Failed
+		save_done(s, 0)
+	}
 }
 
 @(private = "file")
@@ -304,7 +328,7 @@ save_run :: proc(data: rawptr) {
 
 			for end > 0 && (l[end - 1] == ' ' || l[end - 1] == '\t') { end -= 1 }
 
-			if end < len(l) { collections.append(&edits, text.Edit { { i, end }, { i, len(l) }, "" }) }
+			if end < len(l) { _ = collections.append(&edits, text.Edit { { i, end }, { i, len(l) }, "" }) }
 		}
 
 		if edits.count > 0 {
@@ -440,7 +464,6 @@ highlight_ask :: proc(app: ^App, d: ^Doc, first, last: int) {
 	for b in bf..=bl {
 		info := info_of(v, ver.blocks[b])
 		if (info.spans != nil && !info.spans_stale) || info.asked do continue
-		info.asked = true
 		if lo < 0 { lo = b }
 		hi = b
 	}
@@ -449,7 +472,12 @@ highlight_ask :: proc(app: ^App, d: ^Doc, first, last: int) {
 	heap := os.heap_allocator()
 	h, _ := memory.new(Highlight, heap)
 	h^    = {.app, id = d.id, version = text.retain(ver), first = lo, last = hi, language = d.language, spans = collections.array_make([][]syntax.Span, hi - lo + 1, heap)}
-	if !tasks.add(&app.bg, highlight_run, h, { urgent = true }) { highlight_free(h) }
+	if tasks.submit(&app.bg, highlight_run, h, { urgent = true }) {
+		for b in lo..=hi { info_of(v, ver.blocks[b]).asked = true }
+	} else {
+		highlight_free(h)
+		ui.wake_within(&app.main.state, 4)
+	}
 }
 
 @(private = "file")
@@ -479,7 +507,7 @@ highlight_run :: proc(data: rawptr) {
 			copy(lines[k], sl)
 		}
 
-		collections.append(&h.spans, lines)
+		_ = collections.append(&h.spans, lines)
 		memory.free_all(context.temp_allocator)
 		out = collections.array_make(syntax.Span, 0, context.temp_allocator)
 	}

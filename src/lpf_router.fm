@@ -178,14 +178,14 @@ lpf_endpoint :: proc(r: ^Lpf_Router, binary: string, root: string = "", fingerpr
 		return nil
 	}
 	ep.worker = t
-	collections.append(&r.endpoints, ep)
+	_ = collections.append(&r.endpoints, ep)
 	return ep
 }
 
 lpf_dispatch :: proc(ep: ^Lpf_Endpoint, cmd: Lpf_Cmd) {
 	if ep == nil { lpf_cmd_free(cmd); return }
 	sync.mutex_lock(&ep.mu)
-	collections.append(&ep.cmds, cmd)
+	_ = collections.append(&ep.cmds, cmd)
 	if ep.waiting != nil {
 		if ep.cmds.count == 1 { lpf_tr.provider_wake_host(ep.waiting) }
 	} else { sync.cond_signal(&ep.cond) }
@@ -253,7 +253,7 @@ lpf_route :: proc(r: ^Lpf_Router, request: Lpf_Cmd) {
 	if cmd.kind == .Open_Doc || cmd.kind == .Sync_Doc {
 		if index < 0 {
 			index = r.routes.count
-			collections.append(&r.routes, {id = cmd.doc_id})
+			_ = collections.append(&r.routes, {id = cmd.doc_id})
 		}
 		route := &r.routes.data[index]
 		heap  := os.heap_allocator()
@@ -324,43 +324,27 @@ lpf_router_entry :: proc "contextless" (raw: rawptr) {
 	r: Lpf_Router
 	r.endpoints = collections.array_make(^Lpf_Endpoint, 4)
 	r.routes    = collections.array_make(Lpf_Route, 16)
-	pending    := collections.array_make(Lpf_Cmd, 16)
 	defer {
 		lpf_router_reset(&r)
 		collections.destroy(&r.endpoints)
 		collections.destroy(&r.routes)
-		collections.destroy(&pending)
 	}
 
 	for {
-		sync.mutex_lock(&l.mu)
-
-		for l.cmds.count == 0 {
-			if r.retiring || (r.project.endpoint != nil && !r.project_lost) {
-				_ = sync.cond_wait_with_timeout(&l.cond, &l.mu, time.from_milliseconds(100))
-				break
+		if cmd, ok := lpf_dequeue(l); ok {
+			if cmd.kind == .Shutdown do return
+			if cmd.kind == .Configure && !cmd.entry_change {
+				lpf_router_load(&r, l.app, cmd)
+			} else {
+				lpf_project_poll(&r)
+				if cmd.kind == .Configure { lpf_entry_configure(&r, cmd) }
+				else { lpf_route(&r, cmd) }
 			}
-			sync.cond_wait(&l.cond, &l.mu)
-		}
-
-		l.cmds, pending = pending, l.cmds
-		sync.mutex_unlock(&l.mu)
-
-		for cmd, i in collections.to_slice(&pending) {
-			if cmd.kind == .Shutdown {
-				for later in collections.to_slice(&pending)[i + 1:] { lpf_cmd_free(later) }
-
-				return
-			}
-			if cmd.kind == .Configure && !cmd.entry_change { lpf_router_load(&r, l.app, cmd); continue }
+		} else {
 			lpf_project_poll(&r)
-			if cmd.kind == .Configure { lpf_entry_configure(&r, cmd) }
-			else { lpf_route(&r, cmd) }
+			lpf_router_reap(&r)
+			threads.sleep(2 * time.Millisecond)
 		}
-
-		collections.clear(&pending)
-		lpf_project_poll(&r)
-		lpf_router_reap(&r)
 		memory.free_all(context.temp_allocator)
 	}
 }

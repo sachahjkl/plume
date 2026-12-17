@@ -47,7 +47,7 @@ lpf_actions_inline_deletion :: proc(t: ^testing.T) {
 	d := current_doc(app)
 	doc_caret(d, {0, 3})
 	hint := Hint_Action {revision = d.revision, start = 3, length = 1}
-	collections.append(&d.hints, Hint {line = 0, col = 3, action = hint})
+	_ = collections.append(&d.hints, Hint {line = 0, col = 3, action = hint})
 	testing.expect(t, lpf_action_inline_at(d, doc_primary(d)) == nil, "absence creates no inline edit")
 	hint.replacement       = ""
 	d.hints.data[0].action = hint
@@ -321,7 +321,7 @@ lpf_actions_checked_atomic_undo :: proc(t: ^testing.T) {
 	}
 
 	ticket = action_test_ticket(app, .Resolving)
-	collections.append(&d.sels, Sel {anchor = {1, 0}, head = {1, 0}, cells = -1})
+	_ = collections.append(&d.sels, Sel {anchor = {1, 0}, head = {1, 0}, cells = -1})
 	app.lpf.actions.items = {{title = "Change two locations"}}
 	reply := action_test_plan(t, app, ticket, request, edits, wire_id, start_rev, .None)
 	if reply == nil do return

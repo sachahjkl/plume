@@ -40,6 +40,7 @@ Shell :: struct {
 	recipe: bool,
 	recipe_generation: u64,
 	stop_asked:        bool,
+	stop_in_flight:    Atomic(bool),
 	colours: vt.Colours, // what its emulation was given last (a new scheme or theme gives it others)
 }
 
@@ -138,9 +139,15 @@ shell_free :: proc(sh: ^Shell) {
 shells_follow :: proc(app: ^App) {
 	s := &app.shells
 
-	for sh in collections.to_slice(&s.retired) { shell_free(sh) }
-
-	collections.clear(&s.retired)
+	for i := s.retired.count - 1; i >= 0; i -= 1 {
+		sh := s.retired.data[i]
+		if sh.stop_in_flight.load(.Acquire) {
+			ui.wake_within(&app.main.state, 4)
+			continue
+		}
+		_ = collections.unordered_remove(&s.retired, i)
+		shell_free(sh)
+	}
 	if closing := s.close_due; closing != nil {
 		s.close_due = nil
 
@@ -148,7 +155,12 @@ shells_follow :: proc(app: ^App) {
 			if sh != closing do continue
 			active := s.active == i
 			collections.ordered_remove(&s.list, i)
-			shell_free(sh)
+			if sh.stop_in_flight.load(.Acquire) {
+				_ = collections.append(&s.retired, sh)
+				ui.wake_within(&app.main.state, 4)
+			} else {
+				shell_free(sh)
+			}
 			if i < s.active { s.active -= 1 }
 			s.active = clamp(s.active, 0, max(s.list.count - 1, 0))
 			if s.list.count == 0 { terminal_hide(app) }
@@ -214,13 +226,13 @@ shell_open :: proc(app: ^App, title: string, command: []string, dir: string, env
 			on_fail = proc(user: rawptr, why: string) { say((^Shell)(user).app, "{}", why) } })
 	ui.zoom_zone_set(&terminal.view(sh.t).zone, ui.zoom_zone_value(&app.zone))
 	terminal.group_add(&s.group, sh.t)
-	collections.append(&s.list, sh)
+	_ = collections.append(&s.list, sh)
 	s.active = s.list.count - 1
 	terminal_focus(app)
 	return sh
 }
 
-@(private = "file")
+@(private = "file", active, nonblocking)
 shells_view :: proc(_: ^ui.View, app: ^App) {
 	s := &app.shells
 	if s.list.count == 0 do return
@@ -246,7 +258,7 @@ shells_view :: proc(_: ^ui.View, app: ^App) {
 	sh   := s.list.data[s.active]
 	es   := &app.settings.editor
 	pal  := palette_of(es.scheme, app.theme_shown.light)
-	mono := editor_mono_face(&app.shared.fonts, &app.main.state, app.shared.font)
+	mono := app.editor_mono.face
 	size := es.font_size
 	style := term.Style {fonts = &app.shared.fonts, font = mono, font_bold = mono, font_size = size, pad = 6,
 		background = pal.background, selection = pal.selection, faint = 0.55, cursor_alpha = 0.85}
@@ -340,8 +352,9 @@ shell_controls :: proc(app: ^App, sh: ^Shell) {
 		stop := o
 		stop.tip, stop.disabled, stop.intent = tr("Stop recipe"), sh.stop_asked, .Danger
 		if ui.button("terminal_stop", icon = lucide.CIRCLE_STOP, o = stop).clicked {
-			sh.stop_asked = true
-			terminal.stop(sh.t)
+			sh.stop_in_flight.store(true, .Release)
+			sh.stop_asked = tasks.submit(&app.pool, shell_stop, sh, {urgent = true})
+			if !sh.stop_asked { sh.stop_in_flight.store(false, .Release) }
 		}
 	} else if state != .Starting && sh.recipe_generation == s.source.version && s.read_for == app.folder {
 		o.tip = tr("Run recipe again")
@@ -355,6 +368,13 @@ shell_controls :: proc(app: ^App, sh: ^Shell) {
 	if ui.button("terminal_previous_place", icon = lucide.CHEVRON_UP, o = o).clicked { place_step(app, true) }
 	o.tip = ui.command_tip(ACTIONS[.Next_Place])
 	if ui.button("terminal_next_place", icon = lucide.CHEVRON_DOWN, o = o).clicked { place_step(app, false) }
+}
+
+@(private = "file")
+shell_stop :: proc(data: rawptr) {
+	sh := (^Shell)(data)
+	terminal.stop(sh.t)
+	sh.stop_in_flight.store(false, .Release)
 }
 
 // The emulation's colours from the editor's scheme: its text and its ground, and the 16 a program asks for by number
@@ -398,12 +418,12 @@ shells_input :: proc(app: ^App, st: ^ui.State, events: []platform.Event) -> []pl
 		if e.kind == .Mouse_Press && e.button == .Left && e.mods == { .Ctrl } {
 			if t := terminal.group_at(&s.group, st, e.pos); t != nil && place_click(app, t, e.pos) { continue }
 		}
-		if (e.kind == .Key_Press || e.kind == .Key_Release) && plume_key(app, e) { collections.append(&for_plume, e); continue }
-		collections.append(&for_shells, e)
+		if (e.kind == .Key_Press || e.kind == .Key_Release) && plume_key(app, e) { _ = collections.append(&for_plume, e); continue }
+		_ = collections.append(&for_shells, e)
 	}
 
 	kept := terminal.group_events(&s.group, st, collections.to_slice(&for_shells))
-	collections.append_slice(&for_plume, kept)
+	_ = collections.append_slice(&for_plume, kept)
 	return collections.to_slice(&for_plume)
 }
 
@@ -503,7 +523,7 @@ recipe_run :: proc(app: ^App, name: string) {
 		if !sh.recipe || sh.title != r.name do continue
 		if s.close_due == sh { s.close_due = nil }
 		collections.ordered_remove(&s.list, k)
-		collections.append(&s.retired, sh)
+		_ = collections.append(&s.retired, sh)
 		break
 	}
 
@@ -529,7 +549,7 @@ recipe_rerun :: proc(app: ^App) {
 	if app.shells.last != "" { recipe_run(app, app.shells.last) } else { palette_open_on(app, .Commands) }
 }
 
-@(private = "file")
+@(private = "file", active, nonblocking)
 recipes_read :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palette_Question) {
 	app := (^App)(src.user)
 	a: ui.Palette_Answer
@@ -539,18 +559,18 @@ recipes_read :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Pale
 
 	for r in collections.to_slice(&app.shells.recipes) {
 		detail := r.words != "" ?fmt.temp("{} · {}", r.words, ORIGIN[r.origin]): ORIGIN[r.origin]
-		collections.append(&items, ui.palette_item_clone({id = r.name, title = r.name, .detail, icon = lucide.PLAY}, al))
+		_ = collections.append(&items, ui.palette_item_clone({id = r.name, title = r.name, .detail, icon = lucide.PLAY}, al))
 	}
 
 	for pr in collections.to_slice(&app.shells.problems) {
-		collections.append(&items, ui.palette_item_clone({id = "", title = fmt.temp("{}:{}", pr.file != "" ?pr.file: ".plume/recipes", pr.line), detail = pr.what, icon = lucide.ALERT_TRIANGLE}, al))
+		_ = collections.append(&items, ui.palette_item_clone({id = "", title = fmt.temp("{}:{}", pr.file != "" ?pr.file: ".plume/recipes", pr.line), detail = pr.what, icon = lucide.ALERT_TRIANGLE}, al))
 	}
 
 	a.items = collections.to_slice(&items)
-	ui.palette_answer(q, &a)
+	_ = ui.palette_answer_here(q, &a)
 }
 
-@(private = "file")
+@(private = "file", active, nonblocking)
 recipes_act :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, c: ui.Palette_Choice) {
 	if c.id != "" { recipe_run((^App)(src.user), c.id) }
 }
@@ -560,14 +580,18 @@ recipes_follow :: proc(app: ^App) {
 	s := &app.shells
 	if app.phases[.First_Frame] == 0 || app.folder == s.read_for do return
 	heap := os.heap_allocator()
-	memory.free(s.read_for, heap)
-	s.read_for, _ = strings.clone(app.folder, heap)
 	s.reading    += 1
 	j, _         := memory.new(Recipes_Job, heap)
 	folder_copy, _ := strings.clone(app.folder, heap)
 	j^      = {.app, folder = folder_copy, serial = s.reading}
 	j.arena = memory.growing_arena_make(heap)
-	if !tasks.add(&app.pool, recipes_job_run, j) { recipes_job_free(j) }
+	if tasks.submit(&app.pool, recipes_job_run, j) {
+		memory.free(s.read_for, heap)
+		s.read_for, _ = strings.clone(app.folder, heap)
+	} else {
+		recipes_job_free(j)
+		ui.wake_within(&app.main.state, 4)
+	}
 }
 
 Recipes_Job :: struct {
@@ -606,13 +630,13 @@ recipes_job_run :: proc(data: rawptr) {
 	}
 	if content, ok := read(al, j.folder, ".plume/recipes"); ok {
 		list, problems := recipes_parse(content, al)
-		collections.append_slice(&j.recipes, collections.to_slice(&list))
-		collections.append_slice(&j.problems, collections.to_slice(&problems))
+		_ = collections.append_slice(&j.recipes, collections.to_slice(&list))
+		_ = collections.append_slice(&j.problems, collections.to_slice(&problems))
 	}
 	if content, ok := read(al, j.folder, ".plume/finders"); ok {
 		list, problems := finders_parse(content, al)
-		collections.append_slice(&j.finders, collections.to_slice(&list))
-		collections.append_slice(&j.problems, collections.to_slice(&problems))
+		_ = collections.append_slice(&j.finders, collections.to_slice(&list))
+		_ = collections.append_slice(&j.problems, collections.to_slice(&problems))
 	}
 	if content, ok := read(al, j.folder, "justfile", "Justfile", ".justfile"); ok { recipes_of_just(content, &j.recipes, al) }
 	if content, ok := read(al, j.folder, "Makefile", "makefile", "GNUmakefile"); ok { recipes_of_make(content, &j.recipes, al) }
@@ -645,9 +669,9 @@ recipes_job_done :: proc(data: rawptr, _: u64) {
 	collections.clear(&s.recipes)
 	collections.clear(&s.problems)
 	collections.clear(&s.finders)
-	collections.append_slice(&s.recipes, collections.to_slice(&j.recipes))
-	collections.append_slice(&s.problems, collections.to_slice(&j.problems))
-	collections.append_slice(&s.finders, collections.to_slice(&j.finders))
+	_ = collections.append_slice(&s.recipes, collections.to_slice(&j.recipes))
+	_ = collections.append_slice(&s.problems, collections.to_slice(&j.problems))
+	_ = collections.append_slice(&s.finders, collections.to_slice(&j.finders))
 	s.source.version += 1
 	recipes_job_free(j)
 }
@@ -680,7 +704,7 @@ shell_exited :: proc(sh: ^Shell, code: int) {
 		j.finders[i] = {name = fn, pattern = fp, source = fs, roles = roles_copy}
 	}
 
-	if !tasks.add(&app.pool, places_job_run, j) { places_job_free(j) }
+	if !tasks.submit(&app.pool, places_job_run, j) { places_job_free(j) }
 }
 
 Places_Job :: struct {
@@ -736,15 +760,15 @@ places_job_run :: proc(data: rawptr) {
 			for n in k + 1..<min(k + 1 + PLACE_DETAIL_ROWS, len(rows)) {
 				r := rows[n]
 				if r == "" || (r[0] != ' ' && r[0] != '\t') do break
-				if len(strings.to_string(&detail)) > 0 { strings.builder_write_byte(&detail, '\n') }
-				strings.builder_write_string(&detail, strings.trim_right_space(r))
+				if len(strings.to_string(&detail)) > 0 { _ = strings.builder_write_byte(&detail, '\n') }
+				_, _ = strings.builder_write_string(&detail, strings.trim_right_space(r))
 			}
 
 			path_c, _ := strings.clone(path, al)
 			msg_c, _  := strings.clone(p.message, al)
 			det_c, _  := strings.clone(strings.to_string(&detail), al)
 			rec_c, _  := strings.clone(j.name, al)
-			collections.append(&j.places, Found_Place {
+			_ = collections.append(&j.places, Found_Place {
 					path = path_c, line = p.line, col = p.col, kind = p.kind, message = msg_c,
 					detail = det_c, recipe = rec_c,
 				})
@@ -766,7 +790,7 @@ places_job_done :: proc(data: rawptr, _: u64) {
 	s.places_arena = j.arena
 	j.arena        = {}
 	collections.clear(&s.places)
-	collections.append_slice(&s.places, collections.to_slice(&j.places))
+	_ = collections.append_slice(&s.places, collections.to_slice(&j.places))
 	s.place_at = -1
 	// (the same places are the editor's hints: kept apart, a find replaces F8's list, never the hints)
 	memory.growing_arena_clear(&s.diag_arena)
@@ -779,7 +803,7 @@ places_job_done :: proc(data: rawptr, _: u64) {
 		q.message, _ = strings.clone(p.message, dal)
 		q.detail, _  = strings.clone(p.detail, dal)
 		q.recipe, _  = strings.clone(p.recipe, dal)
-		collections.append(&s.diagnostics, q)
+		_ = collections.append(&s.diagnostics, q)
 	}
 
 	hints_apply_all(app)

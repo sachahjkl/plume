@@ -60,11 +60,12 @@ ruler_sync :: proc(app: ^App, own_write: bool) {
 
 	for part, i in parts {
 		if ruler_column(part) > 0 {
-			collections.append(&f.items, ui.Token_Item {id = u64(i + 1), text = strings.trim_space(part)})
+			_ = collections.append(&f.items, ui.Token_Item {id = u64(i + 1), text = strings.trim_space(part)})
 		}
 	}
 }
 
+@(active, nonblocking)
 ruler_control :: proc(user: rawptr, name: string, _: f32) {
 	app   := (^App)(user)
 	f     := &app.ruler_field
@@ -88,12 +89,12 @@ ruler_control :: proc(user: rawptr, name: string, _: f32) {
 	out      := collections.array_make(string, 0, context.temp_allocator)
 	if f.saved != "" {
 		for part, i in parts {
-			if u64(i + 1) != result.remove { collections.append(&out, part) }
+			if u64(i + 1) != result.remove { _ = collections.append(&out, part) }
 		}
 	}
 
 	for item in result.candidates {
-		if item.reason == "" { collections.append(&out, item.text) }
+		if item.reason == "" { _ = collections.append(&out, item.text) }
 	}
 
 	value := strings.join(collections.to_slice(&out), ",", context.temp_allocator) or { return }

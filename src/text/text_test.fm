@@ -16,7 +16,7 @@ a_text_comes_back_whole_across_blocks :: proc(t: ^testing.T) {
 	b := strings.builder_make(0, context.temp_allocator)
 
 	for i in 0..<5000 {
-		fmt.write(&b, "line {} with some words to fill a block\n", i)
+		_, _ = fmt.write(&b, "line {} with some words to fill a block\n", i)
 	}
 
 	text := strings.to_string(&b)
@@ -50,7 +50,7 @@ edits_in_a_large_text_share_its_blocks :: proc(t: ^testing.T) {
 	b := strings.builder_make(0, context.temp_allocator)
 
 	for i in 0..<20000 {
-		fmt.write(&b, "{}\n", i)
+		_, _ = fmt.write(&b, "{}\n", i)
 	}
 
 	v := from_text(strings.to_string(&b))
@@ -236,12 +236,12 @@ naive_apply :: proc(s: string, edits: []Edit) -> string {
 	for i in order {
 		a, z := max(offset(s, edits[i].from), cur), offset(s, edits[i].to)
 		z     = max(z, a)
-		strings.builder_write_string(&b, s[cur:a])
-		strings.builder_write_string(&b, edits[i].text)
+		_, _ = strings.builder_write_string(&b, s[cur:a])
+		_, _ = strings.builder_write_string(&b, edits[i].text)
 		cur = z
 	}
 
-	strings.builder_write_string(&b, s[cur:])
+	_, _ = strings.builder_write_string(&b, s[cur:])
 	return strings.to_string(&b)
 }
 
@@ -255,12 +255,12 @@ many_edits_in_one_pass_give_what_one_at_a_time_gives :: proc(t: ^testing.T) {
 		lines := 1 + int(random.next_range_i64(&gen, 0, round % 7 == 0 ?5999: 39))
 
 		for i in 0..<lines {
-			if i > 0 { strings.builder_write_byte(&b, '\n') }
+			if i > 0 { _ = strings.builder_write_byte(&b, '\n') }
 			wc := int(random.next_range_i64(&gen, 0, 11))
 
 			for _ in 0..<wc {
 				wi := int(random.next_range_i64(&gen, 0, len(words) - 1))
-				strings.builder_write_string(&b, words[wi] == "\n" ?"z": "word ")
+				_, _ = strings.builder_write_string(&b, words[wi] == "\n" ?"z": "word ")
 			}
 		}
 
@@ -274,7 +274,7 @@ many_edits_in_one_pass_give_what_one_at_a_time_gives :: proc(t: ^testing.T) {
 			l := int(random.next_range_i64(&gen, 0, i64(line_count(v) - 1)))
 			n := len(line(v, l))
 			c := n == 0 ?0: int(random.next_range_i64(&gen, 0, i64(n)))
-			collections.append(&places, clamp_pos(v, {l, c}))
+			_ = collections.append(&places, clamp_pos(v, {l, c}))
 		}
 
 		ps := collections.to_slice(&places)
@@ -283,7 +283,7 @@ many_edits_in_one_pass_give_what_one_at_a_time_gives :: proc(t: ^testing.T) {
 
 		for i := 0; i + 1 < len(ps); i += 2 {
 			wi := int(random.next_range_i64(&gen, 0, len(words) - 1))
-			collections.append(&edits, Edit {ps[i], ps[i + 1], words[wi]})
+			_ = collections.append(&edits, Edit {ps[i], ps[i + 1], words[wi]})
 		}
 
 		es := collections.to_slice(&edits)
@@ -314,7 +314,7 @@ many_carets_cost_the_blocks_they_touch :: proc(t: ^testing.T) {
 	b := strings.builder_make(0, context.temp_allocator)
 
 	for i in 0..<200_000 {
-		fmt.write(&b, "line {} of a long file\n", i)
+		_, _ = fmt.write(&b, "line {} of a long file\n", i)
 	}
 
 	v := from_text(strings.to_string(&b))
@@ -357,7 +357,7 @@ pos_and_byte_offsets_round_trip_across_blocks :: proc(t: ^testing.T) {
 	b := strings.builder_make(0, context.temp_allocator)
 
 	for i in 0..<2500 {
-		fmt.write(&b, "line {} alpha beta\n", i)
+		_, _ = fmt.write(&b, "line {} alpha beta\n", i)
 	}
 
 	full := strings.to_string(&b)

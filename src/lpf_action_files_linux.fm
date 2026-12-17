@@ -110,7 +110,7 @@ lpf_action_open_regular :: proc(dir: i32, name: cstring, write: bool) -> (i32, l
 		if write && (open_err == .EACCES || open_err == .EPERM || open_err == .EROFS) { return -1, {}, .Read_Only }
 		return -1, {}, .IO
 	}
-	return fd, status, .None
+	return fd, status
 }
 
 lpf_action_disk_open :: proc(path: string, root_len: int) -> (Lpf_Action_File_Disk, Lpf_Action_File_Error) {
@@ -125,7 +125,7 @@ lpf_action_disk_open :: proc(path: string, root_len: int) -> (Lpf_Action_File_Di
 		return {}, .Alias
 	}
 	return {.path, .name, dir_fd = dir, file_fd = fd, stage_fd = -1, .root_len,
-		identity = lpf_action_status_identity(status), parent = lpf_action_fd_identity(dir), original = status}, .None
+		identity = lpf_action_status_identity(status), parent = lpf_action_fd_identity(dir), original = status}
 }
 
 lpf_action_disk_close :: proc(disk: ^Lpf_Action_File_Disk) {
@@ -166,7 +166,7 @@ lpf_action_read_fd :: proc(fd: i32, status: linux.File_Status, limit: int, a: Al
 		memory.free(buf, a)
 		return nil, .Conflict
 	}
-	return buf, .None
+	return buf
 }
 
 @(private = "file")
@@ -197,7 +197,7 @@ lpf_action_disk_read :: proc(disk: ^Lpf_Action_File_Disk, limit: int, a: Allocat
 		memory.free(data, a)
 		return nil, .Conflict
 	}
-	return data, .None
+	return data
 }
 
 lpf_action_disk_matches :: proc(disk: ^Lpf_Action_File_Disk, expected: []u8) -> bool {

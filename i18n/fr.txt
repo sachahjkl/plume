@@ -733,41 +733,41 @@ fr Appel implicite
 en Line {}
 fr Ligne {}
 
-en Declared blocking
-fr Fonction déclarée bloquante
-
-en Call path to a blocking function
-fr Chaîne d’appels bloquante
-
-en Blocking forbidden
-fr Blocage interdit
-
-en No blocking calls
-fr Aucun appel bloquant
-
-en Blocking undetermined
-fr Risque de blocage indéterminé
-
 en Declared file access
 fr Accès aux fichiers déclaré
+
+en Declared blocking
+fr Fonction déclarée bloquante
 
 en Call path to file access
 fr Appels avec accès aux fichiers
 
+en Call path to a blocking function
+fr Chaîne d’appels bloquante
+
 en Call path to a blocking file operation
 fr Appels avec accès bloquant aux fichiers
-
-en Blocking and file access undetermined
-fr Blocage et accès aux fichiers indéterminés
 
 en File access forbidden
 fr Accès aux fichiers interdit
 
+en Blocking forbidden
+fr Blocage interdit
+
 en No file access
 fr Aucun accès aux fichiers
 
+en No blocking calls
+fr Aucun appel bloquant
+
 en File access undetermined
 fr Accès aux fichiers indéterminé
+
+en Blocking undetermined
+fr Risque de blocage indéterminé
+
+en Blocking and file access undetermined
+fr Blocage et accès aux fichiers indéterminés
 
 en Provides active state
 fr Fournit un état actif

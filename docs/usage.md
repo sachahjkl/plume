@@ -20,6 +20,7 @@ In the sidebar, open **Folder options** to filter files, create a file or folder
 | Ctrl+Alt+Shift+Right, Left | move the tab to a pane at the right, at the left (or drag its tab) |
 
 For Markdown, use the three buttons in the title bar to show the source, both views or the preview.
+The full preview appears in place. Set **Animations** to **Off** in **Appearance** to switch without the reveal.
 
 Drop a folder on the window to show its tree in the sidebar. Drop files to open them in tabs.
 You can drop a folder and files together. From a terminal, run [`plume .`](desktop.md#from-a-terminal) to open the current folder.

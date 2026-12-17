@@ -34,6 +34,7 @@ view_build :: proc(h: ^host.Host, _: host.Vec2) {
 	if prefs_page.themes_file_poll(&app.themes_file, &h.state) { host.host_settle(h) }
 	git_follow(app)
 	markdown_preview_follow(app)
+	if app.reading_reveal.document != 0 && !app.reading_reveal.playing { ui.wake_within(&h.state, 8) }
 	session_follow(app)
 	autosave_follow(app)
 	app.settings_open = ui.view_is_open(&app.views, VIEW_SETTINGS)
@@ -221,7 +222,7 @@ doc_build :: proc(app: ^App, d: ^Doc, em: f32) {
 				return
 			}
 			markdown_doc_build(app, d)
-			focus_key := d.preview.mode == .Preview ?ui.Key(d.preview.scroll_key): app.editor_key
+			focus_key := markdown_shown_mode(app, d) == .Preview ?ui.Key(d.preview.scroll_key): app.editor_key
 			if app.focus_editor && app.current == d.id {
 				ui.set_focus(focus_key)
 				app.focus_editor = false

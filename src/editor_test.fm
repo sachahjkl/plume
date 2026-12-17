@@ -901,17 +901,16 @@ markdown_width_and_viewport :: proc(t: ^testing.T) {
 	pref_set_string(app, "editor.preview_width", "420")
 	session.key(s, .V, {.Ctrl, .Shift})
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-			return current_doc(app).preview.doc != nil
-		}, "long Markdown parsed")
-	session.frames(s, 4)
+			preview := &current_doc(app).preview
+			return preview.doc != nil && preview.doc.viewport.last > 0 && app.reading_reveal.document == 0
+		}, "long Markdown preview visible")
 	p := &d.preview
 	v := p.doc.viewport
 	testing.expect_value(t, p.doc.blocks.count, 1024)
 	testing.expect(t, v.first == 0 && v.last > 0 && v.last < 128, "only nearby blocks at the top")
 
 	for right in ([]bool { false, true }) {
-		grip := session.find(s, fmt.temp("md_grip{}_{}", d.id, right ?"right": "left"))
-		if !testing.expect(t, grip != nil, "width grip visible") do return
+		grip  := session.wait_box(s, fmt.temp("md_grip{}_{}", d.id, right ?"right": "left"))
 		at    := draw.rect_center(grip.rect)
 		width := app.settings.editor.preview_width
 		session.drag(s, at, at + [2]f32 {right ?24: -24, 0})

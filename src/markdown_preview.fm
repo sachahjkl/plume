@@ -90,6 +90,7 @@ markdown_preview_destroy :: proc(p: ^Markdown_Preview) {
 
 markdown_preview_set_mode :: proc(app: ^App, d: ^Doc, mode: Preview_Mode, refocus: bool = true) {
 	if d == nil || d.preview.mode == mode do return
+	holding := reading_reveal_start(app, d, mode, refocus)
 	// Each layout has its own widget keys. Carry the offsets across those keys.
 	d.restore_scroll         = mode != .Preview
 	d.preview.restore_scroll = mode == .Preview
@@ -103,7 +104,7 @@ markdown_preview_set_mode :: proc(app: ^App, d: ^Doc, mode: Preview_Mode, refocu
 			markdown_preview_dispatch(app, d)
 		}
 	}
-	if refocus { focus_editor(app) }
+	if refocus && !holding { focus_editor(app) }
 	host.host_settle(&app.main)
 }
 
@@ -215,7 +216,7 @@ markdown_preview_done :: proc(data: rawptr, _: u64) {
 // Builds a document's content according to its Markdown preview mode.
 markdown_doc_build :: proc(app: ^App, d: ^Doc) {
 	if !doc_is_markdown(d) && d.preview.mode != .Off { d.preview.mode = .Off }
-	switch d.preview.mode {
+	switch markdown_shown_mode(app, d) {
 	case .Off:
 		editor_build(app, d)
 	case .Preview:
@@ -278,12 +279,12 @@ markdown_preview_pane :: proc(app: ^App, d: ^Doc) {
 			ui.spacer(ui.px(side), exact = true)
 			ui.next({width = ui.fill(), height = ui.children_sum(), axis = .Y})
 			if ui.column(id = fmt.temp("###md_pv_body{}", d.id)) {
-				pad := math.round(em * 1.4)
+				pad := math.round(em * ui.look_space(.Page))
 				ui.spacer(ui.px(pad))
 				if d.version != nil && d.version.bytes > PREVIEW_MAX_BYTES {
 					if ui.tags("weak") { ui.label(tr("The file is too large to preview.")) }
 				} else if p.doc != nil {
-					opts := markdown.View_Options {.mono, line_ratio = 1.5, user = app, link = markdown_open_link}
+					opts := markdown.View_Options {.mono, line_ratio = 1.6, user = app, link = markdown_open_link}
 					_, _  = markdown.viewport(p.doc, fmt.temp("mdp{}", d.id), sb, opts, size = prose_size)
 				} else {
 					if ui.tags("weak") { ui.label(tr("Rendering preview…")) }

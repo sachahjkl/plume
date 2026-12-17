@@ -1,0 +1,20 @@
+#module plume
+
+#import "trame:ui"
+
+PLUME_LOOK :: ui.App_Look {
+	form = {
+		shape = ui.Theme_Shape {
+			.Control = 0.18, .Row = 0.16, .Card = 0.24, .Dialog = 0.32,
+			.Menu = 0.24, .Tooltip = 0.2, .Scroll_Thumb = 2, .Scroll_Arrow = 1,
+		},
+		focus = {style = .Ring, width = 1},
+	},
+	type         = {.Display = {2.05, .Regular}, .Note = {0.92, .Regular}},
+	spacing      = {.Page = 2.4, .Group = 1.2},
+	button_inset = 0.75,
+	icon_size    = 0.92,
+	hover_strength = 0.85,
+	press_strength = 0.9,
+	state_ms       = f32(110),
+}

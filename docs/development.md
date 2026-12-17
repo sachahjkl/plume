@@ -67,6 +67,12 @@ Find the French captures in `build/session/lpf_hover_effects/` and `build/sessio
 
 Run `FORMULA_TEST_FILTER=lpf_long_signature ./build/plumetool test lpf_long_signature` for the synthetic wrapping and clipboard test.
 
+## Capture the Markdown reading transition
+
+Run `PLUME_READING_CAPTURE=1 FORMULA_TEST_FILTER=markdown_reading_reveal ./build/plumetool test markdown_reading_reveal`.
+The headless test opens its own Markdown file and presses Ctrl+Shift+V.
+Find the source, transition frames and final preview in `build/session/markdown_reading_reveal/`.
+
 ## Test language actions
 
 In the development shell, run `PLUME_LPF_TEST=1 FORMULA_TEST_FILTER=lpf_formula_actions ./build/plumetool test lpf_formula_actions`.

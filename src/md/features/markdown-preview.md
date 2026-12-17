@@ -7,6 +7,12 @@ viewed rendered with `trame:markdown`, either in place of the editor (Ctrl+Shift
 The full preview takes keyboard focus when it replaces the editor. Zoom keys then reach the shared zoom zone.
 In split mode, keep focus on the editable text.
 
+When the main pane switches from source to full preview, Materialize reveals the rendered page
+from the top of the reading column. Capture only the outgoing editor pane. Leave tabs, menus and
+other panes live. Keep the source in place until the first parse and capture are ready, with a
+short deadline. A missing capture, resize or disabled motion opens the preview directly.
+Later parses and split mode do not use the effect. Do not retain a capture between switches.
+
 ## Off the interface thread
 
 The interface thread never parses Markdown and never flattens the document's blocks:

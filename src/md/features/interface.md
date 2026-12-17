@@ -4,6 +4,10 @@ The document owns the window. Keep the editor at the same position while control
 appear on hover. Use the same visual language as the action preview throughout Plume. Make frequent
 operations discoverable without filling the window with an extra toolbar.
 
+Plume uses a paper-like form: short corner radii, a thin focus ring and quiet control states.
+The Markdown reading column gives prose more space than the source pane. Keep the chosen
+palette, editor font and accessibility preferences in charge of colour, text and motion.
+
 Use the theme accent for the current item and the primary action. Reserve semantic colours for
 changes, problems and process state. Pair each colour with a shape, icon or label. Use Trame's
 native controls and Lucide glyphs at consistent sizes. Keep related options together. Show a

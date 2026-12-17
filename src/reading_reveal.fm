@@ -1,0 +1,189 @@
+#module plume
+
+#import "std:math"
+#import "std:memory"
+#import "std:os"
+#import "trame:draw"
+#import "trame:host"
+#import "trame:render"
+#import "trame:transition"
+#import "trame:ui"
+
+READING_CAPTURE_MS :: 100
+READING_REVEAL_MS :: 320
+READING_MAX_PIXELS :: 4096 * 4096
+
+Reading_Reveal :: struct {
+	document:    u32,
+	revision:    u64,
+	window_size: [2]int,
+	region:      [4]int,
+	scale, origin_inset:        f32,
+	refocus, playing, finished: bool,
+	requested: bool,
+	deadline, start_ms: f64,
+	ticket:     ^render.Capture_Ticket,
+	conversion: ^Reading_Capture,
+	allocation: []u8,
+	surface:    transition.Surface,
+	shader:     render.App_Shader,
+}
+
+Reading_Capture :: struct {
+	app:    ^App,
+	raw:    render.Capture_Raw,
+	pixels: []u8,
+}
+
+markdown_shown_mode :: proc(app: ^App, d: ^Doc) -> Preview_Mode {
+	reveal := &app.reading_reveal
+	if reveal.document == d.id && !reveal.playing && d.preview.mode == .Preview { return .Off }
+	return d.preview.mode
+}
+
+reading_region :: proc(box: ^ui.Box, size: [2]int) -> [4]int {
+	if box == nil do return {}
+	// A dock can lay out an editor beyond the space that clips it.
+	bounds := draw.rect_intersect(box.rect, {{}, {f32(size.x), f32(size.y)}})
+
+	for parent := box.parent; parent != nil; parent = parent.parent {
+		if .Clip in parent.flags { bounds = draw.rect_intersect(bounds, parent.rect) }
+	}
+
+	left, top     := int(math.ceiling(bounds.min.x)), int(math.ceiling(bounds.min.y))
+	right, bottom := int(math.floor(bounds.max.x)), int(math.floor(bounds.max.y))
+	return {left, top, max(0, right - left), max(0, bottom - top)}
+}
+
+reading_reveal_start :: proc(app: ^App, d: ^Doc, mode: Preview_Mode, refocus: bool) -> bool {
+	reveal := &app.reading_reveal
+	if reveal.document == d.id { reveal.finished = true; return false }
+	h := &app.main
+	if mode != .Preview || d.preview.mode != .Off || d.window != nil || d.id != app.current ||
+	ui.current_state() != &h.state || h.state.anim_rate == 0 || reveal.document != 0 ||
+	reveal.conversion != nil || h.composite != nil || d.version == nil || d.version.bytes > PREVIEW_MAX_BYTES do return false
+	scroll := ui.box_from_key(ui.Key(d.view.box_key))
+	if scroll == nil do return false
+	size   := h.win.size
+	region := reading_region(scroll.parent, size)
+	width, height := region[2], region[3]
+	if width == 0 || height == 0 || width > READING_MAX_PIXELS / height do return false
+
+	reveal.document, reveal.revision = d.id, d.revision
+	reveal.region, reveal.window_size, reveal.scale = region, size, ui.scale()
+	reveal.origin_inset = ui.font_size() * ui.look_space(.Page)
+	reveal.refocus, reveal.requested = refocus, true
+	reveal.deadline = ui.now_ms() + READING_CAPTURE_MS
+	ui.wake_within(&h.state, 8)
+	return true
+}
+
+reading_reveal_follow :: proc(app: ^App) {
+	reveal := &app.reading_reveal
+	if reveal.document == 0 do return
+	h := &app.main
+	d := current_doc(app)
+	if reveal.finished || d == nil || d.id != reveal.document || d.revision != reveal.revision ||
+	d.preview.mode != .Preview || d.window != nil || h.state.anim_rate == 0 ||
+	h.win.size != reveal.window_size || ui.scale_of(&h.state) != reveal.scale {
+		reading_reveal_reset(app)
+		return
+	}
+	if reveal.playing do return
+	if ui.now_ms() >= reveal.deadline {
+		reading_reveal_reset(app)
+		return
+	}
+	renderer := &app.shared.r
+	render.surface_scope(renderer, &h.surface)
+	if reveal.requested {
+		reveal.requested = false
+		reveal.ticket    = render.capture_request_ticket(renderer, reveal.region)
+		if reveal.ticket == nil { reading_reveal_reset(app) }
+		return
+	}
+	if reveal.ticket != nil && !reading_capture_collect(app) {
+		reading_reveal_reset(app)
+		return
+	}
+	if reveal.surface.pixels != nil && d.preview.doc != nil && d.preview.parsed_rev == d.revision {
+		if reveal.shader == 0 { reveal.shader = transition.create_shader(&app.shared.r) }
+		reveal.playing = true
+		if reveal.refocus { focus_editor(app) }
+		h.composite = reading_reveal_paint
+	}
+}
+
+reading_capture_collect :: proc(app: ^App) -> bool {
+	reveal   := &app.reading_reveal
+	renderer := &app.shared.r
+	if renderer.capture.ticket != reveal.ticket do return false
+	raw, status := render.capture_poll_raw(renderer, os.heap_allocator(), submitted_only = true)
+	if status == .Pending do return true
+	render.capture_abandon(nil, &reveal.ticket)
+	if status != .Ready || raw.pixels == nil do return false
+	job, _ := memory.new(Reading_Capture, os.heap_allocator())
+	if job == nil {
+		memory.free_slice(raw.pixels, os.heap_allocator())
+		return false
+	}
+	job^ = {.app, .raw}
+	if !ui.task(&app.main.state, reading_capture_convert, reading_capture_done, job, reading_capture_free) do return false
+	reveal.conversion = job
+	return true
+}
+
+reading_capture_convert :: proc(data: rawptr) {
+	job       := (^Reading_Capture)(data)
+	job.pixels = render.capture_raw_finish(job.raw)
+}
+
+reading_capture_done :: proc(data: rawptr, _: u64) {
+	job := (^Reading_Capture)(data)
+	defer reading_capture_free(job)
+	reveal := &job.app.reading_reveal
+	reveal.conversion = nil
+	if reveal.document == 0 do return
+	reveal.allocation = job.raw.pixels
+	reveal.surface    = {pixels = job.pixels, width = job.raw.size.x, height = job.raw.size.y}
+	job.raw.pixels    = nil
+}
+
+reading_capture_free :: proc(data: rawptr) {
+	job := (^Reading_Capture)(data)
+	memory.free_slice(job.raw.pixels, os.heap_allocator())
+	memory.free(job, os.heap_allocator())
+}
+
+reading_reveal_paint :: proc(h: ^host.Host, dc: ^draw.Context, _: draw.Vec2) {
+	app    := (^App)(h.user)
+	reveal := &app.reading_reveal
+	d      := current_doc(app)
+	if d == nil || d.id != reveal.document || d.preview.mode != .Preview || h.state.anim_rate == 0 ||
+	app.settings_open || app.about_open || app.menu_was_open || ui.palette_is_open(&app.palette) ||
+	reading_region(ui.box_from_key(ui.Key(d.preview.scroll_key)), h.win.size) != reveal.region {
+		reveal.finished = true
+	} else {
+		if reveal.start_ms == 0 { reveal.start_ms = h.last_ms }
+		progress := transition.progress(u64(h.last_ms * 1e6), u64(reveal.start_ms * 1e6), READING_REVEAL_MS)
+		rect     := reveal.region
+		bounds   := draw.Rect {{f32(rect[0]), f32(rect[1])}, {f32(rect[0] + rect[2]), f32(rect[1] + rect[3])}}
+		origin   := draw.Vec2 {draw.rect_center(bounds).x, bounds.min.y + reveal.origin_inset}
+		reveal.finished = !transition.composite(dc, reveal.shader, bounds, &reveal.surface, nil, origin, progress, .Materialize)
+	}
+	ui.wake_within(&h.state, reveal.finished ?1: 8)
+}
+
+reading_reveal_reset :: proc(app: ^App) {
+	reveal := &app.reading_reveal
+	if reveal.ticket != nil {
+		renderer := &app.shared.r
+		render.surface_scope(renderer, &app.main.surface)
+		render.capture_abandon(renderer, &reveal.ticket)
+	}
+	if reveal.playing { app.main.composite = nil }
+	if reveal.refocus && !reveal.playing && reveal.document == app.current { focus_editor(app) }
+	transition.release(&reveal.surface)
+	memory.free_slice(reveal.allocation, os.heap_allocator())
+	reveal^ = {conversion = reveal.conversion, shader = reveal.shader}
+}

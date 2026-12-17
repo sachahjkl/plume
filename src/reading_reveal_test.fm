@@ -1,0 +1,77 @@
+#module plume
+
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:testing"
+#import "trame:render"
+session :: #import "trame:testkit/session"
+
+READING_TEST_DOCUMENT :: `# A field guide to the salt marsh
+
+At low tide, the estuary opens into a network of narrow channels.
+Follow the old embankment from the village to the observation hide.
+
+## What to look for
+
+- **Glasswort** grows along the lowest edge of the marsh.
+- **Redshanks** feed in the mud as the water recedes.
+- **Sea lavender** marks the higher ground in late summer.
+
+> Walk the path above the reeds. Leave the tidal channels to the birds.
+
+## Before you go
+
+Check the tide times. Bring binoculars and a notebook.
+`
+
+@(test)
+markdown_reading_reveal :: proc(t: ^testing.T) {
+	path := write_file(t, "salt-marsh.md", transmute([]u8) READING_TEST_DOCUMENT)
+	s, app := start(t, {{.path}}, {1080, 680}, {
+			"--pref", "appearance.mode=light", "--pref", "editor.scheme=harbour",
+			"--pref", "appearance.animations=on", "--pref", "editor.preview_width=680",
+		})
+	session.wait_until(s, app, doc_ready)
+	d := current_doc(app)
+	session.wait_until(s, d, proc(_: ^session.Session, d: ^Doc) -> bool { return d.view.box_key != 0 && d.has_language })
+	capture := os.get_env("PLUME_READING_CAPTURE", context.temp_allocator) == "1"
+	if capture {
+		session.wait_idle(s)
+		session.save_png(s, "source.png")
+	}
+
+	session.key(s, .V, {.Ctrl, .Shift})
+	// The render fence and conversion worker run in real time. Hold the test clock
+	// until the capture is ready, then sample the reveal on the normal frame clock.
+	session.wait_until(s, s.clock, proc(s: ^session.Session, capture_clock: f64) -> bool {
+			reveal := &((^App)(s.user)).reading_reveal
+			if reveal.playing || reveal.document == 0 do return true
+			s.clock = capture_clock
+			return false
+		}, "the preview starts or the capture falls back")
+	reveal := &app.reading_reveal
+	if !testing.expect(t, reveal.playing, "the preview uses the outgoing capture") do return
+	testing.expect(t, render.app_shader_ready(&app.shared.r, reveal.shader), "the Materialize shader is ready")
+	testing.expect_value(t, d.preview.mode, Preview_Mode.Preview)
+	testing.expect(t, d.preview.doc != nil, "the rendered document is ready during the reveal")
+
+	for frame in 0..<32 {
+		if reveal.document == 0 do break
+		if capture { session.save_png(s, fmt.temp("reveal-{:02}.png", frame)) }
+		session.frames(s, 1)
+	}
+
+	testing.expect(t, reveal.document == 0 && app.main.composite == nil && reveal.allocation == nil, "the reveal releases the capture and stops drawing")
+	if capture { session.save_png(s, "reading.png") }
+}
+
+@(test)
+markdown_reading_reveal_motion_off :: proc(t: ^testing.T) {
+	path   := write_file(t, "salt-marsh.md", transmute([]u8) READING_TEST_DOCUMENT)
+	s, app := start(t, {{.path}}, prefs = {"--pref", "appearance.animations=off"})
+	session.wait_until(s, app, doc_ready)
+	session.key(s, .V, {.Ctrl, .Shift})
+	d := current_doc(app)
+	testing.expect_value(t, markdown_shown_mode(app, d), Preview_Mode.Preview)
+	testing.expect(t, app.reading_reveal.document == 0 && app.reading_reveal.shader == 0 && app.main.composite == nil, "the preview starts without a capture")
+}

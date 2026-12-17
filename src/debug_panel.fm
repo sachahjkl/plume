@@ -310,7 +310,7 @@ panel_lpf :: proc(app: ^App) {
 		watch_val("memfd SHM (KiB)", st.shm_bytes / 1024)
 	}
 	if !l.started {
-		if debug.act(tr("Start provider")) { lpf_start(app) }
+		if debug.act(tr("Start provider")) { l.start_requested = true }
 		debug.note(tr("Configure language providers in Settings > Languages."))
 		return
 	}
@@ -364,7 +364,7 @@ lpf_inspector_status :: proc(st: Lpf_Telemetry) {
 lpf_event_rows :: proc(app: ^App) {
 	l    := &app.lpf
 	em   := ui.font_size()
-	mono := editor_mono_face(&app.shared.fonts, &app.main.state, app.shared.font)
+	mono := app.editor_mono.face
 
 	for i := l.log_count - 1; i >= 0; i -= 1 {
 		ev        := l.log_entries[i]

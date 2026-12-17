@@ -43,7 +43,7 @@ the_text_shows_before_anything_optional :: proc(t: ^testing.T) {
 a_large_file_shows_its_start_at_once :: proc(t: ^testing.T) {
 	b := strings.builder_make(0, context.temp_allocator)
 
-	for i in 0..<400_000 { fmt.write(&b, "{} the quill writes and the ink dries on the page while the window waits\n", i) }
+	for i in 0..<400_000 { _, _ = fmt.write(&b, "{} the quill writes and the ink dries on the page while the window waits\n", i) }
 
 	path   := write_file(t, "large.txt", transmute([]u8) strings.to_string(&b))
 	s, app := start(t, []Open_Request {{.path}})

@@ -26,6 +26,7 @@ lpf_project_status :: proc(app: ^App, height: f32) {
 		}).clicked {ui.view_open(&app.views, VIEW_NATIVE_PACKS, app)}
 }
 
+@(active, nonblocking)
 lpf_project_dialog :: proc(v: ^ui.View, app: ^App) {
 	p := app.lpf.project_view
 	if p == nil || !lpf_generation_current(app, p.generation) { ui.view_end(v, 0); return }

@@ -51,7 +51,7 @@ transform_ask :: proc(app: ^App, d: ^Doc, kind: Transform_Kind, first: int = 0, 
 		tab = d_tab(app, d), needle = needle_clone,
 		ranges = collections.array_make(text.Range, 0, heap),
 	}
-	if !tasks.add(&app.bg, transform_run, j, { urgent = true }) { transform_free(j) }
+	if !tasks.submit(&app.bg, transform_run, j, { urgent = true }) { transform_free(j) }
 }
 
 @(private = "file")
@@ -93,7 +93,7 @@ transform_run :: proc(data: rawptr) {
 				spaces, _ := strings.repeat(" ", cells % j.tab, context.temp_allocator)
 				want       = strings.concatenate([]string {tabs, spaces}, context.temp_allocator) or_else ""
 			}
-			if want != l[:bytes] { collections.append(&edits, text.Edit { { i, 0 }, { i, bytes }, want }) }
+			if want != l[:bytes] { _ = collections.append(&edits, text.Edit { { i, 0 }, { i, bytes }, want }) }
 		}
 
 		if edits.count > 0 { j.result = text.replace_many(v, collections.to_slice(&edits)) }
@@ -141,7 +141,7 @@ transform_done :: proc(data: rawptr, _: u64) {
 	case .Sort:
 		doc_take_version(d, j.result)
 		collections.clear(&d.sels)
-		collections.append(&d.sels, Sel {anchor = {j.first, 0}, head = {j.last, len(text.line(d.version, j.last))}, cells = -1})
+		_ = collections.append(&d.sels, Sel {anchor = {j.first, 0}, head = {j.last, len(text.line(d.version, j.last))}, cells = -1})
 		d.primary = 0
 		after_command(app, d)
 	case .Indent_Spaces, .Indent_Tabs:
@@ -152,7 +152,7 @@ transform_done :: proc(data: rawptr, _: u64) {
 		if j.ranges.count == 0 do return
 		collections.clear(&d.sels)
 
-		for r in collections.to_slice(&j.ranges) { collections.append(&d.sels, Sel { anchor = r.from, head = r.to, cells = -1 }) }
+		for r in collections.to_slice(&j.ranges) { _ = collections.append(&d.sels, Sel { anchor = r.from, head = r.to, cells = -1 }) }
 
 		d.primary = 0
 		sels_normalize(d)

@@ -13,7 +13,6 @@ fmt :: #import "std:format"
 #import "std:os"
 filepath :: #import "std:path"
 #import "std:strings"
-time :: #import "std:temporal"
 #import "std:text/strconv"
 fsx :: #import "trame:fsx"
 host :: #import "trame:host"
@@ -31,7 +30,7 @@ Session :: struct {
 	writing: bool,
 	reading: bool,
 	lazy:    bool, // tabs of the session still to read after the first frame
-	dir:     string, // where it is written (heap; "": the state folder; a test's folder)
+	dir:     string, // where it is written (heap; "": disabled)
 	run:     i64, // this run's mark in the names of the unsaved texts: a name of an earlier run is never taken again
 	kept:    collections.Map(u32, ^text.Version), // each tab's unsaved text as last written (held): the same text is not written again
 	failed:  bool, // the last write failed (said once)
@@ -46,12 +45,6 @@ session_destroy :: proc(s: ^Session) {
 
 	collections.destroy(&s.kept)
 	memory.free(s.dir, heap)
-}
-
-@(private = "file")
-session_folder :: proc(app: ^App, allocator: Allocator = context.temp_allocator) -> string {
-	if app.session.dir != "" { out, _ := strings.clone(app.session.dir, allocator); return out }
-	return state_path("session", allocator)
 }
 
 // A change the session keeps: written once the changes rest.
@@ -71,7 +64,12 @@ session_follow :: proc(app: ^App) {
 	s.dirty   = false
 	j        := session_job_make(app)
 	s.writing = true
-	if !tasks.add(&app.io, session_write_run, j) { session_job_free(j); s.writing = false }
+	if !tasks.submit(&app.io, session_write_run, j) {
+		session_job_free(j)
+		s.writing = false
+		s.dirty = true
+		ui.wake_within(&app.main.state, 4)
+	}
 }
 
 // At the end: written now, on the worker, waited for (tasks.stop waits for it).
@@ -111,7 +109,6 @@ Session_Job :: struct {
 // The name of a tab's unsaved text: this run's mark and its id.
 @(private = "file")
 unsaved_name :: proc(app: ^App, id: u32, allocator: Allocator) -> string {
-	if app.session.run == 0 { app.session.run = i64(time.instant_to_unix_nanoseconds(time.instant_now())) }
 	return fmt.to_string("{:x}-{}.txt", u64(app.session.run), id, allocator = allocator)
 }
 
@@ -120,9 +117,10 @@ session_job_make :: proc(app: ^App) -> ^Session_Job {
 	heap        := os.heap_allocator()
 	j, _        := memory.new(Session_Job, heap)
 	folder_c, _ := strings.clone(app.folder, heap)
+	dir, _      := strings.clone(app.session.dir, heap)
 	j^ = {
 		.app, folder = folder_c, active = app.current,
-		dir = session_folder(app, heap), tabs = collections.array_make(Session_Tab, app.docs.count, heap), post = true,
+		.dir, tabs = collections.array_make(Session_Tab, app.docs.count, heap), post = true,
 	}
 	j.dock = ui.dock_format(&app.dock, session_panel_name, app, heap)
 
@@ -144,7 +142,7 @@ session_job_make :: proc(app: ^App) -> ^Session_Job {
 		t.scroll = d.scroll.y
 		// (a tab not read yet keeps the unsaved text it came with: its file, not written again)
 		if d.version == nil && d.restore != "" { t.name, _ = strings.clone(filepath.base_name(d.restore), heap) }
-		collections.append(&j.tabs, t)
+		_ = collections.append(&j.tabs, t)
 	}
 
 	return j
@@ -180,7 +178,7 @@ session_write_run :: proc(data: rawptr) {
 	unsaved_dir := path_join({j.dir, "unsaved"}, context.temp_allocator)
 	if !fsx.make_dirs(unsaved_dir) { j.failed = true }
 	b := strings.builder_make(0, context.temp_allocator)
-	fmt.write(&b, "{}\nfolder\t{}\nactive\t{}\ndock\t{}\n", SESSION_VERSION, j.folder, j.active, j.dock)
+	_, _ = fmt.write(&b, "{}\nfolder\t{}\nactive\t{}\ndock\t{}\n", SESSION_VERSION, j.folder, j.active, j.dock)
 	kept := collections.map_make(string, bool, j.tabs.count, context.temp_allocator)
 
 	for &t in collections.to_slice(&j.tabs) {
@@ -189,8 +187,8 @@ session_write_run :: proc(data: rawptr) {
 			t.written = fsx.write_atomic(path_join({unsaved_dir, t.name}, context.temp_allocator), bytes, {flush = true, private = true})
 			if !t.written { j.failed = true }
 		}
-		if t.name != "" { collections.set(&kept, t.name, true) }
-		fmt.write(&b, "tab\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+		if t.name != "" { _ = collections.set(&kept, t.name, true) }
+		_, _ = fmt.write(&b, "tab\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
 			t.id, t.path, t.caret.line, t.caret.col, int(t.scroll),
 			t.name, int(t.encoding), int(t.ending), t.stamp)
 	}
@@ -217,7 +215,7 @@ session_written :: proc(data: rawptr, _: u64) {
 	gone := collections.array_make(u32, s.kept.count, context.temp_allocator)
 
 	for e in s.kept.entries {
-		if e.state == .Occupied { collections.append(&gone, e.key) }
+		if e.state == .Occupied { _ = collections.append(&gone, e.key) }
 	}
 
 	tabs := collections.to_slice(&j.tabs)
@@ -236,7 +234,7 @@ session_written :: proc(data: rawptr, _: u64) {
 	for t in tabs {
 		if !t.written do continue
 		if prev, ok := collections.get(&s.kept, t.id); ok { text.release(prev) }
-		collections.set(&s.kept, t.id, text.retain(t.unsaved))
+		_ = collections.set(&s.kept, t.id, text.retain(t.unsaved))
 	}
 
 	if j.failed && !s.failed { say(app, tr("The session cannot be written: if plume stops now, the unsaved text is lost")) }
@@ -271,7 +269,8 @@ Session_Entry :: struct {
 session_read_ask :: proc(app: ^App) {
 	heap := os.heap_allocator()
 	r, _ := memory.new(Session_Read, heap)
-	r^    = {.app, dir = session_folder(app, heap), tabs = collections.array_make(Session_Entry, 0, heap)}
+	dir, _ := strings.clone(app.session.dir, heap)
+	r^    = {.app, .dir, tabs = collections.array_make(Session_Entry, 0, heap)}
 	app.session.reading = tasks.add(&app.io, session_read_run, r, {urgent = true})
 	if !app.session.reading { session_read_free(r) }
 }
@@ -334,7 +333,7 @@ session_parse :: proc(r: ^Session_Read, s: string) {
 			if parts[6] != "" && parts[6] == filepath.base_name(parts[6]) { e.unsaved = path_join({ r.dir, "unsaved", parts[6] }, heap) }
 			if parts[2] == "" && e.unsaved == "" do continue
 			e.path, _ = strings.clone(parts[2], heap)
-			collections.append(&r.tabs, e)
+			_ = collections.append(&r.tabs, e)
 		}
 	}
 }
@@ -363,9 +362,9 @@ session_read_done :: proc(data: rawptr, _: u64) {
 		d.restore, _ = strings.clone(e.unsaved, heap)
 		// (the format and the file's time the unsaved text was kept with: load_run takes them)
 		d.encoding, d.ending, d.stamp = e.encoding, e.ending, e.stamp
-		collections.append(&d.sels, Sel {anchor = e.caret, head = e.caret, cells = -1})
+		_ = collections.append(&d.sels, Sel {anchor = e.caret, head = e.caret, cells = -1})
 		d.go_to = e.caret
-		collections.set(&ids, e.id, d.id)
+		_ = collections.set(&ids, e.id, d.id)
 		if e.id == r.active { active = d }
 	}
 

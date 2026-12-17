@@ -90,9 +90,9 @@ lpf_actions_diff_build :: proc(app: ^App, d: ^Doc, em: f32) {
 	if s.phase != .Preview do return
 	lpf_action_documents_build(s, em)
 	preview := s.preview
-	mono    := editor_mono_face(&app.shared.fonts, ui.current_state(), app.shared.font)
+	mono    := app.editor_mono.face
 	size    := app.settings.editor.font_size
-	cell    := max(font.text_width(&app.shared.fonts, mono, size, "0"), size * 0.5)
+	cell    := max(app.editor_mono.cell_em * size, size * 0.5)
 	height  := math.round(size * 1.55)
 	metrics := font.metrics(&app.shared.fonts, mono, size)
 	digits  := max(len(fmt.temp("{}", max(text.line_count(preview.input.source), text.line_count(preview.candidate)))), 3)

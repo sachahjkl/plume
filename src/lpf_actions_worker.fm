@@ -372,8 +372,8 @@ lpf_action_prepare_document :: proc(ticket: ^Lpf_Action_Ticket, preview: ^Lpf_Ac
 		to := text.byte_to_pos(source, int(u64(edit.start) + u64(edit.old_len)))
 		replacement, err := strings.clone(edit.new_text, allocator)
 		if err != .None do return .Invalid
-		collections.append(&changes, {from, to, replacement})
-		collections.append(&ops, {edit.start, edit.old_len, replacement})
+		_ = collections.append(&changes, {from, to, replacement})
+		_ = collections.append(&ops, {edit.start, edit.old_len, replacement})
 	}
 
 	if size > 0xffff_ffff do return .Invalid
@@ -446,7 +446,7 @@ lpf_action_diff :: proc(ticket: ^Lpf_Action_Ticket, preview: ^Lpf_Action_Preview
 				continue
 			}
 		}
-		collections.append(&hunks, hunk)
+		_ = collections.append(&hunks, hunk)
 	}
 
 	builder := Lpf_Action_Diff_Builder {
@@ -501,7 +501,7 @@ lpf_action_diff :: proc(ticket: ^Lpf_Action_Ticket, preview: ^Lpf_Action_Preview
 			if i == 0 { change.column = left.emphasis_start }
 		}
 
-		collections.append(&changes, change)
+		_ = collections.append(&changes, change)
 		old_at, new_at = h.old_end, h.new_end
 	}
 
@@ -601,14 +601,14 @@ lpf_action_diff_line :: proc(b: ^Lpf_Action_Diff_Builder, line: diff.Line) -> bo
 
 	for r, i in line.text {
 		if i - last >= 256 {
-			collections.append(&points, {i, cell})
+			_ = collections.append(&points, {i, cell})
 			last = i
 		}
 		cell = lpf_action_advance_column(cell, r, b.preview.input.tab)
 	}
 
 	b.preview.cells = max(b.preview.cells, cell)
-	collections.append(&b.rows, Lpf_Action_Diff_Row {.line, .spans, checkpoints = collections.to_slice(&points)})
+	_ = collections.append(&b.rows, Lpf_Action_Diff_Row {.line, .spans, checkpoints = collections.to_slice(&points)})
 	return true
 }
 
@@ -624,10 +624,10 @@ lpf_action_visible :: proc(value: string, allocator: Allocator = context.temp_al
 		switch {
 		case unicode.is_control_rune(character) || character == 0x061c || character == 0x200e || character == 0x200f ||
 			(character >= 0x2028 && character <= 0x202e) || (character >= 0x2066 && character <= 0x2069):
-			strings.builder_write_string(&out, "\\u{")
-			strings.builder_write_hex(&out, u64(character), uppercase = true)
-			strings.builder_write_byte(&out, '}')
-		case: strings.builder_write_rune(&out, character)
+			_, _ = strings.builder_write_string(&out, "\\u{")
+			_, _ = strings.builder_write_hex(&out, u64(character), uppercase = true)
+			_ = strings.builder_write_byte(&out, '}')
+		case: _, _ = strings.builder_write_rune(&out, character)
 		}
 	}
 

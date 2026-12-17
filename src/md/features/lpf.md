@@ -26,6 +26,7 @@ Keep settings, status and restart bound to the same executable. Use the same com
 
 - **Lazy startup:** LPF never starts before the first frame (`app_after_first_frame` starts it lazily so the opening budget is unchanged; headless tests opt in via `lpf_start`).
 - **Dedicated worker:** all shared-memory setup (`memfd`), provider child spawning (`transport.Supervisor`), ring pushes/pops, and crash recovery run on a dedicated background worker thread. The UI thread only retains an immutable `^text.Version` and enqueues a command.
+- **Router ingress:** the interface publishes commands in order without taking a lock or waking a thread. The router polls for commands. Its endpoints still use the provider doorbell.
 - **UI delivery:** `ui.post` delivers results before input. Diagnostics also have a bounded queue for the draw pass.
 
 ## Diagnostics before paint

@@ -237,7 +237,7 @@ document_drop :: proc(user: rawptr, e: ui.Tab_Out_End) {
 		w.app, w.doc, w.focus, w.at = app, d, true, e.at
 		w.home   = {place = .Tab, node = i32(e.from.bar), index = e.from.gap}
 		d.window = w
-		collections.append(&app.document_windows, w)
+		_ = collections.append(&app.document_windows, w)
 		ui.views_init(&w.views, {}, os.heap_allocator())
 		ui.views_set_windows(&w.views, app.views.windows)
 		ui.view_register(&w.views, DOCUMENT_VIEW, document_window_build, {
@@ -324,6 +324,7 @@ document_windows_step :: proc(app: ^App) {
 	ui.tab_out_run(&app.tab_out)
 }
 
+@(active, nonblocking)
 document_window_build :: proc(v: ^ui.View, w: ^Document_Window) {
 	app, d := w.app, w.doc
 	if v.presentation != .External || (app.docs_gone.count > 0 && doc_by_id(app, d.id) == nil) { return }

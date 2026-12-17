@@ -54,6 +54,9 @@ spans on the same physical subpixel grid with no per-span rounding jitter on fra
 ASCII is drawn alone at its cell, so the face's advances never move the grid. A run left or right of the view is not
 drawn.
 
+When the font settings change, a worker prepares the grid face and its cell advance together.
+Keep the current grid until the new one arrives, so delayed measurement cannot move the caret.
+
 ## What a frame does
 
 It reads the rows in view: their lines, their colours if the cache has them, the selections and the matches on them

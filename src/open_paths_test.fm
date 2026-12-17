@@ -96,7 +96,7 @@ folder_open_from_instance_message :: proc(t: ^testing.T) {
 @(private = "file")
 inject_path_drop :: proc(t: ^testing.T, win: ^platform.Window, paths: []string) {
 	data := platform.Drag_Data {files = collections.array_make(string, len(paths), context.temp_allocator)}
-	collections.append_slice(&data.files, paths)
+	_ = collections.append_slice(&data.files, paths)
 	testing.expect(t, platform.drop_inject(win, .Drop_Enter, {80, 120}, &data), "the drag enters the window")
 	testing.expect(t, platform.drop_inject(win, .Drop, {80, 120}), "the paths drop on the window")
 }

@@ -120,8 +120,8 @@ the_margin_marks_what_changed_since_the_commit :: proc(t: ^testing.T) {
 	_ = os.write_entire_file(path, transmute([]u8) string("one\ntwo\nthree\nfour\n"))
 	git :: proc(dir: string, args: ..string) -> bool {
 		cmd := collections.array_make(string, 8, context.temp_allocator)
-		collections.append_slice(&cmd, []string {"git", "-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid"})
-		collections.append_slice(&cmd, args)
+		_ = collections.append_slice(&cmd, []string {"git", "-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid"})
+		_ = collections.append_slice(&cmd, args)
 		ran := process.run(collections.to_slice(&cmd), {}, context.temp_allocator)
 		return ran.started && ran.code == 0
 	}

@@ -43,7 +43,7 @@ the_project_s_own_recipes_are_found :: proc(t: ^testing.T) {
 	sl     = collections.to_slice(&out)
 	names := collections.array_make(string, 0, context.temp_allocator)
 
-	for r in sl { collections.append(&names, r.name) }
+	for r in sl { _ = collections.append(&names, r.name) }
 
 	joined := strings.join(collections.to_slice(&names), ", ", context.temp_allocator) or_else ""
 	testing.expectf(t, len(sl) == 3 && sl[0].name == "all" && sl[1].name == "app" && sl[2].name == "clean", "make: {}", joined)

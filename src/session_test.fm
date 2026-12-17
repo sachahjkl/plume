@@ -154,15 +154,15 @@ the_session_keeps_every_byte_and_the_encoding :: proc(t: ^testing.T) {
 	// UTF-8 with a character across the 16 KB a start is guessed from; Latin-1 whose start is ASCII alone
 	b := strings.builder_make(0, context.temp_allocator)
 
-	for _ in 0..<16383 { strings.builder_write_byte(&b, 'a') }
+	for _ in 0..<16383 { _ = strings.builder_write_byte(&b, 'a') }
 
-	strings.builder_write_string(&b, "é\nend\n")
+	_, _ = strings.builder_write_string(&b, "é\nend\n")
 	utf := write_file(t, "utf.txt", transmute([]u8) strings.to_string(&b))
 	strings.clear(&b)
 
-	for _ in 0..<16500 { strings.builder_write_byte(&b, 'b') }
+	for _ in 0..<16500 { _ = strings.builder_write_byte(&b, 'b') }
 
-	strings.builder_write_string(&b, "\ncaf\xe9\n")
+	_, _ = strings.builder_write_string(&b, "\ncaf\xe9\n")
 	latin := write_file(t, "latin.txt", transmute([]u8) strings.to_string(&b))
 	dir   := testkit.temp_folder(t, "plume-session-bytes")
 	s, app := two_runs(t, dir, []Open_Request { { path = utf }, { path = latin } }, proc(app: ^App) {

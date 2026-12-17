@@ -9,7 +9,7 @@ trame_base :: #import "trame:base"
 fsx :: #import "trame:fsx"
 text :: #import "text"
 
-Lpf_Action_File_Error :: enum u8 {
+@(error) Lpf_Action_File_Error :: enum u8 {
 	None, Invalid_Path, Alias, Read_Only, Too_Large, Not_Text, Conflict, Bad_State, IO,
 }
 

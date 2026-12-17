@@ -72,6 +72,7 @@ Doc :: struct {
 	path:      string, // "": a new text with no file yet (owned)
 	title:     string, // its tab's name (owned)
 	state:     Doc_State,
+	load_pending: bool,
 	failure:   Failure,
 	version:   ^text.Version, // what is shown and edited (held)
 	saved:     ^text.Version, // the version the file holds, as read or last written (held): equal, it is not edited
@@ -164,7 +165,7 @@ doc_set_version :: proc(d: ^Doc, v: ^text.Version, saved: bool) {
 		text.release(d.saved)
 		d.saved = text.retain(v)
 	}
-	if d.sels.count == 0 { collections.append(&d.sels, Sel { cells = -1 }) }
+	if d.sels.count == 0 { _ = collections.append(&d.sels, Sel { cells = -1 }) }
 
 	for &s in collections.to_slice(&d.sels) {
 		s.anchor = text.clamp_pos(v, s.anchor)
@@ -216,7 +217,7 @@ history_selection_current :: proc(d: ^Doc, step: Step) -> bool {
 }
 
 history_add_undo :: proc(d: ^Doc, step: Step) {
-	collections.append(&d.undo, step)
+	_ = collections.append(&d.undo, step)
 	if d.undo.count > UNDO_KEPT {
 		step_free(d.undo.data[0])
 		collections.ordered_remove(&d.undo, 0)
@@ -267,7 +268,7 @@ doc_apply :: proc(d: ^Doc, edits: []text.Edit, kind: Edit_Kind) -> bool {
 	d.revision += 1
 	collections.clear(&d.sels)
 
-	for p in afters { collections.append(&d.sels, Sel { anchor = p, head = p, cells = -1 }) }
+	for p in afters { _ = collections.append(&d.sels, Sel { anchor = p, head = p, cells = -1 }) }
 
 	d.primary = d.sels.count - 1
 	sels_normalize(d)
@@ -292,11 +293,11 @@ history_move :: proc(d: ^Doc, from, to: ^collections.Array(Step)) -> bool {
 
 history_move_prepared :: proc(d: ^Doc, from, to: ^collections.Array(Step), reverse: Step) {
 	s, _ := collections.pop(from)
-	collections.append(to, reverse)
+	_ = collections.append(to, reverse)
 	text.release(d.version)
 	d.version = s.version // (its hold moves from the step to the document)
 	collections.clear(&d.sels)
-	collections.append_slice(&d.sels, s.sels)
+	_ = collections.append_slice(&d.sels, s.sels)
 	memory.free(s.sels, os.heap_allocator())
 	text.release(s.expected) // The workspace history hold moved into the reverse step.
 	d.primary   = s.primary
@@ -331,7 +332,7 @@ sels_normalize :: proc(d: ^Doc) {
 		ss[out] = b
 	}
 
-	collections.resize(&d.sels, out + 1)
+	_ = collections.resize(&d.sels, out + 1)
 	ss        = collections.to_slice(&d.sels)
 	d.primary = len(ss) - 1
 
@@ -344,7 +345,7 @@ sels_normalize :: proc(d: ^Doc) {
 doc_caret :: proc(d: ^Doc, p: text.Pos) {
 	collections.clear(&d.sels)
 	q := text.clamp_pos(d.version, p)
-	collections.append(&d.sels, Sel {anchor = q, head = q, cells = -1})
+	_ = collections.append(&d.sels, Sel {anchor = q, head = q, cells = -1})
 	d.primary = 0
 }
 

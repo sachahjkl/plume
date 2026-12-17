@@ -106,7 +106,7 @@ lpf_action_disk_open :: proc(name: string, _: int) -> (Lpf_Action_File_Disk, Lpf
 		if end == 2 { prefix = parent[:end + 1] }
 		dir := lpf_action_win_open(prefix, win.FILE_READ_ATTRIBUTES, win.FILE_SHARE_READ, win.FILE_FLAG_BACKUP_SEMANTICS)
 		if dir == win.INVALID_HANDLE_VALUE do return {}, .Invalid_Path
-		collections.append(&disk.dirs, dir)
+		_ = collections.append(&disk.dirs, dir)
 		info: win.BY_HANDLE_FILE_INFORMATION
 		if !lpf_action_win_info(dir, &info) || info.dwFileAttributes & win.FILE_ATTRIBUTE_DIRECTORY == 0 {
 			return {}, .Invalid_Path

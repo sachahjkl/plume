@@ -169,7 +169,7 @@ blocks_of :: proc(lines: []string, out: ^collections.Array(^Block)) {
 	for l, i in lines {
 		size += len(l) + 1
 		if size >= BLOCK_BYTES || i == len(lines) - 1 {
-			collections.append(out, block_make(lines[start:i + 1]))
+			_ = collections.append(out, block_make(lines[start:i + 1]))
 			start, size = i + 1, 0
 		}
 	}
@@ -243,8 +243,8 @@ from_text :: proc(text: string) -> ^Version {
 
 	for {
 		i := strings.index_byte(rest, '\n')
-		if i < 0 { collections.append(&lines, rest); break }
-		collections.append(&lines, rest[:i])
+		if i < 0 { _ = collections.append(&lines, rest); break }
+		_ = collections.append(&lines, rest[:i])
 		rest = rest[i + 1:]
 	}
 
@@ -259,15 +259,15 @@ text_between :: proc(v: ^Version, from, to: Pos, allocator: Allocator = context.
 	a, z := clamp_pos(v, pos_min(from, to)), clamp_pos(v, pos_max(from, to))
 	if a.line == z.line { out, _ := strings.clone(line(v, a.line)[a.col:z.col], allocator); return out }
 	b := strings.builder_make(0, allocator)
-	strings.builder_write_string(&b, line(v, a.line)[a.col:])
+	_, _ = strings.builder_write_string(&b, line(v, a.line)[a.col:])
 
 	for l in a.line + 1..<z.line {
-		strings.builder_write_byte(&b, '\n')
-		strings.builder_write_string(&b, line(v, l))
+		_ = strings.builder_write_byte(&b, '\n')
+		_, _ = strings.builder_write_string(&b, line(v, l))
 	}
 
-	strings.builder_write_byte(&b, '\n')
-	strings.builder_write_string(&b, line(v, z.line)[:z.col])
+	_ = strings.builder_write_byte(&b, '\n')
+	_, _ = strings.builder_write_string(&b, line(v, z.line)[:z.col])
 	return strings.to_string(&b)
 }
 
@@ -278,9 +278,9 @@ whole_text :: proc(v: ^Version, ending: string, allocator: Allocator = context.a
 
 	for b in v.blocks {
 		for k in 0..<len(b.starts) {
-			if !first { collections.append_slice(&out, transmute([]u8) ending) }
+			if !first { _ = collections.append_slice(&out, transmute([]u8) ending) }
 			first = false
-			collections.append_slice(&out, transmute([]u8) block_line(b, k))
+			_ = collections.append_slice(&out, transmute([]u8) block_line(b, k))
 		}
 	}
 
@@ -375,7 +375,7 @@ replace_many :: proc(v: ^Version, edits: []Edit, afters: []Pos = nil) -> ^Versio
 		ba, _ := block_of(v, from[order[k]].line)
 		ba     = max(ba, shared_upto)
 
-		for b in v.blocks[shared_upto:ba] { block_retain(b); collections.append(&blocks, b) }
+		for b in v.blocks[shared_upto:ba] { block_retain(b); _ = collections.append(&blocks, b) }
 
 		bz, _ := block_of(v, to[order[k]].line)
 		bz     = max(bz, ba)
@@ -426,7 +426,7 @@ replace_many :: proc(v: ^Version, edits: []Edit, afters: []Pos = nil) -> ^Versio
 		k = kz
 	}
 
-	for b in v.blocks[shared_upto:] { block_retain(b); collections.append(&blocks, b) }
+	for b in v.blocks[shared_upto:] { block_retain(b); _ = collections.append(&blocks, b) }
 
 	return version_make(collections.to_slice(&blocks))
 }
@@ -441,7 +441,7 @@ Run_Writer :: struct {
 
 @(private = "file")
 run_write :: proc(w: ^Run_Writer, s: string) {
-	strings.builder_write_string(&w.b, s)
+	_, _ = strings.builder_write_string(&w.b, s)
 	if i := strings.last_index_byte(s, '\n'); i >= 0 {
 		w.lines += strings.count(s, "\n")
 		w.col    = len(s) - i - 1

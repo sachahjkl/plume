@@ -47,7 +47,7 @@ lpf_action_transaction_start :: proc(transaction: ^Lpf_Action_Transaction) -> bo
 	index := &app.lpf_action_disk_versions
 	if index.allocator.procedure == nil { index.allocator = os.heap_allocator() }
 	if collections.map_reserve(index, index.count + len(transaction.group.files)) != .None { return false }
-	if !tasks.add(&app.io, lpf_action_transaction_run, transaction, { urgent = true }) { return false }
+	if !tasks.submit(&app.io, lpf_action_transaction_run, transaction, { urgent = true }) { return false }
 	app.lpf_action_transaction = transaction
 	return true
 }
@@ -92,7 +92,7 @@ lpf_action_transaction_complete :: proc(raw: rawptr, _: u64) {
 	} else {
 		transaction.restoring = true
 		transaction.done.store(false, .Release)
-		if tasks.add(&app.io, lpf_action_transaction_run, transaction, { urgent = true }) { return }
+		if tasks.submit(&app.io, lpf_action_transaction_run, transaction, { urgent = true }) { return }
 		lpf_action_transaction_report(transaction, restore_failed = true)
 	}
 	lpf_action_transaction_finish(app)

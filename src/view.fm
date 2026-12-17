@@ -18,6 +18,7 @@ text :: #import "text"
 DOCUMENT_BAR_EM :: 2.5
 STATUS_EM :: 1.9
 
+@(active, nonblocking)
 view_build :: proc(h: ^host.Host, _: host.Vec2) {
 	app := (^App)(h.user)
 	lpf_action_collect_draw(&app.lpf, &h.state)
@@ -70,8 +71,7 @@ first_frames :: proc(app: ^App) {
 		for d in collections.to_slice(&app.docs) {
 			if (d.state == .Ready || d.state == .Partial) && d.version != nil && d.id == app.current { app.text_built = true }
 		}
-
-		if app.frames == 2 && app.docs.count == 0 { app_after_first_frame(app) }
+		if app.frames == 2 && app.docs.count == 0 { app.after_empty_frame = true }
 	}
 	session_lazy_follow(app)
 }

@@ -211,6 +211,11 @@ Lpf_Worker_Doc :: struct {
 	lang:    string, // heap owned
 }
 
+Lpf_Command_Link :: struct {
+	command: Lpf_Cmd,
+	next: Atomic(^Lpf_Command_Link),
+}
+
 // UI-thread and shared worker state owned by App.lpf.
 Lpf_Client :: struct {
 	diagnostics:      ui.Post_Queue,
@@ -220,6 +225,7 @@ Lpf_Client :: struct {
 	show_timeline:        bool,
 	app:        ^App,
 	started:    bool,
+	start_requested: bool,
 	generation: u64,
 	catalog:    ^Lpf_Catalog,
 	controls:   Lpf_Controls,
@@ -229,12 +235,9 @@ Lpf_Client :: struct {
 	blocked_generation: Atomic(u64),
 	wanted_generation:  Atomic(u64),
 
-	// Command queue (UI thread pushes, LPF worker pops)
-	mu:     sync.Mutex,
-	cond:   sync.Cond,
-	cmds:   collections.Array(Lpf_Cmd),
+	// Each thread owns its cursor. The consumer keeps the last link as a sentinel.
+	command_head, command_tail: ^Lpf_Command_Link,
 	worker: threads.Thread,
-	worker_alive: bool,
 
 	// UI-thread interactive state
 	hover:   Lpf_Hover_State,
@@ -264,7 +267,8 @@ lpf_init :: proc(app: ^App) {
 	heap  := os.heap_allocator()
 	l     := &app.lpf
 	l.app  = app
-	l.cmds = collections.array_make(Lpf_Cmd, 16, heap)
+	l.command_head = memory.new(Lpf_Command_Link, heap) or { assert(false, "LPF command queue allocation failed"); return }
+	l.command_tail = l.command_head
 	l.symbols.items = collections.array_make(Lpf_Symbol_Entry, 16, heap)
 	l.refs.items    = collections.array_make(Lpf_Ref_Entry, 16, heap)
 }
@@ -290,9 +294,11 @@ lpf_destroy :: proc(app: ^App) {
 	lpf_refs_clear(l)
 	collections.destroy(&l.refs.items)
 
-	for cmd in collections.to_slice(&l.cmds) { lpf_cmd_free(cmd) }
-
-	collections.destroy(&l.cmds)
+	for {
+		cmd := lpf_dequeue(l) or { break }
+		lpf_cmd_free(cmd)
+	}
+	memory.free(l.command_head, heap)
 	lpf_catalog_release(l.catalog)
 	lpf_controls_destroy(&l.controls)
 	lpf_project_view_free(l.project_view)
@@ -386,10 +392,19 @@ lpf_enqueue :: proc(app: ^App, cmd: Lpf_Cmd) {
 		lpf_cmd_free(cmd)
 		return
 	}
-	sync.mutex_lock(&l.mu)
-	collections.append(&l.cmds, cmd)
-	sync.cond_signal(&l.cond)
-	sync.mutex_unlock(&l.mu)
+	link := memory.new(Lpf_Command_Link, os.heap_allocator()) or { assert(false, "LPF command allocation failed"); return }
+	link.command = cmd
+	l.command_tail.next.store(link, .Release)
+	l.command_tail = link
+}
+
+lpf_dequeue :: proc(l: ^Lpf_Client) -> (Lpf_Cmd, bool) {
+	head := l.command_head
+	next := head.next.load(.Acquire)
+	if next == nil do return {}, false
+	l.command_head = next
+	memory.free(head, os.heap_allocator())
+	return next.command, true
 }
 
 lpf_wait_for_work :: proc(client: ^Lpf_Endpoint, ch: ^lpf_tr.Channel) {
@@ -426,7 +441,6 @@ lpf_start :: proc(app: ^App) {
 	t, ok := threads.thread_spawn(lpf_router_entry, l)
 	if !ok do return
 	l.worker       = t
-	l.worker_alive = true
 	l.started      = true
 	lpf_configure(app, .Discover)
 }
@@ -478,10 +492,7 @@ lpf_stop :: proc(app: ^App) {
 	l := &app.lpf
 	if !l.started do return
 	lpf_enqueue(app, Lpf_Cmd {kind = .Shutdown})
-	if l.worker_alive {
-		_ = threads.thread_join(&l.worker)
-		l.worker_alive = false
-	}
+	_ = threads.thread_join(&l.worker)
 	l.started = false
 }
 
@@ -489,11 +500,7 @@ lpf_stop :: proc(app: ^App) {
 
 lpf_doc_open :: proc(app: ^App, d: ^Doc) {
 	if d == nil || d.version == nil || d.results do return
-	if !app.lpf.started {
-		// In interactive Plume (non-headless), auto-start lazily after first frame.
-		if !app.headless && app.frames > 0 { lpf_start(app) }
-		if !app.lpf.started do return
-	}
+	if !app.lpf.started do return
 	heap      := os.heap_allocator()
 	raw_path  := d.path != "" ?d.path: d.title
 	path_c, _ := strings.clone(raw_path, heap)
@@ -762,7 +769,7 @@ lpf_remove_hints :: proc(d: ^Doc) {
 		kept    += 1
 	}
 
-	collections.resize(&d.hints, kept)
+	_ = collections.resize(&d.hints, kept)
 }
 
 lpf_on_diagnostics :: proc(raw: rawptr, _: u64) {
@@ -799,7 +806,7 @@ lpf_on_diagnostics :: proc(raw: rawptr, _: u64) {
 			action = hint
 			d.lpf_action_markers = true
 		}
-		collections.append(&d.hints, Hint {
+		_ = collections.append(&d.hints, Hint {
 				line = pos.line,
 				col  = pos.col,
 				.kind,
@@ -1087,7 +1094,7 @@ lpf_on_symbols :: proc(raw: rawptr, _: u64) {
 		name_c, _ := strings.clone(it.name, heap)
 		det_c, _  := strings.clone(it.detail, heap)
 		pos       := text.byte_to_pos(d.version, int(it.start))
-		collections.append(&sy.items, Lpf_Symbol_Entry {
+		_ = collections.append(&sy.items, Lpf_Symbol_Entry {
 				name   = name_c,
 				detail = det_c,
 				kind   = it.kind,
@@ -1156,7 +1163,7 @@ lpf_on_references :: proc(raw: rawptr, _: u64) {
 		if target_d != nil && target_d.version != nil {
 			pos = text.byte_to_pos(target_d.version, int(it.start))
 		}
-		collections.append(&rf.items, Lpf_Ref_Entry {
+		_ = collections.append(&rf.items, Lpf_Ref_Entry {
 				doc_id = it.doc_id,
 				path   = path_c,
 				.pos,
@@ -1671,7 +1678,7 @@ worker_drain_ring_b :: proc(w: ^Lpf_Worker) {
 						if !valid || decoded.stop_count > MAX_PARAMETER_STOPS do continue
 						plan = decoded
 					} else if !utf8.is_valid(ins) { continue }
-					collections.append(&m.items, Lpf_Comp_Item {kind = r.kind, score = r.score, label = lbl, detail = det, .plan})
+					_ = collections.append(&m.items, Lpf_Comp_Item {kind = r.kind, score = r.score, label = lbl, detail = det, .plan})
 				}
 
 				if !ui.post(&w.client.app.main.state, lpf_on_completions, m) { lpf_comp_post_free(m) }
@@ -1979,7 +1986,7 @@ lpf_worker_entry :: proc "contextless" (raw: rawptr) {
 			sync.cond_wait(&client.cond, &client.mu)
 		}
 
-		for c in collections.to_slice(&client.cmds) { collections.append(&pending, c) }
+		for c in collections.to_slice(&client.cmds) { _ = collections.append(&pending, c) }
 
 		collections.clear(&client.cmds)
 		sync.mutex_unlock(&client.mu)

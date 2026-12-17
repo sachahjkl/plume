@@ -57,7 +57,7 @@ rows_follow_a_version_that_grows :: proc(t: ^testing.T) {
 
 	b := strings.builder_make(0, context.temp_allocator)
 
-	for _ in 0..<20_000 { strings.builder_write_string(&b, "a line of text that fills the blocks\n") }
+	for _ in 0..<20_000 { _, _ = strings.builder_write_string(&b, "a line of text that fills the blocks\n") }
 
 	large := text.from_text(strings.to_string(&b))
 	doc_set_version(d, large, true)
@@ -86,7 +86,7 @@ a_line_s_row_follows_a_version_that_grows :: proc(t: ^testing.T) {
 
 	b := strings.builder_make(0, context.temp_allocator)
 
-	for _ in 0..<20_000 { strings.builder_write_string(&b, "a line of text that fills the blocks\n") }
+	for _ in 0..<20_000 { _, _ = strings.builder_write_string(&b, "a line of text that fills the blocks\n") }
 
 	large := text.from_text(strings.to_string(&b))
 	doc_set_version(d, large, true)

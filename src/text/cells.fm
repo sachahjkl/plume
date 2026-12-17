@@ -75,7 +75,7 @@ wrap_starts :: proc(s: string, width, tab: int, starts: ^collections.Array(int))
 		next := advance(cells, r, tab)
 		if next > width && i > row_start {
 			at := space > row_start ?space: i
-			collections.append(starts, at)
+			_ = collections.append(starts, at)
 			row_start = at
 			// (the row starts again from the break: its cells are those after it)
 			cells = 0

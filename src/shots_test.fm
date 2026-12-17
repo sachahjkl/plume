@@ -55,8 +55,8 @@ shot_project :: proc(t: ^testing.T) -> (dir, main_path: string) {
 	write(dir, "notes.txt", "Things to try:\n\t- wrap the long lines\n\t- fold the blocks\n")
 	git :: proc(dir: string, args: ..string) {
 		cmd := collections.array_make(string, 8, context.temp_allocator)
-		collections.append_slice(&cmd, []string {"git", "-C", dir})
-		collections.append_slice(&cmd, args)
+		_ = collections.append_slice(&cmd, []string {"git", "-C", dir})
+		_ = collections.append_slice(&cmd, args)
 		_ = process.run(collections.to_slice(&cmd), {}, context.temp_allocator)
 	}
 	git(dir, "init", "-q")

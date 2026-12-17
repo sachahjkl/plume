@@ -765,7 +765,7 @@ lpf_plume_video_capture :: proc(t: ^testing.T) {
 
 	f, ferr := os.create(LPF_VIDEO_OUT)
 	if ferr != .None do return
-	defer os.close(f)
+	defer _ = os.close(f)
 
 	write_frame :: proc(f: os.File, s: ^session.Session, repeat: int = 1) {
 		px := render.read_pixels(s.renderer, context.temp_allocator)

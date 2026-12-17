@@ -166,8 +166,10 @@ markdown_preview_dispatch :: proc(app: ^App, d: ^Doc) {
 	j^    = {.app, id = d.id, rev = d.revision, version = text.retain(d.version)}
 	d.preview.dirty = false
 	d.preview.busy  = true
-	if !tasks.add(&app.bg, markdown_preview_run, j, { urgent = true }) {
+	if !tasks.submit(&app.bg, markdown_preview_run, j, { urgent = true }) {
 		d.preview.busy = false
+		d.preview.dirty = true
+		ui.wake_within(&app.main.state, 4)
 		markdown_job_free(j)
 	}
 }
@@ -191,7 +193,7 @@ markdown_preview_done :: proc(data: rawptr, _: u64) {
 	j := (^Markdown_Job)(data)
 	// Retire the previous parse on a worker. It can own thousands of cached runs.
 	defer {
-		if !tasks.add(&j.app.bg, preview_retire, j) { markdown_job_free(j) }
+		if !tasks.submit(&j.app.bg, preview_retire, j) { markdown_job_free(j) }
 	}
 	d := doc_by_id(j.app, j.id)
 	if d == nil do return

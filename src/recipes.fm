@@ -56,31 +56,31 @@ recipes_parse :: proc(text: string, allocator: Allocator = context.allocator) ->
 		trimmed := strings.trim_left(l, " \t")
 		if trimmed == "" || trimmed[0] == '#' do continue
 		if l[0] == ' ' || l[0] == '\t' {
-			if current < 0 { collections.append(&problems, Recipe_Problem { line = n, what = "a command before any recipe" }); continue }
+			if current < 0 { _ = collections.append(&problems, Recipe_Problem { line = n, what = "a command before any recipe" }); continue }
 			switch {
 			case strings.has_prefix(trimmed, "dir "):
-				if commands.count > 0 { collections.append(&problems, Recipe_Problem { line = n, what = "dir after a command" }); continue }
+				if commands.count > 0 { _ = collections.append(&problems, Recipe_Problem { line = n, what = "dir after a command" }); continue }
 				out.data[current].dir = strings.trim_space(trimmed[4:])
 			case strings.has_prefix(trimmed, "env "):
 				v := strings.trim_space(trimmed[4:])
-				if commands.count > 0 || strings.index_byte(v, '=') <= 0 { collections.append(&problems, Recipe_Problem { line = n, what = "env wants NAME=value, before the commands" }); continue }
-				collections.append(&env, v)
+				if commands.count > 0 || strings.index_byte(v, '=') <= 0 { _ = collections.append(&problems, Recipe_Problem { line = n, what = "env wants NAME=value, before the commands" }); continue }
+				_ = collections.append(&env, v)
 			case:
-				collections.append(&commands, trimmed)
+				_ = collections.append(&commands, trimmed)
 			}
 			continue
 		}
 		close(&out, current, &commands, &env, allocator)
 		name, words := l, ""
 		if i := strings.index_any(l, " \t"); i >= 0 { name, words = l[:i], strings.trim_space(l[i:]) }
-		if recipe_index(collections.to_slice(&out), name) >= 0 { collections.append(&problems, Recipe_Problem { line = n, what = "a second recipe of this name" }) }
-		collections.append(&out, Recipe {.name, .words, origin = .Plume})
+		if recipe_index(collections.to_slice(&out), name) >= 0 { _ = collections.append(&problems, Recipe_Problem { line = n, what = "a second recipe of this name" }) }
+		_ = collections.append(&out, Recipe {.name, .words, origin = .Plume})
 		current = out.count - 1
 	}
 
 	close(&out, current, &commands, &env, allocator)
 
-	for r in collections.to_slice(&out) { if len(r.commands) == 0 { collections.append(&problems, Recipe_Problem { line = 0, what = "a recipe with no command" }) } }
+	for r in collections.to_slice(&out) { if len(r.commands) == 0 { _ = collections.append(&problems, Recipe_Problem { line = 0, what = "a recipe with no command" }) } }
 
 	return
 }
@@ -115,7 +115,7 @@ recipes_of_just :: proc(text: string, out: ^collections.Array(Recipe), allocator
 		if name == "" || name[0] == '_' || !recipe_name_like(name) || recipe_index(collections.to_slice(out), name) >= 0 { continue }
 		name_c, _ := strings.clone(name, allocator)
 		said_c, _ := strings.clone(said, allocator)
-		collections.append(out, Recipe {name = name_c, words = said_c, origin = .Just, commands = recipe_command(allocator, "just", name)})
+		_ = collections.append(out, Recipe {name = name_c, words = said_c, origin = .Just, commands = recipe_command(allocator, "just", name)})
 	}
 }
 
@@ -134,7 +134,7 @@ recipes_of_make :: proc(text: string, out: ^collections.Array(Recipe), allocator
 		for name in mk_names {
 			if !recipe_name_like(name) || strings.contains_any(name, "%/.$") || recipe_index(collections.to_slice(out), name) >= 0 { continue }
 			name_c, _ := strings.clone(name, allocator)
-			collections.append(out, Recipe {name = name_c, origin = .Make, commands = recipe_command(allocator, "make", name)})
+			_ = collections.append(out, Recipe {name = name_c, origin = .Make, commands = recipe_command(allocator, "make", name)})
 		}
 	}
 }
@@ -152,7 +152,7 @@ recipes_of_package :: proc(text, manager: string, out: ^collections.Array(Recipe
 	names := collections.array_make(string, json.object_len(&scripts), context.temp_allocator)
 
 	for e in json.object_entries(&scripts) {
-		if e.state == .Occupied { collections.append(&names, e.key) }
+		if e.state == .Occupied { _ = collections.append(&names, e.key) }
 	}
 
 	ns := collections.to_slice(&names)
@@ -166,7 +166,7 @@ recipes_of_package :: proc(text, manager: string, out: ^collections.Array(Recipe
 		said, _   := val.(string)
 		k_c, _    := strings.clone(k, allocator)
 		said_c, _ := strings.clone(said, allocator)
-		collections.append(out, Recipe {name = k_c, words = said_c, origin = .Package, commands = recipe_command(allocator, manager, "run", k)})
+		_ = collections.append(out, Recipe {name = k_c, words = said_c, origin = .Package, commands = recipe_command(allocator, manager, "run", k)})
 	}
 }
 
@@ -185,15 +185,15 @@ recipe_command :: proc(allocator: Allocator, words: ..string) -> []string {
 	b := strings.builder_make(0, allocator)
 
 	for w, i in words {
-		if i > 0 { strings.builder_write_byte(&b, ' ') }
+		if i > 0 { _ = strings.builder_write_byte(&b, ' ') }
 		if strings.contains_any(w, " \t'\"$\\`;&|<>()*?[]#~") {
-			strings.builder_write_byte(&b, '\'')
+			_ = strings.builder_write_byte(&b, '\'')
 
-			for c in w { if c == '\'' { strings.builder_write_string(&b, "'\\''") } else { strings.builder_write_rune(&b, c) } }
+			for c in w { if c == '\'' { _, _ = strings.builder_write_string(&b, "'\\''") } else { _, _ = strings.builder_write_rune(&b, c) } }
 
-			strings.builder_write_byte(&b, '\'')
+			_ = strings.builder_write_byte(&b, '\'')
 		} else {
-			strings.builder_write_string(&b, w)
+			_, _ = strings.builder_write_string(&b, w)
 		}
 	}
 
@@ -228,11 +228,11 @@ finders_parse :: proc(text: string, allocator: Allocator = context.allocator) ->
 		l := strings.trim_space(line)
 		if l == "" || l[0] == '#' do continue
 		i := strings.index_any(l, " \t")
-		if i < 0 { collections.append(&problems, Recipe_Problem { file = ".plume/finders", line = n, what = "a name with no pattern" }); continue }
+		if i < 0 { _ = collections.append(&problems, Recipe_Problem { file = ".plume/finders", line = n, what = "a name with no pattern" }); continue }
 		name, pattern      := l[:i], strings.trim_space(l[i:])
 		source, roles, why := finder_regex(pattern, allocator)
-		if why != "" { collections.append(&problems, Recipe_Problem { file = ".plume/finders", line = n, what = why }); continue }
-		collections.append(&out, Finder {.name, .pattern, .source, .roles})
+		if why != "" { _ = collections.append(&problems, Recipe_Problem { file = ".plume/finders", line = n, what = why }); continue }
+		_ = collections.append(&out, Finder {.name, .pattern, .source, .roles})
 	}
 
 	return
@@ -254,21 +254,21 @@ finder_regex :: proc(pattern: string, allocator: Allocator = context.allocator) 
 			i    += end + 1
 			role: Finder_Role
 			switch hole {
-			case "file": role = .File; strings.builder_write_string(&b, `([^\s:()"']+)`)
-			case "line": role = .Line; strings.builder_write_string(&b, `(\d+)`)
-			case "col": role = .Col; strings.builder_write_string(&b, `(\d+)`)
-			case "kind": role = .Kind; strings.builder_write_string(&b, `([A-Za-z]+)`)
-			case "message": role = .Message; strings.builder_write_string(&b, `(.*)`)
-			case "any": strings.builder_write_string(&b, `.*?`); continue
+			case "file": role = .File; _, _ = strings.builder_write_string(&b, `([^\s:()"']+)`)
+			case "line": role = .Line; _, _ = strings.builder_write_string(&b, `(\d+)`)
+			case "col": role = .Col; _, _ = strings.builder_write_string(&b, `(\d+)`)
+			case "kind": role = .Kind; _, _ = strings.builder_write_string(&b, `([A-Za-z]+)`)
+			case "message": role = .Message; _, _ = strings.builder_write_string(&b, `(.*)`)
+			case "any": _, _ = strings.builder_write_string(&b, `.*?`); continue
 			case: return "", nil, fmt.temp("{{{}}} is no hole (file, line, col, kind, message, any)", hole)
 			}
 			if role in seen { return "", nil, fmt.temp("{{{}}} twice", hole) }
 			seen += {role}
-			collections.append(&list, role)
+			_ = collections.append(&list, role)
 			continue
 		}
-		if strings.contains_rune(`\.^$|?*+()[]{}`, rune(c)) { strings.builder_write_byte(&b, '\\') }
-		strings.builder_write_byte(&b, c)
+		if strings.contains_rune(`\.^$|?*+()[]{}`, rune(c)) { _ = strings.builder_write_byte(&b, '\\') }
+		_ = strings.builder_write_byte(&b, c)
 		i += 1
 	}
 

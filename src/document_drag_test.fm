@@ -23,7 +23,11 @@ document_drag_card_capture :: proc(t: ^testing.T) {
 	grip: f32 = 0.35
 	session.press(s, tab.min + (tab.max - tab.min) * grip)
 	// Retain the renderer's capture just before the system drag would take it.
-	s.app_frame = proc(user: rawptr) { host.host_frame(&((^App)(user)).main, inner = true) }
+	s.app_frame = proc(user: rawptr) {
+		app := (^App)(user)
+		host.host_frame(&app.main, inner = true)
+		ui.tab_out_capture_step(&app.tab_out)
+	}
 	session.event(s, {kind = .Mouse_Move, pos = {tab.min.x, -90}})
 	session.frame(s)
 	card  := session.get(s, "tab_out_card")

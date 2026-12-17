@@ -268,14 +268,19 @@ lpf_signature_card :: proc(app: ^App, d: ^Doc, e: ^Editor_Draw, id, label: strin
 		sd.lines = sig_lines(clusters, max(1, code_width - ui.scrollbar_gutter() - rim), cell, a)
 		flags   |= {.View_Scroll_Y, .View_Clamp_Y, .Allow_Overflow_Y, .Scrollbar_Reserve}
 	}
-	padding := 2 * sd.pad_y
-	height  := f32(min(len(sd.lines), max_lines)) * row_height + padding + 2 * border
+	padding        := 2 * sd.pad_y
+	content_height := f32(len(sd.lines)) * row_height + padding
+	height         := f32(min(len(sd.lines), max_lines)) * row_height + padding + 2 * border
 	ui.next({width = ui.fill(), height = ui.px(height), axis = .Y, bg = e.pal.background, radius = em * 0.3})
 	card       := ui.build_box(flags, id)
 	sd.viewport = card
 	_ = ui.signal(card)
+	// The input targets the last layout. Keep its end in view when the font or width changes the wrapping.
+	if previous_limit := ui.view_limit(card); previous_limit > 0 && card.view_target.y >= previous_limit {
+		card.view_target.y = content_height + 2 * border - height
+	}
 	if ui.parent(card) {
-		ui.next({width = ui.fill(), height = ui.px(f32(len(sd.lines)) * row_height + padding)})
+		ui.next({width = ui.fill(), height = ui.px(content_height)})
 		_ = ui.custom("###signature_ink", sig_draw_cb, sd)
 	}
 	return height

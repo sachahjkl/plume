@@ -101,6 +101,8 @@ Keep full paths available on demand. Do not repeat the declaration as both the h
 
 Long signatures wrap at argument boundaries before splitting an identifier. Keep syntax colours, the active parameter
 and the original bytes for copying. Bound the height so evidence and navigation remain reachable on a short screen.
+If font metrics or the viewport change the wrapping, keep a scroll targeted at the end on the last line.
+Keep an interior scroll target unchanged, subject to the new bounds.
 Prepare Markdown on the provider worker. Keep the source with the parsed blocks because runs borrow its bytes.
 Scroll the documentation independently so long examples leave the definition action accessible.
 

@@ -4,6 +4,7 @@
 #import "std:strings"
 #import "std:testing"
 #import "std:text/utf8"
+#import "trame:font"
 session :: #import "trame:testkit/session"
 #import "trame:ui"
 
@@ -69,4 +70,45 @@ lpf_long_signature :: proc(t: ^testing.T) {
 			return card.view_off.y >= card.view_bounds.y - card.size.y - 1
 		}, "signature help can scroll to the last argument")
 	session.save_png(s, "signature-help-scrolled.png")
+
+	session.wheel(s, session.center(help), {0, -0.5})
+	middle := session.get(s, "lpf_sig_code").view_target.y
+	testing.expect(t, middle > 0 && middle < ui.view_limit(session.get(s, "lpf_sig_code")), "the reader scrolls back into the signature")
+	session.resize(s, {380, 420})
+	testing.expect_value(t, session.get(s, "lpf_sig_code").view_target.y, middle)
+
+	help = session.get(s, "lpf_sig_code")
+	session.wheel(s, session.center(help), {0, 20})
+	session.wait_until(s, lpf_signature_at_end, "the resized signature scrolls to the end")
+	previous_limit := ui.view_limit(session.get(s, "lpf_sig_code"))
+	session.resize(s, {310, 420})
+	session.set_dpi(s, 1.5)
+	help = session.get(s, "lpf_sig_code")
+	testing.expectf(t, ui.view_limit(help) > previous_limit, "the narrower signature at 150% grows past the old scroll limit")
+	session.wait_until(s, lpf_signature_at_end, "the last argument remains visible after wrapping at 150%")
+
+	help  = session.get(s, "lpf_sig_code")
+	ink   = session.get(s, "signature_ink", help)
+	sd    = (^Sig_Draw_Data)(ink.custom_user)
+	tail := strings.index(sd.text, "result: ^Result")
+	testing.expect_value(t, sd.lines[len(sd.lines) - 1].end, len(sd.text))
+
+	for line, index in sd.lines {
+		if line.end <= tail do continue
+		top := ink.rect.min.y + sd.pad_y + f32(index) * sd.line_height
+		testing.expect(t, top >= help.rect.min.y && top + sd.line_height <= help.rect.max.y,
+			"the last argument and return type fit vertically in the card")
+		width := font.text_width(sd.fonts, sd.mono, sd.size, sd.text[line.start:line.end])
+		testing.expect(t, ink.rect.min.x + sd.pad_x + line.indent + width <= ink.rect.max.x,
+			"the last argument and return type fit across the visible line")
+	}
+
+	session.save_png(s, "signature-help-reflow-scrolled.png")
+}
+
+@(private = "file")
+lpf_signature_at_end :: proc(s: ^session.Session) -> bool {
+	card := session.get(s, "lpf_sig_code")
+	ink  := session.get(s, "signature_ink", card)
+	return card.view_off.y >= ui.view_limit(card) - 1 && ink.rect.max.y <= card.rect.max.y
 }

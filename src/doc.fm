@@ -68,26 +68,26 @@ UNDO_KEPT :: 2000
 Doc :: struct {
 	window:         ^Document_Window,
 	restore_scroll: bool,
-	id:        u32, // its panel in the dock, and its name in the session
-	path:      string, // "": a new text with no file yet (owned)
-	title:     string, // its tab's name (owned)
-	state:     Doc_State,
+	id:    u32, // its panel in the dock, and its name in the session
+	path:  string, // "": a new text with no file yet (owned)
+	title: string, // its tab's name (owned)
+	state: Doc_State,
 	load_pending: bool,
-	failure:   Failure,
-	version:   ^text.Version, // what is shown and edited (held)
-	saved:     ^text.Version, // the version the file holds, as read or last written (held): equal, it is not edited
-	encoding:  text.Encoding,
-	ending:    text.Ending,
-	read_only: bool, // the file cannot be written: no edit
-	hints:     collections.Array(Hint), // the last recipe's run's places in this file, by line
-	results:   bool, // the find's results: read only, no session, Enter opens a line's place
-	stamp:     i64, // the file's time as last read or written (0: none)
-	size:      i64, // its bytes as read
-	disk_changed:  bool, // the file changed on the disk while the document holds edits: the person chooses
-	disk_stamp:    i64, // the file's time the change found (kept as the document's when the edits are kept)
-	language:      syntax.Language,
-	has_language:  bool,
-	tab_width:     int, // 0: use app.settings.editor.tab_width
+	failure:      Failure,
+	version:      ^text.Version, // what is shown and edited (held)
+	saved:        ^text.Version, // the version the file holds, as read or last written (held): equal, it is not edited
+	encoding:     text.Encoding,
+	ending:       text.Ending,
+	read_only:    bool, // the file cannot be written: no edit
+	hints:        collections.Array(Hint), // the last recipe's run's places in this file, by line
+	results:      bool, // the find's results: read only, no session, Enter opens a line's place
+	stamp:        i64, // the file's time as last read or written (0: none)
+	size:         i64, // its bytes as read
+	disk_changed: bool, // the file changed on the disk while the document holds edits: the person chooses
+	disk_stamp:   i64, // the file's time the change found (kept as the document's when the edits are kept)
+	language:     syntax.Language,
+	has_language: bool,
+	tab_width:    int, // 0: use app.settings.editor.tab_width
 	indent_spaces: Maybe(bool), // nil: detect or use app.settings.editor.insert_spaces
 	revision:      u64, // moves with each new version (the jobs and the caches key on it)
 	lpf_timing:    Lpf_Timing,
@@ -293,7 +293,7 @@ history_move :: proc(d: ^Doc, from, to: ^collections.Array(Step)) -> bool {
 
 history_move_prepared :: proc(d: ^Doc, from, to: ^collections.Array(Step), reverse: Step) {
 	s, _ := collections.pop(from)
-	_ = collections.append(to, reverse)
+	_     = collections.append(to, reverse)
 	text.release(d.version)
 	d.version = s.version // (its hold moves from the step to the document)
 	collections.clear(&d.sels)
@@ -332,7 +332,7 @@ sels_normalize :: proc(d: ^Doc) {
 		ss[out] = b
 	}
 
-	_ = collections.resize(&d.sels, out + 1)
+	_         = collections.resize(&d.sels, out + 1)
 	ss        = collections.to_slice(&d.sels)
 	d.primary = len(ss) - 1
 
@@ -344,8 +344,8 @@ sels_normalize :: proc(d: ^Doc) {
 // One selection: the caret alone at a place.
 doc_caret :: proc(d: ^Doc, p: text.Pos) {
 	collections.clear(&d.sels)
-	q := text.clamp_pos(d.version, p)
-	_ = collections.append(&d.sels, Sel {anchor = q, head = q, cells = -1})
+	q        := text.clamp_pos(d.version, p)
+	_         = collections.append(&d.sels, Sel {anchor = q, head = q, cells = -1})
 	d.primary = 0
 }
 

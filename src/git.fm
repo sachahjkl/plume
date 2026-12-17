@@ -33,17 +33,17 @@ Mark_Run :: struct {
 }
 
 Git_Marks :: struct {
-	runs:     collections.Array(Mark_Run),
-	base:     ^text.Version, // nil if the last commit does not have the file
-	has_base: bool, // shown by the inspector
-	tracked:  bool, // the file is in a repository
-	made_for: u64, // the revision the runs are of
-	compared: ^text.Version, // the comparison stays valid through changes to folds and layout
-	dirty:    bool, // an edit since: the runs are made again at due_ms
-	due_ms:   f64,
-	busy:     bool, // a worker compares
+	runs:      collections.Array(Mark_Run),
+	base:      ^text.Version, // nil if the last commit does not have the file
+	has_base:  bool, // shown by the inspector
+	tracked:   bool, // the file is in a repository
+	made_for:  u64, // the revision the runs are of
+	compared:  ^text.Version, // the comparison stays valid through changes to folds and layout
+	dirty:     bool, // an edit since: the runs are made again at due_ms
+	due_ms:    f64,
+	busy:      bool, // a worker compares
 	read_base: bool, // the next comparison must read the commit first
-	line:     int, // (unused)
+	line:      int, // (unused)
 }
 
 // The time the edits rest before the comparison runs again.
@@ -145,10 +145,10 @@ GIT_SAFE :: ["-c", "core.fsmonitor=false"]
 // on Windows so no console window flashes). Never call on the interface thread.
 git_run_cmd :: proc(dir: string, args: ..string, allocator: Allocator = context.temp_allocator) -> (stdout: string, ok: bool) {
 	cmd := collections.array_make(string, 3 + len(args), context.temp_allocator)
-	_ = collections.append(&cmd, "git")
-	_ = collections.append(&cmd, GIT_SAFE[0])
-	_ = collections.append(&cmd, GIT_SAFE[1])
-	_ = collections.append_slice(&cmd, args)
+	_    = collections.append(&cmd, "git")
+	_    = collections.append(&cmd, GIT_SAFE[0])
+	_    = collections.append(&cmd, GIT_SAFE[1])
+	_    = collections.append_slice(&cmd, args)
 	ran := process.run(collections.to_slice(&cmd), {.dir}, allocator)
 	return ran.stdout, ran.ok
 }

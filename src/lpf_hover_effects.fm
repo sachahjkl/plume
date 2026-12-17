@@ -18,7 +18,7 @@ LPF_HOVER_CAPS :: LPF_HOVER_BASE | wire.CAP_HOVER_FILESYSTEM
 lpf_hover_evidence :: proc(w: ^Lpf_Worker, hover: ^wire.Decoded_Hover) -> (contracts: u32, blocking, filesystem: wire.Hover_Effect) {
 	if !hover.has_hover || w.hover_caps & LPF_HOVER_BASE != LPF_HOVER_BASE do return 0, {}, {}
 	contracts = hover.contracts
-	blocking = lpf_effect_copy(w, &hover.effect)
+	blocking  = lpf_effect_copy(w, &hover.effect)
 	if w.hover_caps & wire.CAP_HOVER_FILESYSTEM != 0 {
 		filesystem = lpf_effect_copy(w, &hover.filesystem)
 	} else {
@@ -30,35 +30,39 @@ lpf_hover_evidence :: proc(w: ^Lpf_Worker, hover: ^wire.Decoded_Hover) -> (contr
 // Wire strings belong to the receive buffer. Resolve document slots before leaving this connection.
 lpf_effect_copy :: proc(w: ^Lpf_Worker, source: ^wire.Hover_Effect) -> wire.Hover_Effect {
 	effect := source^
-	heap := os.heap_allocator()
+	heap   := os.heap_allocator()
+
 	for &step, i in effect.steps[:effect.step_count] {
-		doc := worker_find_doc_by_lpf(w, step.doc_id)
+		doc        := worker_find_doc_by_lpf(w, step.doc_id)
 		step.doc_id = doc != nil ?doc.plume_id: 0
 		// The provider names the resolved target. Show the local operation that led to it.
 		bound := step.role == .Call && i + 1 < int(effect.step_count) && effect.steps[i + 1].role == .Binding
 		if doc != nil && doc.version != nil && (bound || step.role == .Binding || step.role == .Indirect_Call) &&
-			u64(step.start) + u64(step.len) <= u64(doc.version.bytes) {
-			pos := text.byte_to_pos(doc.version, int(step.start))
+		u64(step.start) + u64(step.len) <= u64(doc.version.bytes) {
+			pos  := text.byte_to_pos(doc.version, int(step.start))
 			line := text.line(doc.version, pos.line)
 			if len(line) > 0 && len(line) <= 120 {
 				step.module_name = ""
-				step.name = strings.trim_space(line)
+				step.name        = strings.trim_space(line)
 			}
 		}
 		step.module_name, _ = strings.clone(step.module_name, heap)
-		step.name, _ = strings.clone(step.name, heap)
-		step.path, _ = strings.clone(step.path, heap)
+		step.name, _        = strings.clone(step.name, heap)
+		step.path, _        = strings.clone(step.path, heap)
 	}
+
 	return effect
 }
 
 lpf_effect_free :: proc(effect: ^wire.Hover_Effect) {
 	heap := os.heap_allocator()
+
 	for step in effect.steps[:effect.step_count] {
 		if step.module_name != "" { memory.free(step.module_name, heap) }
 		if step.name != "" { memory.free(step.name, heap) }
 		if step.path != "" { memory.free(step.path, heap) }
 	}
+
 	effect^ = {}
 }
 
@@ -93,23 +97,23 @@ lpf_effect_role :: proc(role: wire.Hover_Effect_Role) -> (string, string) {
 
 lpf_effect_step :: proc(step: wire.Hover_Effect_Step, prefix: string, index: int, em, width: f32) -> bool {
 	icon, role := lpf_effect_role(step.role)
-	name := step.name
+	name       := step.name
 	if step.module_name != "" && name != "" { name = fmt.temp("{}.{}", step.module_name, name) }
 	if name == "" { name = role }
-	file := filepath.base_name(step.path)
+	file     := filepath.base_name(step.path)
 	location := file
 	if step.line != 0 { location = fmt.temp("{}:{}", file, step.line) }
 	if step.path == "" && step.line != 0 { location = fmt.temp(tr("Line {}"), step.line) }
 	tip := step.path
 	if step.line != 0 { tip = fmt.temp("{}:{}:{}", step.path, step.line, step.column) }
-	jump := step.doc_id != 0 || step.path != ""
+	jump  := step.doc_id != 0 || step.path != ""
 	flags := ui.Box_Flags {.Clip}
-	if jump { flags += {.Clickable, .Focusable, .Draw_Hot_Effects} }
+	if jump { flags += { .Clickable, .Focusable, .Draw_Hot_Effects } }
 	ui.next({width = ui.fill(), height = ui.px(math.round(em * 1.95)), axis = .X, cross = .Center,
-		radius = em * 0.3, cursor = jump ? .Hand: .Arrow})
-	row := ui.build_box(flags, fmt.temp("###{}_step_{}", prefix, index))
+			radius = em * 0.3, cursor = jump ? .Hand: .Arrow})
+	row     := ui.build_box(flags, fmt.temp("###{}_step_{}", prefix, index))
 	clicked := ui.signal(row).clicked
-	if ui.a11y_wanted() { ui.a11y_set(row, {role = .Button, name = fmt.temp("{}: {}", role, name), description = tip}) }
+	if ui.a11y_wanted() { ui.a11y_set(row, { role = .Button, name = fmt.temp("{}: {}", role, name), description = tip }) }
 	if ui.parent(row) {
 		tint := step.role == .Declaration ?ui.color("warn text"): ui.color("weak text")
 		glyph(icon, em * 2.3, tint, em)
@@ -121,7 +125,7 @@ lpf_effect_step :: proc(step: wire.Hover_Effect_Step, prefix: string, index: int
 		ui.next({width = ui.fill(), height = ui.pct(1), font = ui.text_face(.Mono), font_size = em * 0.93, text_pad = 0})
 		ui.label(fmt.temp("{}###target", ui.text_shown(name)))
 		ui.next({width = ui.px(min(width * 0.34, em * 9.5), strictness = 0), height = ui.pct(1), font_size = em * 0.88,
-			text_align = .Right, fg = ui.color("accent"), text_pad = 0})
+				text_align = .Right, fg = ui.color("accent"), text_pad = 0})
 		ui.label(fmt.temp("{}###source", ui.text_shown(location)))
 		if jump { glyph(lucide.ARROW_UP_RIGHT, em * 1.7, ui.color("accent"), em * 0.85) }
 	}
@@ -136,10 +140,10 @@ lpf_effect_step :: proc(step: wire.Hover_Effect_Step, prefix: string, index: int
 
 lpf_effect_summary :: proc(icon, title, detail: string, tint: ui.Color, em: f32, contract: string = "") {
 	ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X, cross = .Center,
-		bg = ui.with_alpha(tint, 0.045), radius = em * 0.38})
-	if ui.parent(ui.build_box({.Draw_Background}, "###effect_summary")) {
+			bg = ui.with_alpha(tint, 0.045), radius = em * 0.38})
+	if ui.parent(ui.build_box({ .Draw_Background }, "###effect_summary")) {
 		ui.next({width = ui.px(em * 2.45), height = ui.px(em * 2), text_pad = 0, text_align = .Center,
-			font = ui.lucide_icons(), font_size = em * 1.25, fg = tint})
+				font = ui.lucide_icons(), font_size = em * 1.25, fg = tint})
 		ui.label(icon)
 		ui.next({width = ui.fill(), height = ui.children_sum()})
 		if ui.column(id = "###effect_text") {
@@ -155,7 +159,7 @@ lpf_effect_summary :: proc(icon, title, detail: string, tint: ui.Color, em: f32,
 		}
 		if contract != "" {
 			ui.next({width = ui.text_size(), height = ui.px(em * 1.55), text_pad = em * 0.45, font_size = em * 0.88,
-				font = ui.text_face(.Mono), fg = tint, bg = ui.color("well"), radius = em * 0.25})
+					font = ui.text_face(.Mono), fg = tint, bg = ui.color("well"), radius = em * 0.25})
 			ui.build_box({.Draw_Text, .Draw_Background}, fmt.temp("{}###contract_name", contract))
 		}
 		ui.space(0.65)
@@ -176,9 +180,11 @@ lpf_shared_trace :: proc(flags: u32, a, b: ^wire.Hover_Effect) -> bool {
 	if flags & (wire.CONTRACT_BLOCKING | wire.CONTRACT_NONBLOCKING | wire.CONTRACT_FILESYSTEM | wire.CONTRACT_NO_FILESYSTEM) != 0 do return false
 	if a.status != .Path && a.status != .Unknown do return false
 	if a.kind == .None || b.kind == .None || a.status != b.status || a.gap != b.gap || a.step_count != b.step_count do return false
+
 	for step, i in a.steps[:a.step_count] {
 		if step != b.steps[i] do return false
 	}
+
 	return true
 }
 
@@ -189,11 +195,12 @@ lpf_hover_analysis :: proc(hv: ^Lpf_Hover_State, em, width: f32) -> ^wire.Hover_
 	if !hv.shared_trace && hv.effect.step_count > 0 && hv.filesystem.step_count > 0 {
 		rows_available = (rows_available + 1) / 2
 	}
-	for effect, index in ([]^wire.Hover_Effect {&hv.effect, &hv.filesystem}) {
+
+	for effect, index in ([]^wire.Hover_Effect { &hv.effect, &hv.filesystem }) {
 		files := index == 1
 		if files && hv.shared_trace do continue
-		prefix := files ?"filesystem": "effect"
-		declared := flags & (files ?wire.CONTRACT_FILESYSTEM: wire.CONTRACT_BLOCKING) != 0
+		prefix    := files ?"filesystem": "effect"
+		declared  := flags & (files ?wire.CONTRACT_FILESYSTEM: wire.CONTRACT_BLOCKING) != 0
 		forbidden := flags & (files ?wire.CONTRACT_NO_FILESYSTEM: wire.CONTRACT_NONBLOCKING) != 0
 		if effect.kind == .None && !declared && !forbidden do continue
 		ui.space(0.5)
@@ -225,9 +232,10 @@ lpf_hover_analysis :: proc(hv: ^Lpf_Hover_State, em, width: f32) -> ^wire.Hover_
 			}
 		}
 	}
+
 	if flags & (wire.CONTRACT_ACTIVE | wire.CONTRACT_REQUIRES_ACTIVE | wire.CONTRACT_ALLOCATES | wire.CONTRACT_NO_ALLOC) != 0 {
 		ui.space(0.35)
-		if ui.flow({em * 0.5, em * 0.25}, id = "###contracts") {
+		if ui.flow({ em * 0.5, em * 0.25 }, id = "###contracts") {
 			if flags & wire.CONTRACT_ACTIVE != 0 { lpf_contract(lucide.WAYPOINTS, tr("Provides active state"), em) }
 			if flags & wire.CONTRACT_REQUIRES_ACTIVE != 0 { lpf_contract(lucide.WORKFLOW, tr("Requires active state"), em) }
 			if flags & wire.CONTRACT_ALLOCATES != 0 { lpf_contract(lucide.LAYERS_2, tr("Allocates memory"), em) }

@@ -74,7 +74,7 @@ launch_run :: proc(data: rawptr) {
 		case .Folder: ok = platform.open_path(l.path)
 		case .Settings_Folder:
 			l.path = platform.user_dir(.Config, APP_FOLDER, os.heap_allocator())
-			ok = platform.open_path(l.path)
+			ok     = platform.open_path(l.path)
 		case .Open_With: ok = desktop.open_with(l.path, l.id)
 		case .Reveal: ok = platform.reveal_in_folder(l.path)
 		case .New_Window: ok = setup.launch(l.path)

@@ -601,7 +601,7 @@ lpf_action_diff_line :: proc(b: ^Lpf_Action_Diff_Builder, line: diff.Line) -> bo
 
 	for r, i in line.text {
 		if i - last >= 256 {
-			_ = collections.append(&points, {i, cell})
+			_    = collections.append(&points, {i, cell})
 			last = i
 		}
 		cell = lpf_action_advance_column(cell, r, b.preview.input.tab)
@@ -626,7 +626,7 @@ lpf_action_visible :: proc(value: string, allocator: Allocator = context.temp_al
 			(character >= 0x2028 && character <= 0x202e) || (character >= 0x2066 && character <= 0x2069):
 			_, _ = strings.builder_write_string(&out, "\\u{")
 			_, _ = strings.builder_write_hex(&out, u64(character), uppercase = true)
-			_ = strings.builder_write_byte(&out, '}')
+			_    = strings.builder_write_byte(&out, '}')
 		case: _, _ = strings.builder_write_rune(&out, character)
 		}
 	}

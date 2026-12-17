@@ -236,9 +236,9 @@ naive_apply :: proc(s: string, edits: []Edit) -> string {
 	for i in order {
 		a, z := max(offset(s, edits[i].from), cur), offset(s, edits[i].to)
 		z     = max(z, a)
-		_, _ = strings.builder_write_string(&b, s[cur:a])
-		_, _ = strings.builder_write_string(&b, edits[i].text)
-		cur = z
+		_, _  = strings.builder_write_string(&b, s[cur:a])
+		_, _  = strings.builder_write_string(&b, edits[i].text)
+		cur   = z
 	}
 
 	_, _ = strings.builder_write_string(&b, s[cur:])
@@ -259,7 +259,7 @@ many_edits_in_one_pass_give_what_one_at_a_time_gives :: proc(t: ^testing.T) {
 			wc := int(random.next_range_i64(&gen, 0, 11))
 
 			for _ in 0..<wc {
-				wi := int(random.next_range_i64(&gen, 0, len(words) - 1))
+				wi  := int(random.next_range_i64(&gen, 0, len(words) - 1))
 				_, _ = strings.builder_write_string(&b, words[wi] == "\n" ?"z": "word ")
 			}
 		}
@@ -274,7 +274,7 @@ many_edits_in_one_pass_give_what_one_at_a_time_gives :: proc(t: ^testing.T) {
 			l := int(random.next_range_i64(&gen, 0, i64(line_count(v) - 1)))
 			n := len(line(v, l))
 			c := n == 0 ?0: int(random.next_range_i64(&gen, 0, i64(n)))
-			_ = collections.append(&places, clamp_pos(v, {l, c}))
+			_  = collections.append(&places, clamp_pos(v, {l, c}))
 		}
 
 		ps := collections.to_slice(&places)
@@ -283,7 +283,7 @@ many_edits_in_one_pass_give_what_one_at_a_time_gives :: proc(t: ^testing.T) {
 
 		for i := 0; i + 1 < len(ps); i += 2 {
 			wi := int(random.next_range_i64(&gen, 0, len(words) - 1))
-			_ = collections.append(&edits, Edit {ps[i], ps[i + 1], words[wi]})
+			_   = collections.append(&edits, Edit {ps[i], ps[i + 1], words[wi]})
 		}
 
 		es := collections.to_slice(&edits)

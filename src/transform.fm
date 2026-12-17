@@ -141,7 +141,7 @@ transform_done :: proc(data: rawptr, _: u64) {
 	case .Sort:
 		doc_take_version(d, j.result)
 		collections.clear(&d.sels)
-		_ = collections.append(&d.sels, Sel {anchor = {j.first, 0}, head = {j.last, len(text.line(d.version, j.last))}, cells = -1})
+		_         = collections.append(&d.sels, Sel {anchor = {j.first, 0}, head = {j.last, len(text.line(d.version, j.last))}, cells = -1})
 		d.primary = 0
 		after_command(app, d)
 	case .Indent_Spaces, .Indent_Tabs:

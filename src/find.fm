@@ -258,7 +258,7 @@ find_select :: proc(_: ^App, d: ^Doc, i: int) {
 	r.current = i
 	m        := r.ranges.data[i]
 	collections.clear(&d.sels)
-	_ = collections.append(&d.sels, Sel {anchor = m.from, head = m.to, cells = -1})
+	_         = collections.append(&d.sels, Sel {anchor = m.from, head = m.to, cells = -1})
 	d.primary = 0
 	d.go_to   = m.from
 	d.center  = true

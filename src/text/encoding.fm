@@ -112,8 +112,8 @@ encode :: proc(text: []u8, enc: Encoding, allocator: Allocator = context.allocat
 	case .Utf16_Le, .Utf16_Be:
 		big := enc == .Utf16_Be
 		buf := collections.array_make(u8, len(text) * 2 + 2, allocator)
-		_ = collections.append(&buf, u8(big ?0xfe: 0xff))
-		_ = collections.append(&buf, u8(big ?0xff: 0xfe))
+		_    = collections.append(&buf, u8(big ?0xfe: 0xff))
+		_    = collections.append(&buf, u8(big ?0xff: 0xfe))
 		put :: proc(out: ^collections.Array(u8), u: u16, big: bool) {
 			if big {
 				_ = collections.append(out, u8(u >> 8))
@@ -178,7 +178,7 @@ utf16_decode :: proc(data: []u8, big: bool, allocator: Allocator = context.alloc
 			cp = utf16.join_pair(u, u32(units[i]))
 		}
 		bytes, n := utf8.encode_rune(cp)
-		_ = collections.append_slice(&out, bytes[:n])
+		_         = collections.append_slice(&out, bytes[:n])
 	}
 
 	return collections.to_slice(&out), true
@@ -191,7 +191,7 @@ latin1_decode :: proc(data: []u8, allocator: Allocator = context.allocator) -> [
 	for b in data {
 		if b < 0x80 { _ = collections.append(&out, b); continue }
 		bytes, n := utf8.encode_rune(u32(b))
-		_ = collections.append_slice(&out, bytes[:n])
+		_         = collections.append_slice(&out, bytes[:n])
 	}
 
 	return collections.to_slice(&out)

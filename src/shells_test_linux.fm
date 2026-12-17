@@ -16,7 +16,7 @@ SCROLL_TEST_BOUND :: 3 * time.Second
 @(test)
 terminal_recipe_can_stop_and_rerun :: proc(t: ^testing.T) {
 	s, app := start(t)
-	_ = collections.append(&app.shells.recipes, Recipe {name = "Wait", commands = {"read line"}})
+	_       = collections.append(&app.shells.recipes, Recipe {name = "Wait", commands = {"read line"}})
 	recipe_run(app, "Wait")
 	shell  := app.shells.list.data[0]
 	old_id := shell.id

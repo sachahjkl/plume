@@ -166,7 +166,7 @@ finders_ready :: proc(list: []Finder, allocator: Allocator = context.allocator) 
 
 	for f in list {
 		re := text.regex_compile(f.source, false, allocator) or_continue
-		_ = collections.append(&out, Finder_Ready {.re, roles = f.roles})
+		_   = collections.append(&out, Finder_Ready {.re, roles = f.roles})
 	}
 
 	return collections.to_slice(&out)

@@ -101,18 +101,18 @@ editor_mono_grid :: proc(fonts: ^font.State, mono: font.Font_Id, spec: string, c
 
 Editor_Mono :: struct {
 	base, face: font.Font_Id,
-	features: string,
-	cell_em: f32,
-	pending: bool,
+	features:   string,
+	cell_em:    f32,
+	pending:    bool,
 }
 
 @(private = "file")
 Editor_Mono_Job :: struct {
-	app: ^App,
+	app:        ^App,
 	base, face: font.Font_Id,
-	features: string,
-	cell_em: f32,
-	chosen: bool,
+	features:   string,
+	cell_em:    f32,
+	chosen:     bool,
 }
 
 editor_mono_prepare :: proc(app: ^App) {
@@ -122,10 +122,10 @@ editor_mono_prepare :: proc(app: ^App) {
 	if base == 0 { base = app.shared.font }
 	features, chosen := ui.text_features(&app.main.state, .Mono)
 	if base == editor.base && features == editor.features do return
-	heap := os.heap_allocator()
-	job := memory.new(Editor_Mono_Job, heap) or { return }
+	heap     := os.heap_allocator()
+	job      := memory.new(Editor_Mono_Job, heap) or { return }
 	owned, _ := strings.clone(features, heap)
-	job^ = {.app, .base, features = owned, .chosen}
+	job^      = {.app, .base, features = owned, .chosen}
 	editor.pending = tasks.submit(&app.bg, editor_mono_prepare_run, job)
 	if !editor.pending {
 		memory.free(owned, heap)
@@ -136,8 +136,8 @@ editor_mono_prepare :: proc(app: ^App) {
 
 @(private = "file")
 editor_mono_prepare_run :: proc(data: rawptr) {
-	job := (^Editor_Mono_Job)(data)
-	job.face = editor_mono_grid(&job.app.shared.fonts, job.base, job.features, job.chosen)
+	job        := (^Editor_Mono_Job)(data)
+	job.face    = editor_mono_grid(&job.app.shared.fonts, job.base, job.features, job.chosen)
 	job.cell_em = font.text_width(&job.app.shared.fonts, job.face, 1, "0")
 	if !ui.post(&job.app.main.state, editor_mono_prepared, job) {
 		memory.free(job.features, os.heap_allocator())
@@ -147,10 +147,10 @@ editor_mono_prepare_run :: proc(data: rawptr) {
 
 @(private = "file")
 editor_mono_prepared :: proc(data: rawptr, _: u64) {
-	job := (^Editor_Mono_Job)(data)
+	job  := (^Editor_Mono_Job)(data)
 	heap := os.heap_allocator()
 	defer memory.free(job, heap)
-	app := job.app
+	app    := job.app
 	editor := &app.editor_mono
 	editor.pending = false
 	base := ui.state_text_face(&app.main.state, .Mono)

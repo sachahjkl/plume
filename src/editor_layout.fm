@@ -116,7 +116,7 @@ info_of :: proc(v: ^Doc_View, b: ^text.Block) -> ^Block_Info {
 	info, _ := memory.new(Block_Info, heap)
 	text.block_retain(b)
 	info^ = {block = b, serial = b.serial}
-	_ = collections.set(&v.cache, b, info)
+	_     = collections.set(&v.cache, b, info)
 	return info
 }
 
@@ -183,7 +183,7 @@ view_count :: proc(d: ^Doc) {
 	total := 0
 
 	for b in ver.blocks {
-		_ = collections.append(&v.prefix, total)
+		_  = collections.append(&v.prefix, total)
 		n := len(b.starts)
 		if v.wrap > 0 {
 			if info, ok := collections.get(&v.cache, b); ok && info.serial == b.serial && info.rows != nil { n = int(info.rows[len(info.rows) - 1]) }
@@ -205,7 +205,7 @@ view_count :: proc(d: ^Doc) {
 		end   := urow_of_line(d, min(f.end + 1, text.line_count(ver)))
 		if f.end + 1 >= text.line_count(ver) { end = total }
 		if end > start {
-			_ = collections.append(&v.folds, Fold_Rows {start, end - start})
+			_       = collections.append(&v.folds, Fold_Rows {start, end - start})
 			hidden += end - start
 		}
 	}
@@ -412,7 +412,7 @@ view_measure_blocks :: proc(d: ^Doc, first, last: int) {
 // The byte where each row of a line starts (the first is 0), for the line drawn or a place found.
 row_starts :: proc(d: ^Doc, s: string, allocator: Allocator = context.temp_allocator) -> []int {
 	starts := collections.array_make(int, 4, allocator)
-	_ = collections.append(&starts, 0)
+	_       = collections.append(&starts, 0)
 	if d.view.wrap > 0 { text.wrap_starts(s, d.view.wrap, d.view.tab, &starts) }
 	return collections.to_slice(&starts)
 }

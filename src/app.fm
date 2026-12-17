@@ -142,13 +142,13 @@ App :: struct {
 	doc_watch:  Doc_Watch,
 	workspace_watch:        Workspace_Watch,
 	workspace_watch_events: u64,
-	memory:       Memory,
-	session:      Session,
-	editor_key:   ui.Key, // the text box of the document built last
-	editor_doc:   u32,
-	editor_mono:  Editor_Mono,
+	memory:      Memory,
+	session:     Session,
+	editor_key:  ui.Key, // the text box of the document built last
+	editor_doc:  u32,
+	editor_mono: Editor_Mono,
 	after_empty_frame: bool,
-	row_pictures: []Row_Picture,
+	row_pictures:      []Row_Picture,
 	status_lang_key:   ui.Key, // status bar buttons that anchor the scoped document pickers
 	status_enc_key:    ui.Key,
 	status_eol_key:    ui.Key,
@@ -231,27 +231,29 @@ Open_Request :: struct {
 }
 
 App_Startup :: struct {
-	app: ^App,
+	app:     ^App,
 	options: App_Options,
 }
 
 // The stores' writers borrow their addresses. Never copy them when handing the app to the host.
 app_startup :: proc(data: rawptr) {
-	job := (^App_Startup)(data)
+	job  := (^App_Startup)(data)
 	heap := os.heap_allocator()
-	c := context
+	c    := context
 	c.allocator = heap
-	context = c
-	app := memory.new(App, heap) or { return }
-	job.app = app
+	context     = c
+	app        := memory.new(App, heap) or { return }
+	job.app     = app
 	o := job.options
 	app.headless = o.headless
-	app.started = time.monotonic_now()
-	app.exe, _ = strings.clone(process.executable_path(), heap)
-	problems := prefs_open(&app.prefs, o.pref_args, read_file = !o.headless)
+	app.started  = time.monotonic_now()
+	app.exe, _   = strings.clone(process.executable_path(), heap)
+	problems    := prefs_open(&app.prefs, o.pref_args, read_file = !o.headless)
+
 	for p in collections.to_slice(&problems) { log.warnf("plume: {}", p) }
+
 	collections.destroy(&problems)
-	app.settings = prefs_read(&app.prefs)
+	app.settings       = prefs_read(&app.prefs)
 	app.session.dir, _ = strings.clone(o.session_dir, heap)
 	if !o.headless {
 		if app.session.dir == "" { app.session.dir = state_path("session", heap) }
@@ -274,10 +276,10 @@ app_open_host :: proc(startup: App_Startup) -> ^App {
 	c    := context
 	c.allocator = heap
 	push_context c {
-		app.next_id  = DOC_FIRST_ID
-		app.opened   = collections.array_make(string, 0, heap)
-		app.docs     = collections.array_make(^Doc, 0, heap)
-		app.open_batches     = collections.array_make(^Open_Batch, 0, heap)
+		app.next_id      = DOC_FIRST_ID
+		app.opened       = collections.array_make(string, 0, heap)
+		app.docs         = collections.array_make(^Doc, 0, heap)
+		app.open_batches = collections.array_make(^Open_Batch, 0, heap)
 		app.document_windows = collections.array_make(^Document_Window, 0, heap)
 		app.closed    = collections.array_make(Open_Request, 0, heap)
 		app.docs_gone = collections.array_make(^Doc, 0, heap)
@@ -338,10 +340,10 @@ app_open_host :: proc(startup: App_Startup) -> ^App {
 		// person's family, when the settings name one, is loaded on a chore and replaces it)
 		mono, _ := font.load_embedded(&app.shared.fonts, font.FALLBACK_MONO_DATA)
 		prefs_page.standard_watch(&app.standard, &app.prefs, &h.state, {renderer = &app.shared.r, fonts = &app.shared.fonts, partial_redraw = &h.partial_redraw, pacer = &h.pacer, keymap = &app.keymap, faces = {.Interface = 0, .Mono = mono, .Prose = 0}})
-		app.editor_mono.face = editor_mono_face(&app.shared.fonts, &h.state, app.shared.font)
+		app.editor_mono.face    = editor_mono_face(&app.shared.fonts, &h.state, app.shared.font)
 		app.editor_mono.cell_em = font.text_width(&app.shared.fonts, app.editor_mono.face, 1, "0")
-		app.editor_mono.base = ui.state_text_face(&h.state, .Mono)
-		mono_features, _ := ui.text_features(&h.state, .Mono)
+		app.editor_mono.base    = ui.state_text_face(&h.state, .Mono)
+		mono_features, _       := ui.text_features(&h.state, .Mono)
 		app.editor_mono.features, _ = strings.clone(mono_features, heap)
 		phase(app, .Watch)
 		h.state.icon_font = ui.lucide_icons()
@@ -643,7 +645,7 @@ path_clean :: proc(p: string, allocator: Allocator = context.temp_allocator) -> 
 		i = j + 1
 	}
 
-	b := strings.builder_make(0, allocator)
+	b   := strings.builder_make(0, allocator)
 	_, _ = strings.builder_write_string(&b, prefix)
 	if rooted && prefix != "\\\\" { _ = strings.builder_write_byte(&b, sep) }
 	sl := collections.to_slice(&parts)
@@ -682,7 +684,7 @@ doc_new :: proc(app: ^App, path: string) -> ^Doc {
 	d.view.hover_mark = -1
 	d.view.peek_at    = -1
 	d.marks.line      = -1
-	_ = collections.append(&app.docs, d)
+	_       = collections.append(&app.docs, d)
 	target := app.current != 0 && ui.dock_has(&app.dock, app.current) ?ui.dock_with(&app.dock, app.current): ui.dock_with(&app.dock, 0)
 	ui.dock_add(&app.dock, d.id, target)
 	ui.dock_activate(&app.dock, d.id)
@@ -726,7 +728,7 @@ open_request :: proc(app: ^App, r: Open_Request) {
 // The caret at a line and column: now when the text is there, else when it comes (load_done keeps the selections).
 pending_caret :: proc(d: ^Doc, line, col: int) {
 	collections.clear(&d.sels)
-	_ = collections.append(&d.sels, Sel {anchor = {line, col}, head = {line, col}, cells = -1})
+	_         = collections.append(&d.sels, Sel {anchor = {line, col}, head = {line, col}, cells = -1})
 	d.primary = 0
 	if d.version != nil { doc_caret(d, { line, col }) }
 }

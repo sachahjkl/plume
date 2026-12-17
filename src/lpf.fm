@@ -82,10 +82,10 @@ Lpf_Cmd :: struct {
 }
 
 Lpf_Hover_State :: struct {
-	contracts: u32,
-	effect: wire.Hover_Effect,
-	filesystem: wire.Hover_Effect,
-	shared_trace: bool,
+	contracts:      u32,
+	effect:         wire.Hover_Effect,
+	filesystem:     wire.Hover_Effect,
+	shared_trace:   bool,
 	rendered:       ^markdown.Doc,
 	content_height: f32,
 	open:        bool,
@@ -217,7 +217,7 @@ Lpf_Worker_Doc :: struct {
 
 Lpf_Command_Link :: struct {
 	command: Lpf_Cmd,
-	next: Atomic(^Lpf_Command_Link),
+	next:    Atomic(^Lpf_Command_Link),
 }
 
 // UI-thread and shared worker state owned by App.lpf.
@@ -227,14 +227,14 @@ Lpf_Client :: struct {
 	diagnostic_stale: bool, // UI thread only: the last dequeue rejected a batch
 	complete_after_build: u32,
 	show_timeline:        bool,
-	app:        ^App,
-	started:    bool,
+	app:     ^App,
+	started: bool,
 	start_requested: bool,
-	generation: u64,
-	catalog:    ^Lpf_Catalog,
-	controls:   Lpf_Controls,
-	project_folder: string,
-	project_view:   ^Lpf_Project_View,
+	generation:      u64,
+	catalog:         ^Lpf_Catalog,
+	controls:        Lpf_Controls,
+	project_folder:  string,
+	project_view:    ^Lpf_Project_View,
 	entry: Lpf_Entry,
 	blocked_generation: Atomic(u64),
 	wanted_generation:  Atomic(u64),
@@ -268,11 +268,11 @@ Lpf_Client :: struct {
 }
 
 lpf_init :: proc(app: ^App) {
-	heap  := os.heap_allocator()
-	l     := &app.lpf
-	l.app  = app
-	l.command_head = memory.new(Lpf_Command_Link, heap) or { assert(false, "LPF command queue allocation failed"); return }
-	l.command_tail = l.command_head
+	heap := os.heap_allocator()
+	l    := &app.lpf
+	l.app = app
+	l.command_head  = memory.new(Lpf_Command_Link, heap) or { assert(false, "LPF command queue allocation failed"); return }
+	l.command_tail  = l.command_head
 	l.symbols.items = collections.array_make(Lpf_Symbol_Entry, 16, heap)
 	l.refs.items    = collections.array_make(Lpf_Ref_Entry, 16, heap)
 }
@@ -302,6 +302,7 @@ lpf_destroy :: proc(app: ^App) {
 		cmd := lpf_dequeue(l) or { break }
 		lpf_cmd_free(cmd)
 	}
+
 	memory.free(l.command_head, heap)
 	lpf_catalog_release(l.catalog)
 	lpf_controls_destroy(&l.controls)
@@ -324,7 +325,7 @@ lpf_hover_clear :: proc(l: ^Lpf_Client) {
 	preview_free(hv.rendered, hv.doc)
 	lpf_effect_free(&hv.effect)
 	lpf_effect_free(&hv.filesystem)
-	hv.contracts = 0
+	hv.contracts        = 0
 	hv.rendered, hv.doc = nil, ""
 	hv.content_height   = 0
 	if hv.def_path != "" { memory.free(hv.def_path, heap); hv.def_path = "" }
@@ -399,7 +400,7 @@ lpf_enqueue :: proc(app: ^App, cmd: Lpf_Cmd) {
 		lpf_cmd_free(cmd)
 		return
 	}
-	link := memory.new(Lpf_Command_Link, os.heap_allocator()) or { assert(false, "LPF command allocation failed"); return }
+	link        := memory.new(Lpf_Command_Link, os.heap_allocator()) or { assert(false, "LPF command allocation failed"); return }
 	link.command = cmd
 	l.command_tail.next.store(link, .Release)
 	l.command_tail = link
@@ -447,8 +448,8 @@ lpf_start :: proc(app: ^App) {
 	}
 	t, ok := threads.thread_spawn(lpf_router_entry, l)
 	if !ok do return
-	l.worker       = t
-	l.started      = true
+	l.worker  = t
+	l.started = true
 	lpf_configure(app, .Discover)
 }
 
@@ -499,7 +500,7 @@ lpf_stop :: proc(app: ^App) {
 	l := &app.lpf
 	if !l.started do return
 	lpf_enqueue(app, Lpf_Cmd {kind = .Shutdown})
-	_ = threads.thread_join(&l.worker)
+	_         = threads.thread_join(&l.worker)
 	l.started = false
 }
 
@@ -840,12 +841,12 @@ lpf_on_diagnostics :: proc(raw: rawptr, _: u64) {
 
 @(private = "file")
 Lpf_Hover_Post :: struct {
-	contracts: u32,
-	effect: wire.Hover_Effect,
-	filesystem: wire.Hover_Effect,
+	contracts:    u32,
+	effect:       wire.Hover_Effect,
+	filesystem:   wire.Hover_Effect,
 	shared_trace: bool,
-	rendered:    ^markdown.Doc,
-	generation:  u64,
+	rendered:     ^markdown.Doc,
+	generation:   u64,
 	app:         ^App,
 	doc_id:      u32,
 	rev:         u64,
@@ -887,25 +888,25 @@ lpf_on_hover :: proc(raw: rawptr, _: u64) {
 		host.host_settle(&app.main)
 		return
 	}
-	hv       := &app.lpf.hover
+	hv := &app.lpf.hover
 	hv.contracts, hv.effect = m.contracts, m.effect
 	m.effect = {}
 	hv.filesystem, m.filesystem = m.filesystem, {}
 	hv.shared_trace = m.shared_trace
-	hv.open   = true
-	hv.doc_id = m.doc_id
-	hv.rev    = m.rev
-	hv.anchor = m.anchor
-	hv.word_span    = m.word_span
-	hv.symbol_kind  = m.symbol_kind
+	hv.open         = true
+	hv.doc_id       = m.doc_id
+	hv.rev         = m.rev
+	hv.anchor      = m.anchor
+	hv.word_span   = m.word_span
+	hv.symbol_kind = m.symbol_kind
 	hv.name, m.name = m.name, ""
 	hv.signature, m.signature = m.signature, ""
-	hv.rendered, hv.doc = m.rendered, m.doc
-	m.rendered, m.doc   = nil, ""
-	hv.has_def     = m.has_def
-	hv.def_doc_id  = m.def_doc_id
+	hv.rendered, hv.doc       = m.rendered, m.doc
+	m.rendered, m.doc         = nil, ""
+	hv.has_def    = m.has_def
+	hv.def_doc_id = m.def_doc_id
 	hv.def_path, m.def_path = m.def_path, ""
-	hv.def_start   = m.def_start
+	hv.def_start = m.def_start
 	host.host_settle(&app.main)
 }
 
@@ -1264,7 +1265,7 @@ Lpf_Worker :: struct {
 
 	// Pending query metadata keyed by last issued req_id per query kind
 	hover_req_id: u64,
-	hover_caps: u32,
+	hover_caps:   u32,
 	hover_anchor: ui.Rect,
 	hover_t0:     time.Monotonic_Instant,
 	def_req_id:   u64,
@@ -1378,8 +1379,8 @@ worker_alloc_doc :: proc(w: ^Lpf_Worker, plume_id: u32) -> ^Lpf_Worker_Doc {
 @(private = "file")
 worker_send_hello_to :: proc(w: ^Lpf_Worker, sup: ^lpf_tr.Supervisor) {
 	if sup == nil || sup.channel.ctrl == nil do return
-	w.req_id += 1
-	caps     := wire.CAP_DIAGNOSTICS | wire.CAP_TOKENS | LPF_HOVER_CAPS | wire.CAP_DEFINITION | wire.CAP_COMPLETION | wire.CAP_SIGNATURE | wire.CAP_SYMBOLS | wire.CAP_REFERENCES | worker_action_caps(w)
+	w.req_id    += 1
+	caps        := wire.CAP_DIAGNOSTICS | wire.CAP_TOKENS | LPF_HOVER_CAPS | wire.CAP_DEFINITION | wire.CAP_COMPLETION | wire.CAP_SIGNATURE | wire.CAP_SYMBOLS | wire.CAP_REFERENCES | worker_action_caps(w)
 	w.hover_caps = 0
 	w.hello_req_id = w.req_id
 	w.hello_acked  = false
@@ -1489,7 +1490,7 @@ worker_drain_ring_b :: proc(w: ^Lpf_Worker) {
 				if hdr.req_id == w.hello_req_id && !w.hello_acked && ack.proto_major == wire.PROTO_MAJOR {
 					w.hello_acked = true
 					w.action_caps = wire.negotiate_action_caps(worker_action_caps(w), ack.caps)
-					w.hover_caps = ack.caps & LPF_HOVER_CAPS
+					w.hover_caps  = ack.caps & LPF_HOVER_CAPS
 					if w.action_ticket != nil && w.action_list.req_id == 0 { worker_action_list(w) }
 				}
 				buf: [96]u8

@@ -196,7 +196,7 @@ workspace_history_publish :: proc(app: ^App, group: ^Workspace_History, redo: bo
 		from, to := redo ? & d.redo: &d.undo, redo ? & d.undo: &d.redo
 		if d.id == group.anchor {
 			step, _ := collections.pop(from)
-			_ = collections.append(to, step)
+			_        = collections.append(to, step)
 			doc_break_group(d)
 			continue
 		}

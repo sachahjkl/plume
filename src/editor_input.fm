@@ -126,7 +126,7 @@ pointer_input :: proc(app: ^App, d: ^Doc, c: ^ui.Box, sb: ^ui.Box, sig: ui.Signa
 			app.column_from = p
 			column_select(d, p, p, sig.mouse.x)
 		case .Alt in sig.mods:
-			_ = collections.append(&d.sels, Sel {anchor = p, head = p, cells = -1})
+			_         = collections.append(&d.sels, Sel {anchor = p, head = p, cells = -1})
 			d.primary = d.sels.count - 1
 			sels_normalize(d)
 			v.drag = .Text
@@ -153,7 +153,7 @@ pointer_input :: proc(app: ^App, d: ^Doc, c: ^ui.Box, sb: ^ui.Box, sig: ui.Signa
 			lpf_refs_clear(&app.lpf)
 			lo, hi := word_at(text.line(d.version, p.line), p.col)
 			collections.clear(&d.sels)
-			_ = collections.append(&d.sels, Sel {anchor = {p.line, lo}, head = {p.line, hi}, cells = -1})
+			_         = collections.append(&d.sels, Sel {anchor = {p.line, lo}, head = {p.line, hi}, cells = -1})
 			d.primary = 0
 			v.drag    = .Word
 		case:
@@ -210,7 +210,7 @@ column_select :: proc(d: ^Doc, from, to: text.Pos, x: f32) {
 		l    := text.line(d.version, line)
 		a, _ := text.col_at_cells(l, c0, v.tab)
 		b, _ := text.col_at_cells(l, c1, v.tab)
-		_ = collections.append(&d.sels, Sel {anchor = {line, a}, head = {line, b}, cells = c1})
+		_     = collections.append(&d.sels, Sel {anchor = {line, a}, head = {line, b}, cells = c1})
 	}
 
 	d.primary = to.line - first
@@ -1026,7 +1026,7 @@ keys_moves :: proc(app: ^App, d: ^Doc, sb: ^ui.Box) {
 		if d.sels.count > 1 {
 			p := doc_primary(d)
 			collections.clear(&d.sels)
-			_ = collections.append(&d.sels, p)
+			_         = collections.append(&d.sels, p)
 			d.primary = 0
 		} else if d.sels.count == 1 {
 			s0 := &collections.to_slice(&d.sels)[0]
@@ -1035,7 +1035,7 @@ keys_moves :: proc(app: ^App, d: ^Doc, sb: ^ui.Box) {
 	}
 	if ui.key_press(.A, { .Ctrl }) {
 		collections.clear(&d.sels)
-		_ = collections.append(&d.sels, Sel {anchor = {0, 0}, head = text.end_pos(d.version), cells = -1})
+		_         = collections.append(&d.sels, Sel {anchor = {0, 0}, head = text.end_pos(d.version), cells = -1})
 		d.primary = 0
 	}
 }
@@ -1099,7 +1099,7 @@ copy_selection :: proc(app: ^App, d: ^Doc, cut: bool) {
 	for s, i in sels {
 		if i > 0 { _ = strings.builder_write_byte(&b, '\n') }
 		if whole_lines {
-			l := s.head.line
+			l   := s.head.line
 			_, _ = strings.builder_write_string(&b, text.line(d.version, l))
 			if len(sels) == 1 { _ = strings.builder_write_byte(&b, '\n') }
 			if cut {

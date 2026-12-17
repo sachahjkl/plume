@@ -118,12 +118,12 @@ the_margin_marks_what_changed_since_the_commit :: proc(t: ^testing.T) {
 	Job :: struct { dir, path: string, ready: bool }
 	job := Job {.dir, .path}
 	if !run_fixture_worker(t, proc(data: rawptr) {
-			j := (^Job)(data)
+			j      := (^Job)(data)
 			j.ready = os.write_entire_file(j.path, transmute([]u8) string("one\ntwo\nthree\nfour\n")) == .None &&
-				fixture_git(j.dir, "init", "-q") &&
-				fixture_git(j.dir, "add", ".") &&
-				fixture_git(j.dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "c") &&
-				os.write_entire_file(j.path, transmute([]u8) string("one\nTWO\nthree\nadded\n")) == .None
+			fixture_git(j.dir, "init", "-q") &&
+			fixture_git(j.dir, "add", ".") &&
+			fixture_git(j.dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "c") &&
+			os.write_entire_file(j.path, transmute([]u8) string("one\nTWO\nthree\nadded\n")) == .None
 		}, &job) do return
 	if !job.ready { testing.fail_now(t, "git is needed for this test") }
 	s, app := start(t, []Open_Request {{.path}})

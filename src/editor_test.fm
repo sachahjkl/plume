@@ -1052,7 +1052,7 @@ open_menu_texts :: proc(app: ^App) -> string {
 	walk :: proc(b: ^ui.Box, sb: ^strings.Builder) {
 		if b.text != "" {
 			_, _ = strings.builder_write_string(sb, b.text)
-			_ = strings.builder_write_byte(sb, '\n')
+			_    = strings.builder_write_byte(sb, '\n')
 		}
 
 		for c := b.first; c != nil; c = c.next { walk(c, sb) }
@@ -1214,9 +1214,9 @@ syntax_spans_align_to_exact_cell_grid_at_fractional_dpi :: proc(t: ^testing.T) {
 	custom_features :: "cv01,zero,ss01,ss02,ss03"
 	ui.use_text_features(&app.main.state, .Mono, custom_features)
 	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
-		features, _ := ui.text_features(&app.main.state, .Mono)
-		return features != "" && app.editor_mono.features == features && !app.editor_mono.pending
-	}, "the custom grid face is ready")
+			features, _ := ui.text_features(&app.main.state, .Mono)
+			return features != "" && app.editor_mono.features == features && !app.editor_mono.pending
+		}, "the custom grid face is ready")
 	mono_custom := app.editor_mono.face
 	cell        := d.view.cell
 	size_2x     := math.round(app.settings.editor.font_size * 2.0) / 2.0

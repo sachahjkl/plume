@@ -59,9 +59,9 @@ test_read_file :: proc(t: ^testing.T, path: string, allocator: Allocator = conte
 	Read :: struct { path: string, bytes: []u8, ok: bool }
 	read := Read {.path}
 	if !run_fixture_worker(t, proc(data: rawptr) {
-		r := (^Read)(data)
-		r.bytes, r.ok = fsx.read_all(r.path, os.heap_allocator())
-	}, &read) do return nil, false
+			r := (^Read)(data)
+			r.bytes, r.ok = fsx.read_all(r.path, os.heap_allocator())
+		}, &read) do return nil, false
 	defer memory.free(read.bytes, os.heap_allocator())
 	if !read.ok do return nil, false
 	bytes := memory.make_slice(u8, len(read.bytes), allocator) or { return nil, false }

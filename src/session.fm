@@ -67,7 +67,7 @@ session_follow :: proc(app: ^App) {
 	if !tasks.submit(&app.io, session_write_run, j) {
 		session_job_free(j)
 		s.writing = false
-		s.dirty = true
+		s.dirty   = true
 		ui.wake_within(&app.main.state, 4)
 	}
 }
@@ -177,8 +177,8 @@ session_write_run :: proc(data: rawptr) {
 	j := (^Session_Job)(data)
 	unsaved_dir := path_join({j.dir, "unsaved"}, context.temp_allocator)
 	if !fsx.make_dirs(unsaved_dir) { j.failed = true }
-	b := strings.builder_make(0, context.temp_allocator)
-	_, _ = fmt.write(&b, "{}\nfolder\t{}\nactive\t{}\ndock\t{}\n", SESSION_VERSION, j.folder, j.active, j.dock)
+	b    := strings.builder_make(0, context.temp_allocator)
+	_, _  = fmt.write(&b, "{}\nfolder\t{}\nactive\t{}\ndock\t{}\n", SESSION_VERSION, j.folder, j.active, j.dock)
 	kept := collections.map_make(string, bool, j.tabs.count, context.temp_allocator)
 
 	for &t in collections.to_slice(&j.tabs) {
@@ -267,10 +267,10 @@ Session_Entry :: struct {
 }
 
 session_read_ask :: proc(app: ^App) {
-	heap := os.heap_allocator()
-	r, _ := memory.new(Session_Read, heap)
+	heap   := os.heap_allocator()
+	r, _   := memory.new(Session_Read, heap)
 	dir, _ := strings.clone(app.session.dir, heap)
-	r^    = {.app, .dir, tabs = collections.array_make(Session_Entry, 0, heap)}
+	r^      = {.app, .dir, tabs = collections.array_make(Session_Entry, 0, heap)}
 	app.session.reading = tasks.add(&app.io, session_read_run, r, {urgent = true})
 	if !app.session.reading { session_read_free(r) }
 }
@@ -333,7 +333,7 @@ session_parse :: proc(r: ^Session_Read, s: string) {
 			if parts[6] != "" && parts[6] == filepath.base_name(parts[6]) { e.unsaved = path_join({ r.dir, "unsaved", parts[6] }, heap) }
 			if parts[2] == "" && e.unsaved == "" do continue
 			e.path, _ = strings.clone(parts[2], heap)
-			_ = collections.append(&r.tabs, e)
+			_         = collections.append(&r.tabs, e)
 		}
 	}
 }
@@ -362,9 +362,9 @@ session_read_done :: proc(data: rawptr, _: u64) {
 		d.restore, _ = strings.clone(e.unsaved, heap)
 		// (the format and the file's time the unsaved text was kept with: load_run takes them)
 		d.encoding, d.ending, d.stamp = e.encoding, e.ending, e.stamp
-		_ = collections.append(&d.sels, Sel {anchor = e.caret, head = e.caret, cells = -1})
+		_       = collections.append(&d.sels, Sel {anchor = e.caret, head = e.caret, cells = -1})
 		d.go_to = e.caret
-		_ = collections.set(&ids, e.id, d.id)
+		_       = collections.set(&ids, e.id, d.id)
 		if e.id == r.active { active = d }
 	}
 

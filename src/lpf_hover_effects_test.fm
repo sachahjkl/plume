@@ -50,8 +50,8 @@ lecture :: proc(chemin: string) -> ([]u8, os.Error) {
     return lecteur(chemin)
 }
 `
-	path := write_file(t, "facture.fm", transmute([]u8) source)
-	previous := i18n.current()
+	path      := write_file(t, "facture.fm", transmute([]u8) source)
+	previous  := i18n.current()
 	french, _ := i18n.load("fr", PROGRAM_CATALOGUES, allocator = os.heap_allocator())
 	i18n.use(french)
 	defer i18n.use(previous)
@@ -60,30 +60,31 @@ lecture :: proc(chemin: string) -> ([]u8, os.Error) {
 	focus_editor(app)
 	lpf_start(app)
 	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
-		return lpf_current_stats(app).state == .Ready
-	}, "connect to Formula")
+			return lpf_current_stats(app).state == .Ready
+		}, "connect to Formula")
 	d := current_doc(app)
-	for pos, index in ([]text.Pos {{10, 14}, {24, 19}, {6, 18}, {26, 10}, {29, 4}, {33, 3}, {10, 14}, {24, 19}}) {
+
+	for pos, index in ([]text.Pos { { 10, 14 }, { 24, 19 }, { 6, 18 }, { 26, 10 }, { 29, 4 }, { 33, 3 }, { 10, 14 }, { 24, 19 } }) {
 		lpf_hover_clear(&app.lpf)
 		if index == 6 {
 			edits := [1]text.Edit {{{26, 4}, {26, 4}, "erreur()\n    "}}
 			if !testing.expect(t, doc_apply_and_notify(app, d, edits, .Insert), "insert an unrelated semantic error") { return }
 			session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
-				return current_doc(app).hints.count > 0
-			}, "the provider reports the unrelated diagnostic")
+					return current_doc(app).hints.count > 0
+				}, "the provider reports the unrelated diagnostic")
 		}
 		doc_caret(d, pos)
 		app.follow_caret = true
 		session.wait_idle(s)
 		lpf_show_hover_at_caret(app, d)
 		session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
-			return app.lpf.hover.open
-		}, "receive the hover for this function")
+				return app.lpf.hover.open
+			}, "receive the hover for this function")
 		hv := &app.lpf.hover
 		session.wait_box(s, "hov_sig")
 		session.wait_idle(s)
 		session.save_png(s, ([]string {"declaration.png", "calls.png", "library.png", "contract.png", "indirect.png", "binding.png",
-			"declaration-after-error.png", "unchecked.png"})[index])
+					"declaration-after-error.png", "unchecked.png"})[index])
 		testing.expect(t, !strings.contains(hv.doc, "blocking"), "compiler evidence is separate from prose")
 		switch index {
 		case 0, 6:
@@ -152,8 +153,8 @@ afficher :: proc() {
 @(filesystem)
 verifier :: proc() {}
 `
-	path := write_file(t, "catalogue.fm", transmute([]u8) source)
-	previous := i18n.current()
+	path      := write_file(t, "catalogue.fm", transmute([]u8) source)
+	previous  := i18n.current()
 	french, _ := i18n.load("fr", PROGRAM_CATALOGUES, allocator = os.heap_allocator())
 	i18n.use(french)
 	defer i18n.use(previous)
@@ -162,8 +163,8 @@ verifier :: proc() {}
 	focus_editor(app)
 	lpf_start(app)
 	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
-		return lpf_current_stats(app).state == .Ready
-	}, "connect to Formula")
+			return lpf_current_stats(app).state == .Ready
+		}, "connect to Formula")
 	d := current_doc(app)
 	doc_caret(d, {15, 10})
 	session.wait_idle(s)
@@ -199,7 +200,7 @@ lpf_hover_effects_legacy :: proc(t: ^testing.T) {
 	// A provider cannot opt in by sending unsolicited fields.
 	hover.contracts |= wire.CONTRACT_FILESYSTEM
 	hover.filesystem = {kind = .Filesystem, status = .Declared}
-	flags, _, files = lpf_hover_evidence(&worker, &hover)
+	flags, _, files  = lpf_hover_evidence(&worker, &hover)
 	testing.expect_value(t, flags, wire.CONTRACT_NONBLOCKING)
 	testing.expect_value(t, files.kind, wire.Hover_Effect_Kind.None)
 }

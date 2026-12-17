@@ -29,12 +29,12 @@ step_until :: proc(app: ^App, done: proc(app: ^App) -> bool) -> bool {
 
 @(test)
 folder_open_restores_unsaved_tabs :: proc(t: ^testing.T) {
-	saved     := testkit.temp_folder(t, "plume-saved-root")
-	explicit  := testkit.temp_folder(t, "plume-explicit-root")
-	dir       := testkit.temp_folder(t, "plume-folder-session")
-	file      := write_file(t, "arrived.txt", transmute([]u8) string("one\ntwo\n"))
+	saved    := testkit.temp_folder(t, "plume-saved-root")
+	explicit := testkit.temp_folder(t, "plume-explicit-root")
+	dir      := testkit.temp_folder(t, "plume-folder-session")
+	file     := write_file(t, "arrived.txt", transmute([]u8) string("one\ntwo\n"))
 	paths: [2]Open_Request
-	if !test_parse_places(t, {explicit, fmt.temp("{}:2:2", file)}, paths) do return
+	if !test_parse_places(t, { explicit, fmt.temp("{}:2:2", file) }, paths) do return
 	workspace, incoming := paths[0], paths[1]
 	{
 		app := test_app_open(t, {headless = true, session_dir = dir})
@@ -163,7 +163,7 @@ the_session_keeps_every_byte_and_the_encoding :: proc(t: ^testing.T) {
 
 	for _ in 0..<16500 { _ = strings.builder_write_byte(&b, 'b') }
 
-	_, _ = strings.builder_write_string(&b, "\ncaf\xe9\n")
+	_, _   = strings.builder_write_string(&b, "\ncaf\xe9\n")
 	latin := write_file(t, "latin.txt", transmute([]u8) strings.to_string(&b))
 	dir   := testkit.temp_folder(t, "plume-session-bytes")
 	s, app := two_runs(t, dir, []Open_Request { { path = utf }, { path = latin } }, proc(app: ^App) {

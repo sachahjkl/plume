@@ -148,6 +148,7 @@ shells_follow :: proc(app: ^App) {
 		_ = collections.unordered_remove(&s.retired, i)
 		shell_free(sh)
 	}
+
 	if closing := s.close_due; closing != nil {
 		s.close_due = nil
 
@@ -226,7 +227,7 @@ shell_open :: proc(app: ^App, title: string, command: []string, dir: string, env
 			on_fail = proc(user: rawptr, why: string) { say((^Shell)(user).app, "{}", why) } })
 	ui.zoom_zone_set(&terminal.view(sh.t).zone, ui.zoom_zone_value(&app.zone))
 	terminal.group_add(&s.group, sh.t)
-	_ = collections.append(&s.list, sh)
+	_        = collections.append(&s.list, sh)
 	s.active = s.list.count - 1
 	terminal_focus(app)
 	return sh
@@ -423,7 +424,7 @@ shells_input :: proc(app: ^App, st: ^ui.State, events: []platform.Event) -> []pl
 	}
 
 	kept := terminal.group_events(&s.group, st, collections.to_slice(&for_shells))
-	_ = collections.append_slice(&for_plume, kept)
+	_     = collections.append_slice(&for_plume, kept)
 	return collections.to_slice(&for_plume)
 }
 
@@ -559,7 +560,7 @@ recipes_read :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Pale
 
 	for r in collections.to_slice(&app.shells.recipes) {
 		detail := r.words != "" ?fmt.temp("{} · {}", r.words, ORIGIN[r.origin]): ORIGIN[r.origin]
-		_ = collections.append(&items, ui.palette_item_clone({id = r.name, title = r.name, .detail, icon = lucide.PLAY}, al))
+		_       = collections.append(&items, ui.palette_item_clone({id = r.name, title = r.name, .detail, icon = lucide.PLAY}, al))
 	}
 
 	for pr in collections.to_slice(&app.shells.problems) {
@@ -567,7 +568,7 @@ recipes_read :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Pale
 	}
 
 	a.items = collections.to_slice(&items)
-	_ = ui.palette_answer_here(q, &a)
+	_       = ui.palette_answer_here(q, &a)
 }
 
 @(private = "file", active, nonblocking)
@@ -579,9 +580,9 @@ recipes_act :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, c: ui.Palet
 recipes_follow :: proc(app: ^App) {
 	s := &app.shells
 	if app.phases[.First_Frame] == 0 || app.folder == s.read_for do return
-	heap := os.heap_allocator()
-	s.reading    += 1
-	j, _         := memory.new(Recipes_Job, heap)
+	heap      := os.heap_allocator()
+	s.reading += 1
+	j, _      := memory.new(Recipes_Job, heap)
 	folder_copy, _ := strings.clone(app.folder, heap)
 	j^      = {.app, folder = folder_copy, serial = s.reading}
 	j.arena = memory.growing_arena_make(heap)

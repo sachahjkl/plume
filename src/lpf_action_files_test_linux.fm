@@ -15,14 +15,14 @@ fsx :: #import "trame:fsx"
 
 @(private = "file")
 Lpf_Action_Disk_Test_Publish :: struct {
-	open, publish: Lpf_Action_File_Error,
+	open, publish:    Lpf_Action_File_Error,
 	staged, replaced: bool,
 }
 
 @(private = "file")
 lpf_action_disk_test_publish :: proc(path: string, root_len: int, before, after: []u8,
 	disk: ^Lpf_Action_File_Disk, result: ^Lpf_Action_Disk_Test_Publish) -> bool {
-	opened, err := lpf_action_disk_open(path, root_len)
+	opened, err       := lpf_action_disk_open(path, root_len)
 	disk^, result.open = opened, err
 	if err != .None do return false
 	result.staged = lpf_action_disk_stage(disk, after)
@@ -34,60 +34,60 @@ lpf_action_disk_test_publish :: proc(path: string, root_len: int, before, after:
 @(private = "file")
 lpf_action_disk_test_expect_publish :: proc(t: ^testing.T, result: Lpf_Action_Disk_Test_Publish) -> bool {
 	return testing.expect_value(t, result.open, Lpf_Action_File_Error.None) &&
-		testing.expect(t, result.staged, "stage the change") &&
-		testing.expect_value(t, result.publish, Lpf_Action_File_Error.None) &&
-		testing.expect(t, result.replaced, "publish the staged change")
+	testing.expect(t, result.staged, "stage the change") &&
+	testing.expect_value(t, result.publish, Lpf_Action_File_Error.None) &&
+	testing.expect(t, result.replaced, "publish the staged change")
 }
 
 @(test)
 lpf_action_files_refuses_links_and_replaced_inodes :: proc(t: ^testing.T) {
 	Result :: struct {
 		made_parent, linked_parent, refused_symlink, refused_hardlink, deleted_link: bool,
-		write: os.Error,
+		write:    os.Error,
 		hardlink: i32,
-		alias: Lpf_Action_File_Error,
-		publish: Lpf_Action_Disk_Test_Publish,
+		alias:    Lpf_Action_File_Error,
+		publish:  Lpf_Action_Disk_Test_Publish,
 		external_write, restored: bool,
 		bytes: Lpf_Action_Disk_Test_Bytes,
 	}
 	result: Result
 	if !lpf_action_disk_fixture(t, "lpf-action-alias-", proc(root: string, data: rawptr) {
-		r := (^Result)(data)
-		dir  := fsx.path_join(root, "dir")
-		path := fsx.path_join(dir, "file")
-		before := []u8 {1}
-		after  := []u8 {2}
-		r.made_parent = fsx.make_dirs(dir)
-		if !r.made_parent do return
-		r.write = os.write_entire_file(path, before)
-		if r.write != .None do return
-		symlink  := fsx.path_join(root, "symlink")
-		hardlink := fsx.path_join(root, "hardlink")
-		path_c   := strings.clone_to_cstring(path, context.temp_allocator) or_else nil
-		hard_c   := strings.clone_to_cstring(hardlink, context.temp_allocator) or_else nil
-		sym_c    := strings.clone_to_cstring(symlink, context.temp_allocator) or_else nil
-		r.linked_parent = linux.file_symlink(([^]u8)(cstring("dir")), ([^]u8)(sym_c)) == 0
-		if !r.linked_parent do return
-		r.refused_symlink = lpf_action_file_path(root, "symlink/file") == ""
-		r.hardlink = link(path_c, hard_c)
-		if r.hardlink != 0 do return
-		file, alias := lpf_action_file_load(root, "dir/file", 32)
-		lpf_action_file_release(file)
-		r.alias = alias
-		r.refused_hardlink = lpf_action_file_path(root, "hardlink") == ""
-		r.deleted_link = fsx.delete_file(hardlink)
-		if !r.deleted_link do return
+			r      := (^Result)(data)
+			dir    := fsx.path_join(root, "dir")
+			path   := fsx.path_join(dir, "file")
+			before := []u8 {1}
+			after  := []u8 {2}
+			r.made_parent = fsx.make_dirs(dir)
+			if !r.made_parent do return
+			r.write = os.write_entire_file(path, before)
+			if r.write != .None do return
+			symlink  := fsx.path_join(root, "symlink")
+			hardlink := fsx.path_join(root, "hardlink")
+			path_c   := strings.clone_to_cstring(path, context.temp_allocator) or_else nil
+			hard_c   := strings.clone_to_cstring(hardlink, context.temp_allocator) or_else nil
+			sym_c    := strings.clone_to_cstring(symlink, context.temp_allocator) or_else nil
+			r.linked_parent = linux.file_symlink(([^]u8)(cstring("dir")), ([^]u8)(sym_c)) == 0
+			if !r.linked_parent do return
+			r.refused_symlink = lpf_action_file_path(root, "symlink/file") == ""
+			r.hardlink        = link(path_c, hard_c)
+			if r.hardlink != 0 do return
+			file, alias := lpf_action_file_load(root, "dir/file", 32)
+			lpf_action_file_release(file)
+			r.alias = alias
+			r.refused_hardlink = lpf_action_file_path(root, "hardlink") == ""
+			r.deleted_link     = fsx.delete_file(hardlink)
+			if !r.deleted_link do return
 
-		disk: Lpf_Action_File_Disk
-		published := lpf_action_disk_test_publish(path, len(root), before, after, &disk, &r.publish)
-		if r.publish.open != .None do return
-		defer lpf_action_disk_close(&disk)
-		if !published do return
-		r.external_write = fsx.write_atomic(path, after)
-		if !r.external_write do return
-		r.restored = lpf_action_disk_restore(&disk, before, after)
-		r.bytes = lpf_action_disk_test_read(path, string(after))
-	}, &result) do return
+			disk: Lpf_Action_File_Disk
+			published := lpf_action_disk_test_publish(path, len(root), before, after, &disk, &r.publish)
+			if r.publish.open != .None do return
+			defer lpf_action_disk_close(&disk)
+			if !published do return
+			r.external_write = fsx.write_atomic(path, after)
+			if !r.external_write do return
+			r.restored = lpf_action_disk_restore(&disk, before, after)
+			r.bytes    = lpf_action_disk_test_read(path, string(after))
+		}, &result) do return
 
 	if !testing.expect(t, result.made_parent, "create the real parent") ||
 	!testing.expect_value(t, result.write, os.Error.None) ||
@@ -106,29 +106,29 @@ lpf_action_files_refuses_links_and_replaced_inodes :: proc(t: ^testing.T) {
 @(test)
 lpf_action_files_restores_the_original_inode :: proc(t: ^testing.T) {
 	Result :: struct {
-		write: os.Error,
-		publish: Lpf_Action_Disk_Test_Publish,
+		write:    os.Error,
+		publish:  Lpf_Action_Disk_Test_Publish,
 		restored: bool,
 		identity, original: Lpf_Action_File_Identity,
 		bytes: Lpf_Action_Disk_Test_Bytes,
 	}
 	result: Result
 	if !lpf_action_disk_fixture(t, "lpf-action-rollback-", proc(root: string, data: rawptr) {
-		r := (^Result)(data)
-		path   := fsx.path_join(root, "file")
-		before := []u8 {1}
-		after  := []u8 {2}
-		r.write = os.write_entire_file(path, before)
-		if r.write != .None do return
-		disk: Lpf_Action_File_Disk
-		published := lpf_action_disk_test_publish(path, len(root), before, after, &disk, &r.publish)
-		if r.publish.open != .None do return
-		defer lpf_action_disk_close(&disk)
-		if !published do return
-		r.restored = lpf_action_disk_restore(&disk, before, after)
-		r.identity, r.original = lpf_action_file_identity(path), disk.identity
-		r.bytes = lpf_action_disk_test_read(path, string(before))
-	}, &result) do return
+			r      := (^Result)(data)
+			path   := fsx.path_join(root, "file")
+			before := []u8 {1}
+			after  := []u8 {2}
+			r.write = os.write_entire_file(path, before)
+			if r.write != .None do return
+			disk: Lpf_Action_File_Disk
+			published := lpf_action_disk_test_publish(path, len(root), before, after, &disk, &r.publish)
+			if r.publish.open != .None do return
+			defer lpf_action_disk_close(&disk)
+			if !published do return
+			r.restored = lpf_action_disk_restore(&disk, before, after)
+			r.identity, r.original = lpf_action_file_identity(path), disk.identity
+			r.bytes = lpf_action_disk_test_read(path, string(before))
+		}, &result) do return
 
 	if !testing.expect_value(t, result.write, os.Error.None) ||
 	!lpf_action_disk_test_expect_publish(t, result.publish) do return

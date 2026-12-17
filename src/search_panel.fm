@@ -208,9 +208,9 @@ write_line :: proc(b: ^Search_Batch, n: int, l: string, matched: bool) -> (text_
 
 	for _ in len(num)..<SEARCH_NUMBER_WIDTH { _ = strings.builder_write_byte(&b.body, ' ') }
 
-	_, _ = strings.builder_write_string(&b.body, num)
-	_ = strings.builder_write_byte(&b.body, u8(matched ?':': ' '))
-	_ = strings.builder_write_byte(&b.body, ' ')
+	_, _    = strings.builder_write_string(&b.body, num)
+	_       = strings.builder_write_byte(&b.body, u8(matched ?':': ' '))
+	_       = strings.builder_write_byte(&b.body, ' ')
 	text_at = max(len(num), SEARCH_NUMBER_WIDTH) + 2
 	shown  := l
 	if len(shown) > SEARCH_LINE_MOST {
@@ -222,7 +222,7 @@ write_line :: proc(b: ^Search_Batch, n: int, l: string, matched: bool) -> (text_
 	}
 	_, _ = strings.builder_write_string(&b.body, shown)
 	if len(shown) < len(l) { _, _ = strings.builder_write_string(&b.body, " …") }
-	_ = strings.builder_write_byte(&b.body, '\n')
+	_        = strings.builder_write_byte(&b.body, '\n')
 	b.lines += 1
 	return
 }
@@ -246,9 +246,9 @@ search_run :: proc(data: rawptr) {
 
 		collections.destroy(&files)
 	}
-	b := batch_new(j)
-	_, _ = fmt.write(&b.body, tr("Search for \"{}\" in {} files"), j.options.needle, files.count)
-	_ = strings.builder_write_byte(&b.body, '\n')
+	b       := batch_new(j)
+	_, _     = fmt.write(&b.body, tr("Search for \"{}\" in {} files"), j.options.needle, files.count)
+	_        = strings.builder_write_byte(&b.body, '\n')
 	b.lines += 1
 	total   := 0
 	found   := collections.array_make(text.Range, 0, context.temp_allocator)
@@ -269,16 +269,16 @@ search_run :: proc(data: rawptr) {
 			collections.clear(&found)
 			text.find_in_line(&f, n, l, &found)
 			if found.count == 0 do continue
-			m := Matched {line = n, ranges = collections.array_make(text.Range, found.count, context.temp_allocator)}
-			_ = collections.append_slice(&m.ranges, collections.to_slice(&found))
-			_ = collections.append(&matched, m)
+			m     := Matched {line = n, ranges = collections.array_make(text.Range, found.count, context.temp_allocator)}
+			_      = collections.append_slice(&m.ranges, collections.to_slice(&found))
+			_      = collections.append(&matched, m)
 			total += found.count
 			if total >= SEARCH_MATCH_MAX do break
 		}
 
 		if matched.count > 0 {
-			rel := path_rel(j.folder, path, context.temp_allocator) or_else path
-			_, _ = fmt.write(&b.body, "\n{}:\n", rel)
+			rel       := path_rel(j.folder, path, context.temp_allocator) or_else path
+			_, _       = fmt.write(&b.body, "\n{}:\n", rel)
 			b.lines   += 2
 			b.files   += 1
 			first     := b.lines
@@ -292,9 +292,9 @@ search_run :: proc(data: rawptr) {
 				from := max(m.line - ctx, last + 1, 0)
 				if last >= 0 && from > last + 1 {
 					pad_s, _ := strings.repeat(" ", SEARCH_NUMBER_WIDTH - 2, context.temp_allocator)
-					_, _ = strings.builder_write_string(&b.body, pad_s)
-					_, _ = strings.builder_write_string(&b.body, "..\n")
-					b.lines += 1
+					_, _      = strings.builder_write_string(&b.body, pad_s)
+					_, _      = strings.builder_write_string(&b.body, "..\n")
+					b.lines  += 1
 				}
 
 				for n in from..<m.line { write_line(b, n, lines[n], false) }
@@ -305,8 +305,8 @@ search_run :: proc(data: rawptr) {
 				for r in collections.to_slice(&m.ranges) {
 					if r.from.col > SEARCH_LINE_MOST do continue
 					to := min(r.to.col, SEARCH_LINE_MOST)
-					_ = collections.append(&b.ranges, text.Range {from = {at, text_at + r.from.col}, to = {at, text_at + to}})
-					_ = collections.append(&b.places, Found_Place {path = path_c, line = m.line + 1, col = r.from.col + 1, kind = .Other})
+					_   = collections.append(&b.ranges, text.Range {from = {at, text_at + r.from.col}, to = {at, text_at + to}})
+					_   = collections.append(&b.places, Found_Place {path = path_c, line = m.line + 1, col = r.from.col + 1, kind = .Other})
 				}
 
 				b.matches += m.ranges.count
@@ -389,13 +389,13 @@ search_batch_done :: proc(data: rawptr, _: u64) {
 	if b.done {
 		total := s.matches + b.matches
 		files := s.files + b.files
-		_ = strings.builder_write_byte(&b.body, '\n')
+		_      = strings.builder_write_byte(&b.body, '\n')
 		switch {
 		case b.error: _, _ = strings.builder_write_string(&b.body, i18n.tr("Not a pattern"))
 		case total == 0: _, _ = strings.builder_write_string(&b.body, i18n.tr("No results"))
 		case: _, _ = fmt.write(&b.body, i18n.tr("{} matches in {} files"), total, files)
 		}
-		_ = strings.builder_write_byte(&b.body, '\n')
+		_        = strings.builder_write_byte(&b.body, '\n')
 		b.lines += 2
 	}
 	if d != nil && d.version != nil {
@@ -413,7 +413,7 @@ search_batch_done :: proc(data: rawptr, _: u64) {
 
 		for section in collections.to_slice(&b.sections) {
 			path, _ := strings.clone(section.path, memory.allocator(&s.paths))
-			_ = collections.append(&s.sections, Search_Section {section.first + base, section.end + base, path})
+			_        = collections.append(&s.sections, Search_Section {section.first + base, section.end + base, path})
 		}
 
 		d.find.revision = d.revision
@@ -429,7 +429,7 @@ search_batch_done :: proc(data: rawptr, _: u64) {
 	for p in collections.to_slice(&b.places) {
 		q        := p
 		q.path, _ = strings.clone(p.path, memory.allocator(&sh.places_arena))
-		_ = collections.append(&sh.places, q)
+		_         = collections.append(&sh.places, q)
 	}
 
 	s.matches  += b.matches

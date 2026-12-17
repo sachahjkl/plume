@@ -179,7 +179,7 @@ go_to_read :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palett
 		}
 	}
 	a.items = collections.to_slice(&items)
-	_ = ui.palette_answer_here(q, &a)
+	_       = ui.palette_answer_here(q, &a)
 }
 
 @(private = "file", active, nonblocking)
@@ -289,7 +289,7 @@ recent_read :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palet
 	}
 
 	a.items = collections.to_slice(&items)
-	_ = ui.palette_answer_here(q, &a)
+	_       = ui.palette_answer_here(q, &a)
 }
 
 @(private = "file")

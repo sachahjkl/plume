@@ -71,6 +71,7 @@ first_frames :: proc(app: ^App) {
 		for d in collections.to_slice(&app.docs) {
 			if (d.state == .Ready || d.state == .Partial) && d.version != nil && d.id == app.current { app.text_built = true }
 		}
+
 		if app.frames == 2 && app.docs.count == 0 { app.after_empty_frame = true }
 	}
 	session_lazy_follow(app)

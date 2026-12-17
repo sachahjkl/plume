@@ -116,7 +116,7 @@ re_next :: proc(p: ^Re_Parser) -> (r: rune, ok: bool) {
 @(private = "file")
 re_emit :: proc(p: ^Re_Parser, inst: Regex_Inst) -> int {
 	idx := p.insts.count
-	_ = collections.append(&p.insts, inst)
+	_    = collections.append(&p.insts, inst)
 	return idx
 }
 
@@ -476,8 +476,8 @@ re_parse_atom :: proc(p: ^Re_Parser) {
 		if !ok do return
 		if fl != 0 {
 			idx := p.classes.count
-			_ = collections.append(&p.classes, Char_Class {flags = fl})
-			_ = re_emit(p, Regex_Inst {op = .Class, x = idx})
+			_    = collections.append(&p.classes, Char_Class {flags = fl})
+			_    = re_emit(p, Regex_Inst {op = .Class, x = idx})
 		} else {
 			_ = re_emit(p, Regex_Inst {op = .Rune, r = re_fold(r, p.ci)})
 		}

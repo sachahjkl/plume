@@ -25,7 +25,7 @@ Doc_Watch :: struct {
 	app:    ^App,
 	mutex:  sync.Mutex,
 	files:  collections.Map(string, i64), // each open file and its time as last read or written (heap)
-	dirty: bool,
+	dirty:  bool,
 	requested, applied: u64,
 }
 
@@ -68,15 +68,15 @@ doc_watch_follow :: proc(app: ^App) {
 
 @(private = "file")
 Doc_Watch_Snapshot :: struct {
-	watcher: ^Doc_Watch,
+	watcher:    ^Doc_Watch,
 	generation: u64,
-	files: collections.Map(string, i64),
+	files:      collections.Map(string, i64),
 }
 
 doc_watch_submit :: proc(app: ^App) {
 	d := &app.doc_watch
 	if !d.dirty do return
-	heap := os.heap_allocator()
+	heap     := os.heap_allocator()
 	snapshot := memory.new(Doc_Watch_Snapshot, heap) or { return }
 	snapshot^ = {watcher = d, generation = d.requested + 1, files = collections.map_make(string, i64, app.docs.count, heap)}
 
@@ -89,7 +89,7 @@ doc_watch_submit :: proc(app: ^App) {
 	generation := snapshot.generation
 	if tasks.submit(&app.io, doc_watch_apply, snapshot) {
 		d.requested = generation
-		d.dirty = false
+		d.dirty     = false
 	} else {
 		watched_files_destroy(&snapshot.files)
 		memory.free(snapshot, heap)
@@ -109,9 +109,10 @@ doc_watch_apply :: proc(data: rawptr) {
 		return
 	}
 	watched_files_destroy(&d.files)
-	d.files = snapshot.files
+	d.files   = snapshot.files
 	d.applied = snapshot.generation
-	folders := collections.array_make(string, 0, context.temp_allocator)
+	folders  := collections.array_make(string, 0, context.temp_allocator)
+
 	for entry in d.files.entries {
 		if entry.state != .Occupied do continue
 		dir  := filepath.parent(entry.key)
@@ -140,8 +141,8 @@ doc_watch_run :: proc(d: ^Doc_Watch) {
 @(private = "file")
 doc_watch_check :: proc(d: ^Doc_Watch) {
 	sync.mutex_lock(&d.mutex)
-	paths  := collections.array_make(string, d.files.count, context.temp_allocator)
-	stamps := collections.array_make(i64, d.files.count, context.temp_allocator)
+	paths      := collections.array_make(string, d.files.count, context.temp_allocator)
+	stamps     := collections.array_make(i64, d.files.count, context.temp_allocator)
 	generation := d.applied
 
 	for e in d.files.entries {
@@ -157,7 +158,7 @@ doc_watch_check :: proc(d: ^Doc_Watch) {
 		_, now, ok := fsx.stat(p)
 		if !ok || now == stamps.data[i] do continue
 		sync.mutex_lock(&d.mutex)
-		stamp := collections.get_ptr(&d.files, p)
+		stamp   := collections.get_ptr(&d.files, p)
 		changed := d.applied == generation && stamp != nil && stamp^ == stamps.data[i]
 		if changed { stamp^ = now }
 		sync.mutex_unlock(&d.mutex)
@@ -272,8 +273,8 @@ workspace_watch_set :: proc(app: ^App, folder: string) {
 	heap := os.heap_allocator()
 	if w.thread == nil do return
 	request := memory.new(Workspace_Watch_Request, heap) or { return }
-	w.gen += 1
-	request.folder, _ = strings.clone(folder, heap)
+	w.gen   += 1
+	request.folder, _  = strings.clone(folder, heap)
 	request.generation = w.gen
 	workspace_watch_request_free(w.pending.exchange(request, .Acq_Rel))
 }
@@ -282,8 +283,8 @@ workspace_watch_set :: proc(app: ^App, folder: string) {
 workspace_watch_run :: proc(w: ^Workspace_Watch) {
 	heap := os.heap_allocator()
 	watcher: watch.Watcher
-	has_watcher := false
-	active_folder := ""
+	has_watcher       := false
+	active_folder     := ""
 	active_generation := u64(0)
 	defer {
 		if has_watcher { watch.watcher_destroy(&watcher) }
@@ -334,7 +335,7 @@ workspace_watch_run :: proc(w: ^Workspace_Watch) {
 
 @(private = "file")
 Workspace_Changed :: struct {
-	app: ^App,
+	app:        ^App,
 	generation: u64,
 }
 

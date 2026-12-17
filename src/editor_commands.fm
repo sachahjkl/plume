@@ -77,12 +77,12 @@ split_lines :: proc(_: ^App, d: ^Doc) {
 
 		for line in lo.line..=hi.line {
 			end := line == hi.line ?hi.col: len(text.line(d.version, line))
-			_ = collections.append(&out, Sel {anchor = {line, end}, head = {line, end}, cells = -1})
+			_    = collections.append(&out, Sel {anchor = {line, end}, head = {line, end}, cells = -1})
 		}
 	}
 
 	collections.clear(&d.sels)
-	_ = collections.append_slice(&d.sels, collections.to_slice(&out))
+	_         = collections.append_slice(&d.sels, collections.to_slice(&out))
 	d.primary = d.sels.count - 1
 	sels_normalize(d)
 }
@@ -161,12 +161,12 @@ duplicate :: proc(app: ^App, d: ^Doc) {
 			for l in r[0]..=r[1] { _ = strings.builder_write_byte(&b, '\n'); _, _ = strings.builder_write_string(&b, text.line(d.version, l)) }
 
 			end := text.Pos {r[1], len(text.line(d.version, r[1]))}
-			_ = collections.append(&edits, text.Edit {end, end, strings.to_string(&b)})
+			_    = collections.append(&edits, text.Edit {end, end, strings.to_string(&b)})
 		}
 	} else {
 		for s in sels {
 			t := text.text_between(d.version, sel_lo(s), sel_hi(s), context.temp_allocator)
-			_ = collections.append(&edits, text.Edit {sel_hi(s), sel_hi(s), t})
+			_  = collections.append(&edits, text.Edit {sel_hi(s), sel_hi(s), t})
 		}
 	}
 	if !doc_apply(d, collections.to_slice(&edits), .Other) do return
@@ -180,7 +180,7 @@ duplicate :: proc(app: ^App, d: ^Doc) {
 			for r in line_ranges_of(keep) { if r[0] <= s.head.line && s.head.line <= r[1] { shift = r[1] - r[0] + 1 } }
 
 			p := text.Pos {s.head.line + shift, s.head.col}
-			_ = collections.append(&d.sels, Sel {anchor = p, head = p, cells = -1})
+			_  = collections.append(&d.sels, Sel {anchor = p, head = p, cells = -1})
 		}
 
 		sels_normalize(d)
@@ -210,12 +210,12 @@ move_lines :: proc(app: ^App, d: ^Doc, dir: int) {
 			above  := text.line(d.version, r[0] - 1)
 			block  := text.text_between(d.version, {r[0], 0}, {r[1], len(text.line(d.version, r[1]))}, context.temp_allocator)
 			joined := strings.concatenate([]string {block, "\n", above}, context.temp_allocator) or_else ""
-			_ = collections.append(&edits, text.Edit {{r[0] - 1, 0}, {r[1], len(text.line(d.version, r[1]))}, joined})
+			_       = collections.append(&edits, text.Edit {{r[0] - 1, 0}, {r[1], len(text.line(d.version, r[1]))}, joined})
 		} else {
 			below  := text.line(d.version, r[1] + 1)
 			block  := text.text_between(d.version, {r[0], 0}, {r[1], len(text.line(d.version, r[1]))}, context.temp_allocator)
 			joined := strings.concatenate([]string {below, "\n", block}, context.temp_allocator) or_else ""
-			_ = collections.append(&edits, text.Edit {{r[0], 0}, {r[1] + 1, len(below)}, joined})
+			_       = collections.append(&edits, text.Edit {{r[0], 0}, {r[1] + 1, len(below)}, joined})
 		}
 	}
 
@@ -261,7 +261,7 @@ toggle_comment :: proc(app: ^App, d: ^Doc) {
 		} else {
 			at     := min(min_indent, len(l))
 			prefix := strings.concatenate([]string {mark, " "}, context.temp_allocator) or_else ""
-			_ = collections.append(&edits, text.Edit {{line, at}, {line, at}, prefix})
+			_       = collections.append(&edits, text.Edit {{line, at}, {line, at}, prefix})
 		}
 	}
 
@@ -291,7 +291,7 @@ join_lines :: proc(app: ^App, d: ^Doc) {
 			next   := text.line(d.version, line + 1)
 			_, ind := text.indent_of(next, d.view.tab)
 			end    := len(strings.trim_right(l, " \t"))
-			_ = collections.append(&edits, text.Edit {{line, end}, {line + 1, ind}, " "})
+			_       = collections.append(&edits, text.Edit {{line, end}, {line + 1, ind}, " "})
 		}
 	}
 
@@ -310,12 +310,12 @@ open_line :: proc(app: ^App, d: ^Doc, above: bool) {
 		indent   := l[:bytes]
 		if above {
 			t := strings.concatenate([]string {indent, "\n"}, context.temp_allocator) or_else ""
-			_ = collections.append(&edits, text.Edit {{line, 0}, {line, 0}, t})
+			_  = collections.append(&edits, text.Edit {{line, 0}, {line, 0}, t})
 		} else {
 			before := line_code_prefix(d, line, l)
 			extra  := len(before) > 0 && strings.index_byte("{([:", before[len(before) - 1]) >= 0 ?indent_unit(app, d): ""
 			t      := strings.concatenate([]string {"\n", indent, extra}, context.temp_allocator) or_else ""
-			_ = collections.append(&edits, text.Edit {{line, len(l)}, {line, len(l)}, t})
+			_       = collections.append(&edits, text.Edit {{line, len(l)}, {line, len(l)}, t})
 		}
 	}
 

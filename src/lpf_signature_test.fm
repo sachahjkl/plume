@@ -8,9 +8,9 @@ session :: #import "trame:testkit/session"
 #import "trame:ui"
 
 LPF_LONG_TEST_SIGNATURE :: "read_entire_file :: proc(path: string, options: proc(input: string, limit: u64) -> bool, " +
-	"allocator: Allocator = context.allocator, fallback: string = \"comma, within a string\", " +
-	"input: ConfigurationAvecUnIdentifiantTrèsLongPourVérifierLeRetourÀLaLigneSansCouperUnCaractère, " +
-	"locale: string, maximum_bytes: int, read_only: bool, result: ^Result) -> ([]u8, Error)"
+"allocator: Allocator = context.allocator, fallback: string = \"comma, within a string\", " +
+"input: ConfigurationAvecUnIdentifiantTrèsLongPourVérifierLeRetourÀLaLigneSansCouperUnCaractère, " +
+"locale: string, maximum_bytes: int, read_only: bool, result: ^Result) -> ([]u8, Error)"
 
 @(test)
 lpf_long_signature :: proc(t: ^testing.T) {
@@ -23,7 +23,7 @@ lpf_long_signature :: proc(t: ^testing.T) {
 
 	heap := os.heap_allocator()
 	hv   := &app.lpf.hover
-	hv^   = {open = true, doc_id = d.id, rev = d.revision, anchor = {{44, 142}, {110, 163}},
+	hv^ = {open = true, doc_id = d.id, rev = d.revision, anchor = {{44, 142}, {110, 163}},
 		has_def = true, def_doc_id = d.id, symbol_kind = .Function}
 	hv.name, _      = strings.clone("read_entire_file", heap)
 	hv.signature, _ = strings.clone(LPF_LONG_TEST_SIGNATURE, heap)
@@ -39,9 +39,11 @@ lpf_long_signature :: proc(t: ^testing.T) {
 		testing.expect(t, next.indent > first.indent, "a continuation line is inset")
 	}
 	testing.expect(t, len(sd.spans) > 0, "wrapped code keeps syntax colours")
+
 	for line in sd.lines {
 		testing.expect(t, utf8.is_valid_string(sd.text[line.start:line.end]), "each wrapped line contains complete UTF-8 characters")
 	}
+
 	testing.expect(t, card.view_bounds.y > card.size.y, "the card scrolls when the signature exceeds its height")
 	testing.expect(t, card.size.y < 120, "the card leaves space for the hover actions")
 	jump := session.get(s, "lpf_hov_goto")
@@ -53,8 +55,8 @@ lpf_long_signature :: proc(t: ^testing.T) {
 	testing.expect_value(t, session.clipboard(s), LPF_LONG_TEST_SIGNATURE)
 
 	lpf_hover_clear(&app.lpf)
-	sig := &app.lpf.sig
-	sig^ = {open = true, doc_id = d.id, rev = d.revision, active_param = 3, param_count = 9}
+	sig         := &app.lpf.sig
+	sig^         = {open = true, doc_id = d.id, rev = d.revision, active_param = 3, param_count = 9}
 	sig.label, _ = strings.clone(LPF_LONG_TEST_SIGNATURE, heap)
 	session.wait_box(s, "lpf_sig_code")
 	help := session.get(s, "lpf_sig_code")
@@ -63,8 +65,8 @@ lpf_long_signature :: proc(t: ^testing.T) {
 	session.save_png(s, "signature-help.png")
 	session.wheel(s, session.center(help), {0, 20})
 	session.wait_until(s, app, proc(s: ^session.Session, _: ^App) -> bool {
-		card := session.get(s, "lpf_sig_code")
-		return card.view_off.y >= card.view_bounds.y - card.size.y - 1
-	}, "signature help can scroll to the last argument")
+			card := session.get(s, "lpf_sig_code")
+			return card.view_off.y >= card.view_bounds.y - card.size.y - 1
+		}, "signature help can scroll to the last argument")
 	session.save_png(s, "signature-help-scrolled.png")
 }

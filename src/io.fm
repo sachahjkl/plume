@@ -64,7 +64,7 @@ load_submit :: proc(app: ^App, d: ^Doc) {
 	l^ = {.app, id = d.id, path = path_c, restore = restore_c, encoding = d.encoding, ending = d.ending, kept_stamp = d.stamp}
 	if !tasks.submit(&app.io, load_run, l, { urgent = true }) {
 		load_free(l)
-		d.load_pending = true
+		d.load_pending    = true
 		app.loads_pending = true
 		ui.wake_within(&app.main.state, 4)
 	}
@@ -73,6 +73,7 @@ load_submit :: proc(app: ^App, d: ^Doc) {
 load_retry :: proc(app: ^App) {
 	if !app.loads_pending do return
 	app.loads_pending = false
+
 	for doc in collections.to_slice(&app.docs) {
 		if !doc.load_pending do continue
 		load_submit(app, doc)

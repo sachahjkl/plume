@@ -237,7 +237,7 @@ document_drop :: proc(user: rawptr, e: ui.Tab_Out_End) {
 		w.app, w.doc, w.focus, w.at = app, d, true, e.at
 		w.home   = {place = .Tab, node = i32(e.from.bar), index = e.from.gap}
 		d.window = w
-		_ = collections.append(&app.document_windows, w)
+		_        = collections.append(&app.document_windows, w)
 		ui.views_init(&w.views, {}, os.heap_allocator())
 		ui.views_set_windows(&w.views, app.views.windows)
 		ui.view_register(&w.views, DOCUMENT_VIEW, document_window_build, {

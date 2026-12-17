@@ -115,7 +115,7 @@ places_are_read_from_the_command_line :: proc(t: ^testing.T) {
 	_      = os.write_entire_file(plain, transmute([]u8) string("x"))
 	_      = os.write_entire_file(odd, transmute([]u8) string("x"))
 	paths: [3]Open_Request
-	if !test_parse_places(t, {fmt.temp("{}:12:5", plain), fmt.temp("{}:7", plain), odd}, paths) do return
+	if !test_parse_places(t, { fmt.temp("{}:12:5", plain), fmt.temp("{}:7", plain), odd }, paths) do return
 	testing.expect_value(t, paths[0].path, path_clean(plain))
 	testing.expect_value(t, paths[0].line, 12)
 	testing.expect_value(t, paths[0].col, 5)

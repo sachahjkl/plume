@@ -74,7 +74,7 @@ recipes_parse :: proc(text: string, allocator: Allocator = context.allocator) ->
 		name, words := l, ""
 		if i := strings.index_any(l, " \t"); i >= 0 { name, words = l[:i], strings.trim_space(l[i:]) }
 		if recipe_index(collections.to_slice(&out), name) >= 0 { _ = collections.append(&problems, Recipe_Problem { line = n, what = "a second recipe of this name" }) }
-		_ = collections.append(&out, Recipe {.name, .words, origin = .Plume})
+		_       = collections.append(&out, Recipe {.name, .words, origin = .Plume})
 		current = out.count - 1
 	}
 
@@ -264,11 +264,11 @@ finder_regex :: proc(pattern: string, allocator: Allocator = context.allocator) 
 			}
 			if role in seen { return "", nil, fmt.temp("{{{}}} twice", hole) }
 			seen += {role}
-			_ = collections.append(&list, role)
+			_     = collections.append(&list, role)
 			continue
 		}
 		if strings.contains_rune(`\.^$|?*+()[]{}`, rune(c)) { _ = strings.builder_write_byte(&b, '\\') }
-		_ = strings.builder_write_byte(&b, c)
+		_  = strings.builder_write_byte(&b, c)
 		i += 1
 	}
 

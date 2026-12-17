@@ -65,7 +65,7 @@ open_external :: proc(app: ^App, paths: []Open_Request, drop := false, raise_mai
 	for &r in owned { r.path, _ = strings.clone(r.path, heap) }
 
 	b^ = {.app, paths = owned, state = drop ? .Needs_Check: .Ready, .raise_main}
-	_ = collections.append(&app.open_batches, b)
+	_  = collections.append(&app.open_batches, b)
 	open_batches_follow(app)
 }
 

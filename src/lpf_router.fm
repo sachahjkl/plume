@@ -178,7 +178,7 @@ lpf_endpoint :: proc(r: ^Lpf_Router, binary: string, root: string = "", fingerpr
 		return nil
 	}
 	ep.worker = t
-	_ = collections.append(&r.endpoints, ep)
+	_         = collections.append(&r.endpoints, ep)
 	return ep
 }
 
@@ -253,7 +253,7 @@ lpf_route :: proc(r: ^Lpf_Router, request: Lpf_Cmd) {
 	if cmd.kind == .Open_Doc || cmd.kind == .Sync_Doc {
 		if index < 0 {
 			index = r.routes.count
-			_ = collections.append(&r.routes, {id = cmd.doc_id})
+			_     = collections.append(&r.routes, {id = cmd.doc_id})
 		}
 		route := &r.routes.data[index]
 		heap  := os.heap_allocator()

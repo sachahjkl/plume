@@ -57,6 +57,15 @@ The probe renders at 3840 × 2160 without a desktop window. It disables smooth s
 It skips 12 warm-up frames and reports the median and 95th percentile of 120 moving frames.
 GPU work overlaps CPU work. Do not add their times. Offscreen times exclude the compositor and display refresh.
 
+## Test hover cards
+
+Run `PLUME_LPF_TEST=1 FORMULA_TEST_FILTER=lpf_hover_effects ./build/plumetool test lpf_hover_effects` in the development shell.
+These tests use the Formula provider on PATH. The provider must negotiate `CAP_HOVER_EFFECTS` with `CAP_HOVER`.
+The tests follow a call to its source and check the location where an indirect call stops the search.
+Find the French captures in `build/session/lpf_hover_effects/` and `build/session/lpf_hover_effects_narrow/`.
+
+Run `FORMULA_TEST_FILTER=lpf_long_signature ./build/plumetool test lpf_long_signature` for the synthetic wrapping and clipboard test.
+
 ## Test language actions
 
 In the development shell, run `PLUME_LPF_TEST=1 FORMULA_TEST_FILTER=lpf_formula_actions ./build/plumetool test lpf_formula_actions`.

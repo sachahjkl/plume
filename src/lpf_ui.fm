@@ -11,6 +11,7 @@ fmt :: #import "std:format"
 #import "std:math"
 filepath :: #import "std:path"
 #import "std:strings"
+#import "std:text/utf8"
 #import "trame:draw"
 #import "trame:font"
 lucide :: #import "trame:lucide"
@@ -96,52 +97,179 @@ lpf_show_hover_at_caret :: proc(app: ^App, d: ^Doc) {
 	lpf_query_hover(app, d, head, anchor)
 }
 
-// Syntax-coloured monospace signature renderer inside the hover card.
+// Each line refers to the source bytes so soft wraps never affect copying.
+@(private)
+Sig_Line :: struct {
+	start, end: int,
+	indent:     f32,
+}
+
 @(private = "file")
+Sig_Cluster :: struct {
+	start, end: int,
+	advance:    f32,
+	priority:   int,
+	space, newline: bool,
+}
+
+@(private)
 Sig_Draw_Data :: struct {
-	text:     string,
-	mono:     font.Font_Id,
-	size:     f32,
-	pal:      Palette,
-	lang:     syntax.Language,
-	has_lang: bool,
-	fonts:    ^font.State,
+	text:   string,
+	mono:   font.Font_Id,
+	size:   f32,
+	pal:    Palette,
+	fonts:  ^font.State,
+	spans:  []syntax.Span,
+	lines:  []Sig_Line,
+	viewport: ^ui.Box,
+	line_height, baseline, pad_x, pad_y: f32,
+}
+
+@(private = "file")
+sig_clusters :: proc(sd: ^Sig_Draw_Data, cell: f32, allocator: Allocator) -> []Sig_Cluster {
+	clusters := collections.array_make(Sig_Cluster, len(sd.text), allocator)
+	iter     := utf8.decode_grapheme_iterator_make(sd.text)
+	depth, span := 0, 0
+	for {
+		cl, gr := utf8.decode_grapheme_iterate(&iter) or_break
+		at := gr.byte_index
+		c  := Sig_Cluster {start = at, end = at + len(cl),
+			newline = cl == "\n" || cl == "\r\n" || cl == "\r"}
+		if !c.newline {
+			c.advance = len(cl) == 1 && cl[0] >= ' ' && cl[0] < 127 ?cell: ui.text_width(sd.mono, sd.size, cl)
+		}
+		for span < len(sd.spans) && sd.spans[span].end <= at { span += 1 }
+		literal := span < len(sd.spans) && sd.spans[span].start <= at &&
+			(sd.spans[span].class == .Str || sd.spans[span].class == .Comment)
+		if !literal {
+			c.space = cl == " " || cl == "\t"
+			// A comma in the outer argument list outranks commas in nested expressions.
+			switch cl {
+			case "(", "[", "{": depth += 1
+			case ")", "]", "}": depth = max(0, depth - 1)
+			case ",", ";": c.priority = depth <= 1 ?3: 2
+			}
+			if c.space || cl == "(" || cl == "{" { c.priority = 1 }
+		}
+		_ = collections.append(&clusters, c)
+	}
+	return collections.to_slice(&clusters)
+}
+
+@(private = "file")
+sig_lines :: proc(clusters: []Sig_Cluster, width, cell: f32, allocator: Allocator) -> []Sig_Line {
+	lines := collections.array_make(Sig_Line, 4, allocator)
+	start := 0
+	indent: f32
+	for start < len(clusters) {
+		x := indent
+		end, cut, priority := start, start, 0
+		for end < len(clusters) && !clusters[end].newline {
+			c := clusters[end]
+			if end > start && !c.space && x + c.advance > width do break
+			x += c.advance
+			end += 1
+			if c.priority > 0 && c.priority >= priority && (!c.space || end > start + 1) {
+				cut, priority = end, c.priority
+			}
+		}
+		hard := end == len(clusters) || clusters[end].newline
+		if hard || cut == start { cut = end }
+		lo, hi := clusters[start].start, clusters[start].start
+		end = cut
+		for end > start && clusters[end - 1].space { end -= 1 }
+		if end > start { hi = clusters[end - 1].end }
+		_ = collections.append(&lines, Sig_Line {lo, hi, indent})
+		start = cut
+		if hard {
+			start += 1
+		} else {
+			for start < len(clusters) && clusters[start].space { start += 1 }
+		}
+		indent = min(cell * 2, max(0, width - cell * 2))
+	}
+	return collections.to_slice(&lines)
 }
 
 @(private = "file")
 sig_draw_cb :: proc(box: ^ui.Box, user: rawptr, dc: ^draw.Context) {
-	sd := (^Sig_Draw_Data)(user)
-	if sd == nil || sd.text == "" do return
-	m     := font.metrics(sd.fonts, sd.mono, sd.size)
-	pad_x := math.round(sd.size * 0.55)
-	y     := math.round(box.rect.min.y + (box.size.y + m.ascent - m.descent) * 0.5)
-	x     := box.rect.min.x + pad_x
+	sd    := (^Sig_Draw_Data)(user)
+	top   := box.rect.min.y + sd.pad_y
+	first := max(0, int(math.floor((sd.viewport.rect.min.y - top) / sd.line_height)))
+	end   := min(len(sd.lines), int(math.ceiling((sd.viewport.rect.max.y - top) / sd.line_height)))
+	if first >= end do return
 
-	spans := collections.array_make(syntax.Span, 16, context.temp_allocator)
-	if sd.has_lang {
-		syntax.spans(sd.text, sd.lang, &spans)
+	// Scrolling need not visit the syntax spans above the first visible line.
+	span, hi := 0, len(sd.spans)
+	for span < hi {
+		mid := span + (hi - span) / 2
+		if sd.spans[mid].end <= sd.lines[first].start { span = mid + 1 } else { hi = mid }
 	}
-	sp_slice := collections.to_slice(&spans)
-	pos      := 0
 
-	for sp in sp_slice {
-		if sp.start > pos {
-			seg := sd.text[pos:sp.start]
-			draw.text(dc, sd.mono, sd.size, {x, y}, sd.pal.classes[0], seg)
-			x += font.text_width(sd.fonts, sd.mono, sd.size, seg)
+	for i in first..<end {
+		line := sd.lines[i]
+		x    := box.rect.min.x + sd.pad_x + line.indent
+		y    := math.round(top + f32(i) * sd.line_height + sd.baseline)
+		pos  := line.start
+		for pos < line.end {
+			for span < len(sd.spans) && sd.spans[span].end <= pos { span += 1 }
+			stop := line.end
+			class := syntax.Class.Plain
+			if span < len(sd.spans) {
+				sp := sd.spans[span]
+				if pos < sp.start { stop = min(stop, sp.start) } else { stop, class = min(stop, sp.end), sp.class }
+			}
+			seg := sd.text[pos:stop]
+			draw.text(dc, sd.mono, sd.size, {x, y}, sd.pal.classes[int(class)], seg)
+			if stop < line.end { x += font.text_width(sd.fonts, sd.mono, sd.size, seg) }
+			pos = stop
 		}
-		if sp.end > sp.start && sp.end <= len(sd.text) {
-			seg := sd.text[sp.start:sp.end]
-			col := sd.pal.classes[clamp(int(sp.class), 0, len(sd.pal.classes) - 1)]
-			draw.text(dc, sd.mono, sd.size, {x, y}, col, seg)
-			x  += font.text_width(sd.fonts, sd.mono, sd.size, seg)
-			pos = sp.end
-		}
+	}
+}
+
+@(private = "file")
+lpf_signature_card :: proc(app: ^App, d: ^Doc, e: ^Editor_Draw, id, label: string, width, size, em: f32) -> f32 {
+	if label == "" do return 0
+	a := ui.frame_allocator()
+	sd := ui.frame_new(Sig_Draw_Data)
+	m  := font.metrics(&app.shared.fonts, e.mono, size)
+	row_height := math.ceiling(max(size * 1.4, m.ascent + m.descent))
+	sd^ = {text = label, mono = e.mono, .size, pal = e.pal, fonts = &app.shared.fonts,
+		line_height = row_height, baseline = (row_height + m.ascent - m.descent) * 0.5,
+		pad_x = math.round(size * 0.55), pad_y = math.round(size * 0.2)}
+	if d.has_language {
+		spans := collections.array_make(syntax.Span, 16, a)
+		syntax.spans(label, d.language, &spans)
+		sd.spans = collections.to_slice(&spans)
 	}
 
-	if pos < len(sd.text) {
-		draw.text(dc, sd.mono, sd.size, {x, y}, sd.pal.classes[0], sd.text[pos:])
+	border     := max(1, math.round(ui.current_state().scale))
+	code_width := max(1, width - 2 * (border + sd.pad_x))
+	cell       := ui.text_width(sd.mono, sd.size, "M")
+	clusters   := sig_clusters(sd, cell, a)
+	sd.lines    = sig_lines(clusters, code_width, cell, a)
+	max_lines  := clamp(int(ui.current_state().window_size.y * 0.24 / row_height), 1, 6)
+	flags      := ui.Box_Flags {.Draw_Background, .Draw_Border, .Clip}
+	if len(sd.lines) > max_lines {
+		rim := math.round(ui.rad(em * 0.3))
+		sd.lines = sig_lines(clusters, max(1, code_width - ui.scrollbar_gutter() - rim), cell, a)
+		flags  |= {.View_Scroll_Y, .View_Clamp_Y, .Allow_Overflow_Y, .Scrollbar_Reserve}
 	}
+	padding := 2 * sd.pad_y
+	height  := f32(min(len(sd.lines), max_lines)) * row_height + padding + 2 * border
+	ui.next({width = ui.fill(), height = ui.px(height), axis = .Y, bg = e.pal.background, radius = em * 0.3})
+	card := ui.build_box(flags, id)
+	sd.viewport = card
+	_ = ui.signal(card)
+	if ui.parent(card) {
+		ui.next({width = ui.fill(), height = ui.px(f32(len(sd.lines)) * row_height + padding)})
+		_ = ui.custom("###signature_ink", sig_draw_cb, sd)
+	}
+	return height
+}
+
+lpf_hover_signature :: proc(app: ^App, d: ^Doc, e: ^Editor_Draw, hv: ^Lpf_Hover_State, width, sig_size, em: f32) -> f32 {
+	return lpf_signature_card(app, d, e, "###hov_sig", hv.signature, width, sig_size, em)
 }
 
 @(private = "file")
@@ -220,12 +348,17 @@ lpf_hover_build :: proc(app: ^App, d: ^Doc, c: ^ui.Box, e: ^Editor_Draw) {
 	pad      := math.round(em * 0.7)
 	sig_size := clamp(e.size * 0.92, em * 0.85, em * 1.3)
 	sig_w    := ui.text_width(e.mono, sig_size, hv.signature) + sig_size * 1.4
-	w        := lpf_popup_width(min(max(sig_w + pad * 2 + em, em * (hv.rendered != nil ?40: 24)), em * 42), em)
-	side     := hv.anchor.min.y > em * 14 ?ui.Popover_Side.Above: ui.Popover_Side.Below
+	analysis := hv.effect.kind != .None || hv.contracts != 0
+	ideal    := clamp(sig_w + pad * 2 + em, em * (analysis || hv.rendered != nil ?40: 24), em * 42)
+	w        := min(ideal, max(em, ui.current_state().window_size.x - 2 * pad))
+	side     := hv.anchor.min.y > ui.current_state().window_size.y - hv.anchor.max.y ?ui.Popover_Side.Above: ui.Popover_Side.Below
 
 	do_goto := false
+	step_index := -1
 
-	if ui.popover(LPF_HOVER_POPOVER_ID, hv.anchor, w, side, align_right = false) {
+	anchor := hv.anchor
+	anchor.min.x = clamp(anchor.min.x, pad, max(pad, ui.current_state().window_size.x - w - pad))
+	if ui.popover(LPF_HOVER_POPOVER_ID, anchor, w, side, align_right = false) {
 		icon, kind_word := symbol_kind_meta(hv.symbol_kind)
 		ui.spacer(ui.px(pad))
 		ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X})
@@ -237,43 +370,33 @@ lpf_hover_build :: proc(app: ^App, d: ^Doc, c: ^ui.Box, e: ^Editor_Draw) {
 				ui.next({width = ui.fill(), height = ui.px(math.round(em * 1.55)), gap = {em * 0.4, 0}})
 				if ui.row(.Center, id = "###lpf_hov_head") {
 					glyph(icon, em * 1.25, ui.color("accent"), em)
-					ui.next({width = ui.fill(), text_pad = 0})
-					ui.label(fmt.temp("{}###hov_name", hv.name))
-					if w >= em * 22 {
-						ui.next({width = ui.text_size(strictness = 0), text_pad = 0, font_size = em * 0.85, fg = ui.color("weak text")})
-						ui.label(fmt.temp("{}###hov_kind", kind_word))
+					ui.next({width = ui.fill(), text_pad = 0, font = ui.styled_face(ui.text_face(.Interface), true, false)})
+					ui.label(fmt.temp("{}###hov_name", hv.signature != "" ?kind_word: hv.name))
+					if hv.has_def && w >= em * 18 {
+						where_s := filepath.base_name(hv.def_path)
+						if hv.def_doc_id == d.id {
+							pos := text.byte_to_pos(d.version, int(hv.def_start))
+							where_s = fmt.temp("{}:{}", d.title, pos.line + 1)
+						}
+						ui.next({width = ui.text_size(strictness = 0), text_pad = 0, font_size = em * 0.9, fg = ui.color("weak text")})
+						ui.label(fmt.temp("{}###hov_where", ui.text_shown(where_s)))
 					}
-				}
-				if hv.has_def && w >= em * 18 {
-					where_s := filepath.base_name(hv.def_path)
-					if hv.def_doc_id == d.id {
-						pos    := text.byte_to_pos(d.version, int(hv.def_start))
-						where_s = fmt.temp("{}:{}", d.title, pos.line + 1)
-					}
-					ui.next({width = ui.fill(), text_pad = 0, font_size = em * 0.85, fg = ui.color("weak text")})
-					ui.label(fmt.temp("{}###hov_where", where_s))
 				}
 
-				// 2. Syntax-highlighted monospace signature card
+				code_height: f32
 				if hv.signature != "" {
 					ui.spacer(ui.px(gap))
-					sd := ui.frame_new(Sig_Draw_Data)
-					sd^ = {
-						text     = hv.signature,
-						mono     = e.mono,
-						size     = sig_size,
-						pal      = e.pal,
-						lang     = d.language,
-						has_lang = d.has_language,
-						fonts    = &app.shared.fonts,
-					}
-					ui.next({width = ui.fill(), height = ui.px(math.round(sig_size * 1.95)), bg = e.pal.background, radius = em * 0.3})
-					_ = ui.custom("###hov_sig", sig_draw_cb, sd, {.Draw_Background, .Draw_Border, .Clip})
+					border := max(1, math.round(ui.current_state().scale))
+					code_height = lpf_hover_signature(app, d, e, hv, w - 2 * (pad + border), sig_size, em)
 				}
 
 				if hv.rendered != nil {
 					ui.spacer(ui.px(gap))
 					limit  := min(em * 20, ui.current_state().window_size.y * 0.45)
+					if analysis {
+						reserved := em * (12 + 2 * f32(min(hv.effect.step_count, 5))) + code_height
+						limit = clamp(ui.current_state().window_size.y - reserved, em * 2, min(em * 8, max(em * 2, limit)))
+					}
 					height := hv.content_height > 0 ?min(limit, hv.content_height): limit
 					ui.next({width = ui.fill(), height = ui.px(height), axis = .Y})
 					sb := ui.build_box({.Clip, .View_Scroll_Y, .View_Clamp_Y, .Allow_Overflow_Y, .Scrollbar_Reserve}, fmt.temp("###hov_doc{}_{}", d.id, hv.word_span.start))
@@ -284,8 +407,9 @@ lpf_hover_build :: proc(app: ^App, d: ^Doc, c: ^ui.Box, e: ^Editor_Draw) {
 					}
 				}
 
+				if analysis { step_index = lpf_hover_analysis(hv, em, w - 2 * pad) }
 				if hv.has_def || hv.signature != "" {
-					if hv.rendered == nil { ui.spacer(ui.px(gap)) }
+					if hv.rendered == nil || analysis { ui.spacer(ui.px(gap)) }
 					ui.hline(ui.fill())
 					action_height := math.round(em * 2.4)
 					ui.next({width = ui.fill(), height = ui.children_sum()})
@@ -324,7 +448,10 @@ lpf_hover_build :: proc(app: ^App, d: ^Doc, c: ^ui.Box, e: ^Editor_Draw) {
 		ui.spacer(ui.px(pad))
 	}
 
-	if do_goto {
+	if step_index >= 0 {
+		step := hv.effect.steps[step_index]
+		lpf_open_definition(app, step.doc_id, step.path, step.start)
+	} else if do_goto {
 		lpf_open_definition(app, hv.def_doc_id, hv.def_path, hv.def_start)
 	}
 }
@@ -473,18 +600,8 @@ lpf_sig_build :: proc(app: ^App, d: ^Doc, c_box: ^ui.Box, e: ^Editor_Draw) {
 					ui.label(fmt.temp("{}###lpf_sig_heading", heading))
 					lpf_keycap("###lpf_sig_close", ui.chord_text({.Escape, {}}), em)
 				}
-				sd := ui.frame_new(Sig_Draw_Data)
-				sd^ = {
-					text     = sig.label,
-					mono     = e.mono,
-					size     = sig_size,
-					pal      = e.pal,
-					lang     = d.language,
-					has_lang = d.has_language,
-					fonts    = &app.shared.fonts,
-				}
-				ui.next({width = ui.fill(), height = ui.px(math.round(sig_size * 1.9)), bg = e.pal.background, radius = em * 0.3})
-				_ = ui.custom("###lpf_sig_code", sig_draw_cb, sd, {.Draw_Background, .Draw_Border, .Clip})
+				border := max(1, math.round(ui.current_state().scale))
+				_ = lpf_signature_card(app, d, e, "###lpf_sig_code", sig.label, w - 2 * (pad + border), sig_size, em)
 				if summary := signature_summary(sig.doc); summary != "" {
 					ui.next({width = ui.fill(), font_size = math.round(em * 0.86), text_pad = 0})
 					if ui.tags("weak") { ui.paragraph(fmt.temp("{}###lpf_sig_doc", summary), selectable = false) }

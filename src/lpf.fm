@@ -82,6 +82,8 @@ Lpf_Cmd :: struct {
 }
 
 Lpf_Hover_State :: struct {
+	contracts: u32,
+	effect: wire.Hover_Effect,
 	rendered:       ^markdown.Doc,
 	content_height: f32,
 	open:        bool,
@@ -318,6 +320,8 @@ lpf_hover_clear :: proc(l: ^Lpf_Client) {
 	if hv.name != "" { memory.free(hv.name, heap); hv.name = "" }
 	if hv.signature != "" { memory.free(hv.signature, heap); hv.signature = "" }
 	preview_free(hv.rendered, hv.doc)
+	lpf_effect_free(&hv.effect)
+	hv.contracts = 0
 	hv.rendered, hv.doc = nil, ""
 	hv.content_height   = 0
 	if hv.def_path != "" { memory.free(hv.def_path, heap); hv.def_path = "" }
@@ -833,6 +837,8 @@ lpf_on_diagnostics :: proc(raw: rawptr, _: u64) {
 
 @(private = "file")
 Lpf_Hover_Post :: struct {
+	contracts: u32,
+	effect: wire.Hover_Effect,
 	rendered:    ^markdown.Doc,
 	generation:  u64,
 	app:         ^App,
@@ -857,6 +863,7 @@ lpf_hover_post_free :: proc(m: ^Lpf_Hover_Post) {
 	if m.name != "" { memory.free(m.name, heap) }
 	if m.signature != "" { memory.free(m.signature, heap) }
 	preview_free(m.rendered, m.doc)
+	lpf_effect_free(&m.effect)
 	if m.def_path != "" { memory.free(m.def_path, heap) }
 	memory.free(m, heap)
 }
@@ -868,27 +875,28 @@ lpf_on_hover :: proc(raw: rawptr, _: u64) {
 	app := m.app
 	if !lpf_generation_current(app, m.generation) do return
 	d := doc_by_id(app, m.doc_id)
-	if d == nil || d.version == nil || m.rev < d.revision do return
+	if d == nil || d.version == nil || m.rev != d.revision || app.current != d.id do return
 	lpf_hover_clear(&app.lpf)
 	if !m.has_hover {
 		host.host_settle(&app.main)
 		return
 	}
-	heap     := os.heap_allocator()
 	hv       := &app.lpf.hover
+	hv.contracts, hv.effect = m.contracts, m.effect
+	m.effect = {}
 	hv.open   = true
 	hv.doc_id = m.doc_id
 	hv.rev    = m.rev
 	hv.anchor = m.anchor
 	hv.word_span    = m.word_span
 	hv.symbol_kind  = m.symbol_kind
-	hv.name, _      = strings.clone(m.name, heap)
-	hv.signature, _ = strings.clone(m.signature, heap)
+	hv.name, m.name = m.name, ""
+	hv.signature, m.signature = m.signature, ""
 	hv.rendered, hv.doc = m.rendered, m.doc
 	m.rendered, m.doc   = nil, ""
 	hv.has_def     = m.has_def
 	hv.def_doc_id  = m.def_doc_id
-	hv.def_path, _ = strings.clone(m.def_path, heap)
+	hv.def_path, m.def_path = m.def_path, ""
 	hv.def_start   = m.def_start
 	host.host_settle(&app.main)
 }
@@ -1248,6 +1256,7 @@ Lpf_Worker :: struct {
 
 	// Pending query metadata keyed by last issued req_id per query kind
 	hover_req_id: u64,
+	hover_effects: bool,
 	hover_anchor: ui.Rect,
 	hover_t0:     time.Monotonic_Instant,
 	def_req_id:   u64,
@@ -1362,7 +1371,8 @@ worker_alloc_doc :: proc(w: ^Lpf_Worker, plume_id: u32) -> ^Lpf_Worker_Doc {
 worker_send_hello_to :: proc(w: ^Lpf_Worker, sup: ^lpf_tr.Supervisor) {
 	if sup == nil || sup.channel.ctrl == nil do return
 	w.req_id += 1
-	caps     := wire.CAP_DIAGNOSTICS | wire.CAP_TOKENS | wire.CAP_HOVER | wire.CAP_DEFINITION | wire.CAP_COMPLETION | wire.CAP_SIGNATURE | wire.CAP_SYMBOLS | wire.CAP_REFERENCES | worker_action_caps(w)
+	caps     := wire.CAP_DIAGNOSTICS | wire.CAP_TOKENS | wire.CAP_HOVER | wire.CAP_HOVER_EFFECTS | wire.CAP_DEFINITION | wire.CAP_COMPLETION | wire.CAP_SIGNATURE | wire.CAP_SYMBOLS | wire.CAP_REFERENCES | worker_action_caps(w)
+	w.hover_effects = false
 	w.hello_req_id = w.req_id
 	w.hello_acked  = false
 	w.action_caps  = 0
@@ -1471,6 +1481,7 @@ worker_drain_ring_b :: proc(w: ^Lpf_Worker) {
 				if hdr.req_id == w.hello_req_id && !w.hello_acked && ack.proto_major == wire.PROTO_MAJOR {
 					w.hello_acked = true
 					w.action_caps = wire.negotiate_action_caps(worker_action_caps(w), ack.caps)
+					w.hover_effects = ack.caps & wire.CAP_HOVER_EFFECTS != 0 && ack.caps & wire.CAP_HOVER != 0
 					if w.action_ticket != nil && w.action_list.req_id == 0 { worker_action_list(w) }
 				}
 				buf: [96]u8
@@ -1514,7 +1525,7 @@ worker_drain_ring_b :: proc(w: ^Lpf_Worker) {
 		case .Hover_Result:
 			hov, ok := wire.decode_hover(payload)
 			d       := worker_find_doc_by_lpf(w, hdr.doc_id)
-			if ok && d != nil && hdr.req_id == w.hover_req_id {
+			if ok && d != nil && hdr.rev == d.rev && hdr.req_id == w.hover_req_id {
 				rtt := time.to_microseconds(time.monotonic_diff(w.hover_t0, time.monotonic_now()))
 				if rtt < 1 { rtt = 1 }
 				w.stats.last_hover_us = rtt
@@ -1542,6 +1553,10 @@ worker_drain_ring_b :: proc(w: ^Lpf_Worker) {
 					def_doc_id  = def_plume,
 					def_start   = hov.def_start,
 					def_path    = path_c,
+				}
+				if w.hover_effects && hov.has_hover {
+					m.contracts = hov.contracts
+					m.effect = lpf_effect_copy(w, &hov.effect)
 				}
 				if doc_c != "" {
 					m.rendered, _ = memory.new(markdown.Doc, heap)

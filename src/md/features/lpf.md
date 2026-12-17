@@ -89,6 +89,15 @@ An external location has no open document ID. Convert its offset only when the f
 Definitions and references use the editor's navigation history. Remember the caller before opening a file,
 not the temporary caret at the start of the loading tab. A delayed definition must not move a different document.
 Module documentation uses the same hover fields as other symbols. The provider owns lookup and extracts the comments.
+
+Keep compiler evidence separate from documentation. Negotiate structured evidence with the provider.
+Never parse an English sentence to decide whether a call blocks. A search limit says nothing about safety.
+Show the effect, the strength of the conclusion and the reason for an incomplete search in the editor's language.
+For a known path, preserve the order of calls and bindings. Give each source a compact location and a direct jump.
+Keep full paths available on demand. Do not repeat the declaration as both the heading and a one-step trace.
+
+Long signatures wrap at argument boundaries before splitting an identifier. Keep syntax colours, the active parameter
+and the original bytes for copying. Bound the height so evidence and navigation remain reachable on a short screen.
 Prepare Markdown on the provider worker. Keep the source with the parsed blocks because runs borrow its bytes.
 Scroll the documentation independently so long examples leave the definition action accessible.
 

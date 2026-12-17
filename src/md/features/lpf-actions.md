@@ -152,3 +152,7 @@ single-document history command split the group. Retire group storage with the l
 Two consecutive groups can share a disk version. Undoing the second group restores the bytes of that
 version with a new file identity. Share that identity between the groups only after our own successful
 transition. An external replacement with identical bytes must still break the chain.
+
+Disk fixtures run the same operations on a worker, including cleanup. A blocking report must identify
+the caller of the disk operation. Count calls on the interface thread even when a previous test already
+printed the warning for that location.

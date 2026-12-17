@@ -11,6 +11,7 @@ filepath :: #import "std:path"
 #import "std:slice"
 #import "std:strings"
 #import "std:testing"
+trame_base :: #import "trame:base"
 #import "trame:draw"
 #import "trame:font"
 host :: #import "trame:host"
@@ -150,9 +151,12 @@ editor_zoom_survives_immediate_close :: proc(t: ^testing.T) {
 	path := write_file(t, "zoom.txt", nil)
 	file := write_file(t, "sample.md", transmute([]u8) string("one\n\ntwo"))
 	base, value: f32
+	trame_base.interface_thread_mark()
+	before := trame_base.blocking_count_here()
+	defer testing.expect_value(t, trame_base.blocking_count_here(), before)
 
 	for pass in 0..<3 {
-		app := app_open({headless = true, paths = []Open_Request {{path = file}}, zoom_path = path})
+		app := test_app_open(t, {headless = true, paths = []Open_Request {{path = file}}, zoom_path = path})
 		if !testing.expect(t, app != nil, "the editor opens") do return
 		defer app_close(app)
 
@@ -616,7 +620,7 @@ encodings_and_endings_survive_an_edit :: proc(t: ^testing.T) {
 	session.type_text(s, "b")
 	session.key(s, .S, {.Ctrl})
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return !doc_edited(current_doc(app)) }, "saved")
-	out, _ := test_read_file(path, context.temp_allocator)
+	out, _ := test_read_file(t, path, context.temp_allocator)
 	want1  := []u8 {0xff, 0xfe, 'b', 0, 'a', 0, '\r', 0, '\n', 0, 0xe9, 0, '\r', 0, '\n', 0}
 	testing.expect_value(t, string(out), string(want1))
 	// the ending switched: the file is written with LF
@@ -624,7 +628,7 @@ encodings_and_endings_survive_an_edit :: proc(t: ^testing.T) {
 	testing.expect(t, doc_edited(d), "a new ending is an edit")
 	session.key(s, .S, {.Ctrl})
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return !doc_edited(current_doc(app)) }, "saved again")
-	out, _ = test_read_file(path, context.temp_allocator)
+	out, _ = test_read_file(t, path, context.temp_allocator)
 	want2 := []u8 {0xff, 0xfe, 'b', 0, 'a', 0, '\n', 0, 0xe9, 0, '\n', 0}
 	testing.expect_value(t, string(out), string(want2))
 }
@@ -637,7 +641,7 @@ saving_trims_and_ends_with_a_line_break_when_asked :: proc(t: ^testing.T) {
 	session.type_text(s, "x")
 	session.key(s, .S, {.Ctrl})
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return !doc_edited(current_doc(app)) }, "saved")
-	out, _ := test_read_file(path, context.temp_allocator)
+	out, _ := test_read_file(t, path, context.temp_allocator)
 	testing.expect_value(t, string(out), "xa\nb\n")
 	testing.expect_value(t, whole(current_doc(app)), "xa\nb\n")
 }

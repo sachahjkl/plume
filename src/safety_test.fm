@@ -22,8 +22,8 @@ write_as_another :: proc(t: ^testing.T, path, s: string) {
 saves_done :: proc(_: ^session.Session, app: ^App) -> bool { return app.saving == 0 }
 
 @(private = "file")
-file_text :: proc(path: string) -> string {
-	data, _ := test_read_file(path, context.temp_allocator)
+file_text :: proc(t: ^testing.T, path: string) -> string {
+	data, _ := test_read_file(t, path, context.temp_allocator)
 	return string(data)
 }
 
@@ -38,7 +38,7 @@ a_save_never_writes_over_a_change_it_did_not_see :: proc(t: ^testing.T) {
 	write_as_another(t, path, "theirs\n")
 	session.key(s, .S, {.Ctrl})
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return app.saving == 0 && current_doc(app).disk_changed }, "the save sees the change")
-	testing.expect_value(t, file_text(path), "theirs\n")
+	testing.expect_value(t, file_text(t, path), "theirs\n")
 	testing.expect(t, doc_edited(d), "the edits are kept")
 	// the person says: write over it
 	session.wait_box(s, "confirm_act")
@@ -46,7 +46,7 @@ a_save_never_writes_over_a_change_it_did_not_see :: proc(t: ^testing.T) {
 	session.frames(s, 20)
 	session.click(s, "confirm_act")
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return !doc_edited(current_doc(app)) }, "written")
-	testing.expect_value(t, file_text(path), "mine one\n")
+	testing.expect_value(t, file_text(t, path), "mine one\n")
 }
 
 @(test)
@@ -59,13 +59,13 @@ a_character_its_encoding_cannot_hold_is_not_written :: proc(t: ^testing.T) {
 	session.type_text(s, "€")
 	session.key(s, .S, {.Ctrl})
 	session.wait_until(s, app, saves_done, "the save ends")
-	testing.expect_value(t, file_text(path), "caf\xe9\n")
+	testing.expect_value(t, file_text(t, path), "caf\xe9\n")
 	testing.expect(t, doc_edited(d), "nothing was written: the edits stay")
 	// in UTF-8 it is written
 	doc_set_encoding(app, d, .Utf8)
 	session.key(s, .S, {.Ctrl})
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return !doc_edited(current_doc(app)) }, "written")
-	testing.expect_value(t, file_text(path), "€café\n")
+	testing.expect_value(t, file_text(t, path), "€café\n")
 }
 
 @(test)
@@ -83,12 +83,12 @@ a_name_with_no_file_opens_empty_and_the_save_makes_it :: proc(t: ^testing.T) {
 	write_as_another(t, path, "theirs")
 	session.key(s, .S, {.Ctrl})
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return app.saving == 0 && current_doc(app).disk_changed }, "the save sees it")
-	testing.expect_value(t, file_text(path), "theirs")
+	testing.expect_value(t, file_text(t, path), "theirs")
 	session.wait_box(s, "confirm_act")
 	session.frames(s, 20)
 	session.click(s, "confirm_act")
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return !doc_edited(current_doc(app)) }, "written")
-	testing.expect_value(t, file_text(path), "hello")
+	testing.expect_value(t, file_text(t, path), "hello")
 }
 
 @(test)

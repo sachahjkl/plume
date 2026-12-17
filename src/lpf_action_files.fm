@@ -102,8 +102,8 @@ lpf_action_file_name :: proc(root, relative: string) -> string {
 }
 
 // Synchronous worker only. The caller owns the returned path in `allocator`.
-lpf_action_file_path :: proc(root, relative: string, allocator: Allocator = context.temp_allocator) -> string {
-	trame_base.blocking("lpf_action_file_path", #location())
+lpf_action_file_path :: proc(root, relative: string, allocator: Allocator = context.temp_allocator, loc := #caller_location) -> string {
+	trame_base.blocking("lpf_action_file_path", loc)
 	path := lpf_action_file_name(root, relative)
 	if path == "" do return ""
 	disk, err := lpf_action_disk_open(path, len(root))
@@ -113,8 +113,8 @@ lpf_action_file_path :: proc(root, relative: string, allocator: Allocator = cont
 }
 
 // Synchronous worker only. The caller receives one reference on success.
-lpf_action_file_load :: proc(root, relative: string, max_bytes: int) -> (^Lpf_Action_File, Lpf_Action_File_Error) {
-	trame_base.blocking("lpf_action_file_load", #location())
+lpf_action_file_load :: proc(root, relative: string, max_bytes: int, loc := #caller_location) -> (^Lpf_Action_File, Lpf_Action_File_Error) {
+	trame_base.blocking("lpf_action_file_load", loc)
 	if max_bytes < 0 do return nil, .Too_Large
 	path := lpf_action_file_name(root, relative)
 	if path == "" do return nil, .Invalid_Path
@@ -150,8 +150,8 @@ lpf_action_file_load :: proc(root, relative: string, max_bytes: int) -> (^Lpf_Ac
 }
 
 // Worker only. The candidate is borrowed; the file keeps only its encoded bytes.
-lpf_action_file_prepare :: proc(file: ^Lpf_Action_File, candidate: ^text.Version) -> Lpf_Action_File_Error {
-	trame_base.blocking("lpf_action_file_prepare", #location())
+lpf_action_file_prepare :: proc(file: ^Lpf_Action_File, candidate: ^text.Version, loc := #caller_location) -> Lpf_Action_File_Error {
+	trame_base.blocking("lpf_action_file_prepare", loc)
 	if file == nil || candidate == nil || file.prepared do return .Bad_State
 	if candidate.bytes / 2 > file.max_bytes do return .Too_Large
 	a  := context.temp_allocator
@@ -183,8 +183,8 @@ Lpf_Action_File_Step :: struct {
 // Synchronous worker only. Apply and redo go forward; undo goes backward.
 // The caller owns the batch and must keep it exclusive until this call returns.
 lpf_action_files_transition :: proc(files: []^Lpf_Action_File, forward: bool,
-	versions: []Lpf_Action_File_Versions = nil) -> Lpf_Action_File_Result {
-	trame_base.blocking("lpf_action_files_transition", #location())
+	versions: []Lpf_Action_File_Versions = nil, loc := #caller_location) -> Lpf_Action_File_Result {
+	trame_base.blocking("lpf_action_files_transition", loc)
 	if len(versions) != 0 && len(versions) != len(files) { return { .Bad_State, -1, false } }
 	steps, alloc_err := memory.make_slice(Lpf_Action_File_Step, len(files), context.temp_allocator)
 	if alloc_err != .None do return { .IO, -1, false }

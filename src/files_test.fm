@@ -2,13 +2,11 @@
 
 // The folder: its tree, find in its files, the lines changed since the last commit in the margin.
 
-#import "std:collections"
 fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
 #import "std:strings"
 #import "std:testing"
-process :: #import "trame:process"
 #import "trame:testkit"
 session :: #import "trame:testkit/session"
 #import "trame:ui"
@@ -117,18 +115,17 @@ the_margin_marks_what_changed_since_the_commit :: proc(t: ^testing.T) {
 	heap := os.heap_allocator()
 	path := fmt.to_string("{}/f.txt", dir, allocator = heap)
 	defer memory.free(path, heap)
-	_ = os.write_entire_file(path, transmute([]u8) string("one\ntwo\nthree\nfour\n"))
-	git :: proc(dir: string, args: ..string) -> bool {
-		cmd := collections.array_make(string, 8, context.temp_allocator)
-		_ = collections.append_slice(&cmd, []string {"git", "-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid"})
-		_ = collections.append_slice(&cmd, args)
-		ran := process.run(collections.to_slice(&cmd), {}, context.temp_allocator)
-		return ran.started && ran.code == 0
-	}
-	if !git(dir, "init", "-q") { testing.fail_now(t, "git is needed for this test") }
-	git(dir, "add", ".")
-	git(dir, "commit", "-qm", "c")
-	_       = os.write_entire_file(path, transmute([]u8) string("one\nTWO\nthree\nadded\n"))
+	Job :: struct { dir, path: string, ready: bool }
+	job := Job {.dir, .path}
+	if !run_fixture_worker(t, proc(data: rawptr) {
+			j := (^Job)(data)
+			j.ready = os.write_entire_file(j.path, transmute([]u8) string("one\ntwo\nthree\nfour\n")) == .None &&
+				fixture_git(j.dir, "init", "-q") &&
+				fixture_git(j.dir, "add", ".") &&
+				fixture_git(j.dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "c") &&
+				os.write_entire_file(j.path, transmute([]u8) string("one\nTWO\nthree\nadded\n")) == .None
+		}, &job) do return
+	if !job.ready { testing.fail_now(t, "git is needed for this test") }
 	s, app := start(t, []Open_Request {{.path}})
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { d := current_doc(app); return d != nil && d.marks.runs.count > 0 }, "the marks")
 	d := current_doc(app)

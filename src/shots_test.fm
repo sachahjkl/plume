@@ -6,9 +6,9 @@
 
 #import "std:collections"
 fmt :: #import "std:format"
+#import "std:memory"
 #import "std:os"
 #import "std:testing"
-process :: #import "trame:process"
 host :: #import "trame:host"
 #import "trame:testkit"
 session :: #import "trame:testkit/session"
@@ -29,7 +29,7 @@ save :: proc(s: ^session.Session, name: string) {
 @(private = "file")
 save_frame :: proc(s: ^session.Session, name: string) {
 	session.save_png(s, name)
-	data, ok := test_read_file(session.out_path(s, name), context.temp_allocator)
+	data, ok := test_read_file(s.t, session.out_path(s, name), context.temp_allocator)
 	if ok { _ = os.write_entire_file(fmt.temp("{}/{}", SHOTS, name), data) }
 }
 
@@ -42,29 +42,34 @@ coloured :: proc(_: ^session.Session, app: ^App) -> bool {
 
 // A small project: a few files in a git repository with a change since its commit.
 shot_project :: proc(t: ^testing.T) -> (dir, main_path: string) {
-	dir = fmt.temp("{}/Inkwell", testkit.temp_folder(t, "plume-shots"))
-	write :: proc(dir, name, body: string) -> string {
-		path := fmt.temp("{}/{}", dir, name)
-		_     = os.write_entire_file(path, transmute([]u8) body)
-		return path
-	}
-	_         = os.make_directory_all(fmt.temp("{}/src", dir))
-	main_path = write(dir, "src/editor.odin", SAMPLE_ODIN)
-	write(dir, "README.md", SAMPLE_MD)
-	write(dir, "src/words.py", SAMPLE_PY)
-	write(dir, "notes.txt", "Things to try:\n\t- wrap the long lines\n\t- fold the blocks\n")
-	git :: proc(dir: string, args: ..string) {
-		cmd := collections.array_make(string, 8, context.temp_allocator)
-		_ = collections.append_slice(&cmd, []string {"git", "-C", dir})
-		_ = collections.append_slice(&cmd, args)
-		_ = process.run(collections.to_slice(&cmd), {}, context.temp_allocator)
-	}
-	git(dir, "init", "-q")
-	git(dir, "-c", "user.name=plume", "-c", "user.email=plume@example.invalid", "add", ".")
-	git(dir, "-c", "user.name=plume", "-c", "user.email=plume@example.invalid", "commit", "-qm", "first")
-	// (a change since the commit: lines changed, added and removed)
-	changed := SAMPLE_ODIN_CHANGED
-	_        = os.write_entire_file(main_path, transmute([]u8) changed)
+	heap := os.heap_allocator()
+	dir = fmt.to_string("{}/Inkwell", testkit.temp_folder(t, "plume-shots"), allocator = heap)
+	main_path = fmt.to_string("{}/src/editor.odin", dir, allocator = heap)
+	Job :: struct { dir, main_path: string, ready: bool }
+	job, _ := memory.new_clone(Job {.dir, .main_path}, heap)
+	testing.cleanup(t, proc(data: rawptr) {
+		j := (^Job)(data)
+		heap := os.heap_allocator()
+		memory.free(j.main_path, heap)
+		memory.free(j.dir, heap)
+		memory.free(j, heap)
+	}, job)
+	if !run_fixture_worker(t, proc(data: rawptr) {
+			j := (^Job)(data)
+			write :: proc(path, body: string) -> bool {
+				return os.write_entire_file(path, transmute([]u8) body) == .None
+			}
+			j.ready = os.make_directory_all(fmt.temp("{}/src", j.dir)) == .None &&
+				write(j.main_path, SAMPLE_ODIN) &&
+				write(fmt.temp("{}/README.md", j.dir), SAMPLE_MD) &&
+				write(fmt.temp("{}/src/words.py", j.dir), SAMPLE_PY) &&
+				write(fmt.temp("{}/notes.txt", j.dir), "Things to try:\n\t- wrap the long lines\n\t- fold the blocks\n") &&
+				fixture_git(j.dir, "init", "-q") &&
+				fixture_git(j.dir, "add", ".") &&
+				fixture_git(j.dir, "-c", "user.name=plume", "-c", "user.email=plume@example.invalid", "commit", "-qm", "first") &&
+				write(j.main_path, SAMPLE_ODIN_CHANGED)
+		}, job) do return "", ""
+	if !testing.expect(t, job.ready, "the Git project is ready") do return "", ""
 	return
 }
 
@@ -72,6 +77,7 @@ shot_project :: proc(t: ^testing.T) -> (dir, main_path: string) {
 shots :: proc(t: ^testing.T) {
 	#if SHOTS == "" { return }
 	dir, main_path := shot_project(t)
+	if dir == "" do return
 	{
 		s, app := start(t, []Open_Request {{path = main_path, line = 14, col = 9}}, SHOT_SIZE)
 		folder_set(app, dir)

@@ -100,7 +100,7 @@ lpf_test_rename :: proc(t: ^testing.T, scenario: Lpf_Rename_Case) {
 		}, "checked project diff")
 	if !testing.expectf(t, a.phase == .Preview && len(a.reply.previews) == 3, "three files: {}", a.message) { return }
 	testing.expect_value(t, app.docs.count, tabs)
-	bytes, _ := test_read_file(decl)
+	bytes, _ := test_read_file(t, decl)
 	testing.expect_value(t, string(bytes), declaration)
 	lpf_action_step(a, 1)
 	session.frames(s, 2)
@@ -120,12 +120,12 @@ lpf_test_rename :: proc(t: ^testing.T, scenario: Lpf_Rename_Case) {
 		testing.expect_value(t, a.phase, .Failed)
 		testing.expect(t, app.lpf_action_transaction == nil, "no writes started")
 		testing.expect(t, strings.contains(text.line(d.version, 2), "dependency.calculate()"), "preserve the open buffer")
-		bytes, _ = test_read_file(decl)
+		bytes, _ = test_read_file(t, decl)
 		testing.expect_value(t, string(bytes), declaration)
-		bytes, _ = test_read_file(changed)
+		bytes, _ = test_read_file(t, changed)
 		testing.expect_value(t, string(bytes), external)
 		if scenario == .New_Reference {
-			bytes, _ = test_read_file(ref)
+			bytes, _ = test_read_file(t, ref)
 			testing.expect_value(t, string(bytes), reference)
 		}
 		return
@@ -139,31 +139,31 @@ lpf_test_rename :: proc(t: ^testing.T, scenario: Lpf_Rename_Case) {
 	testing.expect_value(t, app.docs.count, tabs)
 	testing.expect_value(t, text.line(d.version, 3), "// calculate")
 	testing.expect_value(t, text.line(d.version, 4), "label :: \"calculate\"")
-	bytes, _ = test_read_file(entry)
+	bytes, _ = test_read_file(t, entry)
 	testing.expect_value(t, string(bytes), entry_text)
-	bytes, _ = test_read_file(decl)
+	bytes, _ = test_read_file(t, decl)
 	if from_declaration {
 		testing.expect_value(t, string(bytes), declaration)
 		testing.expect_value(t, text.line(current_doc(app).version, 1), "compute :: proc() -> int { return 1 }")
 	} else {
 		testing.expect_value(t, string(bytes), "#module dependency\ncompute :: proc() -> int { return 1 }\n")
 	}
-	bytes, _ = test_read_file(ref)
+	bytes, _ = test_read_file(t, ref)
 	testing.expect_value(t, string(bytes), "#module dependency\ncall :: proc() -> int { return compute() }\nother :: proc(calculate: int) -> int { return calculate }\n")
 	doc_history_command(app, current_doc(app), false)
 	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
 			return app.lpf_action_transaction == nil
 		}, "undo the group")
 	testing.expect(t, strings.contains(text.line(d.version, 2), "dependency.calculate()"), "undo keeps the unsaved reference")
-	bytes, _ = test_read_file(decl)
+	bytes, _ = test_read_file(t, decl)
 	testing.expect_value(t, string(bytes), declaration)
-	bytes, _ = test_read_file(ref)
+	bytes, _ = test_read_file(t, ref)
 	testing.expect_value(t, string(bytes), reference)
 	doc_history_command(app, current_doc(app), true)
 	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
 			return app.lpf_action_transaction == nil
 		}, "redo the group")
-	bytes, _ = test_read_file(ref)
+	bytes, _ = test_read_file(t, ref)
 	testing.expect(t, strings.contains(string(bytes), "return compute()"), "redo updates the closed file")
 	testing.expect(t, strings.contains(text.line(d.version, 2), "dependency.compute()"), "redo updates the entry")
 }

@@ -100,11 +100,11 @@ build_page :: proc(app: ^App, em: f32) {
 	}
 	search_bar_build(app, em)
 	if app.lpf.show_timeline { lpf_timeline_build(app, em) }
-	d := current_doc(app)
+	d       := current_doc(app)
 	reading := d != nil && doc_is_markdown(d) && markdown_shown_mode(app, d) == .Preview
 	ui.hline(ui.fill())
 	// Keep the document's capture bounds fixed when the reading status hides the rule.
-	if reading { ui.parent_box().last.flags -= {.Draw_Background, .Groove} }
+	if reading { ui.parent_box().last.flags -= { .Draw_Background, .Groove } }
 	build_status(app, em, reading)
 }
 

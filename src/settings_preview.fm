@@ -26,9 +26,9 @@ settings_page_lead :: proc(user: rawptr, category: string, em: f32) {
 	}
 	ui.space(0.35)
 	ui.next({width = ui.fill(), height = ui.px(f32(len(PREVIEW_LINES)) * height + 1.5 * em),
-		bg = palette.background, border = ui.color("border"), radius = em * ui.shape_of(.Control)})
+			bg = palette.background, border = ui.color("border"), radius = em * ui.shape_of(.Control)})
 	ui.a11y({ignore = true})
-	box := ui.build_box({.Draw_Background, .Draw_Border, .Clip}, "###editor_preview")
+	box    := ui.build_box({.Draw_Background, .Draw_Border, .Clip}, "###editor_preview")
 	sample := ui.frame_new(Editor_Draw)
 	sample^ = {.app, mono = app.editor_mono.face, .size, .cell, lh = height, pad = em * 0.75, .baseline, pal = palette}
 	box.custom, box.custom_user = settings_preview_draw, sample
@@ -37,20 +37,20 @@ settings_page_lead :: proc(user: rawptr, category: string, em: f32) {
 
 @(private = "file")
 settings_preview_draw :: proc(box: ^ui.Box, raw: rawptr, dc: ^draw.Context) {
-	sample := (^Editor_Draw)(raw)
+	sample   := (^Editor_Draw)(raw)
 	settings := &sample.app.settings.editor
-	tab := max(settings.tab_width, 1)
+	tab      := max(settings.tab_width, 1)
 	caret_line :: 1
-	clip := box.rect
+	clip     := box.rect
 	clip.min += {1, 1}
 	clip.max -= {1, 1}
 	draw.push_clip(dc, clip)
 	defer draw.pop_clip(dc)
 	gutter := settings.numbers != .Off ?sample.cell * 2.5: 0
-	start := clip.min + [2]f32 {gutter, sample.pad - 1}
+	start  := clip.min + [2]f32 {gutter, sample.pad - 1}
 
 	for row, index in PREVIEW_LINES {
-		at := start + [2]f32 {0, f32(index) * sample.lh}
+		at       := start + [2]f32 {0, f32(index) * sample.lh}
 		baseline := at + [2]f32 {0, sample.baseline}
 		if index == caret_line && settings.current_line {
 			draw.rect(dc, {{clip.min.x, at.y}, {clip.max.x, at.y + sample.lh}}, sample.pal.current_line)
@@ -73,7 +73,7 @@ settings_preview_draw :: proc(box: ^ui.Box, raw: rawptr, dc: ^draw.Context) {
 		}
 		if index == caret_line {
 			column := len(row.line) - 2
-			x := at.x + sample.pad + f32(text.cells_at(row.line, column, tab)) * sample.cell
+			x      := at.x + sample.pad + f32(text.cells_at(row.line, column, tab)) * sample.cell
 			rect, colour := caret_rect(sample, x, at.y, row.line, column)
 			draw.rect(dc, rect, colour)
 		}

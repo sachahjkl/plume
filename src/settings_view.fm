@@ -126,18 +126,21 @@ settings_options :: proc(app: ^App) -> prefs_page.Page_Options {
 }
 
 settings_pages_init :: proc(app: ^App) {
-	pages := &app.settings_pages
+	pages      := &app.settings_pages
 	pages.pages = SETTINGS_PAGES
+
 	for &page, index in pages.pages {
 		if page.names != nil do continue
-		editor := page.category == "editor"
-		names := &pages.names[index]
+		editor     := page.category == "editor"
+		names      := &pages.names[index]
 		registered := prefs_page.page_names(&app.prefs, page)
-		names^ = collections.array_make(string, len(registered) + 1, os.heap_allocator())
+		names^      = collections.array_make(string, len(registered) + 1, os.heap_allocator())
+
 		for name in registered {
 			if name == prefs_page.MONO_FONT_PREF || (editor && slice.contains(DOCUMENT_VIEW_PREFS, name)) do continue
 			_ = collections.append(names, name)
 		}
+
 		if editor { _ = collections.append(names, prefs_page.MONO_FONT_PREF) }
 		page.names = collections.to_slice(names)
 	}

@@ -65,7 +65,7 @@ markdown_layout_switch :: proc(app: ^App, d: ^Doc, em: f32) {
 	modes    := [3]Preview_Mode {.Off, .Side_By_Side, .Preview}
 	selected := d.preview.mode == .Off ?0: (d.preview.mode == .Side_By_Side ?1: 2)
 	icons    := []string {lucide.FILE_CODE, lucide.COLUMNS_2, lucide.EYE}
-	labels := []string {tr("Markdown source"), tr(ACTIONS[.Markdown_Side_By_Side].label), tr(ACTIONS[.Markdown_Preview].label)}
+	labels   := []string {tr("Markdown source"), tr(ACTIONS[.Markdown_Side_By_Side].label), tr(ACTIONS[.Markdown_Preview].label)}
 	tips := []string {
 		labels[0],
 		ui.command_tip(ACTIONS[.Markdown_Side_By_Side]),
@@ -278,10 +278,10 @@ markdown_preview_pane :: proc(app: ^App, d: ^Doc, initial_width: f32 = 0) {
 	pane_width := sb.size.x > 0 ?sb.size.x: initial_width
 	reserve    := ui.scrollbar_room(sb, .X)
 	if sb.size.x == 0 && !ui.current_state().scrollbar_overlay { reserve = ui.scrollbar_gutter() }
-	avail      := max(0, pane_width - reserve)
-	width      := p.drag_width > 0 ?p.drag_width: f32(es.preview_width)
-	column     := ui.reading_column(avail, width, zoom)
-	side       := column.margin
+	avail  := max(0, pane_width - reserve)
+	width  := p.drag_width > 0 ?p.drag_width: f32(es.preview_width)
+	column := ui.reading_column(avail, width, zoom)
+	side   := column.margin
 	if full {
 		paper := ui.frame_new(Markdown_Paper)
 		paper^ = {margin = max(0, side - em * 3.5), available = avail, colour = pal.background}
@@ -301,11 +301,11 @@ markdown_preview_pane :: proc(app: ^App, d: ^Doc, initial_width: f32 = 0) {
 				} else if p.doc != nil {
 					opts := markdown.View_Options {.mono, line_ratio = 1.6, user = app, link = markdown_open_link}
 					if full {
-						opts.prose_scale = PLUME_LOOK.type[.Body].size
+						opts.prose_scale   = PLUME_LOOK.type[.Body].size
 						opts.heading_scale = {PLUME_LOOK.type[.Display].size, PLUME_LOOK.type[.Heading].size, 1.16, 1, 1, 1}
-						opts.colors = {text = pal.text, rail = pal.background, marker = draw.mix(pal.text, pal.background, 0.28)}
+						opts.colors        = {text = pal.text, rail = pal.background, marker = draw.mix(pal.text, pal.background, 0.28)}
 					}
-					_, _  = markdown.viewport(p.doc, fmt.temp("mdp{}", d.id), sb, opts, size = prose_size)
+					_, _ = markdown.viewport(p.doc, fmt.temp("mdp{}", d.id), sb, opts, size = prose_size)
 				} else {
 					if ui.tags("weak") { ui.label(tr("Rendering preview…")) }
 				}
@@ -316,7 +316,7 @@ markdown_preview_pane :: proc(app: ^App, d: ^Doc, initial_width: f32 = 0) {
 	}
 	top := sb.rect.min.y - ui.parent_box().rect.min.y
 	if ui.reading_column_handles(fmt.temp("md_grip{}", d.id), tr("Markdown preview width"), column, &width, 240, 4096, top, sb.size.y,
-			hide_at_rest = full) {
+		hide_at_rest = full) {
 		p.drag_width = 0
 		pref_set_string(app, "editor.preview_width", fmt.temp("{}", int(width)))
 	} else if p.drag_width > 0 || width != f32(es.preview_width) {
@@ -329,10 +329,10 @@ Markdown_Paper :: struct { margin, available: f32, colour: ui.Color }
 
 @(private = "file")
 markdown_paper_draw :: proc(box: ^ui.Box, user: rawptr, dc: ^draw.Context) {
-	paper := (^Markdown_Paper)(user)
-	rect := box.rect
+	paper      := (^Markdown_Paper)(user)
+	rect       := box.rect
 	rect.min.x += paper.margin
-	rect.max.x = box.rect.min.x + paper.available - paper.margin
+	rect.max.x  = box.rect.min.x + paper.available - paper.margin
 	draw.rect(dc, rect, paper.colour)
 }
 

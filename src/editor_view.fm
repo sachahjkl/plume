@@ -167,12 +167,12 @@ editor_mono_prepared :: proc(data: rawptr, _: u64) {
 }
 
 editor_metrics :: proc(app: ^App, zoom: f32) -> (size, cell, lh, baseline: f32) {
-	es := &app.settings.editor
+	es  := &app.settings.editor
 	size = math.round(es.font_size * zoom * ui.scale()) / ui.scale()
 	cell = app.editor_mono.cell_em * size
 	if cell <= 0 { cell = size * 0.6 }
-	lh = math.round(size * es.line_height)
-	m  := font.metrics(&app.shared.fonts, app.editor_mono.face, size)
+	lh       = math.round(size * es.line_height)
+	m       := font.metrics(&app.shared.fonts, app.editor_mono.face, size)
 	baseline = math.round((lh + m.ascent - m.descent) * 0.5)
 	return
 }
@@ -500,8 +500,8 @@ content_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	sb := e.scroll
 	if sb == nil || d.version == nil do return
 	view_sync(d)
-	es    := &e.app.settings.editor
-	clip  := sb.rect
+	es   := &e.app.settings.editor
+	clip := sb.rect
 	draw.push_clip(dc, clip)
 	defer draw.pop_clip(dc)
 	origin   := b.rect.min

@@ -108,9 +108,9 @@ App :: struct {
 	settings_open: bool,
 	settings_page: prefs_page.Page,
 	settings_pages: Settings_Pages,
-	scheme_choice: int, // The radio group uses a stable address across frames.
-	ruler_field:   Ruler_Field,
-	about_open:    bool,
+	scheme_choice:  int, // The radio group uses a stable address across frames.
+	ruler_field:    Ruler_Field,
+	about_open:     bool,
 
 	// the window's tools
 	keymap:        ui.Keymap,

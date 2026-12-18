@@ -20,7 +20,7 @@ Reading_Reveal :: struct {
 	region:      [4]int,
 	scale, origin_inset:        f32,
 	refocus, playing, finished: bool,
-	requested, prepare:         bool,
+	requested, prepare, prepare_started: bool,
 	deadline: f64,
 	elapsed_ms, last_frame_ms: f64,
 	ticket:     ^render.Capture_Ticket,
@@ -78,17 +78,32 @@ reading_reveal_start :: proc(app: ^App, d: ^Doc, mode: Preview_Mode, refocus: bo
 	return true
 }
 
+Reading_Preparation :: struct {
+	space:      render.Blend_Space,
+	half_float: bool,
+}
+
 reading_prepare :: proc(app: ^App) {
 	view        := &app.reading_reveal
 	view.prepare = false
 	h := &app.main
 	r := &app.shared.r
 	if h.composite != nil || h.state.anim_rate == 0 || view.document != 0 do return
-	if render.cpu_stage_active(r) || render.renderer_backend(r) != .Vulkan do return
-	render.surface_scope(r, &h.surface)
-	if !render.can_prepare_overlay(r) do return
-	view.shader = transition.create_shader(r)
-	if view.shader != 0 { _ = transition.prepare_overlay(&app.shared.dc, view.shader, .Materialize) }
+	view.prepare_started = true
+	if render.renderer_backend(r) != .Vulkan || !render.adapter_info(r).software do return
+	job := memory.new(Reading_Preparation, os.heap_allocator()) or { return }
+	job^ = {space = r.space, half_float = render.frame_is_half(r)}
+	_    = ui.task(&h.state, reading_prepare_worker, nil, job, reading_prepare_free)
+}
+
+reading_prepare_worker :: proc(data: rawptr) {
+	job := (^Reading_Preparation)(data)
+	defer reading_prepare_free(data)
+	_ = transition.prepare_overlay(job.space, job.half_float, .Materialize)
+}
+
+reading_prepare_free :: proc(data: rawptr) {
+	memory.free((^Reading_Preparation)(data), os.heap_allocator())
 }
 
 reading_reveal_follow :: proc(app: ^App) {
@@ -202,5 +217,5 @@ reading_reveal_reset :: proc(app: ^App) {
 	if reveal.refocus && !reveal.playing && reveal.document == app.current { focus_editor(app) }
 	transition.release(&reveal.surface)
 	memory.free_slice(reveal.allocation, os.heap_allocator())
-	reveal^ = {conversion = reveal.conversion, shader = reveal.shader}
+	reveal^ = {conversion = reveal.conversion, shader = reveal.shader, prepare_started = reveal.prepare_started}
 }

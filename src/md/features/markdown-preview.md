@@ -13,11 +13,12 @@ other panes live. Keep the source in place until the first parse and capture are
 short deadline. A missing capture, resize or disabled motion opens the preview directly.
 Later parses and split mode do not use the effect. Do not retain a capture between switches.
 
-Measure the first use of the image and Materialize pipelines separately. A slow initial draw can consume
-the whole animation. Test preparation on the first Markdown source, after its first text frame.
-Presenting this draw stalls the editor on a cold driver. Submit it separately after presentation.
-The title bar already knows whether the source is Markdown. Use that result instead of searching all
-documents again. A preview requested during this turn takes priority over preparation.
+After a Markdown source reaches a software Vulkan window, ask Trame to prepare the overlay once.
+A work item on the window queue still delays typing. Give the worker only the frame format and effect.
+Do not pass a document, a font atlas or a window handle. A key press can start the preview immediately,
+even while preparation runs. Create the window's shader only on demand.
+Use the adapter reported during CPU drawing to start before the first Vulkan frame. The offscreen
+pass targets the ordinary eight-bit format until the surface reports its actual format.
 Start the capture deadline when the renderer receives the request. An earlier frame can still be in flight
 when the user presses the shortcut. That time is not a capture timeout.
 

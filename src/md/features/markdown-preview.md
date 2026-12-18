@@ -17,6 +17,9 @@ After a Markdown source reaches a software Vulkan window, ask Trame to prepare t
 A work item on the window queue still delays typing. Give the worker only the frame format and effect.
 Do not pass a document, a font atlas or a window handle. A key press can start the preview immediately,
 even while preparation runs. Create the window's shader only on demand.
+The first fraction-zero frame prepares the window pipeline with a transparent tile over the
+outgoing capture. Record the tile in the same context as the effect. Keep its state with the
+window shader across preview switches so a later opening can reuse the pipeline.
 Use the adapter reported during CPU drawing to start before the first Vulkan frame. The offscreen
 pass targets the ordinary eight-bit format until the surface reports its actual format.
 Start the capture deadline when the renderer receives the request. An earlier frame can still be in flight

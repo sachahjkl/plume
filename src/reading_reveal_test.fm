@@ -55,6 +55,7 @@ markdown_reading_reveal :: proc(t: ^testing.T) {
 	reveal := &app.reading_reveal
 	if !testing.expect(t, reveal.playing, "the preview uses the outgoing capture") do return
 	testing.expect(t, render.app_shader_ready(&app.shared.r, reveal.shader), "the Materialize shader is ready")
+	testing.expect(t, reveal.shader_prepared && reveal.elapsed_ms == 0, "the snapshot frame prepares the Materialize pipeline")
 	testing.expect_value(t, d.preview.mode, Preview_Mode.Preview)
 	testing.expect(t, d.preview.doc != nil, "the rendered document is ready during the reveal")
 
@@ -82,6 +83,7 @@ markdown_reading_reveal :: proc(t: ^testing.T) {
 	}
 
 	testing.expect(t, reveal.document == 0 && app.main.composite == nil && reveal.allocation == nil, "the reveal releases the capture and stops drawing")
+	testing.expect(t, reveal.shader_prepared, "the next opening can reuse the prepared shader")
 	if capture { session.save_png(s, "reading.png") }
 }
 
@@ -93,5 +95,7 @@ markdown_reading_reveal_motion_off :: proc(t: ^testing.T) {
 	session.key(s, .V, {.Ctrl, .Shift})
 	d := current_doc(app)
 	testing.expect_value(t, markdown_shown_mode(app, d), Preview_Mode.Preview)
-	testing.expect(t, app.reading_reveal.document == 0 && app.reading_reveal.shader == 0 && app.main.composite == nil, "the preview starts without a capture")
+	reveal := &app.reading_reveal
+	testing.expect(t, reveal.document == 0 && reveal.shader == 0 && !reveal.shader_prepared && app.main.composite == nil,
+		"the preview starts without a capture or shader preparation")
 }

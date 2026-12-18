@@ -21,7 +21,8 @@ Reading_Reveal :: struct {
 	scale, origin_inset:        f32,
 	refocus, playing, finished: bool,
 	requested, prepare, prepare_started: bool,
-	deadline: f64,
+	shader_prepared: bool,
+	deadline:        f64,
 	elapsed_ms, last_frame_ms: f64,
 	ticket:     ^render.Capture_Ticket,
 	conversion: ^Reading_Capture,
@@ -202,6 +203,9 @@ reading_reveal_paint :: proc(h: ^host.Host, dc: ^draw.Context, _: draw.Vec2) {
 		bounds   := draw.Rect {{f32(rect[0]), f32(rect[1])}, {f32(rect[0] + rect[2]), f32(rect[1] + rect[3])}}
 		origin   := draw.Vec2 {draw.rect_center(bounds).x, bounds.min.y + reveal.origin_inset}
 		reveal.finished = !transition.composite(dc, reveal.shader, bounds, &reveal.surface, nil, origin, progress, .Materialize)
+		if progress == 0 && !reveal.finished && !reveal.shader_prepared {
+			reveal.shader_prepared = transition.prepare_live(dc, reveal.shader, bounds, &reveal.surface, origin, .Materialize)
+		}
 	}
 	ui.wake_within(&h.state, reveal.finished ?1: 8)
 }
@@ -217,5 +221,6 @@ reading_reveal_reset :: proc(app: ^App) {
 	if reveal.refocus && !reveal.playing && reveal.document == app.current { focus_editor(app) }
 	transition.release(&reveal.surface)
 	memory.free_slice(reveal.allocation, os.heap_allocator())
-	reveal^ = {conversion = reveal.conversion, shader = reveal.shader, prepare_started = reveal.prepare_started}
+	reveal^ = {conversion = reveal.conversion, shader = reveal.shader, prepare_started = reveal.prepare_started,
+		shader_prepared = reveal.shader_prepared}
 }

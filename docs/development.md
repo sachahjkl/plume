@@ -69,6 +69,10 @@ Run `FORMULA_TEST_FILTER=lpf_long_signature ./build/plumetool test lpf_long_sign
 
 ## Capture the Markdown reading transition
 
+Run `FORMULA_TEST_FILTER=markdown_reading_reveal ./build/plumetool test markdown_reading_reveal` for the headless checks.
+They verify that the snapshot frame prepares the window shader, that later previews can reuse it, and that disabled
+animations skip preparation. Trame's `transition_surfaces` suite checks the pixels of the snapshot and first effect.
+
 Run `PLUME_READING_CAPTURE=1 FORMULA_TEST_FILTER=markdown_reading_reveal ./build/plumetool test markdown_reading_reveal`.
 The headless test opens its own Markdown file and presses Ctrl+Shift+V.
 Find the source, transition frames and final preview in `build/session/markdown_reading_reveal/`.

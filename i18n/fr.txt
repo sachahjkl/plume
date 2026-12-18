@@ -1003,6 +1003,9 @@ fr Rendu de l'aperçu…
 en Markdown preview width
 fr Largeur de l’aperçu Markdown
 
+en Reset reading zoom
+fr Rétablir le zoom de lecture
+
 en Document format
 fr Format du document
 

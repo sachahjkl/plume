@@ -7,10 +7,15 @@ viewed rendered with `trame:markdown`, either in place of the editor (Ctrl+Shift
 The full preview takes keyboard focus when it replaces the editor. Zoom keys then reach the shared zoom zone.
 In split mode, keep focus on the editable text.
 
-Full preview is a reading surface. Give the document title more weight through size,
-and keep section headings distinct from body text. In a split, retain the compact
-scale so the source and preview fit together. Use the chosen prose face and editor
-zoom in both modes. Keep the source, code and table sizes independent of prose.
+Full preview gives the prose a centred page with a shorter line measure and a larger title.
+Distinguish the page from the surrounding space by colour alone. Keep the title in the document
+and the file name in the tab. Put the three modes in a Trame icon segment in the window header.
+Use Trame's selection motion, keyboard navigation and accessible names in every Markdown mode.
+Show reading zoom in the status bar; line, indentation and format controls belong to the editable view.
+
+Use the chosen prose font and editor zoom in both rendered modes. The default serif face gives long
+passages a different rhythm from source text. Keep the split compact so both panes fit together.
+Keep the source, code and table sizes independent of prose.
 
 When the main pane switches from source to full preview, Materialize reveals the rendered page
 from the top of the reading column. Capture only the outgoing editor pane. Leave tabs, menus and
@@ -56,6 +61,7 @@ The interface thread never parses Markdown and never flattens the document's blo
 ## Reading width
 
 Trame's reading column keeps the text centred. Both grips change the same logical width. Save it on release.
+In full preview, ask Trame to reveal the grips only on hover, keyboard focus or activation.
 A narrow pane limits the displayed width without changing the saved value. The split controls the editor's share independently.
 
 A full preview fills its document panel. Before its scroll box has a width, use the panel's laid-out width.

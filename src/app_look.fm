@@ -10,7 +10,7 @@ PLUME_LOOK :: ui.App_Look {
 		},
 		focus = {style = .Ring, width = 1},
 	},
-	type         = {.Display = {2.05, .Regular}, .Note = {0.92, .Regular}},
+	type         = {.Body = {1.36, .Regular}, .Heading = {1.34, .Bold}, .Display = {2.05, .Regular}, .Note = {0.92, .Regular}},
 	spacing      = {.Page = 2.4, .Group = 1.2},
 	button_inset = 0.75,
 	icon_size    = 0.92,

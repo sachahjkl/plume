@@ -5,7 +5,8 @@ The settings are in the window (Ctrl+,), a page per subject, searched. They are 
 `--pref name=value` sets one for a single run. The settings of every program of the suite (the look, the text, the
 scrolling and its glide, the input, the delays, the rendering, the keys, the updates, the messages) are the toolkit's
 ([trame docs/settings.md](https://github.com/sachahjkl/trame/blob/master/docs/settings.md)); the
-monospace font of the editor is the toolkit's `appearance.text.mono_font`. plume's own:
+monospace font of the editor is the toolkit's `appearance.text.mono_font`.
+Markdown prose uses `appearance.text.prose_font`, which defaults to Times New Roman. Plume's own:
 
 | Name | Default | What it does |
 |---|---|---|
@@ -19,7 +20,7 @@ monospace font of the editor is the toolkit's `appearance.text.mono_font`. plume
 | `editor.detect_indent` | true | A file indented with tabs or with spaces is indented its way |
 | `editor.whitespace` | selection | Spaces and tabs shown: off, selection, trailing, all |
 | `editor.indent_guides` | true | A thin line at each step of the indentation |
-| `editor.preview_width` | 880 | Maximum Markdown preview width in logical pixels. Drag either margin to change it. |
+| `editor.preview_width` | 680 | Maximum Markdown preview width in logical pixels. Drag either margin to change it. |
 | `editor.rulers` | (none) | Vertical lines at positive column numbers. The file uses commas: `80,120`. |
 | `editor.wrap` | off | Long lines: off, window (the view's edge), column |
 | `editor.wrap_column` | 100 | The column lines wrap at with `column` |

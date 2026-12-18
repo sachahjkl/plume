@@ -12,6 +12,7 @@ fmt :: #import "std:format"
 filepath :: #import "std:path"
 #import "std:strings"
 ascii :: #import "std:text/ascii"
+#import "trame:draw"
 host :: #import "trame:host"
 lucide :: #import "trame:lucide"
 markdown :: #import "trame:markdown"
@@ -64,12 +65,15 @@ markdown_layout_switch :: proc(app: ^App, d: ^Doc, em: f32) {
 	modes    := [3]Preview_Mode {.Off, .Side_By_Side, .Preview}
 	selected := d.preview.mode == .Off ?0: (d.preview.mode == .Side_By_Side ?1: 2)
 	icons    := []string {lucide.FILE_CODE, lucide.COLUMNS_2, lucide.EYE}
+	labels := []string {tr("Markdown source"), tr(ACTIONS[.Markdown_Side_By_Side].label), tr(ACTIONS[.Markdown_Preview].label)}
 	tips := []string {
-		tr("Markdown source"),
+		labels[0],
 		ui.command_tip(ACTIONS[.Markdown_Side_By_Side]),
 		ui.command_tip(ACTIONS[.Markdown_Preview]),
 	}
-	if icon_switch("###markdown_layout", tr("Markdown layout"), icons, tips, &selected, em) {
+	ui.next({height = ui.px(math.round(em * 1.85))})
+	ui.a11y({name = tr("Markdown layout")})
+	if ui.segmented("###markdown_layout", labels, &selected, tips, .Icons, icons, ui.lucide_icons()) {
 		markdown_preview_set_mode(app, d, modes[selected], refocus = !ui.current_state().focus_visible)
 	}
 }
@@ -253,14 +257,16 @@ markdown_preview_pane :: proc(app: ^App, d: ^Doc, initial_width: f32 = 0) {
 	es   := &app.settings.editor
 	pal  := palette_of(es.scheme, app.theme_shown.light)
 	em   := ui.font_size()
+	full := p.mode == .Preview
 	zoom := ui.zoom_zone(&app.zone, "editor")
 	prose_size := math.round(em * zoom * ui.scale()) / ui.scale()
 	mono       := ui.text_face(.Mono)
 	if mono == 0 { mono = app.shared.font }
 
-	ui.next({width = ui.fill(), height = ui.fill(), bg = pal.background})
+	background := full ?draw.mix(pal.background, pal.current_line, 0.78): pal.background
+	ui.next({width = ui.fill(), height = ui.fill(), bg = background})
 	flags := ui.Box_Flags {.Clip, .View_Scroll_Y, .View_Clamp_Y, .Allow_Overflow_Y, .Scrollbar_Reserve, .Draw_Background}
-	if p.mode == .Preview { flags += { .Focusable } }
+	if full { flags += { .Focusable } }
 	sb := ui.build_box(flags, fmt.temp("###md_preview{}", d.id))
 	p.scroll_key = u64(sb.key)
 	if p.restore_scroll {
@@ -270,10 +276,17 @@ markdown_preview_pane :: proc(app: ^App, d: ^Doc, initial_width: f32 = 0) {
 	_        = ui.signal(sb)
 	p.scroll = sb.view_off
 	pane_width := sb.size.x > 0 ?sb.size.x: initial_width
-	avail      := max(0, pane_width - ui.scrollbar_room(sb, .Y))
+	reserve    := ui.scrollbar_room(sb, .X)
+	if sb.size.x == 0 && !ui.current_state().scrollbar_overlay { reserve = ui.scrollbar_gutter() }
+	avail      := max(0, pane_width - reserve)
 	width      := p.drag_width > 0 ?p.drag_width: f32(es.preview_width)
 	column     := ui.reading_column(avail, width, zoom)
 	side       := column.margin
+	if full {
+		paper := ui.frame_new(Markdown_Paper)
+		paper^ = {margin = max(0, side - em * 3.5), available = avail, colour = pal.background}
+		sb.custom, sb.custom_user = markdown_paper_draw, paper
+	}
 	if ui.parent(sb) {
 		ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X})
 		if ui.row(id = fmt.temp("###md_pv_row{}", d.id)) {
@@ -281,30 +294,56 @@ markdown_preview_pane :: proc(app: ^App, d: ^Doc, initial_width: f32 = 0) {
 			ui.next({width = ui.fill(), height = ui.children_sum(), axis = .Y})
 			if ui.column(id = fmt.temp("###md_pv_body{}", d.id)) {
 				pad := math.round(em * ui.look_space(.Page))
+				if full { pad = math.round(pad * 1.8) }
 				ui.spacer(ui.px(pad))
 				if d.version != nil && d.version.bytes > PREVIEW_MAX_BYTES {
 					if ui.tags("weak") { ui.label(tr("The file is too large to preview.")) }
 				} else if p.doc != nil {
 					opts := markdown.View_Options {.mono, line_ratio = 1.6, user = app, link = markdown_open_link}
-					if p.mode == .Preview {
-						opts.prose_scale = 1.08
-						opts.heading_scale = {1.85, 1.4, 1.15, 1, 1, 1}
+					if full {
+						opts.prose_scale = PLUME_LOOK.type[.Body].size
+						opts.heading_scale = {PLUME_LOOK.type[.Display].size, PLUME_LOOK.type[.Heading].size, 1.16, 1, 1, 1}
+						opts.colors = {text = pal.text, rail = pal.background, marker = draw.mix(pal.text, pal.background, 0.28)}
 					}
 					_, _  = markdown.viewport(p.doc, fmt.temp("mdp{}", d.id), sb, opts, size = prose_size)
 				} else {
 					if ui.tags("weak") { ui.label(tr("Rendering preview…")) }
 				}
-				ui.spacer(ui.px(pad * 2))
+				ui.spacer(ui.px(full ?pad: pad * 2))
 			}
 			ui.spacer(ui.px(side), exact = true)
 		}
 	}
 	top := sb.rect.min.y - ui.parent_box().rect.min.y
-	if ui.reading_column_handles(fmt.temp("md_grip{}", d.id), tr("Markdown preview width"), column, &width, 240, 4096, top, sb.size.y) {
+	if ui.reading_column_handles(fmt.temp("md_grip{}", d.id), tr("Markdown preview width"), column, &width, 240, 4096, top, sb.size.y,
+			hide_at_rest = full) {
 		p.drag_width = 0
 		pref_set_string(app, "editor.preview_width", fmt.temp("{}", int(width)))
 	} else if p.drag_width > 0 || width != f32(es.preview_width) {
 		p.drag_width = width
+	}
+}
+
+@(private = "file")
+Markdown_Paper :: struct { margin, available: f32, colour: ui.Color }
+
+@(private = "file")
+markdown_paper_draw :: proc(box: ^ui.Box, user: rawptr, dc: ^draw.Context) {
+	paper := (^Markdown_Paper)(user)
+	rect := box.rect
+	rect.min.x += paper.margin
+	rect.max.x = box.rect.min.x + paper.available - paper.margin
+	draw.rect(dc, rect, paper.colour)
+}
+
+markdown_reading_zoom :: proc(app: ^App, height: f32) {
+	percent := int(math.round(ui.zoom_zone_value(&app.zone) * 100))
+	ui.next({height = ui.px(height - 2)})
+	if ui.button("reading_zoom", fmt.temp("{}%", percent), o = {
+			face = .Ghost, quiet = true, tip = tr("Reset reading zoom"), shortcut = ui.chord_text(ui.ZOOM_RESET_KEYS[0]),
+		}).clicked {
+		ui.zoom_zone_reset(&app.zone)
+		focus_editor(app)
 	}
 }
 

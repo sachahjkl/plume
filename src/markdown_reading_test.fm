@@ -1,0 +1,87 @@
+#module plume
+
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:testing"
+#import "trame:font"
+session :: #import "trame:testkit/session"
+#import "trame:ui"
+
+READING_SAMPLE :: `# Notes from the tidal path
+
+The river is still rising when I leave the village. From the top of the bank I can see the old posts disappear one by one. The last holds a thread of green rope that lifts and settles with the water.
+
+## Along the embankment
+
+The path follows a low wall built from stones brought up out of the estuary. On the landward side, the grass is dry. On the other, the tide has left a line of shells and small pieces of reed.
+
+- **At the bend:** look downstream for the sandbank. It shows first as a change in the colour of the water.
+- **At the gate:** take the upper path. The lower track fills before the river reaches the posts.
+- **At the hide:** sit quietly for a few minutes. The redshanks return once the path is still.
+
+## On the way back
+
+By noon the water has reached the foot of the wall. I note the time and turn towards the village. On the next visit, the line of shells will tell me where today's tide stopped.
+`
+
+@(test)
+markdown_reading_composition :: proc(t: ^testing.T) {
+	path := write_file(t, "tidal-path.md", transmute([]u8) READING_SAMPLE)
+	s, app := start(t, {{.path}}, {1400, 900}, {"--pref", "appearance.animations=off"})
+	pref_set_string(app, "appearance.mode", "light")
+	session.wait_until(s, app, doc_ready)
+	session.wait_until(s, proc(s: ^session.Session) -> bool {
+		_, loading := ui.text_family(s.state, .Prose)
+		return !loading
+	}, "the reading font has settled")
+	d := current_doc(app)
+	session.key(s, .V, {.Ctrl, .Shift})
+	session.wait_until(s, d, proc(_: ^session.Session, d: ^Doc) -> bool {
+		return d.preview.mode == .Preview && d.preview.doc != nil && d.preview.parsed_rev == d.revision
+	}, "the reading view is ready")
+	body := session.wait_box(s, fmt.temp("md_pv_body{}", d.id))
+	session.wait_idle(s)
+	capture := os.get_env("PLUME_READING_COMPOSITION_CAPTURE", context.temp_allocator) == "1"
+	if capture {
+		session.save_png(s, "reading.png")
+		family, _ := ui.text_family(s.state, .Prose)
+		face := ui.state_text_face(s.state, .Prose)
+		para := session.get(s, fmt.temp("mdp{}_b1", d.id))
+		testing.expectf(t, family != "" && face != 0 && para.font == face && face != ui.state_text_face(s.state, .Interface),
+			"the capture uses the requested reading font: {} ({}), paragraph uses {}", family,
+			font.family_of(&app.shared.fonts, face), font.family_of(&app.shared.fonts, para.font))
+		session.key(s, .Comma, {.Ctrl})
+		session.wait_box(s, "editor_preview")
+		session.wait_idle(s)
+		session.save_png(s, "parametres.png")
+		session.key(s, .Escape)
+		session.wait_gone(s, "editor_preview")
+	}
+
+	pane := ui.box_of(s.state, ui.Key(d.preview.scroll_key))
+	left := body.rect.min.x - pane.rect.min.x
+	right := pane.rect.max.x - ui.scrollbar_room(pane, .X) - body.rect.max.x
+	testing.expectf(t, left > 300 && abs(left - right) <= 1, "the reading column is centred: {} and {}", left, right)
+	testing.expect_value(t, int(body.size.x), 680)
+	testing.expect(t, session.find(s, "st_place") == nil, "reading does not show the source caret position")
+	session.key(s, .Equal, {.Ctrl})
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool { return ui.zoom_zone_value(&app.zone) > 1 },
+		"the preview responds to the editor zoom shortcut")
+	session.click(s, "reading_zoom")
+	testing.expect_value(t, ui.zoom_zone_value(&app.zone), 1)
+
+	session.resize(s, {590, 560})
+	session.wait_until(s, d, proc(s: ^session.Session, d: ^Doc) -> bool {
+		pane := ui.box_of(s.state, ui.Key(d.preview.scroll_key))
+		body := session.find(s, fmt.temp("md_pv_body{}", d.id))
+		return pane != nil && body != nil && body.rect.min.x > pane.rect.min.x && body.rect.max.x < pane.rect.max.x
+	}, "a narrow window retains space on both sides of the prose")
+
+	if capture {
+		pref_set_string(app, "appearance.mode", "dark")
+		session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool { return !app.theme_shown.light },
+			"the reading page follows the dark theme")
+		session.wait_idle(s)
+		session.save_png(s, "reading-dark-narrow.png")
+	}
+}

@@ -100,8 +100,12 @@ build_page :: proc(app: ^App, em: f32) {
 	}
 	search_bar_build(app, em)
 	if app.lpf.show_timeline { lpf_timeline_build(app, em) }
+	d := current_doc(app)
+	reading := d != nil && doc_is_markdown(d) && markdown_shown_mode(app, d) == .Preview
 	ui.hline(ui.fill())
-	build_status(app, em)
+	// Keep the document's capture bounds fixed when the reading status hides the rule.
+	if reading { ui.parent_box().last.flags -= {.Draw_Background, .Groove} }
+	build_status(app, em, reading)
 }
 
 glyph :: proc(g: string, width: f32, fg: Maybe(ui.Color) = nil, size: f32 = 0) {
@@ -253,7 +257,7 @@ failure_text :: proc(f: Failure) -> string {
 
 // Keep position and language in view. Put format details in one menu when they need more space.
 @(private = "file")
-build_status :: proc(app: ^App, em: f32) {
+build_status :: proc(app: ^App, em: f32, reading: bool) {
 	h     := ui.dense(em * STATUS_EM)
 	width := ui.current_state().window_size.x / em
 	ui.next({width = ui.fill(), height = ui.px(h)})
@@ -292,7 +296,11 @@ build_status :: proc(app: ^App, em: f32) {
 			ui.next({width = ui.fill(), flags = {.Selectable}})
 			if ui.tags("weak") { ui.label(fmt.temp("{}###status", ui.text_shown(msg))) }
 			app.status_indent_key, app.status_enc_key, app.status_eol_key, app.status_lang_key = 0, 0, 0, 0
-			if d != nil && d.version != nil { status_document(app, d, h, width) }
+			if reading {
+				markdown_reading_zoom(app, h)
+			} else if d != nil && d.version != nil {
+				status_document(app, d, h, width)
+			}
 		}
 		ui.space(ui.SPACE_2)
 	}

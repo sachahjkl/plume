@@ -26,7 +26,7 @@ to the first frame that drew the file's text, for a file of a usual length and a
 - **A large file shows its start.** Past `PARTIAL_FROM` the worker reads `PARTIAL_BYTES` first and posts them (the document
   is Partial: shown, not edited), then reads the rest.
 - **No search for fonts.** The editor's face is the toolkit's compiled-in monospace one; a family the person chose is
-  loaded on a chore and replaces it.
+  loaded on a chore and replaces it. The reading font also loads on a chore. The source does not wait for it.
 - **Settings read once**; the session read by a worker while the window opens, the shown tab first.
 
 ## The tests

@@ -33,11 +33,15 @@ SCHEME_PREF :: "editor.scheme"
 RULERS_PREF :: "editor.rulers"
 RESTORE_PREF :: "general.restore_session"
 
-// plume's identity in the standard settings: its theme and its name; the rest is the toolkit's.
+@(private = "file")
+PLUME_STANDARD_VALUES := [1]prefs_page.Standard_Value {{prefs_page.PROSE_FONT_PREF, "Times New Roman"}}
+
+// Keep the reading font in the registry so the toolkit can apply and reset it.
 @(private = "file")
 standard_defaults :: proc() -> prefs_page.Standard_Defaults {
 	d := prefs_page.STANDARD_DEFAULTS
 	d.theme, d.app_name = "Plume", APP_TITLE
+	d.values = PLUME_STANDARD_VALUES[:]
 	return d
 }
 
@@ -53,7 +57,7 @@ PREF_DEFS := [30]config.Def {
 	{name = "editor.detect_indent", title = i18n.later("Follow the file's indentation"), description = i18n.later("A file indented with tabs, or with a number of spaces, is indented that way."), kind = .Bool, default = {b = true}, tags = {"tabs", "spaces", "indent"}},
 	{name = "editor.whitespace", title = i18n.later("Show whitespace"), description = i18n.later("Spaces as dots and tabs as arrows: never, in the selection, at the end of lines, or everywhere."), kind = .String, default = {s = "selection"}, choices = WHITESPACE_CHOICES[:], tags = {"invisibles", "spaces", "tabs", "trailing"}},
 	{name = "editor.indent_guides", title = i18n.later("Indent guides"), description = i18n.later("A thin line at each step of a line's indentation."), kind = .Bool, default = {b = true}, tags = {"indentation", "lines"}},
-	{name = "editor.preview_width", title = i18n.later("Markdown preview width"), description = i18n.later("Maximum width in logical pixels. Drag either preview margin to change it."), kind = .Int, default = {i = 880}, min = 240, max = 4096, bounded = true},
+	{name = "editor.preview_width", title = i18n.later("Markdown preview width"), description = i18n.later("Maximum width in logical pixels. Drag either preview margin to change it."), kind = .Int, default = {i = 680}, min = 240, max = 4096, bounded = true},
 	{name = RULERS_PREF, title = i18n.later("Rulers"), description = i18n.later("Vertical lines at these columns, separated by commas (80,120). Empty: none."), kind = .String, default = {s = ""}, tags = {"column", "margin", "line length"}},
 	{name = "editor.wrap", title = i18n.later("Wrap long lines"), description = i18n.later("Off: a long line goes on to the right. Window: it wraps at the view's edge. Column: at the wrap column."), kind = .String, default = {s = "off"}, choices = WRAP_CHOICES[:], tags = {"word wrap", "soft wrap", "lines"}},
 	{name = "editor.wrap_column", title = i18n.later("Wrap column"), description = i18n.later("Where lines wrap when Wrap long lines is Column."), kind = .Int, default = {i = 100}, min = 20, max = 1000, bounded = true, tags = {"word wrap", "width"}},

@@ -3,6 +3,20 @@
 All notable changes to plume are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.20.0] - 2026-12-18 14:39
+
+### Changed
+- **A dedicated reading page for Markdown.** Full preview centres a narrower page, uses a serif reading font by default and gives the document title more room. The header's animated selector switches layouts with the keyboard or pointer. The margin grips appear when you use them. Reset reading zoom from the status bar.
+- **Markdown reading view.** Full preview now gives the title and sections distinct sizes and slightly enlarges the prose. Split preview keeps its compact layout.
+- **Settings follow the work of writing.** Open Editor first, see font and indentation changes in a live sample, and find related preferences together.
+- **Prepare the first Markdown transition earlier.** On software Vulkan, Plume prepares text and Materialize in the background while you edit the source.
+- **Editorial interface and Markdown reveal**: Plume uses quieter controls and reveals the full Markdown preview in place. Turn off animations to switch views immediately.
+
+### Fixed
+- **Markdown preview cadence**: the full preview wakes sooner during its reveal on high-refresh monitors.
+- **Markdown preview reveal**: the first visible dissolve starts sooner when the graphics driver needs to prepare the effect.
+- **Centred Markdown preview on open**: The reading column starts centred as soon as the full preview opens.
+
 ## [0.19.2] - 2026-12-17 22:14
 
 ### Fixed
@@ -313,6 +327,7 @@ and the versions follow [semantic versioning](https://semver.org/).
 ### Added
 - **Plume, a text editor for code and prose.** A file opens with its text in the first frame, a large one shows its start while the rest is read. Tabs and panes, colour schemes dark and light, several carets and a column, find and replace with patterns and inside the selection, find in the folder's files, the folder's tree, the lines changed since the last commit with their preview, folding, wrap, minimap, rulers and guides. The session keeps the tabs and their unsaved text; a file changed on the disk is read again or you choose. Encodings and line endings are kept and switched from the status bar. plume file:12:5 opens a file at a line, in the running window, and a name with no file opens empty for the save to make it. A save never leaves a file half written, keeps its mode and its links, never writes over what another program wrote since, and never writes a character its encoding cannot hold.
 
+[0.20.0]: https://github.com/sachahjkl/plume/releases/tag/v0.20.0
 [0.19.2]: https://github.com/sachahjkl/plume/releases/tag/v0.19.2
 [0.19.1]: https://github.com/sachahjkl/plume/releases/tag/v0.19.1
 [0.19.0]: https://github.com/sachahjkl/plume/releases/tag/v0.19.0

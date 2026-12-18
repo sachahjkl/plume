@@ -405,6 +405,7 @@ app_step :: proc(app: ^App) {
 	if !app.quit && !platform.is_closed(app.main.win) {
 		if app.reading_reveal.document != 0 { reading_reveal_follow(app) }
 		host.host_frame(&app.main)
+		if app.reading_reveal.prepare && !platform.is_closed(app.main.win) { reading_prepare(app) }
 		document_windows_step(app)
 		if app.lpf.show_timeline { lpf_timing_finish(app) }
 	}

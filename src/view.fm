@@ -129,6 +129,9 @@ build_title :: proc(app: ^App, em: f32) -> ui.Key {
 		ui.spacer(ui.px(em * 2))
 		if d != nil && d.version != nil && doc_is_markdown(d) {
 			markdown_layout_switch(app, d, em)
+			if app.reading_reveal.shader == 0 && d.window == nil && d.state == .Ready && d.preview.mode == .Off {
+				app.reading_reveal.prepare = true
+			}
 			ui.space(ui.SPACE_1)
 		}
 		if app.settings.system_title {

@@ -20,8 +20,9 @@ Reading_Reveal :: struct {
 	region:      [4]int,
 	scale, origin_inset:        f32,
 	refocus, playing, finished: bool,
-	requested: bool,
-	deadline, start_ms: f64,
+	requested, prepare:         bool,
+	deadline: f64,
+	elapsed_ms, last_frame_ms: f64,
 	ticket:     ^render.Capture_Ticket,
 	conversion: ^Reading_Capture,
 	allocation: []u8,
@@ -73,9 +74,21 @@ reading_reveal_start :: proc(app: ^App, d: ^Doc, mode: Preview_Mode, refocus: bo
 	reveal.region, reveal.window_size, reveal.scale = region, size, ui.scale()
 	reveal.origin_inset = ui.font_size() * ui.look_space(.Page)
 	reveal.refocus, reveal.requested = refocus, true
-	reveal.deadline = ui.now_ms() + READING_CAPTURE_MS
 	ui.wake_within(&h.state, 8)
 	return true
+}
+
+reading_prepare :: proc(app: ^App) {
+	view        := &app.reading_reveal
+	view.prepare = false
+	h := &app.main
+	r := &app.shared.r
+	if h.composite != nil || h.state.anim_rate == 0 || view.document != 0 do return
+	if render.cpu_stage_active(r) || render.renderer_backend(r) != .Vulkan do return
+	render.surface_scope(r, &h.surface)
+	if !render.can_prepare_overlay(r) do return
+	view.shader = transition.create_shader(r)
+	if view.shader != 0 { _ = transition.prepare_overlay(&app.shared.dc, view.shader, .Materialize) }
 }
 
 reading_reveal_follow :: proc(app: ^App) {
@@ -90,7 +103,7 @@ reading_reveal_follow :: proc(app: ^App) {
 		return
 	}
 	if reveal.playing do return
-	if ui.now_ms() >= reveal.deadline {
+	if !reveal.requested && ui.now_ms() >= reveal.deadline {
 		reading_reveal_reset(app)
 		return
 	}
@@ -99,6 +112,7 @@ reading_reveal_follow :: proc(app: ^App) {
 	if reveal.requested {
 		reveal.requested = false
 		reveal.ticket    = render.capture_request_ticket(renderer, reveal.region)
+		reveal.deadline  = ui.now_ms() + READING_CAPTURE_MS
 		if reveal.ticket == nil { reading_reveal_reset(app) }
 		return
 	}
@@ -164,8 +178,11 @@ reading_reveal_paint :: proc(h: ^host.Host, dc: ^draw.Context, _: draw.Vec2) {
 	reading_region(ui.box_from_key(ui.Key(d.preview.scroll_key)), h.win.size) != reveal.region {
 		reveal.finished = true
 	} else {
-		if reveal.start_ms == 0 { reveal.start_ms = h.last_ms }
-		progress := transition.progress(u64(h.last_ms * 1e6), u64(reveal.start_ms * 1e6), READING_REVEAL_MS)
+		if reveal.last_frame_ms != 0 {
+			reveal.elapsed_ms += clamp(h.last_ms - reveal.last_frame_ms, 0, host.DT_MAX_S * 1000)
+		}
+		reveal.last_frame_ms = h.last_ms
+		progress := min(f32(reveal.elapsed_ms) / READING_REVEAL_MS, 1)
 		rect     := reveal.region
 		bounds   := draw.Rect {{f32(rect[0]), f32(rect[1])}, {f32(rect[0] + rect[2]), f32(rect[1] + rect[3])}}
 		origin   := draw.Vec2 {draw.rect_center(bounds).x, bounds.min.y + reveal.origin_inset}

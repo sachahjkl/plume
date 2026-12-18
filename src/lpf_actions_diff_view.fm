@@ -224,7 +224,7 @@ lpf_action_diff_draw_row :: proc(dc: ^draw.Context, d: ^Lpf_Action_Diff_Draw, ro
 		if spans[mid].end <= a { lo = mid + 1 } else { hi = mid }
 	}
 
-	draw_row_text(dc, e, &e.app.shared.fonts, row.text, a, z, 0, cells, {body_x, baseline}, spans[lo:], view.min.x, view.max.x)
+	draw_row_text(dc, e, row.text, a, z, 0, cells, e.d.view.tab, {body_x, baseline}, spans[lo:], view.min.x, view.max.x)
 }
 
 lpf_action_diff_columns :: proc(row: Lpf_Action_Diff_Row, left, right, tab: int) -> (first, end, cell_at_first: int) {

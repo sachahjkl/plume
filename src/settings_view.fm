@@ -7,6 +7,7 @@
 
 #import "std:collections"
 #import "std:os"
+#import "std:slice"
 i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"
 prefs_page :: #import "trame:prefs_page"
@@ -16,8 +17,8 @@ VIEW_SETTINGS :: "settings"
 
 settings_view_register :: proc(app: ^App) {
 	ui.view_register(&app.views, VIEW_SETTINGS, settings_dialog_view, ui.View_Options {title = i18n.later("Settings"), icon = lucide.SETTINGS, home = .Dialog,
-			panel = {fold_below_em = 40, size_em = {64, 40}},
-			dialog = {resizable = true, width_em = 64, height_em = 40, min_width_em = 40, min_height_em = 24}})
+			panel = {fold_below_em = 40, size_em = {68, 42}},
+			dialog = {resizable = true, width_em = 68, height_em = 42, min_width_em = 40, min_height_em = 24}})
 }
 
 settings_open :: proc(app: ^App) {
@@ -66,22 +67,35 @@ settings_dialog_view :: proc(v: ^ui.View, app: ^App) {
 	settings_build(app)
 }
 
-// The pages, their order and their icons: each a group of the registry (a name's first segment). The toolkit adds its
-// own: the licence, the installation, What's new, the diagnostics.
+// The page IDs stay stable when a task gets a clearer label or moves in the sidebar.
 @(private = "file")
-SETTINGS_PAGES := [12]prefs_page.Page_Info {
-	{category = "general", title = i18n.later("General"), icon = lucide.SETTINGS},
-	{category = "editor", title = i18n.later("Editor"), icon = lucide.FILE_CODE},
+DOCUMENT_VIEW_PREFS := []string {
+	"editor.line_numbers", "editor.current_line", "editor.whitespace", "editor.cursor", "editor.cursor_blink",
+	"editor.brackets", "editor.wrap", "editor.wrap_column", RULERS_PREF, "editor.minimap", "editor.folding",
+	"editor.git_gutter", "editor.scroll_past_end", "editor.preview_width", SCHEME_PREF,
+}
+
+@(private = "file")
+SETTINGS_PAGES := [14]prefs_page.Page_Info {
+	{category = "editor", title = i18n.later("Editor"), icon = lucide.PENCIL, heading = i18n.later("Writing")},
+	{category = "document_view", title = i18n.later("Document view"), icon = lucide.LAYOUT, names = DOCUMENT_VIEW_PREFS},
 	{category = "languages", title = i18n.later("Languages"), icon = lucide.FILE_CODE},
+	{category = "find", title = i18n.later("Find in files"), icon = lucide.SEARCH},
+	{category = "general", title = i18n.later("Session"), icon = lucide.HISTORY, heading = i18n.later("Workspace")},
 	{category = "files", title = i18n.later("Files"), icon = lucide.SAVE},
-	{category = "appearance", title = i18n.later("Appearance"), icon = lucide.PALETTE},
+	{category = "appearance", title = i18n.later("Interface"), icon = lucide.PALETTE},
 	{category = "window", title = i18n.later("Window"), icon = lucide.APP_WINDOW},
+	{category = "keys", title = i18n.later("Shortcuts"), icon = lucide.COMMAND, heading = i18n.later("Controls")},
 	{category = "scrolling", title = i18n.later("Scrolling"), icon = lucide.MOUSE},
 	{category = "input", title = i18n.later("Input"), icon = lucide.KEYBOARD},
-	{category = "timing", title = i18n.later("Delays and menus"), icon = lucide.TIMER},
-	{category = "keys", title = i18n.later("Keys"), icon = lucide.COMMAND},
-	{category = "update", title = i18n.later("Updates"), icon = lucide.DOWNLOAD},
-	{category = "rendering", title = i18n.later("Rendering"), icon = lucide.MONITOR},
+	{category = "timing", title = i18n.later("Menus and tips"), icon = lucide.TIMER},
+	{category = "rendering", title = i18n.later("Graphics"), icon = lucide.MONITOR},
+	{category = "update", title = i18n.later("Updates"), icon = lucide.DOWNLOAD, heading = i18n.later("Plume")},
+}
+
+Settings_Pages :: struct {
+	pages: [len(SETTINGS_PAGES)]prefs_page.Page_Info,
+	names: [len(SETTINGS_PAGES)]collections.Array(string),
 }
 
 CUSTOM_PREFS := [RULERS_PREF, LPF_PREF]
@@ -102,12 +116,35 @@ settings_options :: proc(app: ^App) -> prefs_page.Page_Options {
 		user = app, changed = settings_changed,
 		custom_names = CUSTOM_PREFS[:], custom = settings_control,
 		updater = app.updates.updater, restart = proc(user: rawptr) { app_restart((^App)(user)) },
-		pages = SETTINGS_PAGES[:], icon_font = ui.lucide_icons(), search_icon = lucide.SEARCH, reset_icon = lucide.ROTATE_CCW,
+		pages = app.settings_pages.pages[:], icon_font = ui.lucide_icons(), search_icon = lucide.SEARCH, reset_icon = lucide.ROTATE_CCW,
+		page_lead = settings_page_lead, title_scale = 1.6, page_margin = 1.65, row_pad = 0.4, nav_height = 1.8,
 		file    = app.prefs_path,
 		version = APP_TITLE + " " + APP_VERSION,
 		themes = collections.to_slice(&app.themes_file.all), themes_light = app.theme_shown.light, themes_file = &app.themes_file,
 		changelog = &app.changelog, licence = &app.licence, install = &app.install, diagnostics = prefs_page.diagnostics_of(&app.main),
 	}
+}
+
+settings_pages_init :: proc(app: ^App) {
+	pages := &app.settings_pages
+	pages.pages = SETTINGS_PAGES
+	for &page, index in pages.pages {
+		if page.names != nil do continue
+		editor := page.category == "editor"
+		names := &pages.names[index]
+		registered := prefs_page.page_names(&app.prefs, page)
+		names^ = collections.array_make(string, len(registered) + 1, os.heap_allocator())
+		for name in registered {
+			if name == prefs_page.MONO_FONT_PREF || (editor && slice.contains(DOCUMENT_VIEW_PREFS, name)) do continue
+			_ = collections.append(names, name)
+		}
+		if editor { _ = collections.append(names, prefs_page.MONO_FONT_PREF) }
+		page.names = collections.to_slice(names)
+	}
+}
+
+settings_pages_free :: proc(pages: ^Settings_Pages) {
+	for &names in pages.names { collections.destroy(&names) }
 }
 
 // A preference was set or reset: plume's read again (the standard ones are applied by standard_watch already); the

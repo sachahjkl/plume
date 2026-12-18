@@ -9,6 +9,8 @@ to the first frame that drew the file's text, for a file of a usual length and a
   state before the host opens. It fills the final stores in place: their writers keep pointers to them.
   The interface takes ownership only after initialization succeeds. A later zoom change moves the caret
   and changes line wrapping. A second opening can reuse a thread that already drew a window.
+  The worker also assigns the registered preferences to settings pages once. This keeps registry scans out of the
+  interface builds that use those lists.
 
 - **Nothing optional before the first frame.** The colours, git's comparison, the folder's tree, the session's other
   tabs, the update check: each starts after it, or runs on a worker whose answer comes later. The first frame draws the

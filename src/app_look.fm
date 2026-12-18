@@ -5,7 +5,7 @@
 PLUME_LOOK :: ui.App_Look {
 	form = {
 		shape = ui.Theme_Shape {
-			.Control = 0.18, .Row = 0.16, .Card = 0.24, .Dialog = 0.32,
+			.Control = 0.26, .Row = 0.16, .Card = 0.24, .Dialog = 0.32,
 			.Menu = 0.24, .Tooltip = 0.2, .Scroll_Thumb = 2, .Scroll_Arrow = 1,
 		},
 		focus = {style = .Ring, width = 1},

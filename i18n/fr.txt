@@ -1315,17 +1315,41 @@ fr Hauteur
 en The window's height at its first start, in logical pixels.
 fr La hauteur de la fenêtre à son premier lancement, en pixels logiques.
 
-en General
-fr Général
+en Live preview
+fr Aperçu en direct
 
 en Editor
 fr Éditeur
 
+en Writing
+fr Écriture
+
+en Document view
+fr Affichage du texte
+
 en Languages
 fr Langages
 
+en Find in files
+fr Recherche dans les fichiers
+
+en Session
+fr Session
+
+en Workspace
+fr Espace de travail
+
 en Files
 fr Fichiers
+
+en Interface
+fr Interface
+
+en Shortcuts
+fr Raccourcis
+
+en Controls
+fr Commandes
 
 en Scrolling
 fr Défilement
@@ -1333,17 +1357,14 @@ fr Défilement
 en Input
 fr Saisie
 
-en Delays and menus
-fr Délais et menus
+en Menus and tips
+fr Menus et infobulles
 
-en Keys
-fr Touches
+en Graphics
+fr Rendu graphique
 
 en Updates
 fr Mises à jour
-
-en Rendering
-fr Rendu
 
 en Recipes
 fr Recettes

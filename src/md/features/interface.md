@@ -38,6 +38,17 @@ to a reported location. Show settings as choices with their current state, not i
 Use icons and keyboard hints to identify suggestions, destinations and available commands.
 An inspector can show raw measurements. Keep them out of everyday editing.
 
+## Settings
+
+Start on Editor when no page has been chosen. Group pages by writing, file and window work, and app controls.
+Keep the chosen page when the dialog closes. Keep the preference registry as the source for search, keyboard navigation,
+direct links and reset. A preference appears on one page, even if its key belongs to a different area.
+Resolve the moved preferences after registration. Keep the page lists for the life of the app.
+
+Show a fixed sample in Editor before the controls. It renders with the editor's font, cell grid and colour scheme.
+Use real tab stops and a marked caret line so changes to indentation, spacing and visibility have a visible result.
+The sample has no document or editable state. It keeps its own bounds and does not change window zoom or open files.
+
 ## Cost
 
 Reuse data already held by workers and documents. Do not query the filesystem to decorate a row.

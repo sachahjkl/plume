@@ -166,18 +166,22 @@ editor_mono_prepared :: proc(data: rawptr, _: u64) {
 	host.host_settle(&app.main)
 }
 
+editor_metrics :: proc(app: ^App, zoom: f32) -> (size, cell, lh, baseline: f32) {
+	es := &app.settings.editor
+	size = math.round(es.font_size * zoom * ui.scale()) / ui.scale()
+	cell = app.editor_mono.cell_em * size
+	if cell <= 0 { cell = size * 0.6 }
+	lh = math.round(size * es.line_height)
+	m  := font.metrics(&app.shared.fonts, app.editor_mono.face, size)
+	baseline = math.round((lh + m.ascent - m.descent) * 0.5)
+	return
+}
+
 // The editor of "d", filling its parent. Returns its text's box (the keyboard's).
 editor_build :: proc(app: ^App, d: ^Doc) {
 	if p := &app.git_preview; p.doc == d.id && p.version != d.version { git_preview_close(app) }
-	es    := &app.settings.editor
-	zoom  := ui.zoom_zone(&app.zone, "editor")
-	fonts := &app.shared.fonts
-	mono  := app.editor_mono.face
-	size  := math.round(es.font_size * zoom * ui.scale()) / ui.scale()
-	cell  := app.editor_mono.cell_em * size
-	if cell <= 0 { cell = size * 0.6 }
-	lh := math.round(size * es.line_height)
-	m  := font.metrics(fonts, mono, size)
+	es := &app.settings.editor
+	size, cell, lh, baseline := editor_metrics(app, ui.zoom_zone(&app.zone, "editor"))
 	margin_size := min(size, ui.font_size() * 2)
 	pad         := math.round(margin_size * 0.5)
 	v        := &d.view
@@ -205,8 +209,8 @@ editor_build :: proc(app: ^App, d: ^Doc) {
 	view_prepare(d, wrap, tab)
 
 	draw_data := ui.frame_new(Editor_Draw)
-	draw_data^ = {.app, .d, .mono, .size, .cell, .lh, .pad,
-		baseline = math.round((lh + m.ascent - m.descent) * 0.5), pal = palette_of(es.scheme, app.theme_shown.light),
+	draw_data^ = {.app, .d, mono = app.editor_mono.face, .size, .cell, .lh, .pad, .baseline,
+		pal = palette_of(es.scheme, app.theme_shown.light),
 		action_ink = ui.color("warn text")}
 
 	// the margin, left to right: a little room, the numbers right-aligned, a change's thin bar with room on both sides,
@@ -497,7 +501,6 @@ content_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	if sb == nil || d.version == nil do return
 	view_sync(d)
 	es    := &e.app.settings.editor
-	fonts := &e.app.shared.fonts
 	clip  := sb.rect
 	draw.push_clip(dc, clip)
 	defer draw.pop_clip(dc)
@@ -637,7 +640,7 @@ content_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 			// the text, its colours
 			spans, block, index, colours := row_spans(d, line)
 			paint_row_text(dc, e, vrow, l, rv, base, {origin.x, y + e.baseline}, spans, block, index, colours, vx0, vx1)
-			if es.whitespace != .Off { draw_whitespace(dc, e, fonts, l, line, rv.av, zv, base, rv.cells_av, { origin.x, y + e.baseline }) }
+			if es.whitespace != .Off { draw_whitespace(dc, e, l, line, rv.av, zv, base, rv.cells_av, v.tab, { origin.x, y + e.baseline }) }
 			// a fold's mark at its line's end
 			if last_row && fold_at(d, line) >= 0 {
 				x         := x_of(e, l, len(l), base, origin.x, rv) + e.cell
@@ -779,7 +782,6 @@ peek_side_draw :: proc(dc: ^draw.Context, e: ^Editor_Draw, clip: ui.Rect, origin
 	bottom := y^ + f32(rows) * e.lh
 	draw.rect(dc, {{clip.min.x, y^}, {clip.max.x, bottom}}, tint)
 	draw.rect(dc, {{clip.min.x, y^}, {clip.min.x + 2, bottom}}, sign)
-	fonts     := &e.app.shared.fonts
 	p         := &e.app.git_preview
 	r         := p.run
 	digits    := f32(max(len(fmt.temp("{}", max(r.old_hi, r.line + r.count))), 3))
@@ -806,7 +808,7 @@ peek_side_draw :: proc(dc: ^draw.Context, e: ^Editor_Draw, clip: ui.Rect, origin
 				emphasis.a *= 0.3
 				draw.rect(dc, {{x0, y^ + 1}, {x1, y^ + e.lh - 1}}, emphasis, radius = 3)
 			}
-			draw_row_text(dc, e, fonts, l, rv.av, rv.zv, 0, rv.cells_av, {x, baseline}, nil, text_x, clip.max.x)
+			draw_row_text(dc, e, l, rv.av, rv.zv, 0, rv.cells_av, e.d.view.tab, {x, baseline}, nil, text_x, clip.max.x)
 			if rv.zv == len(l) && p.clipped[offset + i] {
 				draw.text(dc, e.mono, e.size, {x + e.pad + f32(rv.cells_zv) * e.cell, baseline}, e.pal.gutter_text, "…")
 			}
@@ -846,7 +848,6 @@ fold_marker :: proc(x, y, cell, lh, size: f32) -> (box: ui.Rect, dots: [3]ui.Rec
 }
 
 // A caret's rectangle at x on the row at y, in the shape the settings choose, and its colour.
-@(private = "file")
 caret_rect :: proc(e: ^Editor_Draw, x, y: f32, l: string, col: int) -> (r: ui.Rect, c: ui.Color) {
 	w := clamp(math.round(e.size / 8), 1, 8)
 	c  = e.pal.caret
@@ -864,8 +865,7 @@ caret_rect :: proc(e: ^Editor_Draw, x, y: f32, l: string, col: int) -> (r: ui.Re
 
 // The bytes [a, z) of a line, from its cell "base" on, coloured by its spans: each piece at its cell, so that the grid
 // holds whatever the face's advances (a character outside ASCII is drawn alone at its own place).
-draw_row_text :: proc(dc: ^draw.Context, e: ^Editor_Draw, _: ^font.State, l: string, a, z, base, a_cells: int, at: [2]f32, spans: []syntax.Span, vx0, vx1: f32) {
-	tab         := e.d.view.tab
+draw_row_text :: proc(dc: ^draw.Context, e: ^Editor_Draw, l: string, a, z, base, a_cells, tab: int, at: [2]f32, spans: []syntax.Span, vx0, vx1: f32) {
 	cells       := a_cells
 	piece_start := a
 	piece_cells := a_cells
@@ -953,14 +953,12 @@ cells_from :: proc(l: string, from, from_cells, col, tab: int) -> int {
 }
 
 // Spaces as dots and tabs as arrows, where the settings show them.
-@(private = "file")
-draw_whitespace :: proc(dc: ^draw.Context, e: ^Editor_Draw, _: ^font.State, l: string, line, a, z, base, a_cells: int, at: [2]f32) {
+draw_whitespace :: proc(dc: ^draw.Context, e: ^Editor_Draw, l: string, line, a, z, base, a_cells, tab: int, at: [2]f32) {
 	mode     := e.app.settings.editor.whitespace
 	trailing := len(l)
 
 	for trailing > 0 && (l[trailing - 1] == ' ' || l[trailing - 1] == '\t') { trailing -= 1 }
 
-	tab   := e.d.view.tab
 	cells := a_cells
 
 	for i := a; i < z; {
@@ -972,7 +970,7 @@ draw_whitespace :: proc(dc: ^draw.Context, e: ^Editor_Draw, _: ^font.State, l: s
 			case .Off:
 			case .All: show = true
 			case .Trailing: show = i >= trailing
-			case .Selection: show = in_selection(e.d, {line, i})
+			case .Selection: show = e.d != nil && in_selection(e.d, {line, i})
 			}
 			if show {
 				x := at.x + e.pad + f32(cells - base) * e.cell

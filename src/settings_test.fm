@@ -7,6 +7,7 @@ fmt :: #import "std:format"
 config :: #import "trame:config"
 #import "trame:draw"
 #import "trame:platform"
+prefs_page :: #import "trame:prefs_page"
 session :: #import "trame:testkit/session"
 #import "trame:ui"
 
@@ -17,6 +18,34 @@ every_preference_is_documented :: proc(t: ^testing.T) {
 
 	for d in PREF_DEFS {
 		testing.expectf(t, strings.contains(doc, fmt.temp("| `{}` |", d.name)), "docs/configuration.md has no line for {}", d.name)
+	}
+}
+
+@(test)
+every_visible_preference_has_one_settings_page :: proc(t: ^testing.T) {
+	app: App
+	problems := prefs_open(&app.prefs, nil, read_file = false)
+	defer collections.destroy(&problems)
+	defer config.prefs_destroy(&app.prefs)
+	settings_pages_init(&app)
+	defer settings_pages_free(&app.settings_pages)
+
+	shown := collections.map_make(string, int, 0, context.temp_allocator)
+	for page in app.settings_pages.pages {
+		names := prefs_page.page_names(&app.prefs, page)
+		if page.names != nil {
+			testing.expectf(t, len(names) == len(page.names), "{} lists an unknown or hidden preference", page.category)
+		}
+		for name in names {
+			count := collections.get(&shown, name) or_else 0
+			_ = collections.set(&shown, name, count + 1)
+			testing.expectf(t, count == 0, "{} is shown on more than one settings page", name)
+		}
+	}
+	for category in config.groups_of(&app.prefs) {
+		for name in prefs_page.page_names(&app.prefs, { .category }) {
+			testing.expectf(t, collections.has(&shown, name), "{} has no settings page", name)
+		}
 	}
 }
 
@@ -107,6 +136,65 @@ settings_opens_in_a_modal_over_the_editor :: proc(t: ^testing.T) {
 	session.frames(s, 4)
 	session.key(s, .Escape)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return !app.settings_open }, "Escape closes settings modal")
+}
+
+@(test)
+settings_editor_preview_follows_preferences :: proc(t: ^testing.T) {
+	s, app := start(t, nil, {1200, 760})
+	session.key(s, .Comma, {.Ctrl})
+	initial := session.wait_box(s, "editor_preview")
+	height := initial.rect.max.y - initial.rect.min.y
+	sample := (^Editor_Draw)(initial.custom_user)
+	testing.expect_value(t, sample.mono, app.editor_mono.face)
+	before := session.capture(s)
+	highlight_x := int(initial.rect.max.x) - 12
+	highlight_y := int(initial.rect.min.y + sample.pad + sample.lh * 1.5)
+	highlight := session.pixel(before, highlight_x, highlight_y)
+
+	pref_set_string(app, "editor.current_line", "false")
+	session.wait_until(s, highlight, proc(s: ^session.Session, highlight: session.Color) -> bool {
+		box := session.find(s, "editor_preview")
+		if box == nil do return false
+		sample := (^Editor_Draw)(box.custom_user)
+		point := [2]int {int(box.rect.max.x) - 12, int(box.rect.min.y + sample.pad + sample.lh * 1.5)}
+		return !session.near(session.pixel(session.capture(s), point.x, point.y), highlight)
+	}, "the preview stops highlighting the caret line")
+
+	preview := session.get(s, "editor_preview")
+	geometry := (^Editor_Draw)(preview.custom_user)
+	row_top := int(preview.rect.min.y + geometry.pad + geometry.lh)
+	row_height := int(geometry.lh)
+	left, right := int(preview.rect.min.x) + 32, int(preview.rect.max.x) - 8
+	tab_before := session.capture(s)
+	build := s.state.build_index
+	pref_set_string(app, "editor.tab_width", "8")
+	session.wait_until(s, build, proc(s: ^session.Session, build: u64) -> bool {
+		return s.state.build_index > build
+	}, "the new tab width is drawn")
+	tab_after := session.capture(s)
+	changed := 0
+	for y in row_top..<row_top + row_height {
+		for x in left..<right {
+			if !session.near(session.pixel(tab_before, x, y), session.pixel(tab_after, x, y), 16) { changed += 1 }
+		}
+	}
+	testing.expect(t, changed > 20, "the indented line shifts with the tab stop")
+
+	pref_set_string(app, FONT_SIZE_PREF, "20")
+	session.wait_until(s, height, proc(s: ^session.Session, height: f32) -> bool {
+		box := session.find(s, "editor_preview")
+		return box != nil && box.rect.max.y - box.rect.min.y > height
+	}, "the sample grows with the editor font size")
+
+	session.click(s, "nav0")
+	session.key(s, .Down)
+	testing.expect_value(t, app.settings_page.current, "document_view")
+	prefs_page.show(&app.settings_page, &app.prefs, settings_options(app), "languages")
+	session.wait_text(s, "Language providers")
+	session.key(s, .Comma, {.Ctrl})
+	session.key(s, .Comma, {.Ctrl})
+	session.wait_text(s, "Language providers")
+	testing.expect_value(t, app.settings_page.current, "languages")
 }
 
 @(test)

@@ -34,14 +34,14 @@ paint_row_text :: proc(dc: ^draw.Context, e: ^Editor_Draw, vrow: int, l: string,
 	if rv.zv <= rv.av do return
 	xf := draw.current_transform(dc)
 	if e.app.first_text_frame == 0 || draw.recording(dc) != nil || dc.text_marks != nil || xf.a != 1 || xf.d != 1 || xf.b != 0 || xf.c != 0 || xf.e != 0 || xf.f != 0 {
-		draw_row_text(dc, e, dc.fonts, l, rv.av, rv.zv, base, rv.cells_av, at, spans, vx0, vx1)
+		draw_row_text(dc, e, l, rv.av, rv.zv, base, rv.cells_av, e.d.view.tab, at, spans, vx0, vx1)
 		return
 	}
 	app := e.app
 	if app.row_pictures == nil { app.row_pictures = memory.make_slice(Row_Picture, 256, os.heap_allocator()) or_else nil }
 	row := len(app.row_pictures) > 0 ? & app.row_pictures[vrow % len(app.row_pictures)]: nil
 	if row == nil || row.frame == dc.frame_no {
-		draw_row_text(dc, e, dc.fonts, l, rv.av, rv.zv, base, rv.cells_av, at, spans, vx0, vx1)
+		draw_row_text(dc, e, l, rv.av, rv.zv, base, rv.cells_av, e.d.view.tab, at, spans, vx0, vx1)
 		return
 	}
 	row.frame = dc.frame_no
@@ -52,7 +52,7 @@ paint_row_text :: proc(dc: ^draw.Context, e: ^Editor_Draw, vrow: int, l: string,
 	if row.key == key && draw.replay(dc, &row.picture, move, compare = true) != .Stale { return }
 	row.key = key
 	draw.picture_begin(dc, &row.picture)
-	draw_row_text(dc, e, dc.fonts, l, rv.av, rv.zv, base, rv.cells_av, {at.x, 0}, spans, vx0, vx1)
+	draw_row_text(dc, e, l, rv.av, rv.zv, base, rv.cells_av, e.d.view.tab, {at.x, 0}, spans, vx0, vx1)
 	draw.picture_end(dc)
 	draw.replay(dc, &row.picture, move, compare = true)
 }

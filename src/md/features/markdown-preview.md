@@ -42,6 +42,10 @@ The interface thread never parses Markdown and never flattens the document's blo
 Trame's reading column keeps the text centred. Both grips change the same logical width. Save it on release.
 A narrow pane limits the displayed width without changing the saved value. The split controls the editor's share independently.
 
+A full preview fills its document panel. Before its scroll box has a width, use the panel's laid-out width.
+This keeps the first visible column centred and avoids redrawing it at a different position during the reveal.
+The side-by-side preview uses its own scroll box width. Both paths use screen pixels and keep the scrollbar's reserve.
+
 ## Side-by-side layout and scroll sync
 
 Side-by-side mode places the editor on the left and the preview scroll box on the right with a `ui.splitter` between

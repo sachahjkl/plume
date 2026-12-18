@@ -220,7 +220,7 @@ markdown_doc_build :: proc(app: ^App, d: ^Doc) {
 	case .Off:
 		editor_build(app, d)
 	case .Preview:
-		markdown_preview_pane(app, d)
+		markdown_preview_pane(app, d, initial_width = ui.parent_box().size.x)
 	case .Side_By_Side:
 		if d.preview.split <= 0 { d.preview.split = 0.5 }
 		ui.next({width = ui.fill(), height = ui.fill(), axis = .X})
@@ -248,7 +248,7 @@ markdown_open_link :: proc(user: rawptr, url: string) {
 }
 
 @(private = "file")
-markdown_preview_pane :: proc(app: ^App, d: ^Doc) {
+markdown_preview_pane :: proc(app: ^App, d: ^Doc, initial_width: f32 = 0) {
 	p    := &d.preview
 	es   := &app.settings.editor
 	pal  := palette_of(es.scheme, app.theme_shown.light)
@@ -269,10 +269,11 @@ markdown_preview_pane :: proc(app: ^App, d: ^Doc) {
 	}
 	_        = ui.signal(sb)
 	p.scroll = sb.view_off
-	avail   := max(0, sb.size.x - ui.scrollbar_room(sb, .Y))
-	width   := p.drag_width > 0 ?p.drag_width: f32(es.preview_width)
-	column  := ui.reading_column(avail, width, zoom)
-	side    := column.margin
+	pane_width := sb.size.x > 0 ?sb.size.x: initial_width
+	avail      := max(0, pane_width - ui.scrollbar_room(sb, .Y))
+	width      := p.drag_width > 0 ?p.drag_width: f32(es.preview_width)
+	column     := ui.reading_column(avail, width, zoom)
+	side       := column.margin
 	if ui.parent(sb) {
 		ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X})
 		if ui.row(id = fmt.temp("###md_pv_row{}", d.id)) {

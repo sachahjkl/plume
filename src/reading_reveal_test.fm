@@ -5,6 +5,7 @@ fmt :: #import "std:format"
 #import "std:testing"
 #import "trame:render"
 session :: #import "trame:testkit/session"
+#import "trame:ui"
 
 READING_TEST_DOCUMENT :: `# A field guide to the salt marsh
 
@@ -38,6 +39,8 @@ markdown_reading_reveal :: proc(t: ^testing.T) {
 	if capture {
 		session.wait_idle(s)
 		session.save_png(s, "source.png")
+	} else {
+		session.set_dpi(s, 1.25)
 	}
 
 	session.key(s, .V, {.Ctrl, .Shift})
@@ -56,9 +59,19 @@ markdown_reading_reveal :: proc(t: ^testing.T) {
 	testing.expect(t, d.preview.doc != nil, "the rendered document is ready during the reveal")
 
 	if !capture {
+		pane := ui.box_of(s.state, ui.Key(d.preview.scroll_key))
+		body := session.get(s, fmt.temp("md_pv_body{}", d.id))
+		if !testing.expect(t, pane != nil && body != nil, "the first preview frame lays out the reading column") do return
+		margin := body.rect.min.x - pane.rect.min.x
+		wanted := (pane.size.x - 680 * 1.25) * 0.5
+		testing.expect(t, margin > 0 && abs(margin - wanted) <= 1 + ui.scrollbar_room(pane, .Y) * 0.5,
+			"the first preview frame centres the scaled column")
+
 		// Simulate the first driver draw taking longer than the entire animation.
 		s.clock += READING_REVEAL_MS + 50
 		session.frames(s, 1)
+		testing.expect(t, abs(body.rect.min.x - pane.rect.min.x - margin) <= 1,
+			"the column stays in place on the next frame")
 		testing.expect(t, reveal.playing && !reveal.finished, "a late first frame still shows the dissolve")
 	}
 

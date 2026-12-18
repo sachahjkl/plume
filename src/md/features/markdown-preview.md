@@ -7,6 +7,11 @@ viewed rendered with `trame:markdown`, either in place of the editor (Ctrl+Shift
 The full preview takes keyboard focus when it replaces the editor. Zoom keys then reach the shared zoom zone.
 In split mode, keep focus on the editable text.
 
+Full preview is a reading surface. Give the document title more weight through size,
+and keep section headings distinct from body text. In a split, retain the compact
+scale so the source and preview fit together. Use the chosen prose face and editor
+zoom in both modes. Keep the source, code and table sizes independent of prose.
+
 When the main pane switches from source to full preview, Materialize reveals the rendered page
 from the top of the reading column. Capture only the outgoing editor pane. Leave tabs, menus and
 other panes live. Keep the source in place until the first parse and capture are ready, with a

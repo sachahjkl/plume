@@ -286,6 +286,10 @@ markdown_preview_pane :: proc(app: ^App, d: ^Doc, initial_width: f32 = 0) {
 					if ui.tags("weak") { ui.label(tr("The file is too large to preview.")) }
 				} else if p.doc != nil {
 					opts := markdown.View_Options {.mono, line_ratio = 1.6, user = app, link = markdown_open_link}
+					if p.mode == .Preview {
+						opts.prose_scale = 1.08
+						opts.heading_scale = {1.85, 1.4, 1.15, 1, 1, 1}
+					}
 					_, _  = markdown.viewport(p.doc, fmt.temp("mdp{}", d.id), sb, opts, size = prose_size)
 				} else {
 					if ui.tags("weak") { ui.label(tr("Rendering preview…")) }

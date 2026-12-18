@@ -5,6 +5,7 @@
 #import "std:os"
 #import "trame:draw"
 #import "trame:host"
+#import "trame:platform"
 #import "trame:render"
 #import "trame:transition"
 #import "trame:ui"
@@ -207,7 +208,15 @@ reading_reveal_paint :: proc(h: ^host.Host, dc: ^draw.Context, _: draw.Vec2) {
 			reveal.shader_prepared = transition.prepare_live(dc, reveal.shader, bounds, &reveal.surface, origin, .Materialize)
 		}
 	}
-	ui.wake_within(&h.state, reveal.finished ?1: 8)
+	ui.wake_within(&h.state, reading_reveal_wake_ms(h.win.display, reveal.finished))
+}
+
+reading_reveal_wake_ms :: proc(display: platform.Display_Info, finished: bool) -> int {
+	if finished do return 1
+	if (display.source != .Mode && display.source != .Display_Config) || !(display.hz > 60) do return 8
+	// Keep the tested 4 ms delay at 120 Hz, including fractional modes below 120.
+	limit := display.hz >= 119 ?4: 8
+	return clamp(int(math.ceiling(500 / display.hz)), 1, limit)
 }
 
 reading_reveal_reset :: proc(app: ^App) {

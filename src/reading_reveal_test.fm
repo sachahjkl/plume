@@ -3,6 +3,7 @@
 fmt :: #import "std:format"
 #import "std:os"
 #import "std:testing"
+#import "trame:platform"
 #import "trame:render"
 session :: #import "trame:testkit/session"
 #import "trame:ui"
@@ -85,6 +86,31 @@ markdown_reading_reveal :: proc(t: ^testing.T) {
 	testing.expect(t, reveal.document == 0 && app.main.composite == nil && reveal.allocation == nil, "the reveal releases the capture and stops drawing")
 	testing.expect(t, reveal.shader_prepared, "the next opening can reuse the prepared shader")
 	if capture { session.save_png(s, "reading.png") }
+}
+
+@(test)
+markdown_reading_reveal_wake_matches_the_monitor :: proc(t: ^testing.T) {
+	cases := []struct { display: platform.Display_Info, delay: int } {
+		{{}, 8},
+		{{hz = 144, source = .Default}, 8},
+		{{hz = 144, source = .Dwm}, 8},
+		{{hz = 59.94, source = .Mode}, 8},
+		{{hz = 60, max_hz = 144, source = .Display_Config}, 8},
+		{{hz = 61, source = .Mode}, 8},
+		{{hz = 75, source = .Mode}, 7},
+		{{hz = 90, source = .Mode}, 6},
+		{{hz = 118.99, source = .Mode}, 5},
+		{{hz = 119.88, source = .Display_Config}, 4},
+		{{hz = 120, source = .Mode}, 4},
+		{{hz = 144, source = .Mode}, 4},
+		{{hz = 180, source = .Mode}, 3},
+		{{hz = 360, source = .Mode}, 2},
+	}
+
+	for row in cases {
+		testing.expect_value(t, reading_reveal_wake_ms(row.display, false), row.delay)
+		testing.expect_value(t, reading_reveal_wake_ms(row.display, true), 1)
+	}
 }
 
 @(test)

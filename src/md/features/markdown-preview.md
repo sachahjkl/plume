@@ -29,6 +29,14 @@ Limit each elapsed interval to the host’s maximum frame delta. A driver can sp
 on the first window draw. Wall time alone skips the visible middle of the effect. Do not disable
 depth for the first preview: the next preview then pays the same cost.
 
+The wake requested by the Materialize draw gives the loop another chance before the next refresh.
+Read the current monitor mode from the window's display cache, which the pacer already fills.
+Do not query the display in the draw or use the pacer's target rate as the monitor rate.
+Use half the monitor period, rounded up and capped at 8 ms. From 119 Hz, cap it at 4 ms to
+cover both tested modes (120 and 144 Hz), including fractional 120 Hz modes.
+Keep 8 ms when the monitor rate is unknown or at most 60 Hz. A desktop-wide rate does not identify this monitor.
+The timer does not release a pending frame callback or bypass a pacer slot. Keep 1 ms for the final repaint.
+
 ## Off the interface thread
 
 The interface thread never parses Markdown and never flattens the document's blocks:

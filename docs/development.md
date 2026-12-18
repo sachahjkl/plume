@@ -72,6 +72,7 @@ Run `FORMULA_TEST_FILTER=lpf_long_signature ./build/plumetool test lpf_long_sign
 Run `FORMULA_TEST_FILTER=markdown_reading_reveal ./build/plumetool test markdown_reading_reveal` for the headless checks.
 They verify that the snapshot frame prepares the window shader, that later previews can reuse it, and that disabled
 animations skip preparation. Trame's `transition_surfaces` suite checks the pixels of the snapshot and first effect.
+The wake test checks the delay from cached monitor modes, including 8 ms at 60 Hz and 4 ms at 120 and 144 Hz.
 
 Run `PLUME_READING_CAPTURE=1 FORMULA_TEST_FILTER=markdown_reading_reveal ./build/plumetool test markdown_reading_reveal`.
 The headless test opens its own Markdown file and presses Ctrl+Shift+V.

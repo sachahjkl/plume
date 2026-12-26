@@ -46,13 +46,13 @@ Keep the caret in view as the grid changes. Reduce scroll margins to the space l
 If a row exceeds the viewport height, center it vertically.
 
 The grid is monospace: a place in a line and a point on the screen convert by counting cells (`text.cells_at`,
-`col_at_cells`). A tab goes to its stop; a wide character takes two cells. Paper Mono uses its strict grid feature set
-(`PAPER_MONO_GRID_FEATURES`, with duospace `ss02` and narrow space `ss03` off) so every printable ASCII glyph advances
-by one cell and stays aligned with syntax spans, selections, and the caret. The text is drawn in runs of ASCII of one
-colour at their exact unrounded logical cell x (`origin.x + pad + (cells - base) * cell`) so `draw.text` places adjacent
-spans on the same physical subpixel grid with no per-span rounding jitter on fractional DPI scales; a character outside
-ASCII is drawn alone at its cell, so the face's advances never move the grid. A run left or right of the view is not
-drawn.
+`col_at_cells`). A tab goes to its stop. A wide character takes two cells.
+Trame's embedded Rysana Mono Variable gives every printable ASCII glyph one cell by default.
+If the user selects Paper Mono, disable duospace (`ss02`) and narrow space (`ss03`) to keep the same alignment.
+Draw each ASCII run of one colour at its exact logical cell x (`origin.x + pad + (cells - base) * cell`).
+The shared physical subpixel grid keeps adjacent spans aligned at fractional DPI.
+Draw each non-ASCII character at its own cell so its advance cannot move the grid.
+Skip runs outside the view.
 
 When the font settings change, a worker prepares the grid face and its cell advance together.
 Keep the current grid until the new one arrives, so delayed measurement cannot move the caret.

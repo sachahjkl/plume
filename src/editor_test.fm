@@ -1127,7 +1127,7 @@ document_pickers_are_strictly_scoped :: proc(t: ^testing.T) {
 }
 
 // Syntax-highlighted runs across columns and fractional DPI scales land on the exact cell grid with zero per-span
-// rounding jitter and strict 1-cell advances (Paper Mono duospace ss02 / narrow space ss03 stay off in the editor).
+// rounding jitter and strict one-cell advances in the default editor font.
 @(test)
 syntax_spans_align_to_exact_cell_grid_at_fractional_dpi :: proc(t: ^testing.T) {
 	body := strings.concatenate([]string {
@@ -1159,8 +1159,8 @@ syntax_spans_align_to_exact_cell_grid_at_fractional_dpi :: proc(t: ^testing.T) {
 		sb := session.get(s, "text100")
 		line_start_x := sb.rect.min.x - sb.view_off.x + v.pad
 
-		// Verify editor_mono_face keeps strict 1-cell advances for spaces and wide letters (m, w).
-		mono := editor_mono_face(&app.shared.fonts, &app.main.state, app.shared.font)
+		mono := app.editor_mono.face
+		testing.expect_value(t, font.family_of(&app.shared.fonts, mono), "Rysana Mono Variable")
 		size := math.round(app.settings.editor.font_size * sc) / sc
 
 		for sample in ([]string { " ", "m", "w", "    foo.", "self.window." }) {
@@ -1209,7 +1209,7 @@ syntax_spans_align_to_exact_cell_grid_at_fractional_dpi :: proc(t: ^testing.T) {
 		}
 	}
 
-	// Even when user-configured mono_features enables ss02/ss03, the editor keeps strict 1-cell advances.
+	// Paper Mono features stored in preferences must not shift the default font's grid.
 	custom_features :: "cv01,zero,ss01,ss02,ss03"
 	ui.use_text_features(&app.main.state, .Mono, custom_features)
 	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {

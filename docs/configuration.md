@@ -5,7 +5,8 @@ The settings are in the window (Ctrl+,), a page per subject, searched. They are 
 `--pref name=value` sets one for a single run. The settings of every program of the suite (the look, the text, the
 scrolling and its glide, the input, the delays, the rendering, the keys, the updates, the messages) are the toolkit's
 ([trame docs/settings.md](https://github.com/sachahjkl/trame/blob/master/docs/settings.md)); the
-monospace font of the editor is the toolkit's `appearance.text.mono_font`.
+monospace font of the editor is Rysana Mono Variable by default. Choose another font with
+`appearance.text.mono_font`.
 Markdown prose uses `appearance.text.prose_font`, which defaults to Times New Roman. Plume's own:
 
 | Name | Default | What it does |

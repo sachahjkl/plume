@@ -111,7 +111,7 @@ Use the normal control height for hover actions. Keep F12 beside the definition 
 A pointer hover belongs to one visit to a word. Leaving it resets the dwell timer and permits a new request at the same position.
 
 - **Diagnostics:** LPF diagnostics map into `Doc.hints` with `recipe = "LPF"` so they reuse Plume's existing wavy underlines, margin dots, inline messages, and tooltips without clobbering recipe-run hints.
-- **Rich hover card:** hovering a word (or running `Show_Hover`) opens an interactive `ui.popover` with symbol kind, syntax-highlighted signature in `Paper Mono`, full multi-line doc comments, and clickable **Go to definition** and **Copy signature** buttons.
+- **Rich hover card:** hovering a word (or running `Show_Hover`) opens an interactive `ui.popover` with symbol kind, a syntax-highlighted signature in the selected monospace font, full multi-line doc comments, and clickable **Go to definition** and **Copy signature** buttons.
 - **Completions:** typing an identifier of 2+ characters (or `Ctrl+Space`) opens a caret-anchored `ui.popover` navigated by `Up`/`Down`/`Tab`/`Return`/`Escape` or pointer click.
 - **Go to definition:** `F12`, `Ctrl+Click`, or clicking **Go to definition** inside the hover card jumps directly to the declaration.
 - **Debug panel (`LPF`):** `PANEL_LPF` in the debug window (`Ctrl+Alt+Shift+D`, or clicking the status bar LPF badge) shows live provider state, PID, restarts, `memfd` size, `Ring_A`/`Ring_B` cursor bars, microsecond latency plots, wire log, and a **Kill provider (SIGKILL)** button for live resilience testing.

@@ -52,8 +52,9 @@ plume_usage :: proc() -> string {
 	return INTEGRATED_INSTALL ?USAGE + INSTALL_USAGE: USAGE
 }
 
-run :: proc(given: []string) -> cli.Exit {
-	cmd, args_arr := setup.command_of(given)
+run :: proc(raw: []string) -> cli.Exit {
+	arguments, literal_paths := cli.launch_documents(raw)
+	cmd, args_arr := setup.command_of(arguments)
 	#if INTEGRATED_INSTALL {
 		if setup.command_alone(cmd) { return setup.command_run(cmd, setup_options(), process.console_write) }
 		setup_asked := cmd == .Setup
@@ -102,6 +103,8 @@ run :: proc(given: []string) -> cli.Exit {
 		_         = collections.append(&paths, r)
 	}
 
+	for path in literal_paths { _ = collections.append(&paths, parse_place(path, literal = true)) }
+
 	path_slice := collections.to_slice(&paths)
 	pref_slice := collections.to_slice(&prefs)
 	if probe == "--probe-start" { return probe_start(path_slice, pref_slice) }
@@ -149,10 +152,10 @@ run :: proc(given: []string) -> cli.Exit {
 
 // Take an existing path whole before trying a caret suffix. Resolve the name here because the receiving instance
 // can run in another directory.
-parse_place :: proc(a: string) -> Open_Request {
+parse_place :: proc(a: string, literal: bool = false) -> Open_Request {
 	r    := Open_Request {path = a}
 	kind := open_path_kind(a)
-	if kind == .Absent {
+	if kind == .Absent && !literal {
 		rest := a
 		nums: [2]int
 		count := 0

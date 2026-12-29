@@ -8,7 +8,7 @@ fmt :: #import "std:format"
 #import "std:strings"
 time :: #import "std:temporal"
 #import "std:testing"
-#import "trame:platform"
+thread :: #import "std:threads"
 #import "trame:testkit"
 session :: #import "trame:testkit/session"
 text :: #import "text"
@@ -21,7 +21,7 @@ step_until :: proc(app: ^App, done: proc(app: ^App) -> bool) -> bool {
 	for !done(app) {
 		if time.monotonic_since(start_tick) > 10 * time.Second do return false
 		app_step(app)
-		platform.precise_sleep(time.Millisecond)
+		thread.yield()
 	}
 
 	return true
@@ -65,9 +65,10 @@ folder_open_restores_unsaved_tabs :: proc(t: ^testing.T) {
 
 @(test)
 finder_batch_waits_for_cold_session_restore :: proc(t: ^testing.T) {
-	dir  := testkit.temp_folder(t, "plume-finder-session")
-	kept := write_file(t, "kept.txt", transmute([]u8) string("kept\n"))
-	file := write_file(t, "finder.txt", transmute([]u8) string("incoming\n"))
+	dir   := testkit.temp_folder(t, "plume-finder-session")
+	kept  := write_file(t, "kept.txt", transmute([]u8) string("kept\n"))
+	file  := write_file(t, "finder.txt", transmute([]u8) string("incoming\n"))
+	later := write_file(t, "later.txt", transmute([]u8) string("later batch\n"))
 	draft :: "unsaved draft"
 	edit :: "unsaved edit "
 	{
@@ -82,12 +83,20 @@ finder_batch_waits_for_cold_session_restore :: proc(t: ^testing.T) {
 	if !testing.expect(t, app != nil, "the test window opens") do return
 	defer app_close(app)
 	testing.expect(t, app.session.reading, "the session is still restoring when Finder delivers a path")
-	app_open_documents(&app.main, {file, kept})
-	testing.expect(t, app.docs.count == 0 && app.open_batches.count == 1, "the path waits for the restored tabs")
+	first\ _paths := [file]
+	last\  _paths := [later, kept]
+	app_open_batch(&app.main, test_finder_batch(t, app, first_paths))
+	app_open_batch(&app.main, test_finder_batch(t, app, last_paths))
+	open_batches_follow(app)
+	queue := &app.open_batches
+	if !testing.expect(t, app.docs.count == 0 && queue.head != nil && queue.head.next != nil && queue.head.next == queue.tail,
+		"both batches wait for the restored tabs") do return
+	testing.expect_value(t, queue.head.state, Open_Batch_State.Needs_Check)
 	if !testing.expect(t, step_until(app, proc(app: ^App) -> bool {
-				return app.open_batches.count == 0 && app.docs.count == 3 &&
-				app.docs.data[0].state == .Ready && app.docs.data[1].state == .Ready && app.docs.data[2].state == .Ready
-			}), "the session and the incoming document are ready") do return
+				return app.open_batches.head == nil && app.docs.count == 4 &&
+				app.docs.data[0].state == .Ready && app.docs.data[1].state == .Ready &&
+				app.docs.data[2].state == .Ready && app.docs.data[3].state == .Ready
+			}), "the session and both Finder batches are ready") do return
 	restored, untitled, opened := app.docs.data[0], app.docs.data[1], app.docs.data[2]
 	testing.expect(t, current_doc(app) == restored && doc_edited(restored), "reuse the restored tab with unsaved edits")
 	testing.expect_value(t, restored.path, path_clean(kept))
@@ -95,6 +104,7 @@ finder_batch_waits_for_cold_session_restore :: proc(t: ^testing.T) {
 	testing.expect(t, untitled.path == "" && doc_edited(untitled), "restore the untitled draft")
 	testing.expect_value(t, whole(untitled), draft)
 	testing.expect_value(t, opened.path, path_clean(file))
+	testing.expect_value(t, app.docs.data[3].path, path_clean(later))
 }
 
 @(test)

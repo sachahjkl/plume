@@ -127,14 +127,15 @@ App :: struct {
 
 	// the documents and the panels
 	docs:         collections.Array(^Doc),
-	open_batches: collections.Array(^Open_Batch),
-	closed:       collections.Array(Open_Request), // the files of the tabs closed, the last at the end (Ctrl+Shift+T; paths owned)
-	navigation:   Navigation,
-	docs_gone:    collections.Array(^Doc), // removed this frame, freed at the next step: the frame's draw still reads them
-	next_id:      u32,
-	current:      u32, // the document the keys and the find act on (0: none)
-	dock:         ui.Dock,
-	tab_out:      ui.Tab_Out,
+	open_batches: Open_Queue,
+	instance_link: ^ui.Task_Box,
+	closed:        collections.Array(Open_Request), // the files of the tabs closed, the last at the end (Ctrl+Shift+T; paths owned)
+	navigation:    Navigation,
+	docs_gone:     collections.Array(^Doc), // removed this frame, freed at the next step: the frame's draw still reads them
+	next_id:       u32,
+	current:       u32, // the document the keys and the find act on (0: none)
+	dock:    ui.Dock,
+	tab_out: ui.Tab_Out,
 	document_windows: collections.Array(^Document_Window),
 	folder:     string, // the folder of the tree and of find in files (owned; "": none)
 	files:      ui.File_Tree, // the folder's files
@@ -280,10 +281,9 @@ app_open_host :: proc(startup: App_Startup) -> ^App {
 	c    := context
 	c.allocator = heap
 	push_context c {
-		app.next_id      = DOC_FIRST_ID
-		app.opened       = collections.array_make(string, 0, heap)
-		app.docs         = collections.array_make(^Doc, 0, heap)
-		app.open_batches = collections.array_make(^Open_Batch, 0, heap)
+		app.next_id = DOC_FIRST_ID
+		app.opened  = collections.array_make(string, 0, heap)
+		app.docs    = collections.array_make(^Doc, 0, heap)
 		app.document_windows = collections.array_make(^Document_Window, 0, heap)
 		app.closed    = collections.array_make(Open_Request, 0, heap)
 		app.docs_gone = collections.array_make(^Doc, 0, heap)
@@ -355,17 +355,17 @@ app_open_host :: proc(startup: App_Startup) -> ^App {
 		ui.set_logo(&h.state, {ICON_PNGS[0].png, ICON_PNGS[1].png, ICON_PNGS[2].png, ICON_PNGS[3].png, ICON_PNGS[4].png})
 		h.params = app_params
 		h.input  = app_input
+		app.instance_link = ui.task_link(&h.state)
 		#if target.OS == .Darwin {
-			h.open_documents = app_open_documents
+			h.open_batch = app_open_batch
 			if o.headless { app_title_follow(app) }
 		}
 		h.close_asked = proc(h: ^host.Host) { quit_asked((^App)(h.user)) }
 		licence_init(app)
 		app.changelog.english = CHANGELOG
+		app_drop_target(h.win)
 		if !o.headless {
 			ui.file_dialog_memory(&h.state, state_path("file_dialogs.txt"))
-			platform.drop_target_enable(h.win, true)
-			#if target.OS == .Darwin { platform.drop_target_effects(h.win, { .Copy }) }
 			app.devtools   = devtools.start_from_env(h.win, APP_NAME)
 			h.before_input = proc(h: ^host.Host) { app := (^App)(h.user); devtools.service(app.devtools, &h.state, &app.shared.r) }
 			prefs_page.placement_restore(&app.placement, &app.prefs, h.win)
@@ -419,15 +419,14 @@ app_step :: proc(app: ^App) {
 		if app.reading_reveal.document != 0 { reading_reveal_follow(app) }
 		host.host_frame(&app.main)
 		#if target.OS == .Darwin {
-			// A detached view can become Finder's target before its host has the callback.
+			// A new view can become Finder's target before its first app step.
 			for h := app.shared.hosts; h != nil; h = h.next {
-				if h.open_documents != nil do continue
-				h.open_documents = app_open_documents
-
-				for {
-					paths := platform.take_open_documents(h.win, context.temp_allocator)
-					if len(paths) == 0 do break
-					app_open_documents(h, paths)
+				if h == &app.main do continue
+				if h.open_batch == nil { h.open_batch = app_open_batch }
+				if platform.open_batch_pending(h.win) {
+					// The main host can skip its views while minimized. Wake it to run their frames.
+					platform.wake(h.win)
+					platform.wake(app.main.win)
 				}
 			}
 		}
@@ -486,6 +485,7 @@ app_close :: proc(app: ^App) {
 	c    := context
 	c.allocator = heap
 	push_context c {
+		open_batches_cancel(app)
 		if !app.headless && app.main.win != nil { prefs_page.placement_keep(&app.placement, &app.prefs, app.main.win) }
 		session_write_now(app)
 		lpf_action_transaction_cancel(app)
@@ -544,9 +544,8 @@ app_free :: proc(app: ^App) {
 	collections.map_destroy(&app.lpf_action_disk_versions)
 	collections.destroy(&app.document_windows)
 
-	for b in collections.to_slice(&app.open_batches) { open_batch_free(b) }
-
-	collections.destroy(&app.open_batches)
+	open_batches_destroy(&app.open_batches)
+	ui.task_link_release(app.instance_link)
 
 	for r in collections.to_slice(&app.closed) { memory.free(r.path, heap) }
 
@@ -890,6 +889,16 @@ focus_editor :: proc(app: ^App) {
 ////////////////////////////////
 // Files dropped
 
+app_drop_target :: proc(window: ^platform.Window) {
+	// Linux and Windows keep this allocator for offers that a worker can read after the window closes.
+	ctx := context
+	ctx.allocator = os.heap_allocator()
+	push_context ctx { platform.drop_target_enable(window, true) }
+	#if target.OS == .Darwin {
+		if !platform.is_offscreen(window) { platform.drop_target_effects(window, { .Copy }) }
+	}
+}
+
 @(private = "file")
 app_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
 	app  := (^App)(h.user)
@@ -906,18 +915,17 @@ app_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
 					continue
 				}
 			}
-		case .Drop_Enter, .Drop_Over, .Drop_Leave, .Drop:
-			d := platform.drop_data(h.win)
-			effect: Maybe(platform.Drop_Effect) = .Copy
-			if e.kind == .Drop {
-				if d != nil && d.files.count > 0 {
-					open_drop(app, collections.to_slice(&d.files), h.win != app.main.win)
-				} else {
-					effect = nil
-				}
-			}
-			platform.drop_set_effect(h.win, effect)
-			if e.kind == .Drop || e.kind == .Drop_Leave { platform.drop_data_release(h.win) }
+		case .Drop_Enter, .Drop_Over:
+			if e.drop_offer == 0 do continue
+			effect: Maybe(platform.Drop_Effect)
+			if .Copy in e.drop_allowed && platform.drop_has_files(h.win, e.drop_offer) { effect = .Copy }
+			platform.drop_set_effect(h.win, effect, e.drop_offer)
+			continue
+		case .Drop:
+			open_drop(app, h.win, e.drop_offer)
+			continue
+		case .Drop_Leave:
+			if e.drop_offer != 0 { platform.drop_data_release(h.win, e.drop_offer) }
 			continue
 		case .Activate:
 			if !h.win.active && app.settings.autosave == .Focus { autosave_all(app) }

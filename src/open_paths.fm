@@ -1,9 +1,9 @@
 #module plume
 
+#import "base:intrinsics"
 #import "std:collections"
 #import "std:memory"
 #import "std:os"
-#import "std:strings"
 fsx :: #import "trame:fsx"
 #import "trame:host"
 #import "trame:platform"
@@ -28,112 +28,147 @@ open_batch_files :: proc(app: ^App, paths: []Open_Request) -> (folder: string) {
 	return
 }
 
-@(private = "file")
-open_batch_apply :: proc(app: ^App, paths: []Open_Request, raise_main: bool) {
-	if folder := open_batch_files(app, paths); folder != "" { folder_set(app, folder, explicit = true) }
-	if raise_main && !app.headless { platform.raise_window(app.main.win) }
-	host.host_settle(&app.main)
-}
-
 Open_Batch_State :: enum u8 { Ready, Needs_Check, Checking }
 
 OPEN_BATCH_RETRY_MS :: 4 // Match the document load retry on the same I/O queue.
+OPEN_REQUESTS_PER_STEP :: 4 // Leave a frame between groups of tab and file load requests.
+
+Open_Queue :: struct {
+	head, tail: ^Open_Batch,
+	stopping:   bool, // Atomic. The I/O worker can stop between paths when the app closes.
+}
 
 Open_Batch :: struct {
 	app:        ^App,
-	paths:      []Open_Request,
+	next:       ^Open_Batch,
+	finder:     platform.Open_Batch,
+	drop:       platform.Drop_Batch,
+	message:    string,
+	requests:   collections.Array(Open_Request),
+	folder:     string, // A view into the instance message, or the cleaned last Finder or drop folder.
+	applied:    int,
 	state:      Open_Batch_State,
 	raise_main: bool,
 }
 
-open_drop :: proc(app: ^App, paths: []string, raise_main: bool) {
-	open_unclassified(app, paths, raise_main)
+app_open_batch :: proc(h: ^host.Host, batch: platform.Open_Batch) {
+	app   := (^App)(h.user)
+	owned := batch
+	if app.quit || len(owned.paths) == 0 { platform.open_batch_destroy(&owned); return }
+	request := memory.new(Open_Batch, os.heap_allocator()) or { platform.open_batch_destroy(&owned); return }
+	request^ = {.app, finder = owned, state = .Needs_Check, raise_main = h != &app.main}
+	open_queue_append(app, request)
+	if h == &app.main && !app.headless && platform.is_minimized(h.win) { platform.raise_window(h.win) }
 }
 
-app_open_documents :: proc(h: ^host.Host, paths: []string) {
-	app := (^App)(h.user)
-	open_unclassified(app, paths, h != &app.main)
+open_drop :: proc(app: ^App, window: ^platform.Window, offer: u64) {
+	batch := platform.drop_data_take(window, offer)
+	if app.quit || batch.data.files.count == 0 { platform.drop_batch_destroy(&batch); return }
+	request := memory.new(Open_Batch, os.heap_allocator()) or { platform.drop_batch_destroy(&batch); return }
+	request^ = {.app, drop = batch, state = .Needs_Check, raise_main = window != app.main.win}
+	open_queue_append(app, request)
 }
 
-@(private = "file")
-open_unclassified :: proc(app: ^App, paths: []string, raise_main: bool) {
-	requests, _ := memory.make_slice(Open_Request, len(paths), context.temp_allocator)
-
-	for path, i in paths { requests[i] = { .path } }
-
-	open_external(app, requests, classify = true, raise_main = raise_main)
+open_queue_append :: proc(app: ^App, batch: ^Open_Batch) {
+	queue := &app.open_batches
+	if queue.tail != nil { queue.tail.next = batch } else { queue.head = batch }
+	queue.tail = batch
 }
 
-// An earlier restore or batch can still be in flight. Keep a copy that outlives the source message or window.
-open_external :: proc(app: ^App, paths: []Open_Request, classify := false, raise_main := false) {
-	if len(paths) == 0 do return
-	if !classify && !app.session.reading && app.open_batches.count == 0 {
-		open_batch_apply(app, paths, raise_main)
-		return
+open_batches_cancel :: proc(app: ^App) {
+	intrinsics.atomic_store(&app.open_batches.stopping, true)
+	platform.wait_deadline_clear(&app.open_batches)
+}
+
+// Invoke after the I/O pool joins. Only its workers can still hold a queue entry.
+open_batches_destroy :: proc(queue: ^Open_Queue) {
+	for batch := queue.head; batch != nil; {
+		next := batch.next
+		open_batch_free(batch)
+		batch = next
 	}
-	heap     := os.heap_allocator()
-	b, _     := memory.new(Open_Batch, heap)
-	owned, _ := memory.make_slice(Open_Request, len(paths), heap)
-	copy(owned, paths)
 
-	for &r in owned { r.path, _ = strings.clone(r.path, heap) }
-
-	b^ = {.app, paths = owned, state = classify ? .Needs_Check: .Ready, .raise_main}
-	_  = collections.append(&app.open_batches, b)
+	queue^ = {}
 }
 
-open_batch_free :: proc(b: ^Open_Batch) {
+open_batch_free :: proc(batch: ^Open_Batch) {
 	heap := os.heap_allocator()
-
-	for r in b.paths { memory.free(r.path, heap) }
-
-	memory.free(b.paths, heap)
-	memory.free(b, heap)
+	collections.destroy(&batch.requests)
+	if batch.message == "" { memory.free(batch.folder, heap) }
+	memory.free(batch.message, heap)
+	platform.open_batch_destroy(&batch.finder)
+	platform.drop_batch_destroy(&batch.drop)
+	memory.free(batch, heap)
 }
 
 open_batches_follow :: proc(app: ^App) {
-	if app.session.reading do return
-
-	for app.open_batches.count > 0 {
-		b := app.open_batches.data[0]
-		switch b.state {
-		case .Ready:
-			collections.ordered_remove(&app.open_batches, 0)
-			open_batch_apply(app, b.paths, b.raise_main)
-			open_batch_free(b)
-		case .Checking:
-			return
-		case .Needs_Check:
-			if tasks.submit(&app.io, open_batch_classify, b, { urgent = true }) {
-				b.state = .Checking
-			} else {
-				// A detached window can be the only one visible. The host wait ignores hidden windows.
-				for h := app.shared.hosts; h != nil; h = h.next { ui.wake_within(&h.state, OPEN_BATCH_RETRY_MS) }
-			}
-			return
+	queue := &app.open_batches
+	batch := queue.head
+	if batch == nil || app.session.reading || intrinsics.atomic_load(&queue.stopping) do return
+	switch batch.state {
+	case .Checking: return
+	case .Needs_Check:
+		if tasks.submit(&app.io, open_batch_classify, batch, { urgent = true }) {
+			platform.wait_deadline_clear(queue)
+			batch.state = .Checking
+		} else {
+			// A minimized main window does not tick UI timers.
+			platform.wait_deadline_set(OPEN_BATCH_RETRY_MS, proc(user: rawptr) {
+					queue := (^Open_Queue)(user)
+					platform.wake(queue.head.app.main.win)
+				}, queue)
 		}
+		return
+	case .Ready:
 	}
+
+	requests := collections.to_slice(&batch.requests)
+	end      := min(batch.applied + OPEN_REQUESTS_PER_STEP, len(requests))
+
+	for request in requests[batch.applied:end] { open_request(app, request) }
+
+	used         := end - batch.applied
+	batch.applied = end
+	if end == len(requests) && (batch.folder == "" || used < OPEN_REQUESTS_PER_STEP) {
+		if batch.folder != "" { folder_set(app, batch.folder, explicit = true) }
+		if batch.raise_main && !app.headless { platform.raise_window(app.main.win) }
+		queue.head = batch.next
+		if queue.head == nil { queue.tail = nil }
+		open_batch_free(batch)
+	}
+	host.host_settle(&app.main)
+	if queue.head != nil && platform.is_window_occluded(app.main.win) { platform.wake(app.main.win) }
 }
 
 @(private = "file")
 open_batch_classify :: proc(data: rawptr) {
-	b    := (^Open_Batch)(data)
-	heap := os.heap_allocator()
+	batch := (^Open_Batch)(data)
+	app   := batch.app
+	if intrinsics.atomic_load(&app.open_batches.stopping) do return
+	heap  := os.heap_allocator()
+	paths := batch.finder.paths
+	if len(paths) == 0 { paths = collections.to_slice(&batch.drop.data.files) }
+	batch.requests = collections.array_make(Open_Request, len(paths), heap)
+	folder        := ""
 
-	for &r in b.paths {
-		r.directory = open_path_kind(r.path) == .Directory
-		if !r.directory do continue
-		clean := path_clean(r.path, heap)
-		memory.free(r.path, heap)
-		r.path = clean
+	for path in paths {
+		if intrinsics.atomic_load(&app.open_batches.stopping) do return
+		if open_path_kind(path) == .Directory {
+			folder = path
+		} else if collections.append(&batch.requests, Open_Request { .path }) != nil {
+			collections.clear(&batch.requests)
+			folder = ""
+			break
+		}
 	}
 
-	// The queue owns this batch until the answer arrives or the app joins the worker at shutdown.
-	ui.post(&b.app.main.state, open_batch_classified, b)
+	if folder != "" { batch.folder = path_clean(folder, heap) }
+	// If the post is refused, shutdown joins this worker before destroying the entry.
+	if !intrinsics.atomic_load(&app.open_batches.stopping) { ui.post(&app.main.state, open_batch_classified, batch) }
 }
 
 @(private = "file")
 open_batch_classified :: proc(data: rawptr, _: u64) {
-	b      := (^Open_Batch)(data)
-	b.state = .Ready
+	batch      := (^Open_Batch)(data)
+	batch.state = .Ready
 }

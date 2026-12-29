@@ -152,9 +152,10 @@ app_message_make :: proc(token: string, paths: []Open_Request, setup_asked: bool
 	return strings.to_string(&b)
 }
 
-app_message_read :: proc(text: string, allocator: Allocator = context.temp_allocator) -> (token: string, paths: []Open_Request, setup_asked: bool) {
-	out      := collections.array_make(Open_Request, 0, allocator)
-	lines, _ := strings.split_lines(text, context.temp_allocator)
+@(private = "file")
+app_message_read :: proc(batch: ^Open_Batch) -> (token: string, setup_asked: bool) {
+	batch.requests = collections.array_make(Open_Request, 0, os.heap_allocator())
+	lines, _      := strings.split_lines(batch.message, context.temp_allocator)
 
 	for line in lines {
 		switch {
@@ -168,11 +169,11 @@ app_message_read :: proc(text: string, allocator: Allocator = context.temp_alloc
 				r.col, _    = strconv.parse_int(parts[2])
 				r.directory = parts[3] == "1"
 			}
-			_ = collections.append(&out, r)
+			if r.directory { batch.folder = r.path } else { _ = collections.append(&batch.requests, r) }
 		}
 	}
 
-	return token, collections.to_slice(&out), setup_asked
+	return
 }
 
 // A second start's paths, or the toolkit's messages (--status, --quit), on the instance's thread: what acts is handed
@@ -185,39 +186,46 @@ app_message :: proc(user: rawptr, message: []byte) {
 		ui.post(&app.main.state, proc(data: rawptr, _: u64) { quit_asked((^App)(data)) }, app)
 		return
 	}
-	heap := os.heap_allocator()
-	m, _ := memory.new(App_Message, heap)
-	t, _ := strings.clone(string(message), heap)
-	m^    = {.app, text = t}
-	if !ui.post(&app.main.state, app_message_open, m) { app_message_free(m) }
+	heap         := os.heap_allocator()
+	batch        := memory.new(Open_Batch, heap) or { return }
+	batch.app     = app
+	batch.message = strings.clone(string(message), heap) or { open_batch_free(batch); return }
+	request      := memory.new(App_Message, heap) or { open_batch_free(batch); return }
+	token, setup_asked := app_message_read(batch)
+	request^ = {.batch, .token, .setup_asked}
+	ui.task_link_post(app.instance_link, app_message_open, request, app_message_lost)
 }
 
 @(private = "file")
 App_Message :: struct {
-	app:  ^App,
-	text: string,
+	batch:       ^Open_Batch,
+	token:       string,
+	setup_asked: bool,
 }
 
 @(private = "file")
-app_message_free :: proc(m: ^App_Message) {
-	heap := os.heap_allocator()
-	memory.free(m.text, heap)
-	memory.free(m, heap)
+app_message_lost :: proc(data: rawptr) {
+	request := (^App_Message)(data)
+	open_batch_free(request.batch)
+	memory.free(request, os.heap_allocator())
 }
 
 // Receive the paths of a second start and bring the window to the front.
 @(private = "file")
 app_message_open :: proc(data: rawptr, _: u64) {
-	m := (^App_Message)(data)
-	defer app_message_free(m)
-	app := m.app
-	token, paths, setup_asked := app_message_read(m.text)
-	open_external(app, paths)
+	request := (^App_Message)(data)
+	batch   := request.batch
+	app     := batch.app
+	defer memory.free(request, os.heap_allocator())
+	defer { if batch != nil { open_batch_free(batch) } }
+	if app.quit do return
 	#if INTEGRATED_INSTALL {
-		if setup_asked { prefs_page.install_open(&app.install) }
-	} else {
-		_ = setup_asked
+		if request.setup_asked { prefs_page.install_open(&app.install) }
 	}
-	platform.raise_window_token(app.main.win, token)
+	platform.raise_window_token(app.main.win, request.token)
+	if batch.requests.count > 0 || batch.folder != "" {
+		open_queue_append(app, batch)
+		batch = nil
+	}
 	host.host_settle(&app.main)
 }

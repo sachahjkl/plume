@@ -46,14 +46,28 @@ jobs:
         with:
           program: plume
           debug: "true"
-      - name: Check document handling
+      - name: Keep consecutive drops separate in one event poll
+        timeout-minutes: 10
+        env:
+          FORMULA_TEST_FILTER: drop_offer_
+        run: |
+          set -euo pipefail
+          ./build/plumetool test drop_offer_ 2>&1 | tee "$RUNNER_TEMP/drop-offer.log"
+          grep -Fx 'PASS 4 FAIL 0 TOTAL 4' "$RUNNER_TEMP/drop-offer.log"
+      - name: Check command-line and document handling
         timeout-minutes: 10
         env:
           FORMULA_TEST_FILTER: finder_
+          EXPECTED_VERSION: ${{ steps.app.outputs.version }}
         run: |
           set -euo pipefail
+          # Simulate the two-part process serial number that LaunchServices can prepend.
+          process_serial_number='-psn_0_1'
+          # The trailing --setup is a path, so it must not override --version.
+          version="$(./build/plume "$process_serial_number" --version -- --setup)"
+          test "$version" = "plume $EXPECTED_VERSION"
           ./build/plumetool test finder_ 2>&1 | tee "$RUNNER_TEMP/finder.log"
-          grep -Fx 'PASS 2 FAIL 0 TOTAL 2' "$RUNNER_TEMP/finder.log"
+          grep -Fx 'PASS 3 FAIL 0 TOTAL 3' "$RUNNER_TEMP/finder.log"
       - name: Check document menus and close protection
         timeout-minutes: 10
         env:

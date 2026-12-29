@@ -6,9 +6,12 @@ fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
 #import "std:strings"
+time :: #import "std:temporal"
 #import "std:testing"
+thread :: #import "std:threads"
 trame_base :: #import "trame:base"
 #import "trame:platform"
+tasks :: #import "trame:tasks"
 #import "trame:testkit"
 session :: #import "trame:testkit/session"
 #import "trame:ui"
@@ -93,11 +96,39 @@ folder_open_from_instance_message :: proc(t: ^testing.T) {
 }
 
 @(private = "file")
-inject_path_drop :: proc(t: ^testing.T, win: ^platform.Window, paths: []string) {
+inject_path_drop :: proc(t: ^testing.T, win: ^platform.Window, paths: []string) -> bool {
 	data := platform.Drag_Data {files = collections.array_make(string, len(paths), context.temp_allocator)}
 	_     = collections.append_slice(&data.files, paths)
-	testing.expect(t, platform.drop_inject(win, .Drop_Enter, {80, 120}, &data), "the drag enters the window")
-	testing.expect(t, platform.drop_inject(win, .Drop, {80, 120}), "the paths drop on the window")
+	if !testing.expect(t, platform.drop_inject(win, .Drop_Enter, {}, &data), "the drag enters the window") do return false
+	return testing.expect(t, platform.drop_inject(win, .Drop, {}), "the paths drop on the window")
+}
+
+// Register before opening the app so closing it joins workers before these slots are freed.
+test_finder_paths :: proc(t: ^testing.T, paths: []string) -> []string {
+	heap    := os.heap_allocator()
+	storage := memory.new([]string, heap) or { testing.expect(t, false, "allocate Finder fixture"); return nil }
+	storage^ = memory.make_slice(string, len(paths), heap) or {
+		memory.free(storage, heap)
+		testing.expect(t, false, "allocate Finder path slots")
+		return nil
+	}
+	_ = copy(storage^, paths)
+	testing.cleanup(t, proc(data: rawptr) {
+			storage := (^[]string)(data)
+			memory.free(storage^, os.heap_allocator())
+			memory.free(storage, os.heap_allocator())
+		}, storage)
+	return storage^
+}
+
+test_finder_batch :: proc(t: ^testing.T, app: ^App, paths: []string) -> platform.Open_Batch {
+	#if target.OS == .Darwin && #config(TRAME_DARWIN_DESKTOP_TEST, false) {
+		if !testing.expect(t, platform.inject_open_batch(app.main.win, paths), "queue a Finder batch") do return {}
+		return platform.take_open_batch(app.main.win)
+	} else {
+		// The platform injection API is opt-in. Keep these views live for the callback and its worker.
+		return {.paths}
+	}
 }
 
 @(test)
@@ -109,22 +140,38 @@ finder_batches_open_in_order_and_keep_edits :: proc(t: ^testing.T) {
 	third       := write_file(t, "third.txt", transmute([]u8) string("third\n"))
 	first\ _folder := testkit.temp_folder(t, "plume-finder-first")
 	last\  _folder := testkit.temp_folder(t, "plume-finder-last")
-	s, app         := start(t, []Open_Request {{path = kept}})
+	first\  _paths := test_finder_paths(t, {first_folder, second, last_folder})
+	second\ _paths := test_finder_paths(t, {third, kept})
+	if first_paths == nil || second_paths == nil do return
+	s, app := start(t, []Open_Request {{path = kept}})
 	session.wait_until(s, app, doc_ready, "the first file")
 	document := current_doc(app)
 	insert_text(app, document, "unsaved ", .Insert)
 	version := document.version
 	before  := trame_base.blocking_count_here()
 
-	borrowed := strings.clone(second, context.temp_allocator) or { testing.expect(t, false, "allocate a borrowed path"); return }
-	app_open_documents(&app.main, {first_folder, borrowed, last_folder})
+	#if target.OS == .Darwin && #config(TRAME_DARWIN_DESKTOP_TEST, false) {
+		borrowed      := strings.clone(second, context.temp_allocator) or { testing.expect(t, false, "allocate a borrowed path"); return }
+		first_paths[1] = borrowed
+		if !testing.expect(t, platform.inject_open_batch(app.main.win, first_paths), "queue the first Finder batch") do return
 
-	for &byte in transmute([]u8) borrowed { byte = '?' }
+		for &byte in transmute([]u8) borrowed { byte = '?' }
 
-	app_open_documents(&app.main, {third, kept})
+		if !testing.expect(t, platform.inject_open_batch(app.main.win, second_paths), "queue the next Finder batch") do return
+		session.frame(s)
+		head := app.open_batches.head
+		testing.expect(t, head != nil && head.finder.storage != nil, "the host transfers the original Finder storage")
+		testing.expect(t, platform.open_batch_pending(app.main.win), "the host leaves the second batch for the next poll")
+	} else {
+		first_batch := test_finder_batch(t, app, first_paths)
+		app_open_batch(&app.main, first_batch)
+		owned := app.open_batches.head.finder
+		testing.expect(t, raw_data(owned.paths) == raw_data(first_batch.paths), "the queue takes the original path storage")
+		app_open_batch(&app.main, test_finder_batch(t, app, second_paths))
+	}
 
 	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
-			return app.open_batches.count == 0 && app.docs.count == 3 &&
+			return app.open_batches.head == nil && app.docs.count == 3 &&
 			app.docs.data[1].state == .Ready && app.docs.data[2].state == .Ready
 		}, "both Finder batches have opened")
 	testing.expect_value(t, app.folder, path_clean(last_folder))
@@ -132,6 +179,60 @@ finder_batches_open_in_order_and_keep_edits :: proc(t: ^testing.T) {
 	testing.expect_value(t, app.docs.data[2].path, path_clean(third))
 	testing.expect(t, current_doc(app) == document && document.version == version && doc_edited(document), "reuse the edited tab")
 	testing.expect_value(t, trame_base.blocking_count_here(), before)
+}
+
+@(test)
+finder_batch_cancels_with_worker_waiting_to_publish :: proc(t: ^testing.T) {
+	wait_bound :: 5 * time.Second // Bound the wait for the full queue and the released worker.
+	post_slots :: 2 // The smallest ring Trame supports.
+	path  := write_file(t, "cancelled.txt", transmute([]u8) string("not opened\n"))
+	paths := [path]
+	heap  := os.heap_allocator()
+	app   := memory.new(App, heap) or { testing.expect(t, false, "allocate the app state"); return }
+	defer memory.free(app, heap)
+	// Use a real offscreen window without a renderer or unrelated producers on the post queue.
+	offscreen_size := [1, 1]
+	app.headless    = true
+	app.main.user   = app
+	app.main.win    = platform.open_window_offscreen("Finder cancellation", offscreen_size)
+	if !testing.expect(t, app.main.win != nil, "open an offscreen Finder target") do return
+	defer platform.destroy_window(app.main.win)
+	ui.post_configure(&app.main.state, capacity = post_slots)
+	defer ui.post_queue_destroy(&app.main.state.posts)
+	defer open_batches_destroy(&app.open_batches)
+	if !run_fixture_worker(t, proc(data: rawptr) {
+			// Only the first batch can submit classification.
+			tasks.start((^tasks.Pool)(data), {threads = 1, submission_capacity = 1})
+		}, &app.io) do return
+	defer {
+		open_batches_cancel(app)
+		ui.post_close(&app.main.state)
+		tasks.stop(&app.io)
+	}
+
+	for _ in 0..<post_slots {
+		if !testing.expect(t, ui.post(&app.main.state, proc(_: rawptr, _: u64) {}), "fill a post queue slot") do return
+	}
+
+	app_open_batch(&app.main, test_finder_batch(t, app, paths))
+	open_batches_follow(app)
+	began := time.monotonic_now()
+
+	for ui.post_stats(&app.main.state).blocked == 0 && time.monotonic_since(began) < wait_bound { thread.yield() }
+
+	if !testing.expect(t, ui.post_stats(&app.main.state).blocked == 1, "classification is waiting to publish") do return
+
+	refused_before_close := ui.post_stats(&app.main.state).refused
+	open_batches_cancel(app)
+	ui.post_close(&app.main.state)
+	if !testing.expect(t, tasks.wait_rest(&app.io, wait_bound), "closing the queue releases the worker") do return
+	open_batches_follow(app)
+	testing.expect_value(t, app.docs.count, 0)
+	batch := app.open_batches.head
+	if !testing.expect(t, batch != nil, "the app retains the batch for teardown") do return
+	testing.expect_value(t, batch.state, Open_Batch_State.Checking)
+	testing.expect_value(t, batch.requests.count, 1)
+	testing.expect_value(t, ui.post_stats(&app.main.state).refused - refused_before_close, u64(1))
 }
 
 @(test)
@@ -147,7 +248,7 @@ folder_open_from_drop :: proc(t: ^testing.T) {
 	insert_text(app, d, "unsaved ", .Insert)
 	version := d.version
 	before  := trame_base.blocking_count_here()
-	inject_path_drop(t, app.main.win, {a, second, b, third})
+	if !inject_path_drop(t, app.main.win, { a, second, b, third }) do return
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
 			return files_shown(app) && app.docs.count == 3 && doc_ready(s, app)
 		}, "files in tabs and the last folder in Files")
@@ -166,11 +267,114 @@ folder_open_from_drop :: proc(t: ^testing.T) {
 	}
 	testing.expect(t, clean != alternate, "the same file has two path spellings")
 	ui.view_close(&app.views, VIEW_FILES)
-	inject_path_drop(t, app.main.win, {clean, alternate, b})
+	if !inject_path_drop(t, app.main.win, { clean, alternate, b }) do return
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return files_shown(app) }, "the same folder shows again")
 	testing.expect_value(t, app.docs.count, 3)
 	testing.expect(t, current_doc(app) == d && d.version == version, "both paths reuse the existing unsaved tab")
 	testing.expect_value(t, trame_base.blocking_count_here(), before)
+}
+
+@(test)
+drop_offer_keeps_later_enter_in_same_poll :: proc(t: ^testing.T) {
+	path   := write_file(t, "dropped.txt", transmute([]u8) string("dropped\n"))
+	s, app := start(t)
+	win    := app.main.win
+	if !inject_path_drop(t, win, { path }) do return
+	finished := platform.drop_data(win).offer
+	// A text-only enter must not replace the file payload of the preceding drop.
+	next := platform.Drag_Data {text = "next drag"}
+	if !testing.expect(t, platform.drop_inject(win, .Drop_Enter, {}, &next), "another drag enters before polling") do return
+	active := platform.drop_data(win).offer
+	if !testing.expect(t, finished != 0 && active != 0 && finished != active, "the events carry distinct offers") do return
+	session.frame(s)
+	testing.expect(t, platform.drop_data(win, finished) == nil, "the first drop releases its offer")
+	hover := platform.drop_data(win, active)
+	testing.expect(t, platform.drop_active(win, active) && hover != nil && hover.text == next.text, "the later drag stays active")
+	if !testing.expect(t, platform.drop_inject(win, .Drop_Leave, {}), "the later drag leaves") do return
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+			return app.docs.count == 1 && doc_ready(s, app)
+		}, "the first drop opens its file")
+	testing.expect_value(t, current_doc(app).path, path_clean(path))
+}
+
+@(test)
+drop_offer_dispatches_large_file_list_in_order :: proc(t: ^testing.T) {
+	// Cross two dispatch boundaries. The last group must still open a file before applying the folder.
+	file_count :: 2 * OPEN_REQUESTS_PER_STEP + 1
+	earlier := testkit.temp_folder(t, "plume-earlier-drop-folder")
+	last    := testkit.temp_folder(t, "plume-last-drop-folder")
+	files: [file_count]string
+
+	for &path, index in files {
+		path = write_file(t, fmt.temp("drop-{}.txt", index), transmute([]u8) string("dropped\n"))
+	}
+
+	s, app := start(t)
+	paths: [file_count + 2]string
+	paths[0], paths[len(paths) - 1] = earlier, last
+	_ = copy(paths[1:], files[:])
+	if !inject_path_drop(t, app.main.win, paths) do return
+	offer := platform.drop_data(app.main.win).offer
+
+	// The injected offer owns its path list even after its source reuses the slots.
+	for &path in paths { path = "" }
+
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+			return app.docs.count > 0
+		}, "the first group opens")
+	testing.expect_value(t, app.docs.count, OPEN_REQUESTS_PER_STEP)
+	testing.expect_value(t, app.folder, "")
+	testing.expect(t, platform.drop_data(app.main.win, offer) == nil, "the terminal offer moved to the queue")
+
+	session.frame(s)
+	testing.expect_value(t, app.docs.count, 2 * OPEN_REQUESTS_PER_STEP)
+	testing.expect_value(t, app.folder, "")
+
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+			return app.open_batches.head == nil && app.docs.count == file_count && doc_ready(s, app)
+		}, "the entire list opens")
+	testing.expect_value(t, app.folder, path_clean(last))
+
+	for path, index in files { testing.expect_value(t, app.docs.data[index].path, path_clean(path)) }
+
+	testing.expect_value(t, current_doc(app).path, path_clean(files[file_count - 1]))
+}
+
+@(test)
+drop_offer_zero_leave_keeps_completed_drop :: proc(t: ^testing.T) {
+	path   := write_file(t, "kept-drop.txt", transmute([]u8) string("dropped\n"))
+	s, app := start(t)
+	platform.inject_event(app.main.win, {.Drop_Leave})
+	if !inject_path_drop(t, app.main.win, { path }) do return
+	session.frame(s)
+	if !testing.expect(t, app.open_batches.head != nil, "the zero offer leaves the completed drop in the open queue") do return
+	session.wait_until(s, app, doc_ready, "a leave without an offer cannot consume the real drop")
+	testing.expect_value(t, current_doc(app).path, path_clean(path))
+}
+
+@(test)
+drop_offer_outlives_detached_window :: proc(t: ^testing.T) {
+	first  := write_file(t, "detached.txt", transmute([]u8) string("kept\n"))
+	second := write_file(t, "next.txt", transmute([]u8) string("next\n"))
+	s, app := start(t, {{path = first}})
+	session.wait_until(s, app, doc_ready, "the first file")
+	document := current_doc(app)
+	insert_text(app, document, "unsaved ", .Insert)
+	version := document.version
+	document_drop(app, {kind = .New_Window, tab = u64(document.id), from = {window = app.main.win, bar = u64(app.dock.main)}})
+	session.wait_until(s, document, proc(_: ^session.Session, document: ^Doc) -> bool {
+			return document.window != nil && document.window.win != nil
+		}, "the document detaches")
+	if !inject_path_drop(t, document.window.win, { second, first }) do return
+	session.frame(s)
+	if !testing.expect(t, app.open_batches.head != nil && app.open_batches.head.state == .Checking, "the drop is with the worker") do return
+	document_return(app, document, document.window.home)
+	testing.expect(t, document.window == nil, "the window closes before the worker result is applied")
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+			return app.open_batches.head == nil && app.docs.count == 2 && app.docs.data[1].state == .Ready
+		}, "both paths open after the drop window closes")
+	testing.expect_value(t, app.docs.data[1].path, path_clean(second))
+	testing.expect(t, current_doc(app) == document && document.version == version && doc_edited(document), "reuse the edited tab")
 }
 
 @(test)
@@ -186,7 +390,7 @@ folder_open_from_detached_drop :: proc(t: ^testing.T) {
 	session.wait_until(s, d, proc(s: ^session.Session, d: ^Doc) -> bool {
 			return d.window != nil && d.window.win != nil
 		}, "the document detaches")
-	inject_path_drop(t, d.window.win, {dir})
+	if !inject_path_drop(t, d.window.win, { dir }) do return
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return files_shown(app) }, "Files in the main window")
 	testing.expect_value(t, app.folder, path_clean(dir))
 	testing.expect_value(t, app.docs.count, 1)

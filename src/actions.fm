@@ -142,7 +142,10 @@ ACTIONS := [Action]ui.Command {
 
 // Whether the act can be done now.
 action_enabled :: proc(app: ^App, a: Action) -> bool {
-	d     := current_doc(app)
+	return document_action_enabled(app, a, current_doc(app))
+}
+
+document_action_enabled :: proc(app: ^App, a: Action, d: ^Doc) -> bool {
 	doc   := d != nil && d.version != nil && !app.settings_open
 	edit  := doc && doc_writable(d)
 	named := d != nil && d.path != ""
@@ -186,21 +189,21 @@ action_enabled :: proc(app: ^App, a: Action) -> bool {
 }
 
 // Whether a switch of the table is on.
-action_on :: proc(app: ^App, a: Action) -> bool {
+action_on :: proc(app: ^App, a: Action, d: ^Doc) -> bool {
 	#partial switch a {
 	case .Files: return files_shown(app)
 	case .Wrap: return app.settings.editor.wrap != .Off
 	case .Minimap: return app.settings.editor.minimap
 	case .Whitespace: return app.settings.editor.whitespace == .All
-	case .Markdown_Preview: d := current_doc(app); return d != nil && d.preview.mode == .Preview
-	case .Markdown_Side_By_Side: d := current_doc(app); return d != nil && d.preview.mode == .Side_By_Side
+	case .Markdown_Preview: return d != nil && d.preview.mode == .Preview
+	case .Markdown_Side_By_Side: return d != nil && d.preview.mode == .Side_By_Side
 	}
 	return false
 }
 
 action_run :: proc(app: ^App, a: Action) {
-	if !action_enabled(app, a) do return
 	d := current_doc(app)
+	if !document_action_enabled(app, a, d) do return
 	switch a {
 	case .New: doc_untitled(app); focus_editor(app)
 	case .Open: open_dialog(app)
@@ -365,13 +368,16 @@ save_doc :: proc(app: ^App, d: ^Doc, as: bool) {
 	if d == nil do return
 	if d.path != "" && !as {
 		if d.disk_changed {
-			app.after_doc = d.id
+			prompt := document_confirms(app, d)
+			if prompt.overwrite != 0 do return
+			prompt.overwrite = d.id
 			ui.confirm_open("overwrite", {title = i18n.tr("The file changed on the disk"), note = i18n.tr("Another program wrote it since it was opened. Saving writes over its changes."), act = i18n.tr("Write over it")})
 			return
 		}
 		save_ask(app, d, d.path)
 		return
 	}
+	if ui.file_dialog_shown(&app.main.state) do return
 	start        := d.path != "" ?filepath.parent(d.path): app.folder
 	name         := d.path != "" ?filepath.base_name(d.path): "untitled.txt"
 	app.after_doc = d.id
@@ -389,7 +395,9 @@ save_chosen :: proc(r: platform.Dialog_Result, user: rawptr) {
 // The file read again: its edits lost (asked first when it holds some).
 reload_doc :: proc(app: ^App, d: ^Doc) {
 	if doc_edited(d) {
-		app.after_doc = d.id
+		prompt := document_confirms(app, d)
+		if prompt.reload != 0 do return
+		prompt.reload = d.id
 		ui.confirm_open("reload", {title = i18n.tr("Read the file again?"), note = i18n.tr("The edits made since the last save are lost."), act = i18n.tr("Read it again")})
 		return
 	}
@@ -400,7 +408,9 @@ reload_doc :: proc(app: ^App, d: ^Doc) {
 close_tab :: proc(app: ^App, d: ^Doc) {
 	if d == nil do return
 	if doc_edited(d) {
-		app.closing = d.id
+		prompt := document_confirms(app, d)
+		if prompt.close != 0 do return
+		prompt.close = d.id
 		ui.confirm_open("close", {title = i18n.tr("Save the changes?"), note = i18n.tr("The tab holds edits that are not saved. Leave them and they are lost."), act = i18n.tr("Leave them")})
 		return
 	}
@@ -437,24 +447,36 @@ after_save_continue :: proc(app: ^App) {
 	app.after_save = .None
 }
 
-// The answers of the confirmations, at each build.
-confirms_follow :: proc(app: ^App) {
-	switch ui.confirm_answer("close") {
-	case .Confirmed: if d := doc_by_id(app, app.closing); d != nil { doc_remove(app, d) }; app.closing = 0
-	case .Cancelled: app.closing = 0
-	case .None:
+Window_Confirms :: struct { close, reload, overwrite: u32 }
+
+@(private = "file")
+document_confirms :: proc(app: ^App, d: ^Doc) -> ^Window_Confirms {
+	if w := d.window; w != nil && ui.views() == &w.views { return &w.confirms }
+	return &app.confirms
+}
+
+// Each answer acts on the document that opened that window's prompt.
+confirms_follow :: proc(app: ^App, prompts: ^Window_Confirms) {
+	if answer := ui.confirm_answer("close"); answer != .None {
+		if answer == .Confirmed {
+			if d := doc_by_id(app, prompts.close); d != nil { doc_remove(app, d) }
+		}
+		prompts.close = 0
 	}
-	switch ui.confirm_answer("quit") {
-	case .Confirmed: quit_now(app)
-	case .Cancelled, .None:
+	if answer := ui.confirm_answer("reload"); answer != .None {
+		if answer == .Confirmed {
+			if d := doc_by_id(app, prompts.reload); d != nil { load_ask(app, d) }
+		}
+		prompts.reload = 0
 	}
-	switch ui.confirm_answer("reload") {
-	case .Confirmed: if d := doc_by_id(app, app.after_doc); d != nil { load_ask(app, d) }
-	case .Cancelled, .None:
-	}
-	switch ui.confirm_answer("overwrite") {
-	case .Confirmed: if d := doc_by_id(app, app.after_doc); d != nil { d.disk_changed = false; save_ask(app, d, d.path, over = true) }
-	case .Cancelled, .None:
+	if answer := ui.confirm_answer("overwrite"); answer != .None {
+		if answer == .Confirmed {
+			if d := doc_by_id(app, prompts.overwrite); d != nil && d.disk_changed {
+				d.disk_changed = false
+				save_ask(app, d, d.path, over = true)
+			}
+		}
+		prompts.overwrite = 0
 	}
 }
 
@@ -508,7 +530,7 @@ palette_give :: proc(app: ^App) {
 		{action_enabled(app, .Check_Updates), update_available(app), update_installed(app)},
 	}
 	if !ps.made || key != ps.made_for {
-		for a in Action { ps.disabled[a] = !action_enabled(app, a) }
+		for a in Action { ps.disabled[a] = !document_action_enabled(app, a, d) }
 
 		ps.made_for, ps.made = key, true
 		ps.version += 1
@@ -529,6 +551,7 @@ actions_build :: proc(app: ^App) {
 		if files := &app.palette_state.sources.files; c.source == &files.source { go_to_file_chosen(app, c.id) }
 	}
 	go_to_peek_follow(app)
-	confirms_follow(app)
+	confirms_follow(app, &app.confirms)
+	if ui.confirm_answer("quit") == .Confirmed { quit_now(app) }
 	if ui.palette_is_open(&app.palette) { palette_give(app) }
 }

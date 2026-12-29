@@ -4,6 +4,7 @@
 // documents' tabs, side by side when the person splits them; the folder's files; find in files) or the settings, then
 // the status bar. A frame reads the documents and their caches; it computes nothing in proportion to a file's length.
 
+#import "base:target"
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:math"
@@ -13,10 +14,14 @@ host :: #import "trame:host"
 lucide :: #import "trame:lucide"
 prefs_page :: #import "trame:prefs_page"
 #import "trame:ui"
+#import "trame:platform"
 text :: #import "text"
 
 DOCUMENT_BAR_EM :: 2.5
 STATUS\     _EM :: 1.9
+
+// Keep space for the window buttons and one tab before adding the Markdown switch.
+@(private = "file") DARWIN_MARKDOWN_TITLE_MIN_EM :: 24
 
 @(active, nonblocking)
 view_build :: proc(h: ^host.Host, _: host.Vec2) {
@@ -52,9 +57,12 @@ view_build :: proc(h: ^host.Host, _: host.Vec2) {
 		ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
 		page := ui.build_box({.Draw_Background}, "###page")
 		if ui.parent(page) { build_page(app, em) }
+		#if target.OS == .Darwin { darwin_menu_input(app, &app.native_menu, &h.state, detached = false) }
 		menus_build(app, em)
 		install_follow(app)
 		about_build(app)
+	} else {
+		#if target.OS == .Darwin { darwin_menu_input(app, &app.native_menu, &h.state, detached = false, usable = false) }
 	}
 	ui.tab_out_card(&app.tab_out, h.win)
 	if app.lpf.complete_after_build != 0 {
@@ -119,8 +127,18 @@ build_title :: proc(app: ^App, em: f32) -> ui.Key {
 	ui.next({width = ui.fill(), height = ui.px(math.round(em * DOCUMENT_BAR_EM))})
 	if ui.title_bar("###titlebar") {
 		document_bar(app, ui.parent_box())
-		ui.space(ui.SPACE_1)
-		menus_bar(app, em)
+		show_menu, markdown_fits := true, true
+		inset := ui.SPACE_1
+		#if target.OS == .Darwin {
+			window       := app.main.win
+			show_menu     = !app.native_menu.installed
+			markdown_fits = ui.current_state().window_size.x >= em * DARWIN_MARKDOWN_TITLE_MIN_EM
+			if platform.darwin_has_native_caption(window) {
+				inset = ui.SPACE_2
+			}
+		}
+		ui.space(inset)
+		if show_menu { menus_bar(app, em) }
 		d := current_doc(app)
 		if ui.dock_is_leaf(&app.dock, app.dock.main) && ui.dock_tab_count(&app.dock, app.dock.main) > 0 {
 			ui.next({width = ui.fill(), height = ui.pct(1), axis = .X})
@@ -132,7 +150,7 @@ build_title :: proc(app: ^App, em: f32) -> ui.Key {
 		}
 		ui.spacer(ui.px(em * 2))
 		if d != nil && d.version != nil && doc_is_markdown(d) {
-			markdown_layout_switch(app, d, em)
+			if markdown_fits { markdown_layout_switch(app, d, em) }
 			if !app.reading_reveal.prepare_started && app.reading_reveal.shader == 0 && d.window == nil && d.state == .Ready && d.preview.mode == .Off {
 				app.reading_reveal.prepare = true
 			}

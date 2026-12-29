@@ -54,6 +54,14 @@ jobs:
           set -euo pipefail
           ./build/plumetool test finder_ 2>&1 | tee "$RUNNER_TEMP/finder.log"
           grep -Fx 'PASS 2 FAIL 0 TOTAL 2' "$RUNNER_TEMP/finder.log"
+      - name: Check document menus and close protection
+        timeout-minutes: 10
+        env:
+          FORMULA_TEST_FILTER: mac_menu_
+        run: |
+          set -euo pipefail
+          ./build/plumetool test mac_menu_ 2>&1 | tee "$RUNNER_TEMP/menu.log"
+          grep -Fx 'PASS 4 FAIL 0 TOTAL 4' "$RUNNER_TEMP/menu.log"
       - name: Check publication, conflicts and undo on the Mac volume
         timeout-minutes: 10
         env:

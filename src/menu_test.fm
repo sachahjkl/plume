@@ -1,0 +1,56 @@
+#module plume
+
+#import "std:testing"
+#import "trame:platform"
+session :: #import "trame:testkit/session"
+#import "trame:ui"
+
+@(test)
+mac_menu_close_confirmation_stays_with_its_window :: proc(t: ^testing.T) {
+	s, app   := start(t, prefs = {"--pref", "appearance.animations=off"})
+	detached := doc_untitled(app)
+	insert_text(app, detached, "Keep this detached edit", .Insert)
+	document_drop(app, {kind = .New_Window, tab = u64(detached.id), from = {window = app.main.win, bar = u64(app.dock.main)}})
+	session.wait_until(s, detached, proc(_: ^session.Session, d: ^Doc) -> bool {
+			return d.window != nil && d.window.win != nil
+		}, "the detached document has a window")
+	child := session.view_window(s, &detached.window.views, DOCUMENT_VIEW)
+	if !testing.expect(t, child != nil) do return
+	session.wait_box(child, "document_tab")
+
+	main := doc_untitled(app)
+	insert_text(app, main, "Discard only this edit", .Insert)
+	main_id, detached_id := main.id, detached.id
+	ui.use(&app.main.state)
+	close_tab(app, main)
+	ui.use(child.state)
+	close_tab(app, detached)
+	ui.use(&app.main.state)
+
+	session.activate(child, false)
+	session.activate(s, true)
+	session.wait_box(s, "confirm_act")
+	session.click(s, "confirm_act")
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+			return app.docs.count == 1
+		}, "only the confirmed tab closes")
+	testing.expect(t, doc_by_id(app, main_id) == nil)
+	if !testing.expect(t, doc_by_id(app, detached_id) == detached && detached.window != nil) do return
+
+	session.activate(s, false)
+	session.activate(child, true)
+	session.wait_box(child, "confirm_cancel")
+	session.click(child, "confirm_cancel")
+	session.wait_gone(child, "confirm_cancel")
+	testing.expect_value(t, whole(detached), "Keep this detached edit")
+	testing.expect(t, doc_edited(detached) && !app.quit)
+
+	pref_set_string(app, RESTORE_PREF, "false")
+	session.activate(child, false)
+	session.activate(s, true)
+	platform.request_close(s.win)
+	session.wait_box(s, "confirm_cancel")
+	session.click(s, "confirm_cancel")
+	session.wait_gone(s, "confirm_cancel")
+	testing.expect(t, !app.quit && doc_by_id(app, detached_id) == detached && doc_edited(detached))
+}

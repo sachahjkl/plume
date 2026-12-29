@@ -1,5 +1,6 @@
 #module plume
 
+#import "base:target"
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:math"
@@ -15,11 +16,13 @@ DOCUMENT_VIEW :: "document"
 
 // A document window has no saved presentation. A previous reattach must never turn the next opening into a dialog.
 Document_Window :: struct {
-	app:        ^App,
-	doc:        ^Doc,
-	views:      ui.Views,
-	win:        ^platform.Window,
-	home:       ui.Dock_Target,
+	app:         ^App,
+	doc:         ^Doc,
+	views:       ui.Views,
+	win:         ^platform.Window,
+	native_menu: Darwin_Menu,
+	confirms:    Window_Confirms,
+	home:        ui.Dock_Target,
 	at:         Maybe([2]int),
 	editor_key: ui.Key,
 	focus, follow: bool,
@@ -301,9 +304,17 @@ document_windows_step :: proc(app: ^App) {
 			document_return(app, d, w.home)
 			continue
 		}
+		#if target.OS == .Darwin {
+			darwin_menu_publish(app, &w.native_menu, st.window, st, d, detached = true)
+		}
 		if w.win != nil do continue
+		if st.window == nil do continue
 		w.win = st.window
-		if !app.headless { platform.drop_target_enable(w.win, true) }
+		if !app.headless {
+			platform.drop_target_enable(w.win, true)
+			#if target.OS == .Darwin { platform.drop_target_effects(w.win, { .Copy }) }
+		}
+		#if target.OS == .Darwin { ui.keymap_use(st, &app.keymap) }
 		ui.set_logo(st, {ICON_PNGS[0].png, ICON_PNGS[1].png, ICON_PNGS[2].png})
 		if at, ok := w.at.?; ok { platform.move_window(w.win, at.x, at.y) }
 		ui.dock_close(&app.dock, d.id)
@@ -327,34 +338,16 @@ document_windows_step :: proc(app: ^App) {
 @(active, nonblocking)
 document_window_build :: proc(v: ^ui.View, w: ^Document_Window) {
 	app, d := w.app, w.doc
-	if v.presentation != .External || (app.docs_gone.count > 0 && doc_by_id(app, d.id) == nil) { return }
+	if v.presentation != .External || (app.docs_gone.count > 0 && doc_by_id(app, d.id) == nil) {
+		#if target.OS == .Darwin {
+			if w.win != nil { darwin_menu_input(app, &w.native_menu, ui.current_state(), detached = true, usable = false) }
+		}
+		return
+	}
 	title := document_label(d)
 	ui.view_title(v, title)
 	if w.win == nil do return
 	em := ui.font_size()
-	if ui.view_header_tools(v) {
-		bar := ui.parent_box()
-		document_bar(app, bar.parent)
-		if ui.tabs_over(.Folder, document_surface(app, d.id)) {
-			ui.spacer(ui.px(math.round(em * 0.5)))
-			ui.next({width = ui.children_sum(0), height = ui.pct(1)})
-			tab := ui.build_box({.Clickable, .Focusable, .Hot_Within}, "###document_tab")
-			ui.tab_face(tab, true)
-			sig := ui.signal(tab)
-			ui.a11y_set(tab, {role = .Tab, name = title})
-			if ui.parent(tab) { if ui.tab_body() {
-					document_tab(app, {panel = d.id, active = true, box = tab, hot = sig.hovering})
-					if ui.dock_tab_close(ui.command_tip(ACTIONS[.Close_Tab])) || sig.middle_clicked {
-						close_tab(app, d)
-					}
-				}}
-			ui.tab_out_signal(&app.tab_out, w.win, 0, 0, u64(d.id), sig)
-			if app.tab_out.from.window == w.win { document_check_press(&app.tab_out, tab.key) }
-			ui.tab_out_bar(&app.tab_out, w.win, 0, bar.rect, []f32 {tab.rect.min.x, tab.rect.max.x})
-			if ui.tab_out_lifted(&app.tab_out, w.win, 0, 0) { tab.transparency = DOCUMENT_TAB_FADE }
-			document_marker(app, w.win, 0)
-		}
-	}
 
 	// Commands read the current document. Scope it and the keyboard state to this build, even during hidden layouts.
 	current, key, editor := app.current, app.editor_key, app.editor_doc
@@ -367,13 +360,65 @@ document_window_build :: proc(v: ^ui.View, w: ^Document_Window) {
 		app.current, app.editor_key, app.editor_doc = current, key, editor
 		app.focus_editor, app.follow_caret = focus, follow
 	}
+	if ui.view_header_tools(v) {
+		document_bar(app, ui.parent_box().parent)
+		#if target.OS == .Darwin {
+			if platform.darwin_has_native_caption(w.win) && platform.is_integrated_title(w.win) {
+				ui.next({width = ui.fill(), height = ui.pct(1)})
+				if ui.title_bar("###document_titlebar") {
+					document_window_tab(w, title, em)
+					ui.window_buttons()
+				}
+			} else {
+				document_window_tab(w, title, em)
+			}
+		} else {
+			document_window_tab(w, title, em)
+		}
+	}
 	if v.shown {
 		lpf_action_collect_draw(&app.lpf, ui.current_state())
 		lpf_actions_follow(app)
 		if !lpf_actions_keys(app) && w.editor_key != 0 && ui.focus_key() == w.editor_key { actions_keys(app) }
 		if ui.key_press(.S, { .Ctrl }) { save_doc(app, d, false) }
-		confirms_follow(app)
+		confirms_follow(app, &w.confirms)
 	}
 	doc_build(app, d, em)
+	#if target.OS == .Darwin {
+		if !app.headless {
+			live := app.docs_gone.count == 0 || doc_by_id(app, d.id) == d
+			darwin_menu_input(app, &w.native_menu, ui.current_state(), detached = true, usable = v.shown && live)
+		}
+		menus_build(app, em)
+	}
 	ui.tab_out_card(&app.tab_out, w.win)
+}
+
+@(private = "file")
+document_window_tab :: proc(w: ^Document_Window, title: string, em: f32) {
+	app, d := w.app, w.doc
+	ui.space(ui.SPACE_2)
+	#if target.OS == .Darwin {
+		// If installation fails, these commands still have a home in this window.
+		if !w.native_menu.installed { menus_bar(app, em, detached = true) }
+	}
+	if ui.tabs_over(.Folder, document_surface(app, d.id)) {
+		bar := ui.parent_box()
+		ui.next({width = ui.children_sum(0), height = ui.pct(1)})
+		tab := ui.build_box({.Clickable, .Focusable, .Hot_Within, .Clip}, "###document_tab")
+		ui.tab_face(tab, true)
+		sig := ui.signal(tab)
+		ui.a11y_set(tab, {role = .Tab, name = title})
+		if ui.parent(tab) { if ui.tab_body() {
+				document_tab(app, {panel = d.id, active = true, box = tab, hot = sig.hovering})
+				if ui.dock_tab_close(ui.command_tip(ACTIONS[.Close_Tab])) || sig.middle_clicked {
+					close_tab(app, d)
+				}
+			}}
+		ui.tab_out_signal(&app.tab_out, w.win, 0, 0, u64(d.id), sig)
+		if app.tab_out.from.window == w.win { document_check_press(&app.tab_out, tab.key) }
+		ui.tab_out_bar(&app.tab_out, w.win, 0, bar.rect, []f32 {tab.rect.min.x, tab.rect.max.x})
+		if ui.tab_out_lifted(&app.tab_out, w.win, 0, 0) { tab.transparency = DOCUMENT_TAB_FADE }
+		document_marker(app, w.win, 0)
+	}
 }

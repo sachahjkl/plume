@@ -23,7 +23,8 @@
   over. A folder opens the Files view.
 - Finder gives the host a batch after polling events, including when a document starts Plume.
   Finder paths are literal and borrowed. Copy them into the editor's open queue before returning to the host.
-  A worker classifies paths for both Finder and drops. Only a drop receives a drag effect.
+  A worker classifies paths for both Finder and drops. On macOS, document windows only accept
+  the copy effect: Plume opens the paths and leaves the source files in place.
   The queue waits for session restore and handles batches in the order the hosts deliver them.
   If the I/O queue is full, keep the first batch and retry before submitting a later one.
   Apply classified batches between frames. Each batch opens files in order and uses the last folder for Files.

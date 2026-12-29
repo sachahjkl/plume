@@ -113,6 +113,7 @@ App :: struct {
 	about_open:     bool,
 
 	// the window's tools
+	native_menu:   Darwin_Menu,
 	keymap:        ui.Keymap,
 	views:         ui.Views,
 	palette:       ui.Command_Palette,
@@ -165,7 +166,7 @@ App :: struct {
 	loads_pending: bool,
 	after_save:    After_Save,
 	after_doc:     u32,
-	closing:       u32, // the document whose close waits for an answer (0: none)
+	confirms:      Window_Confirms,
 	menu_was_open: bool,
 	git_preview:   Git_Preview,
 	hint_hover:    Hint_Hover, // the pointer on a hint
@@ -354,13 +355,17 @@ app_open_host :: proc(startup: App_Startup) -> ^App {
 		ui.set_logo(&h.state, {ICON_PNGS[0].png, ICON_PNGS[1].png, ICON_PNGS[2].png, ICON_PNGS[3].png, ICON_PNGS[4].png})
 		h.params = app_params
 		h.input  = app_input
-		#if target.OS == .Darwin { h.open_documents = app_open_documents }
+		#if target.OS == .Darwin {
+			h.open_documents = app_open_documents
+			if o.headless { app_title_follow(app) }
+		}
 		h.close_asked = proc(h: ^host.Host) { quit_asked((^App)(h.user)) }
 		licence_init(app)
 		app.changelog.english = CHANGELOG
 		if !o.headless {
 			ui.file_dialog_memory(&h.state, state_path("file_dialogs.txt"))
 			platform.drop_target_enable(h.win, true)
+			#if target.OS == .Darwin { platform.drop_target_effects(h.win, { .Copy }) }
 			app.devtools   = devtools.start_from_env(h.win, APP_NAME)
 			h.before_input = proc(h: ^host.Host) { app := (^App)(h.user); devtools.service(app.devtools, &h.state, &app.shared.r) }
 			prefs_page.placement_restore(&app.placement, &app.prefs, h.win)
@@ -374,6 +379,9 @@ app_open_host :: proc(startup: App_Startup) -> ^App {
 		workspace_watch_start(app)
 		debug_panel_register(app)
 		if folder != "" { folder_set(app, folder, explicit = true) }
+		#if target.OS == .Darwin {
+			if !o.headless { darwin_menu_publish(app, &app.native_menu, h.win, &h.state, current_doc(app), detached = false) }
+		}
 		// the answers of the workers may come now: the window is there
 		ready_signal(&app.ready, true)
 		phase(app, .Ready)
@@ -426,6 +434,9 @@ app_step :: proc(app: ^App) {
 		if !app.quit && !platform.is_closed(app.main.win) { open_batches_follow(app) }
 		if app.reading_reveal.prepare && !platform.is_closed(app.main.win) { reading_prepare(app) }
 		document_windows_step(app)
+		#if target.OS == .Darwin {
+			if !app.headless { darwin_menu_publish(app, &app.native_menu, app.main.win, &app.main.state, current_doc(app), detached = false) }
+		}
 		if app.lpf.show_timeline { lpf_timing_finish(app) }
 	}
 	if app.phases[.First_Frame] == 0 { phase(app, .First_Frame) }
@@ -590,7 +601,7 @@ app_params :: proc(h: ^host.Host, bp: ^ui.Build_Params) {
 announce_mode :: proc(app: ^App) -> ui.Announce_Mode { return app.headless ? .Window: app.settings.messages }
 
 app_title_follow :: proc(app: ^App) {
-	if !app.headless { platform.set_integrated_title(app.main.win, !app.settings.system_title) }
+	if target.OS == .Darwin || !app.headless { platform.set_integrated_title(app.main.win, !app.settings.system_title) }
 }
 
 // A message of the status bar for a few seconds.

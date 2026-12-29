@@ -1,0 +1,98 @@
+#module plume
+
+fmt :: #import "std:format"
+#import "std:testing"
+#import "trame:platform"
+#import "trame:render"
+session :: #import "trame:testkit/session"
+#import "trame:ui"
+
+@(test)
+mac_menu_model_uses_document_state_and_active_bindings :: proc(t: ^testing.T) {
+	s, app := start(t)
+	items: [len(DARWIN_MENU)]platform.Menu_Command
+	count := darwin_menu_model(app, nil, false, false, &items)
+
+	for item in items[:count] {
+		switch item.command {
+		case ACTIONS[.Save].id, ACTIONS[.Close_Tab].id:
+			testing.expect(t, item.disabled, "empty windows cannot save or close a tab")
+		case ACTIONS[.Undo].id, ACTIONS[.Redo].id, ACTIONS[.Quit].id, ACTIONS[.About].id,
+			ACTIONS[.Minimize].id, ACTIONS[.Maximize].id:
+			testing.expect(t, false, "AppKit supplies the standard command")
+		}
+	}
+
+	d := doc_untitled(app)
+	app.current = 0 // The main dock has no active tab while the detached window owns this document.
+	app.settings.editor.minimap = true
+	// Change the key in the same table used by both the window and the menu.
+	ui.keymap_read(&app.keymap, fmt.temp("{}=Ctrl+Shift+K", ACTIONS[.Save].id), "")
+	count = darwin_menu_model(app, d, true, false, &items)
+	saved, closed, minimap := false, false, false
+
+	for item in items[:count] {
+		switch item.command {
+		case ACTIONS[.Save].id:
+			saved = !item.disabled && item.key == "k" && item.mods == {.Ctrl, .Shift} && item.title == tr(ACTIONS[.Save].label)
+		case ACTIONS[.Close_Tab].id:
+			closed = !item.disabled && item.key == "" // AppKit reserves Command-W.
+		case ACTIONS[.Minimap].id: minimap = item.checked
+		case ACTIONS[.Split_Left].id: testing.expect(t, false, "the detached window cannot split the main dock")
+		}
+	}
+
+	testing.expect(t, saved && closed && minimap)
+	testing.expect(t, platform.is_offscreen(s.win))
+}
+
+@(test)
+mac_menu_dispatch_checks_the_active_tab_before_editing :: proc(t: ^testing.T) {
+	s, app := start(t, prefs = {"--pref", "appearance.animations=off"})
+	first  := doc_untitled(app)
+	path   := write_file(t, "second.txt", nil)
+	open_request(app, {.path})
+	session.wait_until(s, app, doc_ready, "the second editor is ready")
+	second := current_doc(app)
+	session.type_text(s, "second")
+
+	edit := ACTIONS[.Duplicate_Line].id
+	testing.expect(t, !darwin_menu_choose(app, edit, first.id, detached = false, blocked = false))
+	testing.expect(t, !darwin_menu_choose(app, edit, second.id, detached = false, blocked = true))
+	testing.expect(t, !darwin_menu_choose(app, ACTIONS[.Quit].id, second.id, detached = false, blocked = false))
+	testing.expect_value(t, whole(second), "second")
+	testing.expect(t, darwin_menu_choose(app, edit, second.id, detached = false, blocked = false))
+	testing.expect_value(t, whole(second), "second\nsecond")
+	session.key(s, .Z, {.Ctrl})
+	testing.expect_value(t, whole(second), "second")
+	second.disk_changed = true
+	testing.expect(t, darwin_menu_choose(app, ACTIONS[.Save].id, second.id, detached = false, blocked = false))
+	session.wait_box(s, "confirm_cancel")
+	session.click(s, "confirm_cancel")
+	session.wait_gone(s, "confirm_cancel")
+	testing.expect(t, second.disk_changed && app.saving == 0 && doc_edited(second))
+
+	testing.expect(t, darwin_menu_choose(app, ACTIONS[.Close_Tab].id, second.id, detached = false, blocked = false))
+	session.wait_box(s, "confirm_cancel")
+	session.click(s, "confirm_cancel")
+	session.wait_gone(s, "confirm_cancel")
+	testing.expect(t, current_doc(app) == second && doc_edited(second))
+}
+
+@(test)
+mac_menu_offscreen_keeps_trame_controls_on_metal :: proc(t: ^testing.T) {
+	// The three Trame buttons and fallback menu fit in this small editor window.
+	SMALL_DOCUMENT_WINDOW :: [2]int {320, 240}
+	path   := write_file(t, "A document title longer than the width of the small caption.md", nil)
+	s, app := start(t, {{.path}}, size = SMALL_DOCUMENT_WINDOW)
+	session.wait_until(s, app, doc_ready, "the document with the long title is ready")
+	session.wait_box(s, "main_menu")
+	button := session.wait_box(s, "wb_close")
+	testing.expect(t, button.rect.max.x <= f32(SMALL_DOCUMENT_WINDOW.x))
+	testing.expect(t, !app.native_menu.installed && !platform.darwin_has_native_caption(s.win))
+	testing.expect_value(t, render.graphics_api(&app.shared.r), "Metal")
+
+	pref_set_string(app, "window.system_title", "true")
+	session.wait_gone(s, "wb_close")
+	testing.expect(t, !platform.is_integrated_title(s.win) && session.find(s, "main_menu") != nil)
+}

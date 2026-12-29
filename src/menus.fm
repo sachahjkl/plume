@@ -4,12 +4,15 @@
 // right click on a tab the dock's own. Their items are the actions of the table: their labels, keys and
 // icons.
 
+#import "base:target"
 fmt :: #import "std:format"
 i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"
 syntax :: #import "trame:syntax"
 #import "trame:ui"
 text :: #import "text"
+
+#if target.OS != .Darwin { Darwin_Menu :: struct {} }
 
 TEXT\      _MENU :: "plume_text_menu"
 OPEN_WITH\ _MENU :: "plume_open_with_menu"
@@ -185,11 +188,21 @@ open_with_items :: proc(app: ^App) {
 }
 
 // One button leaves room for document tabs even in a narrow caption.
-menus_bar :: proc(app: ^App, em: f32) {
+menus_bar :: proc(app: ^App, em: f32, detached: bool = false) {
 	id  := "###application_menu"
 	sig := ui.button("main_menu", icon = lucide.MENU, o = {face = .Ghost, icon_font = ui.lucide_icons(), tip = i18n.tr("Menu")})
 	if sig.clicked { ui.menu_open(id, sig.box.rect, sig.box.key) }
-	if ui.menu(id, em * MENU_WIDTH_EM) { menu_groups(app) }
+	if ui.menu(id, em * MENU_WIDTH_EM) {
+		if detached {
+			item(app, .Save); item(app, .Save_As); item(app, .Reload); item(app, .Close_Tab)
+			ui.menu_separator()
+			item(app, .Undo); item(app, .Redo); item(app, .Find); item(app, .Replace)
+			ui.menu_separator()
+			item(app, .Markdown_Preview); item(app, .Markdown_Side_By_Side)
+		} else {
+			menu_groups(app)
+		}
+	}
 }
 
 @(private = "file")

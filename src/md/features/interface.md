@@ -23,12 +23,24 @@ changes. Keep the folder header quiet and preserve its menu. The status bar repo
 state. Keep provider process IDs in the inspector. At narrow widths drop secondary detail before
 letting controls overlap. Preserve keyboard access and detached windows.
 
+On macOS, the integrated caption reserves the left edge for the native window buttons. The
+separate title preference keeps the native caption above the tab strip. The window keeps its
+Trame menu until its native menu model is accepted. Offscreen windows keep Trame controls.
+
+The window menu is a view of the existing command table. AppKit owns the standard editing and
+window commands. Each document window supplies the commands it can use, even while inactive.
+A selection from a native menu belongs to the window and active tab that published it. Drop
+the selection if that context changed or a dialog now blocks the action.
+
 ## Search and review
 
 Keep the query, options, result position and navigation together. Visually separate the replacement
 from the search and distinguish replacement of one result from replacement of all. Keep invalid
 patterns and empty results clear. A Git change preview and a language action share navigation,
 line colours and emphasis. Make the operation that discards edits explicit.
+
+Close, reload and overwrite confirmations bind to the document that opened each prompt in that
+window. A confirmation in another window must not retarget a pending prompt.
 
 ## Tools
 

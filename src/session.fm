@@ -344,10 +344,7 @@ session_read_done :: proc(data: rawptr, _: u64) {
 	r := (^Session_Read)(data)
 	defer session_read_free(r)
 	app := r.app
-	defer {
-		app.session.reading = false
-		open_batches_follow(app)
-	}
+	defer app.session.reading = false
 	heap := os.heap_allocator()
 	if app.docs.count > 0 do return // (a file opened meanwhile: the session waits for another start)
 	if app.folder == "" && r.folder_there { folder_set(app, r.folder) }

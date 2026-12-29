@@ -101,6 +101,40 @@ inject_path_drop :: proc(t: ^testing.T, win: ^platform.Window, paths: []string) 
 }
 
 @(test)
+finder_batches_open_in_order_and_keep_edits :: proc(t: ^testing.T) {
+	kept := write_file(t, "kept.txt", transmute([]u8) string("kept\n"))
+	// A numeric suffix in a Finder path belongs to the name. Windows does not allow colons in names.
+	second_name := target.OS == .Windows ?"second.txt": "second.txt:12"
+	second      := write_file(t, second_name, transmute([]u8) string("second\n"))
+	third       := write_file(t, "third.txt", transmute([]u8) string("third\n"))
+	first\ _folder := testkit.temp_folder(t, "plume-finder-first")
+	last\  _folder := testkit.temp_folder(t, "plume-finder-last")
+	s, app         := start(t, []Open_Request {{path = kept}})
+	session.wait_until(s, app, doc_ready, "the first file")
+	document := current_doc(app)
+	insert_text(app, document, "unsaved ", .Insert)
+	version := document.version
+	before  := trame_base.blocking_count_here()
+
+	borrowed := strings.clone(second, context.temp_allocator) or { testing.expect(t, false, "allocate a borrowed path"); return }
+	app_open_documents(&app.main, {first_folder, borrowed, last_folder})
+
+	for &byte in transmute([]u8) borrowed { byte = '?' }
+
+	app_open_documents(&app.main, {third, kept})
+
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+			return app.open_batches.count == 0 && app.docs.count == 3 &&
+			app.docs.data[1].state == .Ready && app.docs.data[2].state == .Ready
+		}, "both Finder batches have opened")
+	testing.expect_value(t, app.folder, path_clean(last_folder))
+	testing.expect_value(t, app.docs.data[1].path, path_clean(second))
+	testing.expect_value(t, app.docs.data[2].path, path_clean(third))
+	testing.expect(t, current_doc(app) == document && document.version == version && doc_edited(document), "reuse the edited tab")
+	testing.expect_value(t, trame_base.blocking_count_here(), before)
+}
+
+@(test)
 folder_open_from_drop :: proc(t: ^testing.T) {
 	first  := write_file(t, "kept.txt", transmute([]u8) string("kept\n"))
 	second := write_file(t, "second.txt", transmute([]u8) string("second\n"))

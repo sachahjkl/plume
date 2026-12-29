@@ -1,0 +1,40 @@
+#module plumetool
+
+fmt :: #import "std:format"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:simd"
+time :: #import "std:temporal"
+cdp :: #import "trame:cdp"
+
+// Use decomposed accents to match the spelling macOS can return for file names.
+@(private = "file") FINDER_COLD_NAME :: "Cafe\u0301 notes.txt"
+@(private = "file") FINDER_WARM_NAME :: "Re\u0301sume\u0301 draft.txt"
+@(private = "file") FINDER_COLD_TEXT :: "Café opens at dawn.\n"
+@(private = "file") FINDER_WARM_TEXT :: "Résumé draft\nReview the first page.\n"
+@(private = "file") FINDER_DOCUMENT_WAIT :: 10 * time.Second
+
+prepare_finder :: proc(directory: string) -> (cold, warm, why: string) {
+	cold = filepath.join(directory, FINDER_COLD_NAME, allocator = context.temp_allocator)
+	warm = filepath.join(directory, FINDER_WARM_NAME, allocator = context.temp_allocator)
+	if error := os.write_entire_file(cold, transmute([]u8)(FINDER_COLD_TEXT)); error != .None {
+		return "", "", fmt.temp("cannot write Finder document {:q}: {}", cold, error)
+	}
+	if error := os.write_entire_file(warm, transmute([]u8)(FINDER_WARM_TEXT)); error != .None {
+		return "", "", fmt.temp("cannot write Finder document {:q}: {}", warm, error)
+	}
+	return cold, warm, ""
+}
+
+validate_finder :: proc(c: ^cdp.Client, path: string, warm: bool) -> string {
+	content := warm ?FINDER_WARM_TEXT: FINDER_COLD_TEXT
+	lines   := simd.count_byte(transmute([]u8)(content), '\n') + 1
+	expected := []cdp.Watch {
+		{path = "Document/path", value = path},
+		{path = "Document/state", value = "Ready"},
+		{path = "Document/bytes", value = fmt.temp("{}", len(content))},
+		{path = "Document/lines", value = fmt.temp("{}", lines)},
+		{path = "Document/edited", value = "false"},
+	}
+	return cdp.wait_watches(c, expected, FINDER_DOCUMENT_WAIT)
+}

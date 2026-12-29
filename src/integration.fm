@@ -12,6 +12,7 @@
 // One plume runs per person: a second start hands its paths to the first (app_message). The second process ends
 // there: no window, no font, no settings of its own.
 
+#import "base:target"
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:memory"
@@ -27,6 +28,8 @@ instance :: #import "trame:instance"
 prefs_page :: #import "trame:prefs_page"
 setup :: #import "trame:setup"
 #import "trame:ui"
+
+INTEGRATED_INSTALL :: target.OS != .Darwin // On macOS, the DMG supplies the complete app bundle.
 
 ICON_PNGS := [5]desktop.Icon {
 	{16, #load("../assets/logo_16.png")},
@@ -102,7 +105,7 @@ setup_options :: proc() -> setup.Setup_Options {
 }
 
 SETUP_PATH :: 0
-SETUP_OPEN_TEXT :: 1 // in the file managers' Open with
+SETUP_OPEN\  _TEXT :: 1 // in the file managers' Open with
 SETUP_DEFAULT_TEXT :: 2 // the text files' application (Windows: its Default apps page opens, the person chooses there)
 
 @(private = "file")
@@ -114,7 +117,11 @@ SETUP_CHOICES := [3]setup.Choice {
 
 // Each frame: the install's dialog and page. The installed copy started takes over once this one ends.
 install_follow :: proc(app: ^App) {
-	if prefs_page.install_frame(&app.install) == .Launched { quit_asked(app) }
+	#if INTEGRATED_INSTALL {
+		if prefs_page.install_frame(&app.install) == .Launched { quit_asked(app) }
+	} else {
+		_ = app
+	}
 }
 
 ////////////////////////////////
@@ -206,7 +213,11 @@ app_message_open :: proc(data: rawptr, _: u64) {
 	app := m.app
 	token, paths, setup_asked := app_message_read(m.text)
 	open_external(app, paths)
-	if setup_asked { prefs_page.install_open(&app.install) }
+	#if INTEGRATED_INSTALL {
+		if setup_asked { prefs_page.install_open(&app.install) }
+	} else {
+		_ = setup_asked
+	}
 	platform.raise_window_token(app.main.win, token)
 	host.host_settle(&app.main)
 }

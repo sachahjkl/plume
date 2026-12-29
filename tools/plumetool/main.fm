@@ -1,9 +1,6 @@
 // plumetool: the project's machinery, one program, whatever the shell.
 //
-//   formula build --emit obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/plumetool -o build/plumetool.o
-//   cc -no-pie build/plumetool.o -lm -ldl -lpthread -o build/plumetool && rm -f build/plumetool.o
-//   ./build/plumetool <command>
-//   (build.sh and build.bat are its shortcuts for "build")
+// See docs/development.md for the build commands.
 //
 // What it needs is on the path: git, formula, cc/lld-link, tar; gh for what is published; cwebp for the site; cargo
 // only for `notices` or a local native build. TRAME=<folder>: another checkout of trame (its root, not its src).
@@ -34,7 +31,7 @@ project :: proc() -> toolbox.Project {
 		name = "plume", repository = REPOSITORY, changelog = "CHANGELOG.md",
 		version_file = "src/main.fm", version_line = "APP_VERSION :: ", program = PROGRAM,
 		linux_defines = LINUX_DEFINES[:],
-		systems       = {.Windows, .Linux},
+		systems       = {.Windows, .Linux, .Darwin},
 		title = "Plume", description = "Text editor",
 		publisher = "Froment Software", copyright = "Copyright (c) 2026 sachahjkl",
 		// (only the icons plume names are compiled in; screen readers on Windows through AccessKit. No .Devtools: the
@@ -76,6 +73,7 @@ commands :: proc() -> []toolbox.Command {
 			b[0], b[1], b[2],
 			toolbox.Command {name = "shots", usage = "[--out folder] [--size WxH]: the pictures of the README and the site, the program's own frames, headless", run = run_shots},
 			toolbox.Command {name = "startup", usage = "[file] [runs]: the opening's times of the release build (--probe-start), their median", run = run_startup},
+			toolbox.finder_command("Plume", prepare_finder, validate_finder),
 			toolbox.Command {name = "scroll", usage = "[file]: measure 4K scrolling offscreen with the release build", run = run_scroll},
 			toolbox.logo_command(logo()),
 			r[0], r[1], r[2],

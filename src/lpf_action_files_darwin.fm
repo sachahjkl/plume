@@ -1,0 +1,249 @@
+#+build darwin
+#module plume
+
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:strings"
+#import "std:sys/darwin"
+#import "std:sys/posix"
+
+@(private = "file") lpf_action_stage_serial: Atomic(u64)
+@(private = "file") COMPONENT_BYTES_MAX :: 255 // Darwin's NAME_MAX measures bytes without the terminating NUL.
+@(private = "file") PRIVATE_DIRECTORY_MODE :: u16(0o700) // Only the owner can reach the staged file.
+@(private = "file") PRIVATE_FILE_MODE :: i32(0o600) // openat's variadic mode is a promoted C int.
+@(private = "file") WRITE_BITS :: darwin.Mode {.IWUSR, .IWGRP, .IWOTH}
+@(private = "file") OPEN_DIRECTORY :: darwin.Open_Flags {.DIRECTORY, .NOFOLLOW, .CLOEXEC}
+@(private = "file") OPEN_NEW_FILE :: darwin.Open_Flags {.CREAT, .EXCL, .WRONLY, .CLOEXEC}
+@(private = "file") OPEN_EXISTING_FILE :: darwin.Open_Flags {.NOFOLLOW, .NONBLOCK, .CLOEXEC}
+@(private = "file") O_NOCTTY :: i32(0x00020000) // sys/fcntl.h: a substituted TTY cannot become the controlling terminal.
+@(private = "file") AT_SYMLINK_NOFOLLOW :: i32(0x0020) // sys/fcntl.h: inspect the entry itself.
+@(private = "file") AT_REMOVEDIR :: i32(0x0080) // sys/fcntl.h: unlink a directory.
+@(private = "file") RENAME_SWAP :: u32(0x00000002) // sys/stdio.h: atomically exchange both entries.
+
+@(private = "file") action_libc :: #foreign "/usr/lib/libSystem.B.dylib"
+@(private = "file", default_calling_convention = "c")
+#foreign action_libc {
+	openat :: proc(directory: i32, name: cstring, flags: i32, #c_vararg arguments: ..any) -> i32 ---
+	fstatat :: proc(directory: i32, name: cstring, status: ^darwin.File_Status, flags: i32) -> i32 ---
+	mkdirat :: proc(directory: i32, name: cstring, mode: u16) -> i32 ---
+	unlinkat :: proc(directory: i32, name: cstring, flags: i32) -> i32 ---
+	renameatx_np :: proc(source: i32, source_name: cstring, target: i32, target_name: cstring, flags: u32) -> i32 ---
+}
+
+Lpf_Action_File_Disk :: struct {
+	path: string,
+	name, stage_dir: cstring,
+	dir_fd, file_fd, stage_fd: i32,
+	root_len: int,
+	identity, parent, replacement: Lpf_Action_File_Identity,
+	original:   darwin.File_Status,
+	keep_stage: bool,
+}
+
+lpf_action_disk_component :: proc(name: string) -> bool { return len(name) <= COMPONENT_BYTES_MAX }
+
+@(private = "file")
+lpf_action_cname :: proc(name: string) -> cstring {
+	return strings.clone_to_cstring(name, context.temp_allocator) or_else nil
+}
+
+@(private = "file")
+lpf_action_status_identity :: proc(status: darwin.File_Status) -> Lpf_Action_File_Identity {
+	return {u64(transmute(u32) status.st_dev), status.st_ino, true}
+}
+
+lpf_action_file_identity :: proc(path: string) -> Lpf_Action_File_Identity {
+	status: darwin.File_Status
+	if darwin.stat(lpf_action_cname(path), &status) != 0 do return {}
+	return lpf_action_status_identity(status)
+}
+
+@(private = "file")
+lpf_action_fd_identity :: proc(descriptor: i32) -> Lpf_Action_File_Identity {
+	status: darwin.File_Status
+	if darwin.fstat(descriptor, &status) != 0 do return {}
+	return lpf_action_status_identity(status)
+}
+
+@(private = "file")
+lpf_action_open_parent :: proc(path: string, root_len: int) -> i32 {
+	parent     := filepath.parent(path)
+	descriptor := darwin.open("/", transmute(i32) OPEN_DIRECTORY)
+	if descriptor < 0 do return -1
+	volume := lpf_action_fd_identity(descriptor)
+	start  := len("/")
+
+	for end in start..=len(parent) {
+		if end < len(parent) && parent[end] != '/' do continue
+		if end == start && end == len(parent) do break
+		part := parent[start:end]
+		if part == "" || part == "." || part == ".." { _ = darwin.close(descriptor); return -1 }
+		next := openat(descriptor, lpf_action_cname(part), transmute(i32) OPEN_DIRECTORY)
+		_     = darwin.close(descriptor)
+		if next < 0 do return -1
+		descriptor, start = next, end + 1
+		if end < root_len do continue
+		current := lpf_action_fd_identity(descriptor)
+		if end == root_len { volume = current }
+		if !current.valid || !volume.valid || current.volume != volume.volume {
+			_ = darwin.close(descriptor)
+			return -1
+		}
+	}
+
+	return descriptor
+}
+
+@(private = "file")
+lpf_action_status_same :: proc(a, b: darwin.File_Status, exchanged: bool = false) -> bool {
+	return lpf_action_status_identity(a) == lpf_action_status_identity(b) &&
+	a.st_size == b.st_size && a.st_mode == b.st_mode && a.st_uid == b.st_uid && a.st_gid == b.st_gid &&
+	a.st_nlink == b.st_nlink && a.st_flags == b.st_flags && a.st_mtim == b.st_mtim &&
+	(exchanged || a.st_ctim == b.st_ctim)
+}
+
+@(private = "file")
+lpf_action_open_regular :: proc(directory: i32, name: cstring, write: bool) -> (i32, darwin.File_Status, Lpf_Action_File_Error) {
+	before: darwin.File_Status
+	if fstatat(directory, name, &before, AT_SYMLINK_NOFOLLOW) != 0 || !darwin.S_ISREG(before.st_mode) {
+		return -1, {}, .Invalid_Path
+	}
+	parent := lpf_action_fd_identity(directory)
+	if !parent.valid || lpf_action_status_identity(before).volume != parent.volume || before.st_nlink != 1 {
+		return -1, {}, .Alias
+	}
+	if write && before.st_mode & WRITE_BITS == {} do return -1, {}, .Read_Only
+	flags := OPEN_EXISTING_FILE
+	if write { flags += { .RDWR } }
+	descriptor := openat(directory, name, transmute(i32) flags | O_NOCTTY)
+	if descriptor < 0 {
+		error := i32(posix.errno())
+		if write && (error == darwin.EACCES || error == darwin.EPERM || error == darwin.EROFS) { return -1, {}, .Read_Only }
+		return -1, {}, .IO
+	}
+	after: darwin.File_Status
+	if darwin.fstat(descriptor, &after) != 0 || !lpf_action_status_same(before, after) {
+		_ = darwin.close(descriptor)
+		return -1, {}, .Conflict
+	}
+	return descriptor, after
+}
+
+lpf_action_disk_open :: proc(path: string, root_len: int) -> (Lpf_Action_File_Disk, Lpf_Action_File_Error) {
+	parent := lpf_action_open_parent(path, root_len)
+	if parent < 0 do return {}, .Invalid_Path
+	name := lpf_action_cname(filepath.base_name(path))
+	descriptor, status, error := lpf_action_open_regular(parent, name, true)
+	if error != .None { _ = darwin.close(parent); return {}, error }
+	if lpf_project_canonical(path) != path {
+		_ = darwin.close(descriptor)
+		_ = darwin.close(parent)
+		return {}, .Alias
+	}
+	return {.path, .name, dir_fd = parent, file_fd = descriptor, stage_fd = -1, .root_len,
+		identity = lpf_action_status_identity(status), parent = lpf_action_fd_identity(parent), original = status}
+}
+
+lpf_action_disk_close :: proc(disk: ^Lpf_Action_File_Disk) {
+	if disk.stage_fd >= 0 {
+		if !disk.keep_stage { _ = unlinkat(disk.stage_fd, LPF_ACTION_STAGE_FILE, 0) }
+		_ = darwin.close(disk.stage_fd)
+	}
+	if disk.stage_dir != nil && !disk.keep_stage { _ = unlinkat(disk.dir_fd, disk.stage_dir, AT_REMOVEDIR) }
+	_ = darwin.close(disk.file_fd)
+	_ = darwin.close(disk.dir_fd)
+}
+
+@(private = "file")
+lpf_action_read_fd :: proc(descriptor: i32, status: darwin.File_Status, limit: int, allocator: Allocator) -> ([]u8, Lpf_Action_File_Error) {
+	if status.st_size < 0 || status.st_size > i64(limit) do return nil, .Too_Large
+	buffer, error := memory.make_slice(u8, int(status.st_size), allocator)
+	if error != .None do return nil, .IO
+	read := 0
+
+	for read < len(buffer) {
+		count    := min(len(buffer) - read, darwin.MAX_TRANSFER_BYTES)
+		received := darwin.pread(descriptor, raw_data(buffer[read:]), count, i64(read))
+		if received < 0 && i32(posix.errno()) == darwin.EINTR do continue
+		if received <= 0 do break
+		read += received
+	}
+
+	after: darwin.File_Status
+	if read != len(buffer) || darwin.fstat(descriptor, &after) != 0 || !lpf_action_status_same(status, after) {
+		memory.free(buffer, allocator)
+		return nil, .Conflict
+	}
+	return buffer
+}
+
+lpf_action_parent_current :: proc(disk: ^Lpf_Action_File_Disk) -> bool {
+	descriptor := lpf_action_open_parent(disk.path, disk.root_len)
+	if descriptor < 0 do return false
+	defer _ = darwin.close(descriptor)
+	return lpf_action_fd_identity(descriptor) == disk.parent
+}
+
+lpf_action_entry_matches :: proc(directory: i32, name: cstring, identity: Lpf_Action_File_Identity,
+	expected: []u8, original: ^darwin.File_Status = nil, exchanged: bool = false) -> bool {
+	descriptor, status, error := lpf_action_open_regular(directory, name, false)
+	if error != .None do return false
+	defer _ = darwin.close(descriptor)
+	if lpf_action_status_identity(status) != identity ||
+	(original != nil && !lpf_action_status_same(status, original^, exchanged)) {return false}
+	data, read_error := lpf_action_read_fd(descriptor, status, len(expected), os.heap_allocator())
+	defer memory.free(data, os.heap_allocator())
+	return read_error == .None && string(data) == string(expected)
+}
+
+lpf_action_disk_read :: proc(disk: ^Lpf_Action_File_Disk, limit: int, allocator: Allocator) -> ([]u8, Lpf_Action_File_Error) {
+	data, error := lpf_action_read_fd(disk.file_fd, disk.original, limit, allocator)
+	if error != .None do return nil, error
+	if lpf_action_disk_matches(disk, data) do return data
+	memory.free(data, allocator)
+	return nil, .Conflict
+}
+
+lpf_action_disk_matches :: proc(disk: ^Lpf_Action_File_Disk, expected: []u8) -> bool {
+	return lpf_action_parent_current(disk) &&
+	lpf_action_entry_matches(disk.dir_fd, disk.name, disk.identity, expected, &disk.original)
+}
+
+lpf_action_disk_stage :: proc(disk: ^Lpf_Action_File_Disk, output: []u8) -> bool {
+	serial := lpf_action_stage_serial.add(1, .Relaxed)
+	name   := fmt.temp(".plume-action-{}-{}", os.pid(), serial)
+	cname  := lpf_action_cname(name)
+	if mkdirat(disk.dir_fd, cname, PRIVATE_DIRECTORY_MODE) != 0 do return false
+	disk.stage_dir = cname
+	directory     := openat(disk.dir_fd, cname, transmute(i32) OPEN_DIRECTORY)
+	if directory < 0 do return false
+	disk.stage_fd = directory
+	descriptor   := openat(directory, LPF_ACTION_STAGE_FILE, transmute(i32) OPEN_NEW_FILE, PRIVATE_FILE_MODE)
+	if descriptor < 0 do return false
+	defer _ = darwin.close(descriptor)
+	written := 0
+
+	for written < len(output) {
+		count := min(len(output) - written, darwin.MAX_TRANSFER_BYTES)
+		sent  := darwin.pwrite(descriptor, raw_data(output[written:]), count, i64(written))
+		if sent < 0 && i32(posix.errno()) == darwin.EINTR do continue
+		if sent <= 0 do return false
+		written += sent
+	}
+
+	if darwin.fcopyfile(disk.file_fd, descriptor, nil, darwin.COPYFILE_METADATA) != 0 ||
+	darwin.fsync(descriptor) != 0 do return false
+	status: darwin.File_Status
+	old := disk.original
+	if darwin.fstat(descriptor, &status) != 0 || status.st_mode != old.st_mode ||
+	status.st_uid != old.st_uid || status.st_gid != old.st_gid || status.st_flags != old.st_flags ||
+	status.st_size != i64(len(output)) do return false
+	disk.replacement = lpf_action_status_identity(status)
+	return true
+}
+
+lpf_action_disk_exchange :: proc(disk: ^Lpf_Action_File_Disk) -> bool {
+	return renameatx_np(disk.stage_fd, LPF_ACTION_STAGE_FILE, disk.dir_fd, disk.name, RENAME_SWAP) == 0
+}

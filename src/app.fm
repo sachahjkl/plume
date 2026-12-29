@@ -151,9 +151,9 @@ App :: struct {
 	after_empty_frame: bool,
 	row_pictures:      []Row_Picture,
 	reading_reveal:    Reading_Reveal,
-	status_lang_key:   ui.Key, // status bar buttons that anchor the scoped document pickers
-	status_enc_key:    ui.Key,
-	status_eol_key:    ui.Key,
+	status_lang\ _key: ui.Key, // status bar buttons that anchor the scoped document pickers
+	status_enc\  _key: ui.Key,
+	status_eol\  _key: ui.Key,
 	status_indent_key: ui.Key,
 	follow_caret:      bool, // the view brings the caret in at the next build
 	click_ms:      f64,
@@ -303,7 +303,7 @@ app_open_host :: proc(startup: App_Startup) -> ^App {
 			config.user_writer_start(&app.prefs_writer, &app.prefs, app.prefs_path)
 		}
 		prefs_page.themes_file_init(&app.themes_file, o.headless ?"": themes_file(), themes())
-		prefs_page.install_init(&app.install, &app.prefs, setup_options(), &app.announcer)
+		#if INTEGRATED_INSTALL { prefs_page.install_init(&app.install, &app.prefs, setup_options(), &app.announcer) }
 		if !o.headless { platform.set_app_id(APP_NAME) }
 		size := o.size != {}?o.size: app.settings.size
 		if !host.host_open(&app.main, &app.shared, {
@@ -325,7 +325,7 @@ app_open_host :: proc(startup: App_Startup) -> ^App {
 		if r := config.ref_of(&app.prefs, prefs_page.SYSTEM_TITLE_PREF); r != config.NO_REF {
 			config.entry(&app.prefs, r).def.hidden = !platform.system_title_available(h.win)
 		}
-		prefs_page.install_vendor_mark(&app.install, &app.shared.r, VENDOR_MARK_PNG)
+		#if INTEGRATED_INSTALL { prefs_page.install_vendor_mark(&app.install, &app.shared.r, VENDOR_MARK_PNG) }
 		if !o.headless {
 			if path := config.string_of(&app.prefs, prefs_page.EMOJI_FONT_PREF); path != "" { font.set_emoji_source(&app.shared.fonts, path) }
 		}
@@ -352,8 +352,9 @@ app_open_host :: proc(startup: App_Startup) -> ^App {
 		phase(app, .Watch)
 		h.state.icon_font = ui.lucide_icons()
 		ui.set_logo(&h.state, {ICON_PNGS[0].png, ICON_PNGS[1].png, ICON_PNGS[2].png, ICON_PNGS[3].png, ICON_PNGS[4].png})
-		h.params      = app_params
-		h.input       = app_input
+		h.params = app_params
+		h.input  = app_input
+		#if target.OS == .Darwin { h.open_documents = app_open_documents }
 		h.close_asked = proc(h: ^host.Host) { quit_asked((^App)(h.user)) }
 		licence_init(app)
 		app.changelog.english = CHANGELOG
@@ -383,13 +384,15 @@ app_open_host :: proc(startup: App_Startup) -> ^App {
 // After the first frame: what can wait (the setup modal's logo, the updates, the other tabs of the session).
 app_after_first_frame :: proc(app: ^App) {
 	if app.headless do return
-	if app.install.logo == nil {
-		if l, ok := setup.logo_make(&app.shared.r, ICON_PNGS[4].png); ok {
-			app.install.logo = l
-			if app.install.dialog.open { setup.set_logo(&app.install.dialog, l) }
+	#if INTEGRATED_INSTALL {
+		if app.install.logo == nil {
+			if l, ok := setup.logo_make(&app.shared.r, ICON_PNGS[4].png); ok {
+				app.install.logo = l
+				if app.install.dialog.open { setup.set_logo(&app.install.dialog, l) }
+			}
 		}
+		updates_init(app)
 	}
-	updates_init(app)
 	lpf_start(app)
 }
 
@@ -407,6 +410,20 @@ app_step :: proc(app: ^App) {
 	if !app.quit && !platform.is_closed(app.main.win) {
 		if app.reading_reveal.document != 0 { reading_reveal_follow(app) }
 		host.host_frame(&app.main)
+		#if target.OS == .Darwin {
+			// A detached view can become Finder's target before its host has the callback.
+			for h := app.shared.hosts; h != nil; h = h.next {
+				if h.open_documents != nil do continue
+				h.open_documents = app_open_documents
+
+				for {
+					paths := platform.take_open_documents(h.win, context.temp_allocator)
+					if len(paths) == 0 do break
+					app_open_documents(h, paths)
+				}
+			}
+		}
+		if !app.quit && !platform.is_closed(app.main.win) { open_batches_follow(app) }
 		if app.reading_reveal.prepare && !platform.is_closed(app.main.win) { reading_prepare(app) }
 		document_windows_step(app)
 		if app.lpf.show_timeline { lpf_timing_finish(app) }
@@ -473,8 +490,10 @@ app_close :: proc(app: ^App) {
 		prefs_page.updates_stop(&app.updates)
 		devtools.stop(app.devtools)
 		ui.chores_stop()
-		prefs_page.install_end(&app.install)
-		setup.logo_destroy(&app.shared.r, &app.install.logo)
+		#if INTEGRATED_INSTALL {
+			prefs_page.install_end(&app.install)
+			setup.logo_destroy(&app.shared.r, &app.install.logo)
+		}
 		prefs_page.changelog_destroy(&app.changelog)
 		crash_bar.destroy(&app.crash_bar)
 		// (the terminals before the views and the window: a grid's box is the window's until its next build)
@@ -488,7 +507,7 @@ app_close :: proc(app: ^App) {
 		row_pictures_destroy(app)
 		reading_reveal_reset(app)
 		host.host_close(&app.main)
-		prefs_page.install_launch(&app.install)
+		#if INTEGRATED_INSTALL { prefs_page.install_launch(&app.install) }
 		launch := app.launch_after
 		app.launch_after = ""
 		app_free(app)

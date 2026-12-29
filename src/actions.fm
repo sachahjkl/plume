@@ -178,7 +178,7 @@ action_enabled :: proc(app: ^App, a: Action) -> bool {
 	case .Recent: return len(recent_items(app)) > 0
 	case .Next_Place, .Previous_Place: return app.shells.places.count > 0
 	case .Reopen_Tab: return app.closed.count > 0
-	case .Check_Updates: return has_updater(app)
+	case .Check_Updates: return !INTEGRATED_INSTALL || has_updater(app)
 	case .Update_Install: return update_available(app)
 	case .Update_Restart: return update_installed(app)
 	}
@@ -505,7 +505,7 @@ palette_give :: proc(app: ^App) {
 	key := Palette_Key {
 		app.current, d != nil ?d.revision: 0, app.settings_open, app.docs.count, app.memory.version, d != nil ?d.marks.runs.count: 0,
 		doc_is_markdown(d), d != nil ?d.preview.mode: .Off,
-		{has_updater(app), update_available(app), update_installed(app)},
+		{action_enabled(app, .Check_Updates), update_available(app), update_installed(app)},
 	}
 	if !ps.made || key != ps.made_for {
 		for a in Action { ps.disabled[a] = !action_enabled(app, a) }

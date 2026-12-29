@@ -14,6 +14,7 @@ prebuilt `trame_native` archive automatically (set `TRAME_NATIVE_BUILD_LOCAL=1` 
 ## plumetool
 
 Every step is a command of `tools/plumetool`. `./build.sh` is its shortcut for `build`.
+Build the tool on Linux with:
 
 ```sh
 mkdir -p build
@@ -26,10 +27,10 @@ rm -f build/plumetool.o
 | Command | What it does |
 |---|---|
 | `build [release]` | the toolkit's native library (text) when its sources changed, then `build/plume` (debug; `release`: optimised) |
-| `test [names]` | the tests of `src`, `src/text` and the tool, with no window of the system |
+| `test [names]` | the tests of `src` and `src/text`, headless |
 | `startup [file] [runs]` | the opening's times of the release build (`--probe-start`), their medians (src/md/features/opening.md) |
 | `shots [--out folder]` | the README's and the site's pictures, the program's own frames, headless |
-| `check` | the changelog and the roadmap, the scopes, `formula check` for Linux and Windows and of the tool, the tests, a release build |
+| `check` | the changelog and roadmap, scope checks, Formula checks of the app and tool, tests, and a release build. On Linux, also check the app for Windows and macOS. |
 | `changelog new <type> <text>`, `check`, `preview` | a fragment of `changelog.d/`, their check, what the next version brings |
 | `logo` | `assets/logo*.png`, `assets/plume.ico` and `.project/image.png` (a quill), drawn by the toolkit's paint package |
 | `notices [--check]` | `THIRD-PARTY-NOTICES`: the licences of the toolkit, its fonts and icons, Formula's library, the native library's crates (run when bumping `trame`, needs `cargo`) |
@@ -46,6 +47,50 @@ The flake's package does not read the submodule: `nix run github:sachahjkl/plume
 submodule. Nix sets `TRAME` to the pinned input's store path and reads it directly. A move of the
 submodule moves the pin too: set the input's url to `github:sachahjkl/trame/<the submodule's commit>`, then
 `nix flake lock`. `check` refuses a pin that is not the submodule's commit.
+
+## Apple Silicon
+
+Use macOS 13 or later on Apple Silicon. Install the Xcode Command Line Tools,
+the project's Formula compiler, and Rust with the `aarch64-apple-darwin` target.
+Run these commands from the Plume checkout:
+
+```sh
+mkdir -p build
+export MACOSX_DEPLOYMENT_TARGET=13.0
+formula build --target darwin --emit obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/plumetool -o build/plumetool.o
+clang -arch arm64 -mmacosx-version-min="$MACOSX_DEPLOYMENT_TARGET" build/plumetool.o -framework AppKit -framework QuartzCore -lobjc -o build/plumetool
+./build/plumetool build
+./build/plume --version
+./build/plumetool test
+```
+
+The version command prints `plume x.y.z`. Trame builds the Darwin native archives in
+`build/native/darwin-arm64` with Cargo and Zig.
+
+CI opens two text files in the same debug bundle. It checks the active path, byte and line counts and edit status.
+Trame then builds the release executable and tests installation from `build/macos/Plume.dmg`.
+To make the app bundle and disk image locally after the build, run:
+
+```sh
+./build/trame macos ./build/plume -name:Plume -id:software.froment.plume \
+  "-version:$(./build/plume --version | cut -d ' ' -f 2)" \
+  -icon:assets/logo.png -documents:assets/documents.plist -out:build/macos
+```
+
+The command refuses to overwrite an existing app bundle or disk image. It signs
+the app bundle ad hoc for testing, without notarization. This signature does not
+satisfy Gatekeeper for public distribution.
+
+To install a test build, open the DMG in Finder and drag `Plume.app` to
+Applications. Use Finder's **Open With** to open documents in the app bundle.
+Plume uses Finder for document delivery to a running app. A second command-line
+launch does not forward its paths to the running app.
+
+The Installation settings and the `--setup`, `--install`, `--uninstall`, `--status`,
+and `--quit` commands are unavailable.
+**Check for Updates** opens the release page; replace the app bundle from a new
+DMG. The integrated terminal and recipes that require it are unavailable because
+Trame has no macOS pseudo-terminal implementation.
 
 ## Measure editor scrolling
 

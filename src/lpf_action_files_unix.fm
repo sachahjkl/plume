@@ -1,0 +1,39 @@
+#+build !windows
+#module plume
+
+LPF_ACTION_STAGE_FILE :: cstring("replacement")
+
+lpf_action_disk_publish :: proc(disk: ^Lpf_Action_File_Disk, expected, output: []u8) -> (Lpf_Action_File_Error, bool, bool) {
+	if !lpf_action_disk_matches(disk, expected) do return .Conflict, false, false
+	if !lpf_action_disk_exchange(disk) do return .IO, false, false
+
+	// The exchange leaves the displaced inode available for validation and recovery.
+	if lpf_action_entry_matches(disk.stage_fd, LPF_ACTION_STAGE_FILE, disk.identity, expected, &disk.original, true) {
+		if lpf_action_parent_current(disk) &&
+		lpf_action_entry_matches(disk.dir_fd, disk.name, disk.replacement, output) {return .None, true, false}
+		return .Conflict, true, false
+	}
+	// A writer raced the exchange. Put back the entry we displaced if our output still owns the name.
+	restored       := lpf_action_entry_matches(disk.dir_fd, disk.name, disk.replacement, output) && lpf_action_disk_exchange(disk)
+	disk.keep_stage = !restored
+	return .Conflict, false, !restored
+}
+
+lpf_action_disk_restore :: proc(disk: ^Lpf_Action_File_Disk, expected, output: []u8) -> bool {
+	disk.keep_stage = true
+	if !lpf_action_disk_published(disk, expected, output) || !lpf_action_disk_exchange(disk) { return false }
+	if !lpf_action_entry_matches(disk.dir_fd, disk.name, disk.identity, expected, &disk.original, true) { return false }
+	if !lpf_action_entry_matches(disk.stage_fd, LPF_ACTION_STAGE_FILE, disk.replacement, output) {
+		// If another writer won the race, return the entry we displaced and report the conflict.
+		_ = lpf_action_disk_exchange(disk)
+		return false
+	}
+	disk.keep_stage = false
+	return true
+}
+
+lpf_action_disk_published :: proc(disk: ^Lpf_Action_File_Disk, expected, output: []u8) -> bool {
+	return lpf_action_parent_current(disk) &&
+	lpf_action_entry_matches(disk.stage_fd, LPF_ACTION_STAGE_FILE, disk.identity, expected, &disk.original, true) &&
+	lpf_action_entry_matches(disk.dir_fd, disk.name, disk.replacement, output)
+}

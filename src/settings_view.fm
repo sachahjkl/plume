@@ -8,6 +8,7 @@
 #import "std:collections"
 #import "std:os"
 #import "std:slice"
+config :: #import "trame:config"
 i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"
 prefs_page :: #import "trame:prefs_page"
@@ -121,15 +122,27 @@ settings_options :: proc(app: ^App) -> prefs_page.Page_Options {
 		file    = app.prefs_path,
 		version = APP_TITLE + " " + APP_VERSION,
 		themes = collections.to_slice(&app.themes_file.all), themes_light = app.theme_shown.light, themes_file = &app.themes_file,
-		changelog = &app.changelog, licence = &app.licence, install = &app.install, diagnostics = prefs_page.diagnostics_of(&app.main),
+		changelog = &app.changelog, licence = &app.licence, install = INTEGRATED_INSTALL ? & app.install: nil,
+		diagnostics = prefs_page.diagnostics_of(&app.main),
 	}
 }
 
 settings_pages_init :: proc(app: ^App) {
+	#if !INTEGRATED_INSTALL {
+		if auto := config.ref_of(&app.prefs, prefs_page.UPDATE_AUTO_PREF); auto != config.NO_REF {
+			config.entry(&app.prefs, auto).def.hidden = true
+		}
+	}
 	pages      := &app.settings_pages
 	pages.pages = SETTINGS_PAGES
 
 	for &page, index in pages.pages {
+		#if !INTEGRATED_INSTALL {
+			if page.category == "update" {
+				page.build = settings_update_download
+				continue
+			}
+		}
 		if page.names != nil do continue
 		editor     := page.category == "editor"
 		names      := &pages.names[index]
@@ -143,6 +156,13 @@ settings_pages_init :: proc(app: ^App) {
 
 		if editor { _ = collections.append(names, prefs_page.MONO_FONT_PREF) }
 		page.names = collections.to_slice(names)
+	}
+}
+
+@(private = "file", active, nonblocking)
+settings_update_download :: proc(user: rawptr, _: f32) {
+	if ui.button("update_check", tr("Check for updates"), lucide.DOWNLOAD, { icon_font = ui.lucide_icons() }).clicked {
+		act_update_check((^App)(user))
 	}
 }
 

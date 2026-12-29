@@ -19,6 +19,7 @@ to the first frame that drew the file's text, for a file of a usual length and a
   the read runs beside the window's start. A worker waits for the window (`App.ready`) before it posts.
   An explicit folder is applied after the Files view and the folder watcher are ready.
   If the window fails to open, the workers release their results and stop before the app is freed.
+  Finder delivers its paths after the host opens. The editor queues them behind any session restore already in progress.
 - **The graphics driver loads on a thread** (`host.program_start` calls `render.preload_device` after DLL search
   restriction) from the moment plume knows it is the first start, while the settings and the files are read.
 - **A second start costs no window.** It hands its paths to the first (trame:instance) and ends: no settings, no font, no

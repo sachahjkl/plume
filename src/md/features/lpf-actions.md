@@ -115,6 +115,9 @@ as requiring targets uses discovery. Keep local fixes and Fix All in Document in
 The provider names required secondary files relative to the canonical root. Paths are proposals, not
 edit destinations. Resolve each to a known buffer or a temporary document on the same connection.
 Refuse escapes, aliases, non-regular files, lossy conversions and read-only targets as a group.
+On macOS, pin each parent directory with a descriptor and reject volume crossings below the project root.
+Use a private stage on the same volume and an atomic exchange so validation can inspect the displaced file.
+Copy the file's metadata before exchange. If the volume cannot exchange the files, report a failed write.
 Never replace unsaved text with a disk copy. Opening temporary documents is the only permitted change
 to the snapshot between discovery and resolution. A new request, cancellation, project switch, edit
 or restart invalidates the discovery. Close temporary slots after use. Do not add tabs, recents or

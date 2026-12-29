@@ -5,6 +5,7 @@
 #import "std:os"
 #import "std:strings"
 fsx :: #import "trame:fsx"
+#import "trame:host"
 #import "trame:platform"
 tasks :: #import "trame:tasks"
 #import "trame:ui"
@@ -31,9 +32,12 @@ open_batch_files :: proc(app: ^App, paths: []Open_Request) -> (folder: string) {
 open_batch_apply :: proc(app: ^App, paths: []Open_Request, raise_main: bool) {
 	if folder := open_batch_files(app, paths); folder != "" { folder_set(app, folder, explicit = true) }
 	if raise_main && !app.headless { platform.raise_window(app.main.win) }
+	host.host_settle(&app.main)
 }
 
 Open_Batch_State :: enum u8 { Ready, Needs_Check, Checking }
+
+OPEN_BATCH_RETRY_MS :: 4 // Match the document load retry on the same I/O queue.
 
 Open_Batch :: struct {
 	app:        ^App,
@@ -43,17 +47,27 @@ Open_Batch :: struct {
 }
 
 open_drop :: proc(app: ^App, paths: []string, raise_main: bool) {
+	open_unclassified(app, paths, raise_main)
+}
+
+app_open_documents :: proc(h: ^host.Host, paths: []string) {
+	app := (^App)(h.user)
+	open_unclassified(app, paths, h != &app.main)
+}
+
+@(private = "file")
+open_unclassified :: proc(app: ^App, paths: []string, raise_main: bool) {
 	requests, _ := memory.make_slice(Open_Request, len(paths), context.temp_allocator)
 
 	for path, i in paths { requests[i] = { .path } }
 
-	open_external(app, requests, drop = true, raise_main = raise_main)
+	open_external(app, requests, classify = true, raise_main = raise_main)
 }
 
-// The preceding restore or drop can still be in flight. Keep a copy that outlives the source message or window.
-open_external :: proc(app: ^App, paths: []Open_Request, drop := false, raise_main := false) {
+// An earlier restore or batch can still be in flight. Keep a copy that outlives the source message or window.
+open_external :: proc(app: ^App, paths: []Open_Request, classify := false, raise_main := false) {
 	if len(paths) == 0 do return
-	if !drop && !app.session.reading && app.open_batches.count == 0 {
+	if !classify && !app.session.reading && app.open_batches.count == 0 {
 		open_batch_apply(app, paths, raise_main)
 		return
 	}
@@ -64,9 +78,8 @@ open_external :: proc(app: ^App, paths: []Open_Request, drop := false, raise_mai
 
 	for &r in owned { r.path, _ = strings.clone(r.path, heap) }
 
-	b^ = {.app, paths = owned, state = drop ? .Needs_Check: .Ready, .raise_main}
+	b^ = {.app, paths = owned, state = classify ? .Needs_Check: .Ready, .raise_main}
 	_  = collections.append(&app.open_batches, b)
-	open_batches_follow(app)
 }
 
 open_batch_free :: proc(b: ^Open_Batch) {
@@ -85,22 +98,25 @@ open_batches_follow :: proc(app: ^App) {
 		b := app.open_batches.data[0]
 		switch b.state {
 		case .Ready:
+			collections.ordered_remove(&app.open_batches, 0)
 			open_batch_apply(app, b.paths, b.raise_main)
+			open_batch_free(b)
 		case .Checking:
 			return
 		case .Needs_Check:
-			if tasks.submit(&app.io, open_drop_run, b, { urgent = true }) {
+			if tasks.submit(&app.io, open_batch_classify, b, { urgent = true }) {
 				b.state = .Checking
-				return
+			} else {
+				// A detached window can be the only one visible. The host wait ignores hidden windows.
+				for h := app.shared.hosts; h != nil; h = h.next { ui.wake_within(&h.state, OPEN_BATCH_RETRY_MS) }
 			}
+			return
 		}
-		collections.ordered_remove(&app.open_batches, 0)
-		open_batch_free(b)
 	}
 }
 
 @(private = "file")
-open_drop_run :: proc(data: rawptr) {
+open_batch_classify :: proc(data: rawptr) {
 	b    := (^Open_Batch)(data)
 	heap := os.heap_allocator()
 
@@ -113,12 +129,11 @@ open_drop_run :: proc(data: rawptr) {
 	}
 
 	// The queue owns this batch until the answer arrives or the app joins the worker at shutdown.
-	ui.post(&b.app.main.state, open_drop_done, b)
+	ui.post(&b.app.main.state, open_batch_classified, b)
 }
 
 @(private = "file")
-open_drop_done :: proc(data: rawptr, _: u64) {
+open_batch_classified :: proc(data: rawptr, _: u64) {
 	b      := (^Open_Batch)(data)
 	b.state = .Ready
-	open_batches_follow(b.app)
 }

@@ -7,8 +7,8 @@ shape. The plan is [ROADMAP.md](../../ROADMAP.md); the developer's how-to is [do
 
 ## Overview
 
-- Formula on Trame (collection `trame`), for Windows and Linux.
-  Both release jobs use Trame's setup actions with Plume's lock file. Plume can require a newer LPF codec
+- Formula on Trame (collection `trame`), for Windows, Linux and Apple Silicon Macs on macOS 13 or later.
+  Release jobs use Trame's setup actions with Plume's lock file. Plume can require a newer LPF codec
   than Trame. Packaging must use the same compiler and library as the development shell.
 - The text is a **version**: lines in blocks of about 16 KB that never change once made (`src/text`). An edit makes a new
   version that shares every block it did not touch. So:
@@ -47,8 +47,8 @@ shape. The plan is [ROADMAP.md](../../ROADMAP.md); the developer's how-to is [do
   after the edits rest; one at a time, one more when the text changed during it.
 - The session: dirty → written after SESSION_REST_MS by a worker → clean; written at the end, waited for. Read at a start
   with no file, while the window opens; the shown tab is read first, the others after the first frame.
-- The start: a second start hands its files to the first (`trame:instance`) and ends; else the first → the files read by
-  workers while the window opens → the first frame with the text → the updates and the rest.
+- The start on Windows and Linux: a second start hands its files to the first (`trame:instance`) and ends.
+  The first reads files on workers while the window opens. On macOS, Finder routes its paths through the app bundle.
 - The pointer in the text: none → text (a press), word (a double press), line (a triple press or the margin), column
   (Alt+Shift) → none at the release.
 

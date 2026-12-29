@@ -55,15 +55,9 @@ run_shots :: proc(args: []string) -> cli.Exit {
 	}
 	o := build_options()
 	if !toolbox.build_native(o.project) do return .Failed
-	lucide := ""
-	if os.exists(toolbox.LUCIDE_SUBSET_FILE) {
-		if labs, lerr := os.absolute_path(toolbox.LUCIDE_SUBSET_FILE, context.temp_allocator); lerr == .None {
-			lucide, _ = strings.replace_all(labs, "\\", "/", context.temp_allocator)
-		}
-	}
 	exe  := fmt.temp("{}/test_shots{}", toolbox.BUILD_DIR, toolbox.EXE_SUFFIX)
 	defs := collections.array_make(string, 16, context.temp_allocator)
-	_     = collections.append_slice(&defs, toolbox.project_defines(o.project, target.OS, linked = false, lucide = lucide))
+	_     = collections.append_slice(&defs, toolbox.project_defines(o.project, target.OS, linked = false, lucide = toolbox.lucide_subset_path()))
 	_     = collections.append(&defs, fmt.temp("PLUME_SHOTS={}", abs))
 	_     = collections.append(&defs, fmt.temp("PLUME_SHOT_W={}", size.x))
 	_     = collections.append(&defs, fmt.temp("PLUME_SHOT_H={}", size.y))

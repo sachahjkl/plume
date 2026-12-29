@@ -9,7 +9,6 @@ filepath :: #import "std:path"
 #import "std:sys/posix"
 
 @(private = "file") lpf_action_stage_serial: Atomic(u64)
-@(private = "file") LPF_ACTION_STAGE_FILE :: cstring("replacement")
 @(private = "file") LPF_ACTION_ACL :: cstring("system.posix_acl_access")
 
 @(private = "file") action_libc :: #foreign "system:c"
@@ -169,7 +168,6 @@ lpf_action_read_fd :: proc(fd: i32, status: linux.File_Status, limit: int, a: Al
 	return buf
 }
 
-@(private = "file")
 lpf_action_parent_current :: proc(disk: ^Lpf_Action_File_Disk) -> bool {
 	dir := lpf_action_open_parent(disk.path, disk.root_len)
 	if dir < 0 do return false
@@ -177,7 +175,6 @@ lpf_action_parent_current :: proc(disk: ^Lpf_Action_File_Disk) -> bool {
 	return lpf_action_fd_identity(dir) == disk.parent
 }
 
-@(private = "file")
 lpf_action_entry_matches :: proc(dir: i32, name: cstring, identity: Lpf_Action_File_Identity,
 	expected: []u8, original: ^linux.File_Status = nil, exchanged: bool = false) -> bool {
 	fd, status, err := lpf_action_open_regular(dir, name, false)
@@ -255,42 +252,6 @@ lpf_action_disk_stage :: proc(disk: ^Lpf_Action_File_Disk, output: []u8) -> bool
 	return true
 }
 
-@(private = "file")
 lpf_action_disk_exchange :: proc(disk: ^Lpf_Action_File_Disk) -> bool {
 	return linux.renameat2(disk.stage_fd, LPF_ACTION_STAGE_FILE, disk.dir_fd, disk.name, {.EXCHANGE}) == .NONE
-}
-
-lpf_action_disk_publish :: proc(disk: ^Lpf_Action_File_Disk, expected, output: []u8) -> (Lpf_Action_File_Error, bool, bool) {
-	if !lpf_action_disk_matches(disk, expected) do return .Conflict, false, false
-	if !lpf_action_disk_exchange(disk) do return .IO, false, false
-
-	// The exchange leaves the displaced inode available for validation and recovery.
-	if lpf_action_entry_matches(disk.stage_fd, LPF_ACTION_STAGE_FILE, disk.identity, expected, &disk.original, true) {
-		if lpf_action_parent_current(disk) &&
-		lpf_action_entry_matches(disk.dir_fd, disk.name, disk.replacement, output) {return .None, true, false}
-		return .Conflict, true, false
-	}
-	// A writer raced the exchange. Put back the entry we displaced if our output still owns the name.
-	restored       := lpf_action_entry_matches(disk.dir_fd, disk.name, disk.replacement, output) && lpf_action_disk_exchange(disk)
-	disk.keep_stage = !restored
-	return .Conflict, false, !restored
-}
-
-lpf_action_disk_restore :: proc(disk: ^Lpf_Action_File_Disk, expected, output: []u8) -> bool {
-	disk.keep_stage = true
-	if !lpf_action_disk_published(disk, expected, output) || !lpf_action_disk_exchange(disk) { return false }
-	if !lpf_action_entry_matches(disk.dir_fd, disk.name, disk.identity, expected, &disk.original, true) { return false }
-	if !lpf_action_entry_matches(disk.stage_fd, LPF_ACTION_STAGE_FILE, disk.replacement, output) {
-		// If another writer won the race, return the entry we displaced and report the conflict.
-		_ = lpf_action_disk_exchange(disk)
-		return false
-	}
-	disk.keep_stage = false
-	return true
-}
-
-lpf_action_disk_published :: proc(disk: ^Lpf_Action_File_Disk, expected, output: []u8) -> bool {
-	return lpf_action_parent_current(disk) &&
-	lpf_action_entry_matches(disk.stage_fd, LPF_ACTION_STAGE_FILE, disk.identity, expected, &disk.original, true) &&
-	lpf_action_entry_matches(disk.dir_fd, disk.name, disk.replacement, output)
 }

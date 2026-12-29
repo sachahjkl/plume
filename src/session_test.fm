@@ -64,6 +64,40 @@ folder_open_restores_unsaved_tabs :: proc(t: ^testing.T) {
 }
 
 @(test)
+finder_batch_waits_for_cold_session_restore :: proc(t: ^testing.T) {
+	dir  := testkit.temp_folder(t, "plume-finder-session")
+	kept := write_file(t, "kept.txt", transmute([]u8) string("kept\n"))
+	file := write_file(t, "finder.txt", transmute([]u8) string("incoming\n"))
+	draft :: "unsaved draft"
+	edit :: "unsaved edit "
+	{
+		app := test_app_open(t, {headless = true, session_dir = dir, paths = {{path = kept}}})
+		if !testing.expect(t, app != nil, "the fixture window opens") do return
+		defer app_close(app)
+		if !testing.expect(t, step_until(app, proc(app: ^App) -> bool { return current_doc(app).state == .Ready }), "the fixture file is ready") do return
+		insert_text(app, current_doc(app), edit, .Insert)
+		insert_text(app, doc_untitled(app), draft, .Insert)
+	}
+	app := test_app_open(t, {headless = true, session_dir = dir})
+	if !testing.expect(t, app != nil, "the test window opens") do return
+	defer app_close(app)
+	testing.expect(t, app.session.reading, "the session is still restoring when Finder delivers a path")
+	app_open_documents(&app.main, {file, kept})
+	testing.expect(t, app.docs.count == 0 && app.open_batches.count == 1, "the path waits for the restored tabs")
+	if !testing.expect(t, step_until(app, proc(app: ^App) -> bool {
+				return app.open_batches.count == 0 && app.docs.count == 3 &&
+				app.docs.data[0].state == .Ready && app.docs.data[1].state == .Ready && app.docs.data[2].state == .Ready
+			}), "the session and the incoming document are ready") do return
+	restored, untitled, opened := app.docs.data[0], app.docs.data[1], app.docs.data[2]
+	testing.expect(t, current_doc(app) == restored && doc_edited(restored), "reuse the restored tab with unsaved edits")
+	testing.expect_value(t, restored.path, path_clean(kept))
+	testing.expect_value(t, whole(restored), edit + "kept\n")
+	testing.expect(t, untitled.path == "" && doc_edited(untitled), "restore the untitled draft")
+	testing.expect_value(t, whole(untitled), draft)
+	testing.expect_value(t, opened.path, path_clean(file))
+}
+
+@(test)
 the_session_keeps_the_tabs_and_their_unsaved_text :: proc(t: ^testing.T) {
 	saved  := write_file(t, "saved.txt", transmute([]u8) string("first line\nsecond line\n"))
 	edited := write_file(t, "edited.txt", transmute([]u8) string("as on the disk\n"))

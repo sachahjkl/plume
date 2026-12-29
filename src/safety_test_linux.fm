@@ -20,10 +20,13 @@ libc_safety_test :: #foreign "system:c"
 #foreign libc_safety_test {
 	utimensat :: proc(dirfd: i32, pathname: cstring, times: ^[2]posix.timespec, flags: i32) -> i32 ---
 	mkfifo :: proc(pathname: cstring, mode: u32) -> i32 ---
+	link :: proc(source, destination: cstring) -> i32 ---
 }
 
+@(private) test_hard_link :: link
+
 @(private = "file")
-AT_FDCWD :: i32(-100)
+AT_FDCWD :: i32(-100) // Linux resolves paths relative to the current directory with this descriptor.
 
 test_bump_mtime :: proc(path: string, secs: i64) -> bool {
 	target_ns := i64(time.instant_to_unix_nanoseconds(time.instant_now())) + secs * i64(time.Second)

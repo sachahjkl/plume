@@ -16,7 +16,7 @@ prefs_page :: #import "trame:prefs_page"
 text :: #import "text"
 
 DOCUMENT_BAR_EM :: 2.5
-STATUS_EM :: 1.9
+STATUS\     _EM :: 1.9
 
 @(active, nonblocking)
 view_build :: proc(h: ^host.Host, _: host.Vec2) {

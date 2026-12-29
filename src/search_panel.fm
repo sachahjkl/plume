@@ -22,8 +22,8 @@ tasks :: #import "trame:tasks"
 text :: #import "text"
 
 // Files larger than this are not searched; matches past this count are not written.
-SEARCH_FILE_MAX :: 8 * 1024 * 1024
-SEARCH_MATCH_MAX :: 20_000
+SEARCH_FILE\  _MAX :: 8 * 1024 * 1024
+SEARCH_MATCH\ _MAX :: 20_000
 // The bytes of results a batch posts at most (then it posts at the end of its file).
 SEARCH_BATCH_BYTES :: 64 * 1024
 // The width of a line's number in the results: "  1234: the line".

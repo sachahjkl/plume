@@ -180,7 +180,7 @@ Lpf_Telemetry :: struct {
 	state:         lpf_tr.Session_State,
 	provider_path: string, // heap owned
 	provider_pid:  u32,
-	old_pid:       u32,
+	old\    _pid:  u32,
 	restarts:      int,
 	shm_bytes:     u64,
 	ring_a_tail:   u64,
@@ -193,13 +193,13 @@ Lpf_Telemetry :: struct {
 	rx_frames:     u64,
 	active_docs:   int,
 	diag_count:    int,
-	last_submit_us:  i64,
-	last_tok_us:     i64,
-	last_hover_us:   i64,
-	last_comp_us:    i64,
-	last_diag_us:    i64,
-	last_detect_us:  i64,
-	last_recover_us: i64,
+	last_submit\  _us: i64,
+	last_tok\     _us: i64,
+	last_hover\   _us: i64,
+	last_comp\    _us: i64,
+	last_diag\    _us: i64,
+	last_detect\  _us: i64,
+	last_recover\ _us: i64,
 }
 
 // Worker-private mirror of one synced open document so crash recovery resyncs automatically.
@@ -208,7 +208,7 @@ Lpf_Worker_Doc :: struct {
 	active: bool,
 	action_synced: bool,
 	plume_id:      u32,
-	lpf_id:        u32,
+	lpf\ _id:      u32,
 	rev:     u64,
 	version: ^text.Version, // retained
 	path:    string, // heap owned
@@ -236,8 +236,8 @@ Lpf_Client :: struct {
 	project_folder:  string,
 	project_view:    ^Lpf_Project_View,
 	entry: Lpf_Entry,
-	blocked_generation: Atomic(u64),
-	wanted_generation:  Atomic(u64),
+	blocked\ _generation: Atomic(u64),
+	wanted\  _generation: Atomic(u64),
 
 	// Each thread owns its cursor. The consumer keeps the last link as a sentinel.
 	command_head, command_tail: ^Lpf_Command_Link,
@@ -261,7 +261,7 @@ Lpf_Client :: struct {
 
 	// UI-thread telemetry snapshot for Plume's Debug Panel (PANEL_LPF)
 	stats:       Lpf_Telemetry,
-	rtt_plot:    ui.Value_History(120),
+	rtt\  _plot: ui.Value_History(120),
 	submit_plot: ui.Value_History(120),
 	log_entries: [LPF_LOG_MAX]Lpf_Log_Entry,
 	log_count:   int,

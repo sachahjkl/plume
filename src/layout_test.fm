@@ -32,10 +32,10 @@ test_doc_make :: proc() -> ^Doc {
 @(test)
 the_fold_marker_centres_its_dots :: proc(t: ^testing.T) {
 	for size in ([]f32 { 10, 13, 16, 24 }) {
-		cell, lh  := size * 0.6, math.round(size * 1.5)
-		box, dots := fold_marker(100, 40, cell, lh, size)
-		box_mid   := (box.min + box.max) * 0.5
-		dots_mid  := (dots[0].min + dots[2].max) * 0.5
+		cell, lh   := size * 0.6, math.round(size * 1.5)
+		box, dots  := fold_marker(100, 40, cell, lh, size)
+		box\  _mid := (box.min + box.max) * 0.5
+		dots\ _mid := (dots[0].min + dots[2].max) * 0.5
 		testing.expectf(t, abs(dots_mid.x - box_mid.x) <= 1 && abs(dots_mid.y - box_mid.y) <= 1, "size {:.1f}: the dots at ({:.1f}, {:.1f}), the box's middle at ({:.1f}, {:.1f})", size, dots_mid.x, dots_mid.y, box_mid.x, box_mid.y)
 
 		for d in dots {

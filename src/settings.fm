@@ -16,22 +16,22 @@ i18n :: #import "trame:i18n"
 prefs_page :: #import "trame:prefs_page"
 #import "trame:ui"
 
-Wrap_Mode :: enum u8 { Off, Window, Column }
-Numbers_Mode :: enum u8 { Absolute, Relative, Off }
+Wrap\     _Mode :: enum u8 { Off, Window, Column }
+Numbers\  _Mode :: enum u8 { Absolute, Relative, Off }
 Whitespace_Mode :: enum u8 { Off, Selection, Trailing, All }
 Cursor_Style :: enum u8 { Line, Block, Underline }
 Autosave_Mode :: enum u8 { Off, Focus, Delay }
 
-WRAP_CHOICES       := ["off", "window", "column"]
-NUMBERS_CHOICES    := ["absolute", "relative", "off"]
+WRAP\     _CHOICES := ["off", "window", "column"]
+NUMBERS\  _CHOICES := ["absolute", "relative", "off"]
 WHITESPACE_CHOICES := ["off", "selection", "trailing", "all"]
-CURSOR_CHOICES     := ["line", "block", "underline"]
-AUTOSAVE_CHOICES   := ["off", "focus", "delay"]
+CURSOR\   _CHOICES := ["line", "block", "underline"]
+AUTOSAVE\ _CHOICES := ["off", "focus", "delay"]
 
 FONT_SIZE_PREF :: "editor.font_size"
-SCHEME_PREF :: "editor.scheme"
-RULERS_PREF :: "editor.rulers"
-RESTORE_PREF :: "general.restore_session"
+SCHEME\  _PREF :: "editor.scheme"
+RULERS\  _PREF :: "editor.rulers"
+RESTORE\ _PREF :: "general.restore_session"
 
 @(private = "file")
 PLUME_STANDARD_VALUES := [1]prefs_page.Standard_Value {{prefs_page.PROSE_FONT_PREF, "Times New Roman"}}

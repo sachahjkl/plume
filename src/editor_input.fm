@@ -814,10 +814,10 @@ selected_lines :: proc(d: ^Doc) -> []int {
 
 @(private = "file")
 keys_deleting :: proc(app: ^App, d: ^Doc) {
-	back      := ui.key_press(.Backspace) || ui.key_press(.Backspace, {.Shift})
-	fwd       := ui.key_press(.Delete)
-	back_word := ui.key_press(.Backspace, {.Ctrl})
-	fwd_word  := ui.key_press(.Delete, {.Ctrl})
+	back        := ui.key_press(.Backspace) || ui.key_press(.Backspace, {.Shift})
+	fwd         := ui.key_press(.Delete)
+	back\ _word := ui.key_press(.Backspace, {.Ctrl})
+	fwd\  _word := ui.key_press(.Delete, {.Ctrl})
 	if !(back || fwd || back_word || fwd_word) do return
 	edits := collections.array_make(text.Edit, 0, context.temp_allocator)
 

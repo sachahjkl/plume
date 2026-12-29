@@ -10,27 +10,13 @@ filepath :: #import "std:path"
 #import "std:sys/posix"
 
 @(private = "file") lpf_action_stage_serial: Atomic(u64)
-@(private = "file") COMPONENT_BYTES_MAX :: 255 // Darwin's NAME_MAX measures bytes without the terminating NUL.
 @(private = "file") PRIVATE_DIRECTORY_MODE :: u16(0o700) // Only the owner can reach the staged file.
 @(private = "file") PRIVATE_FILE_MODE :: i32(0o600) // openat's variadic mode is a promoted C int.
 @(private = "file") WRITE_BITS :: darwin.Mode {.IWUSR, .IWGRP, .IWOTH}
 @(private = "file") OPEN_DIRECTORY :: darwin.Open_Flags {.DIRECTORY, .NOFOLLOW, .CLOEXEC}
 @(private = "file") OPEN_NEW_FILE :: darwin.Open_Flags {.CREAT, .EXCL, .WRONLY, .CLOEXEC}
-@(private = "file") OPEN_EXISTING_FILE :: darwin.Open_Flags {.NOFOLLOW, .NONBLOCK, .CLOEXEC}
-@(private = "file") O_NOCTTY :: i32(0x00020000) // sys/fcntl.h: a substituted TTY cannot become the controlling terminal.
-@(private = "file") AT_SYMLINK_NOFOLLOW :: i32(0x0020) // sys/fcntl.h: inspect the entry itself.
-@(private = "file") AT_REMOVEDIR :: i32(0x0080) // sys/fcntl.h: unlink a directory.
-@(private = "file") RENAME_SWAP :: u32(0x00000002) // sys/stdio.h: atomically exchange both entries.
-
-@(private = "file") action_libc :: #foreign "/usr/lib/libSystem.B.dylib"
-@(private = "file", default_calling_convention = "c")
-#foreign action_libc {
-	openat :: proc(directory: i32, name: cstring, flags: i32, #c_vararg arguments: ..any) -> i32 ---
-	fstatat :: proc(directory: i32, name: cstring, status: ^darwin.File_Status, flags: i32) -> i32 ---
-	mkdirat :: proc(directory: i32, name: cstring, mode: u16) -> i32 ---
-	unlinkat :: proc(directory: i32, name: cstring, flags: i32) -> i32 ---
-	renameatx_np :: proc(source: i32, source_name: cstring, target: i32, target_name: cstring, flags: u32) -> i32 ---
-}
+// A terminal substituted between the two status checks must not become the controlling terminal.
+@(private = "file") OPEN_EXISTING_FILE :: darwin.Open_Flags {.NOFOLLOW, .NONBLOCK, .CLOEXEC, .NOCTTY}
 
 Lpf_Action_File_Disk :: struct {
 	path: string,
@@ -42,7 +28,7 @@ Lpf_Action_File_Disk :: struct {
 	keep_stage: bool,
 }
 
-lpf_action_disk_component :: proc(name: string) -> bool { return len(name) <= COMPONENT_BYTES_MAX }
+lpf_action_disk_component :: proc(name: string) -> bool { return len(name) <= darwin.NAME_MAX }
 
 @(private = "file")
 lpf_action_cname :: proc(name: string) -> cstring {
@@ -80,7 +66,7 @@ lpf_action_open_parent :: proc(path: string, root_len: int) -> i32 {
 		if end == start && end == len(parent) do break
 		part := parent[start:end]
 		if part == "" || part == "." || part == ".." { _ = darwin.close(descriptor); return -1 }
-		next := openat(descriptor, lpf_action_cname(part), transmute(i32) OPEN_DIRECTORY)
+		next := darwin.openat(descriptor, lpf_action_cname(part), transmute(i32) OPEN_DIRECTORY)
 		_     = darwin.close(descriptor)
 		if next < 0 do return -1
 		descriptor, start = next, end + 1
@@ -107,7 +93,7 @@ lpf_action_status_same :: proc(a, b: darwin.File_Status, exchanged: bool = false
 @(private = "file")
 lpf_action_open_regular :: proc(directory: i32, name: cstring, write: bool) -> (i32, darwin.File_Status, Lpf_Action_File_Error) {
 	before: darwin.File_Status
-	if fstatat(directory, name, &before, AT_SYMLINK_NOFOLLOW) != 0 || !darwin.S_ISREG(before.st_mode) {
+	if darwin.fstatat(directory, name, &before, darwin.AT_SYMLINK_NOFOLLOW) != 0 || !darwin.S_ISREG(before.st_mode) {
 		return -1, {}, .Invalid_Path
 	}
 	parent := lpf_action_fd_identity(directory)
@@ -117,7 +103,7 @@ lpf_action_open_regular :: proc(directory: i32, name: cstring, write: bool) -> (
 	if write && before.st_mode & WRITE_BITS == {} do return -1, {}, .Read_Only
 	flags := OPEN_EXISTING_FILE
 	if write { flags += { .RDWR } }
-	descriptor := openat(directory, name, transmute(i32) flags | O_NOCTTY)
+	descriptor := darwin.openat(directory, name, transmute(i32) flags)
 	if descriptor < 0 {
 		error := i32(posix.errno())
 		if write && (error == darwin.EACCES || error == darwin.EPERM || error == darwin.EROFS) { return -1, {}, .Read_Only }
@@ -148,10 +134,10 @@ lpf_action_disk_open :: proc(path: string, root_len: int) -> (Lpf_Action_File_Di
 
 lpf_action_disk_close :: proc(disk: ^Lpf_Action_File_Disk) {
 	if disk.stage_fd >= 0 {
-		if !disk.keep_stage { _ = unlinkat(disk.stage_fd, LPF_ACTION_STAGE_FILE, 0) }
+		if !disk.keep_stage { _ = darwin.unlinkat(disk.stage_fd, LPF_ACTION_STAGE_FILE, 0) }
 		_ = darwin.close(disk.stage_fd)
 	}
-	if disk.stage_dir != nil && !disk.keep_stage { _ = unlinkat(disk.dir_fd, disk.stage_dir, AT_REMOVEDIR) }
+	if disk.stage_dir != nil && !disk.keep_stage { _ = darwin.unlinkat(disk.dir_fd, disk.stage_dir, darwin.AT_REMOVEDIR) }
 	_ = darwin.close(disk.file_fd)
 	_ = darwin.close(disk.dir_fd)
 }
@@ -215,12 +201,12 @@ lpf_action_disk_stage :: proc(disk: ^Lpf_Action_File_Disk, output: []u8) -> bool
 	serial := lpf_action_stage_serial.add(1, .Relaxed)
 	name   := fmt.temp(".plume-action-{}-{}", os.pid(), serial)
 	cname  := lpf_action_cname(name)
-	if mkdirat(disk.dir_fd, cname, PRIVATE_DIRECTORY_MODE) != 0 do return false
+	if darwin.mkdirat(disk.dir_fd, cname, PRIVATE_DIRECTORY_MODE) != 0 do return false
 	disk.stage_dir = cname
-	directory     := openat(disk.dir_fd, cname, transmute(i32) OPEN_DIRECTORY)
+	directory     := darwin.openat(disk.dir_fd, cname, transmute(i32) OPEN_DIRECTORY)
 	if directory < 0 do return false
 	disk.stage_fd = directory
-	descriptor   := openat(directory, LPF_ACTION_STAGE_FILE, transmute(i32) OPEN_NEW_FILE, PRIVATE_FILE_MODE)
+	descriptor   := darwin.openat(directory, LPF_ACTION_STAGE_FILE, transmute(i32) OPEN_NEW_FILE, PRIVATE_FILE_MODE)
 	if descriptor < 0 do return false
 	defer _ = darwin.close(descriptor)
 	written := 0
@@ -245,5 +231,5 @@ lpf_action_disk_stage :: proc(disk: ^Lpf_Action_File_Disk, output: []u8) -> bool
 }
 
 lpf_action_disk_exchange :: proc(disk: ^Lpf_Action_File_Disk) -> bool {
-	return renameatx_np(disk.stage_fd, LPF_ACTION_STAGE_FILE, disk.dir_fd, disk.name, RENAME_SWAP) == 0
+	return darwin.renameatx_np(disk.stage_fd, LPF_ACTION_STAGE_FILE, disk.dir_fd, disk.name, darwin.RENAME_SWAP) == 0
 }

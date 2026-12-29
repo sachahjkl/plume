@@ -10,8 +10,8 @@
 #import "trame:transition"
 #import "trame:ui"
 
-READING_CAPTURE_MS :: 100
-READING_REVEAL_MS :: 320
+READING_CAPTURE\ _MS :: 100
+READING_REVEAL\  _MS :: 320
 READING_MAX_PIXELS :: 4096 * 4096
 
 Reading_Reveal :: struct {

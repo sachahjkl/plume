@@ -50,7 +50,18 @@ jobs:
         timeout-minutes: 10
         env:
           FORMULA_TEST_FILTER: finder_
-        run: ./build/plumetool test finder_
+        run: |
+          set -euo pipefail
+          ./build/plumetool test finder_ 2>&1 | tee "$RUNNER_TEMP/finder.log"
+          grep -Fx 'PASS 2 FAIL 0 TOTAL 2' "$RUNNER_TEMP/finder.log"
+      - name: Check publication, conflicts and undo on the Mac volume
+        timeout-minutes: 10
+        env:
+          FORMULA_TEST_FILTER: lpf_action_files_
+        run: |
+          set -euo pipefail
+          ./build/plumetool test lpf_action_files_ 2>&1 | tee "$RUNNER_TEMP/publication.log"
+          grep -Fx 'PASS 6 FAIL 0 TOTAL 6' "$RUNNER_TEMP/publication.log"
       - uses: ./ext/trame/.github/actions/package-darwin
         timeout-minutes: 20
         with:

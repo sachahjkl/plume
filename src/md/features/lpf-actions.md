@@ -118,6 +118,8 @@ Refuse escapes, aliases, non-regular files, lossy conversions and read-only targ
 On macOS, pin each parent directory with a descriptor and reject volume crossings below the project root.
 Use a private stage on the same volume and an atomic exchange so validation can inspect the displaced file.
 Copy the file's metadata before exchange. If the volume cannot exchange the files, report a failed write.
+Use the target's `std:sys/darwin` definitions for descriptor operations, flags and component limits.
+The same publication and recovery cases run on Linux and macOS. A timestamp change invalidates a prepared write even when the bytes still match.
 Never replace unsaved text with a disk copy. Opening temporary documents is the only permitted change
 to the snapshot between discovery and resolution. A new request, cancellation, project switch, edit
 or restart invalidates the discovery. Close temporary slots after use. Do not add tabs, recents or

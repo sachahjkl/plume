@@ -616,13 +616,13 @@ view_carry_spans :: proc(d: ^Doc, old_ver, new_ver: ^text.Version, edits: []text
 
 		// Determine overlapping old line range and skip if old blocks have no cached spans.
 		delta_start := ei > 0 ?ivs[ei - 1].delta_after: 0
-		old_start   := clamp(new_first - delta_start, 0, old_n - 1)
+		old\ _start := clamp(new_first - delta_start, 0, old_n - 1)
 		ej := ei
 
 		for ej < len(ivs) && ivs[ej].new_lo <= new_last { ej += 1 }
 
 		delta_end := ej > 0 ?ivs[ej - 1].delta_after: 0
-		old_end   := clamp(new_last - delta_end, 0, old_n - 1)
+		old\ _end := clamp(new_last - delta_end, 0, old_n - 1)
 		if old_end < old_start { old_start, old_end = old_end, old_start }
 		obf, _     := text.block_of(old_ver, old_start)
 		obl, _     := text.block_of(old_ver, old_end)

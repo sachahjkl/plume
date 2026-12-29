@@ -1,17 +1,10 @@
-#+build linux
+#+build linux, darwin
 #module plume
 
 #import "std:os"
 #import "std:strings"
-#import "std:sys/linux"
 #import "std:testing"
 fsx :: #import "trame:fsx"
-
-@(private = "file") action_test_libc :: #foreign "system:c"
-@(private = "file", default_calling_convention = "c")
-#foreign action_test_libc {
-	link :: proc(from, to: cstring) -> i32 ---
-}
 
 @(private = "file")
 Lpf_Action_Disk_Test_Publish :: struct {
@@ -55,23 +48,22 @@ lpf_action_files_refuses_links_and_replaced_inodes :: proc(t: ^testing.T) {
 			r      := (^Result)(data)
 			dir    := fsx.path_join(root, "dir")
 			path   := fsx.path_join(dir, "file")
-			before := []u8 {1}
-			after  := []u8 {2}
+			before := transmute([]u8) "before"
+			after  := transmute([]u8) "after"
 			r.made_parent = fsx.make_dirs(dir)
 			if !r.made_parent do return
 			r.write = os.write_entire_file(path, before)
 			if r.write != .None do return
-			symlink  := fsx.path_join(root, "symlink")
-			hardlink := fsx.path_join(root, "hardlink")
-			path_c   := strings.clone_to_cstring(path, context.temp_allocator) or_else nil
-			hard_c   := strings.clone_to_cstring(hardlink, context.temp_allocator) or_else nil
-			sym_c    := strings.clone_to_cstring(symlink, context.temp_allocator) or_else nil
-			r.linked_parent = linux.file_symlink(([^]u8)(cstring("dir")), ([^]u8)(sym_c)) == 0
+			symlink        := fsx.path_join(root, "symlink")
+			hardlink       := fsx.path_join(root, "hardlink")
+			path_c         := strings.clone_to_cstring(path, context.temp_allocator) or_else nil
+			hard_c         := strings.clone_to_cstring(hardlink, context.temp_allocator) or_else nil
+			r.linked_parent = os.symlink("dir", symlink) == .None
 			if !r.linked_parent do return
 			r.refused_symlink = lpf_action_file_path(root, "symlink/file") == ""
-			r.hardlink        = link(path_c, hard_c)
+			r.hardlink        = test_hard_link(path_c, hard_c)
 			if r.hardlink != 0 do return
-			file, alias := lpf_action_file_load(root, "dir/file", 32)
+			file, alias := lpf_action_file_load(root, "dir/file", len(before))
 			lpf_action_file_release(file)
 			r.alias = alias
 			r.refused_hardlink = lpf_action_file_path(root, "hardlink") == ""
@@ -116,8 +108,8 @@ lpf_action_files_restores_the_original_inode :: proc(t: ^testing.T) {
 	if !lpf_action_disk_fixture(t, "lpf-action-rollback-", proc(root: string, data: rawptr) {
 			r      := (^Result)(data)
 			path   := fsx.path_join(root, "file")
-			before := []u8 {1}
-			after  := []u8 {2}
+			before := transmute([]u8) "before"
+			after  := transmute([]u8) "after"
 			r.write = os.write_entire_file(path, before)
 			if r.write != .None do return
 			disk: Lpf_Action_File_Disk
@@ -135,4 +127,40 @@ lpf_action_files_restores_the_original_inode :: proc(t: ^testing.T) {
 	testing.expect(t, result.restored, "restore the original")
 	testing.expect_value(t, result.identity, result.original)
 	testing.expect(t, result.bytes.read && result.bytes.matched, "restore the original bytes")
+}
+
+@(test)
+lpf_action_files_rechecks_time_before_exchange :: proc(t: ^testing.T) {
+	Result :: struct {
+		opened, conflict: Lpf_Action_File_Error,
+		created, staged, changed, replaced: bool,
+		bytes: Lpf_Action_Disk_Test_Bytes,
+	}
+	result: Result
+	if !lpf_action_disk_fixture(t, "lpf-action-time-", proc(root: string, data: rawptr) {
+			r        := (^Result)(data)
+			path     := fsx.path_join(root, "file")
+			before   := transmute([]u8) "unchanged"
+			after    := transmute([]u8) "replacement"
+			r.created = os.write_entire_file(path, before) == .None
+			if !r.created do return
+			disk, failure := lpf_action_disk_open(path, len(root))
+			r.opened       = failure
+			if failure != .None do return
+			defer lpf_action_disk_close(&disk)
+			r.staged = lpf_action_disk_stage(&disk, after)
+			if !r.staged do return
+			// Shift beyond the resolution of file systems that round to whole seconds.
+			stamp_shift_seconds :: 2
+			r.changed = test_bump_mtime(path, stamp_shift_seconds)
+			if !r.changed do return
+			r.conflict, r.replaced, _ = lpf_action_disk_publish(&disk, before, after)
+			r.bytes = lpf_action_disk_test_read(path, string(before))
+		}, &result) do return
+
+	if !testing.expect(t, result.created, "create the original") ||
+	!testing.expect_value(t, result.opened, Lpf_Action_File_Error.None) ||
+	!testing.expect(t, result.staged && result.changed, "stage the edit and change only the timestamp") do return
+	testing.expect_value(t, result.conflict, Lpf_Action_File_Error.Conflict)
+	testing.expect(t, !result.replaced && result.bytes.read && result.bytes.matched, "leave the original file in place")
 }

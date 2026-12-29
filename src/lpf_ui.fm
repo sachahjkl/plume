@@ -22,11 +22,11 @@ wire :: #import "std:devenv/lpf/wire"
 text :: #import "text"
 
 LPF_HOVER_MS :: 300.0
-LPF_HOVER_POPOVER_ID :: "###lpf_hover_card"
-LPF_COMP_POPOVER_ID :: "###lpf_comp_menu"
-LPF_SIG_POPOVER_ID :: "###lpf_sig_card"
+LPF_HOVER_POPOVER\ _ID :: "###lpf_hover_card"
+LPF_COMP_POPOVER\  _ID :: "###lpf_comp_menu"
+LPF_SIG_POPOVER\   _ID :: "###lpf_sig_card"
 LPF_SYMBOLS_POPOVER_ID :: "###lpf_symbols_menu"
-LPF_REFS_POPOVER_ID :: "###lpf_refs_menu"
+LPF_REFS_POPOVER\  _ID :: "###lpf_refs_menu"
 
 @(private = "file")
 symbol_kind_meta :: proc(k: wire.Symbol_Kind) -> (icon, label: string) {

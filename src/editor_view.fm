@@ -389,11 +389,11 @@ caret_blink :: proc(app: ^App, d: ^Doc, e: ^Editor_Draw) {
 editor_ask :: proc(app: ^App, d: ^Doc, e: ^Editor_Draw) {
 	sb := e.scroll
 	if sb == nil do return
-	first_v  := max(int(sb.view_off.y / e.lh) - ROWS_AHEAD, 0)
-	last_v   := first_v + int(max(sb.size.y, 600) / e.lh) + 2 * ROWS_AHEAD
-	first, _ := line_of_vrow(d, first_v)
-	last, _  := line_of_vrow(d, last_v)
-	n        := text.line_count(d.version)
+	first\ _v := max(int(sb.view_off.y / e.lh) - ROWS_AHEAD, 0)
+	last\  _v := first_v + int(max(sb.size.y, 600) / e.lh) + 2 * ROWS_AHEAD
+	first, _  := line_of_vrow(d, first_v)
+	last, _   := line_of_vrow(d, last_v)
+	n         := text.line_count(d.version)
 	if view_count_blocks(d, first, min(last + COUNT_AHEAD_LINES, n - 1)) { host.host_settle(&app.main) }
 	if d.view.wrap == 0 || app.settings.editor.wrap == .Column { view_measure_blocks(d, first, min(last, n - 1)) }
 	minimap_lines := app.settings.editor.minimap ?int(max(sb.size.y, 600) / MINIMAP_ROW): 0
@@ -504,10 +504,10 @@ content_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	clip := sb.rect
 	draw.push_clip(dc, clip)
 	defer draw.pop_clip(dc)
-	origin   := b.rect.min
-	first_v  := max(int((clip.min.y - origin.y - e.pad) / e.lh) - 1, 0)
-	last_v   := min(int((clip.max.y - origin.y - e.pad) / e.lh) + 1, v.visible - 1)
-	vx0, vx1 := clip.min.x, clip.max.x
+	origin    := b.rect.min
+	first\ _v := max(int((clip.min.y - origin.y - e.pad) / e.lh) - 1, 0)
+	last\  _v := min(int((clip.max.y - origin.y - e.pad) / e.lh) + 1, v.visible - 1)
+	vx0, vx1  := clip.min.x, clip.max.x
 
 	// rulers, under the text
 	for col in collections.to_slice(&es.rulers) {
@@ -786,8 +786,8 @@ peek_side_draw :: proc(dc: ^draw.Context, e: ^Editor_Draw, clip: ui.Rect, origin
 	r         := p.run
 	digits    := f32(max(len(fmt.temp("{}", max(r.old_hi, r.line + r.count))), 3))
 	number_x  := clip.min.x + e.cell
-	sign_x    := number_x + (digits + 1) * e.cell
-	text_x    := sign_x + e.cell * 1.5
+	sign\ _x  := number_x + (digits + 1) * e.cell
+	text\ _x  := sign_x + e.cell * 1.5
 	text_clip := ui.Rect {{text_x, clip.min.y}, clip.max}
 
 	for i in 0..<shown {
@@ -1045,10 +1045,10 @@ gutter_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	draw.rect(dc, b.rect, e.pal.background)
 	draw.push_clip(dc, b.rect)
 	defer draw.pop_clip(dc)
-	off     := sb.view_off.y
-	top     := b.rect.min.y + e.pad - off
-	first_v := max(int((off - e.pad) / e.lh) - 1, 0)
-	last_v  := min(int((off + (b.rect.max.y - b.rect.min.y)) / e.lh) + 1, v.visible - 1)
+	off       := sb.view_off.y
+	top       := b.rect.min.y + e.pad - off
+	first\ _v := max(int((off - e.pad) / e.lh) - 1, 0)
+	last\  _v := min(int((off + (b.rect.max.y - b.rect.min.y)) / e.lh) + 1, v.visible - 1)
 	if first_v > last_v do return
 	nsize     := math.round(e.g.size * 0.9)
 	fonts     := &e.app.shared.fonts

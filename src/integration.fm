@@ -27,6 +27,7 @@ instance :: #import "trame:instance"
 #import "trame:platform"
 prefs_page :: #import "trame:prefs_page"
 setup :: #import "trame:setup"
+#import "trame:tasks"
 #import "trame:ui"
 
 INTEGRATED_INSTALL :: target.OS != .Darwin // On macOS, the DMG supplies the complete app bundle.
@@ -118,6 +119,10 @@ SETUP_CHOICES := [3]setup.Choice {
 // Each frame: the install's dialog and page. The installed copy started takes over once this one ends.
 install_follow :: proc(app: ^App) {
 	#if INTEGRATED_INSTALL {
+		if app.setup_asked {
+			app.setup_asked = false
+			prefs_page.install_open(&app.install)
+		}
 		if prefs_page.install_frame(&app.install) == .Launched { quit_asked(app) }
 	} else {
 		_ = app
@@ -127,10 +132,13 @@ install_follow :: proc(app: ^App) {
 ////////////////////////////////
 // The single instance (trame:instance)
 
-// What a second start hands the first: its launcher's activation token on a line of its own, a line asking the
-// install's dialog, then a line per path with its caret position and folder flag.
-APP_MESSAGE_TOKEN :: "\x01"
-APP_MESSAGE_SETUP :: "\x02"
+// Each path carries its location and kind. Four fields keep arbitrary file names out of metadata.
+APP_MESSAGE_PATH_FIELDS :: 4
+// Limit waiting launches to eight one-megabyte envelopes, plus decoded metadata.
+APP_MESSAGES_PENDING_MAX :: 8
+// Quit owns admission instead of a launch slot. These values cannot be launch counts.
+APP_QUIT_POSTED :: APP_MESSAGES_PENDING_MAX + 1
+APP_QUIT_CONFIRMING :: APP_QUIT_POSTED + 1
 
 app_instance_name :: proc() -> string {
 	return instance.key(#config(DEBUG, false) ?"plume.dev": "plume", platform.user_dir(.Config, "", context.temp_allocator))
@@ -140,74 +148,111 @@ app_running :: proc() -> bool { return instance.running({ name = app_instance_na
 
 app_quit :: proc() -> bool { return instance.quit({ name = app_instance_name() }) }
 
-app_message_make :: proc(token: string, paths: []Open_Request, setup_asked: bool) -> string {
-	b := strings.builder_make(0, context.temp_allocator)
-	if token != "" { _, _ = strings.builder_write_string(&b, APP_MESSAGE_TOKEN); _, _ = strings.builder_write_string(&b, token); _ = strings.builder_write_byte(&b, '\n') }
-	if setup_asked { _, _ = strings.builder_write_string(&b, APP_MESSAGE_SETUP); _ = strings.builder_write_byte(&b, '\n') }
+// Start listening before opening writable preferences or delivering a frame.
+app_server_start :: proc(app: ^App, owner: ^instance.Owner) -> bool {
+	Start :: struct { app: ^App, owner: ^instance.Owner }
+	start := Start {.app, .owner}
+	return tasks.run_startup(proc(data: rawptr) {
+			s := (^Start)(data)
+			s.app.server = instance.serve_start_checked(s.owner^, app_message, s.app, os.heap_allocator())
+			s.owner^     = {} // The server consumes the owner even when it cannot start.
+		}, &start) && app.server != nil
+}
 
-	for p in paths {
-		_, _ = fmt.write(&b, "{}\t{}\t{}\t{}\n", p.path, p.line, p.col, p.directory ?1: 0)
+app_message_make :: proc(token: string, paths: []Open_Request, setup_asked: bool) -> []byte {
+	// Leave room for the instance envelope's identity length, even when the identity is empty.
+	message_limit :: instance.ENVELOPE_MAX - size_of(u32)
+	if len(paths) > message_limit / (APP_MESSAGE_PATH_FIELDS * size_of(u32)) do return nil
+	args   := memory.make_slice(string, 1 + len(paths) * APP_MESSAGE_PATH_FIELDS, context.temp_allocator) or { return nil }
+	args[0] = setup_asked ?"1": "0"
+
+	for path, index in paths {
+		at := 1 + index * APP_MESSAGE_PATH_FIELDS
+		args[at + 0] = path.path
+		args[at + 1] = fmt.temp("{}", path.line)
+		args[at + 2] = fmt.temp("{}", path.col)
+		args[at + 3] = path.directory ?"1": "0"
 	}
 
-	return strings.to_string(&b)
+	message := instance.launch_encode({.token, .args})
+	return len(message) <= message_limit ?message: nil
 }
 
 @(private = "file")
-app_message_read :: proc(batch: ^Open_Batch) -> (token: string, setup_asked: bool) {
+app_message_read :: proc(batch: ^Open_Batch, args: []string) -> bool {
+	if (len(args) - 1) % APP_MESSAGE_PATH_FIELDS != 0 do return false
 	batch.requests = collections.array_make(Open_Request, 0, os.heap_allocator())
-	lines, _      := strings.split_lines(batch.message, context.temp_allocator)
 
-	for line in lines {
-		switch {
-		case strings.has_prefix(line, APP_MESSAGE_TOKEN): token = line[len(APP_MESSAGE_TOKEN):]
-		case line == APP_MESSAGE_SETUP: setup_asked = true
-		case line != "":
-			parts, _ := strings.split(line, "\t", context.temp_allocator)
-			r        := Open_Request {path = parts[0]}
-			if len(parts) == 4 {
-				r.line, _   = strconv.parse_int(parts[1])
-				r.col, _    = strconv.parse_int(parts[2])
-				r.directory = parts[3] == "1"
-			}
-			if r.directory { batch.folder = r.path } else { _ = collections.append(&batch.requests, r) }
+	for at := 1; at < len(args); at += APP_MESSAGE_PATH_FIELDS {
+		path, kind        := args[at], args[at + 3]
+		line, line_ok     := strconv.parse_int(args[at + 1], 10)
+		column, column_ok := strconv.parse_int(args[at + 2], 10)
+		if path == "" || !line_ok || !column_ok || line < 0 || column < 0 || (kind != "0" && kind != "1") do return false
+		if kind == "1" {
+			batch.folder = path
+		} else if collections.append(&batch.requests, Open_Request { .path, .line, col = column }) != nil {
+			return false
 		}
 	}
 
-	return
+	return true
 }
 
-// A second start's paths, or the toolkit's messages (--status, --quit), on the instance's thread: what acts is handed
-// to the interface's.
-app_message :: proc(user: rawptr, message: []byte) {
+// Acknowledge only a request that the interface queue accepted. The server must never wait for a frame.
+app_message :: proc(user: rawptr, message: []byte) -> bool {
 	app := (^App)(user)
-	switch string(message) {
-	case instance.MESSAGE_PING: return
-	case instance.MESSAGE_QUIT:
-		ui.post(&app.main.state, proc(data: rawptr, _: u64) { quit_asked((^App)(data)) }, app)
-		return
+	if string(message) == instance.MESSAGE_PING do return true
+	quit    := string(message) == instance.MESSAGE_QUIT
+	pending := app.instance_pending.load(.Acquire)
+	if pending >= APP_MESSAGES_PENDING_MAX || (quit && pending != 0) do return false
+	heap        := os.heap_allocator()
+	request     := memory.new(App_Message, heap) or { return false }
+	request.app  = app
+	request.quit = quit
+	dispose     := true
+	defer { if dispose { app_message_free(request) } }
+	if !quit {
+		batch         := memory.new(Open_Batch, heap) or { return false }
+		request.batch  = batch
+		batch.app      = app
+		batch.message  = strings.clone(string(message), heap) or { return false }
+		launch, valid := instance.launch_decode(transmute([]byte) batch.message)
+		if !valid || len(launch.args) == 0 || (launch.args[0] != "0" && launch.args[0] != "1") || !app_message_read(batch, launch.args) do return false
+		request.token, request.setup_asked = launch.token, launch.args[0] == "1"
 	}
-	heap         := os.heap_allocator()
-	batch        := memory.new(Open_Batch, heap) or { return }
-	batch.app     = app
-	batch.message = strings.clone(string(message), heap) or { open_batch_free(batch); return }
-	request      := memory.new(App_Message, heap) or { open_batch_free(batch); return }
-	token, setup_asked := app_message_read(batch)
-	request^ = {.batch, .token, .setup_asked}
-	ui.task_link_post(app.instance_link, app_message_open, request, app_message_lost)
+	reply := ui.task_reply_reserve(app.post_link)
+	if reply == nil do return false
+	// The listener calls this handler serially. Only the UI and lost callbacks release admission.
+	if quit {
+		app.instance_pending.store(APP_QUIT_POSTED, .Release)
+	} else {
+		app.instance_pending.add(1, .Acq_Rel)
+		request.batch.instance_admitted = true
+	}
+	dispose = false
+	return ui.task_reply_post(reply, app_message_open, request, app_message_lost)
 }
 
 @(private = "file")
 App_Message :: struct {
+	app:         ^App,
 	batch:       ^Open_Batch,
 	token:       string,
+	quit:        bool,
 	setup_asked: bool,
+}
+
+@(private = "file")
+app_message_free :: proc(request: ^App_Message) {
+	if request.batch != nil { open_batch_free(request.batch) }
+	memory.free(request, os.heap_allocator())
 }
 
 @(private = "file")
 app_message_lost :: proc(data: rawptr) {
 	request := (^App_Message)(data)
-	open_batch_free(request.batch)
-	memory.free(request, os.heap_allocator())
+	if request.quit { request.app.instance_pending.store(0, .Release) }
+	app_message_free(request)
 }
 
 // Receive the paths of a second start and bring the window to the front.
@@ -215,17 +260,21 @@ app_message_lost :: proc(data: rawptr) {
 app_message_open :: proc(data: rawptr, _: u64) {
 	request := (^App_Message)(data)
 	batch   := request.batch
-	app     := batch.app
-	defer memory.free(request, os.heap_allocator())
-	defer { if batch != nil { open_batch_free(batch) } }
+	app     := request.app
+	defer app_message_free(request)
 	if app.quit do return
+	if request.quit {
+		quit_asked(app)
+		if !app.quit { app.instance_pending.store(APP_QUIT_CONFIRMING, .Release) }
+		return
+	}
 	#if INTEGRATED_INSTALL {
 		if request.setup_asked { prefs_page.install_open(&app.install) }
 	}
 	platform.raise_window_token(app.main.win, request.token)
 	if batch.requests.count > 0 || batch.folder != "" {
 		open_queue_append(app, batch)
-		batch = nil
+		request.batch = nil
 	}
 	host.host_settle(&app.main)
 }

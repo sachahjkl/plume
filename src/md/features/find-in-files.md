@@ -35,10 +35,10 @@ src/app.odin:
 
 ## The worker
 
-A worker lists the folder's files: in a git repository, git's own list (`git ls-files -co --exclude-standard`: what
-.gitignore leaves out is left out; its '/' made the system's separator); else, or when git lists nothing (a repository
-above the folder that ignores it), a walk that skips hidden folders (an attribute on Windows, a leading dot everywhere)
-and `node_modules`. It reads each file (not past `SEARCH_FILE_MAX`, not one that is not text), finds line by line, and
+A worker lists the folder's files. In a Git repository, `git ls-files -z -co --exclude-standard` reports names
+without quoting them. Plume keeps literal backslashes on POSIX and uses Windows separators on Windows.
+If Git lists no files, the worker walks the folder. It skips hidden folders and `node_modules`.
+It reads each text file up to `SEARCH_FILE_MAX`, finds matches line by line, and
 posts batches of the results' text as it goes; the interface's thread appends each batch at the document's end (one
 edit, blocks shared: src/md/data/text.md). A newer find stops it and starts the document again.
 

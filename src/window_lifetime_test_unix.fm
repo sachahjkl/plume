@@ -1,0 +1,194 @@
+#+build linux, darwin
+#module plume
+
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+time :: #import "std:temporal"
+#import "std:testing"
+#import "std:threads"
+trame_base :: #import "trame:base"
+#import "trame:devtools"
+#import "trame:instance"
+#import "trame:tasks"
+#import "trame:testkit"
+session :: #import "trame:testkit/session"
+#import "trame:ui"
+
+@(test)
+window_lifetime_ipc_quit_refuses_launch_until_cancelled :: proc(t: ^testing.T) {
+	root   := testkit.temp_folder(t, "plume-ipc-quit")
+	path   := write_file(t, "after-quit.txt", transmute([]u8) "open after cancel\n")
+	s, app := start(t)
+	app.settings.restore = false
+	insert_text(app, doc_untitled(app), "keep the confirmation open", .Insert)
+
+	heap := os.heap_allocator()
+	name := instance.key("plume.quit.test", root, heap)
+	defer memory.free(name, heap)
+	Probe :: struct {
+		app:     ^App,
+		options: instance.Instance_Options,
+		path:    string,
+		quit:    bool,
+		launch:  instance.Outcome,
+	}
+	probe := Probe {.app, options = {.name}, .path}
+	launch :: proc(p: ^Probe) {
+		outcome, owner := instance.acquire(p.options, app_message_make("", {{path = p.path}}, false))
+		p.launch        = outcome
+		instance.owner_stop(&owner)
+	}
+	if !run_fixture_worker(t, proc(data: rawptr) {
+			p := (^Probe)(data)
+			outcome, owner := instance.acquire(p.options, nil)
+			if outcome != .First do return
+			p.app.server = instance.serve_start_checked(owner, app_message, p.app, os.heap_allocator())
+			if p.app.server == nil do return
+			p.quit = instance.quit(p.options)
+			launch(p)
+		}, &probe) || !testing.expect(t, probe.quit, "admit Quit before running a frame") do return
+	testing.expect_value(t, probe.launch, instance.Outcome.Unresponsive)
+	session.wait_box(s, "confirm_cancel")
+	if !run_fixture_worker(t, proc(data: rawptr) { launch((^Probe)(data)) }, &probe) do return
+	testing.expect_value(t, probe.launch, instance.Outcome.Unresponsive)
+	session.click(s, "confirm_cancel")
+	session.wait_gone(s, "confirm_cancel")
+	if !run_fixture_worker(t, proc(data: rawptr) {
+			p := (^Probe)(data)
+			launch(p)
+			p.quit = instance.quit(p.options)
+		}, &probe) do return
+	testing.expect_value(t, probe.launch, instance.Outcome.Forwarded)
+	testing.expect(t, !probe.quit, "refuse Quit while the acknowledged launch waits for a frame")
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+			return doc_ready(s, app) && current_doc(app).path != ""
+		}, "load the file after cancelling Quit")
+	d := current_doc(app)
+	testing.expect_value(t, d.path, path_clean(path))
+
+	app.settings.restore = true
+	if !run_fixture_worker(t, proc(data: rawptr) {
+			p     := (^Probe)(data)
+			p.quit = instance.quit(p.options)
+			launch(p)
+		}, &probe) do return
+	testing.expect(t, probe.quit, "admit Quit once the earlier launch is applied")
+	testing.expect_value(t, probe.launch, instance.Outcome.Unresponsive)
+	app_step(app)
+	testing.expect(t, app.quit, "the admitted Quit ends the app when no confirmation is needed")
+}
+
+@(test)
+window_lifetime_ipc_admits_launches_and_holds_owner_through_shutdown :: proc(t: ^testing.T) {
+	root := testkit.temp_folder(t, "plume-window-lifetime")
+	path := write_file(t, "retained.txt", transmute([]u8) "retained\n")
+	app  := test_app_open(t, {headless = true, session_dir = root, paths = {{.path}}})
+	if !testing.expect(t, app != nil, "open a headless app") do return
+	// Mark the interface thread as a real build does before checking for blocking calls.
+	app_step(app)
+	closed := false
+	defer { if !closed { _ = app_close(app) } }
+	#if devtools.TRAME_DEVTOOLS {
+		app.devtools = devtools.start_local(app.main.win)
+		if !testing.expect(t, app.devtools != nil, "create a DevTools server with no listener") do return
+		devtools.service(app.devtools, &app.main.state, &app.shared.r)
+		testing.expect(t, app.main.state.a11y.capture, "DevTools captures the live main window")
+	}
+
+	Probe :: struct {
+		app:       ^App,
+		options:   instance.Instance_Options,
+		index:     string,
+		path:      string,
+		delivered: instance.Outcome,
+		refused:   instance.Outcome,
+		lock_held: bool,
+		previous_written:  bool,
+		reply_ran:         bool,
+		setup\  _detached: bool,
+		devtools_detached: bool,
+	}
+	heap        := os.heap_allocator()
+	probe       := memory.new(Probe, heap) or { testing.expect(t, false, "allocate the shutdown probe"); return }
+	probe_owned := true
+	defer if probe_owned {
+		memory.free(probe.options.name, heap)
+		memory.free(probe.index, heap)
+		memory.free(probe, heap)
+	}
+	// Use a unique local IPC name in the isolated runtime directory.
+	name  := instance.key("plume.test", root, heap)
+	index := fmt.to_string("{}/session.txt", root, allocator = heap)
+	probe^ = {.app, options = {.name}, .index, .path}
+	if !run_fixture_worker(t, proc(data: rawptr) {
+			p := (^Probe)(data)
+			outcome, owner := instance.acquire(p.options, app_message_make("", nil, false))
+			if outcome != .First do return
+			p.app.server = instance.serve_start_checked(owner, app_message, p.app, os.heap_allocator())
+			if p.app.server == nil do return
+			candidate, extra := instance.acquire(p.options, app_message_make("", {{path = p.path}}, false))
+			p.delivered       = candidate
+			instance.owner_stop(&extra)
+			// Send the setup flag and path without its remaining fields to test refusal by Plume.
+			no_setup :: "0"
+			candidate, extra = instance.acquire(p.options, instance.launch_encode({args = {no_setup, p.path}}))
+			p.refused        = candidate
+			instance.owner_stop(&extra)
+		}, probe) || !testing.expect(t, app.server != nil, "claim the local instance") {
+		return
+	}
+	testing.expect_value(t, probe.delivered, instance.Outcome.Forwarded)
+	testing.expect_value(t, probe.refused, instance.Outcome.Unresponsive)
+	testing.expect_value(t, app.instance_pending.load(.Acquire), 1)
+	if !testing.expect(t, tasks.submit(&app.io, proc(data: rawptr) {
+				p := (^Probe)(data)
+				// Allow the listener time to wake and close admission, even on a busy test machine.
+				bound :: 5 * time.Second
+				interval :: time.Millisecond // Check publication without spinning.
+				started := time.monotonic_now()
+
+				for !instance.serve_closing_done(p.app.server) {
+					if time.monotonic_since(started) >= bound do return
+					threads.sleep(interval)
+				}
+
+				options        := p.options
+				options.wait_ms = -1 // One attempt must not wait for shutdown to release the lock.
+				outcome, extra := instance.acquire(options, app_message_make("", nil, false))
+				if outcome == .First { instance.owner_stop(&extra) }
+				p.lock_held        = outcome == .Unresponsive
+				p.previous_written = os.write_entire_file(p.index, transmute([]u8) "old snapshot\n") == .None
+			}, probe), "queue an older session write") {
+		return
+	}
+	// A failed shutdown can leave the I/O worker alive. Keep its probe and strings until the join succeeds.
+	probe_owned = false
+
+	reply := ui.task_reply_reserve(app.post_link)
+	if testing.expect(t, reply != nil, "reserve a reply for shutdown") {
+		posted := ui.task_reply_post(reply, proc(data: rawptr, _: u64) {
+				(^Probe)(data).reply_ran = true
+			}, probe, proc(data: rawptr) {
+				p       := (^Probe)(data)
+				install := &p.app.install
+				p.setup_detached = install.ending == INTEGRATED_INSTALL &&
+				install.prefs == nil && install.watch == 0 && install.mark_renderer == nil
+				p.devtools_detached = p.app.devtools == nil && !p.app.main.state.a11y.capture
+			})
+		testing.expect(t, posted, "queue the reply before shutdown")
+	}
+
+	blocking_before := trame_base.blocking_count_here()
+	closed = true
+	if !testing.expect(t, app_close(app), "finish the application shutdown") do return
+	probe_owned = true
+	testing.expect_value(t, trame_base.blocking_count_here(), blocking_before)
+	testing.expect(t, probe.lock_held, "another process cannot claim the name while the old write runs")
+	testing.expect(t, probe.previous_written, "the older write reached disk")
+	testing.expect(t, !probe.reply_ran && probe.setup_detached, "discard the reply after detaching Setup")
+	testing.expect(t, probe.devtools_detached, "detach DevTools from the live state before discarding replies")
+	data, ok := test_read_file(t, index)
+	testing.expect(t, ok && strings.contains(string(data), path), "the final session replaces the older snapshot")
+}

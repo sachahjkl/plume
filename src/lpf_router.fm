@@ -150,7 +150,7 @@ lpf_router_load :: proc(r: ^Lpf_Router, app: ^App, cmd: Lpf_Cmd) {
 	// The UI and router can retire their snapshots in either order.
 	c.refs.store(2, .Release)
 	r.catalog = c
-	if !ui.post(&app.main.state, lpf_catalog_ready, c) { lpf_catalog_release(c) }
+	ui.task_link_post(app.post_link, lpf_catalog_ready, c, proc(data: rawptr) { lpf_catalog_release((^Lpf_Catalog)(data)) })
 	if cmd.rev == app.lpf.wanted_generation.load(.Acquire) || cmd.project == .Revoke || cmd.project == .Builtins {
 		lpf_project_configure(r, cmd)
 	}

@@ -1,0 +1,147 @@
+#+build darwin
+#module plume
+
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+time :: #import "std:temporal"
+#import "std:testing"
+#import "trame:platform"
+#import "trame:terminal"
+#import "trame:testkit"
+#import "trame:testkit/session"
+
+#if #config(TRAME_DARWIN_DESKTOP_TEST, false) && #config(TRAME_VT, false) {
+	// Allow the PTY startup bound plus time for offscreen frames and posts.
+	DARWIN_TERMINAL_TEST_BOUND :: 8 * time.Second
+	DARWIN_TERMINAL_TEST_DIR :: "mémoire locale"
+	// A nonzero normal exit distinguishes the recipe's final command from PTY startup and stop failures.
+	DARWIN_TERMINAL_TEST_EXIT :: 17
+
+	// Return on timeout so the fixture still closes a child blocked in read.
+	@(private = "file")
+	darwin_terminal_test_wait :: proc(t: ^testing.T, s: ^session.Session, data: $Data, ready: proc(s: ^session.Session, data: Data) -> bool, message: string, loc := #caller_location) -> bool {
+		started := time.monotonic_now()
+
+		for !ready(s, data) {
+			if time.monotonic_since(started) >= DARWIN_TERMINAL_TEST_BOUND {
+				return testing.expect(t, false, message, loc = loc)
+			}
+			session.frame(s)
+		}
+
+		return true
+	}
+
+	@(test)
+	plume_darwin_terminal_recipe_uses_pty_and_shuts_down :: proc(t: ^testing.T) {
+		root := testkit.temp_folder(t, "plume-terminal")
+		cwd  := fmt.temp("{}/{}", root, DARWIN_TERMINAL_TEST_DIR)
+		if !testing.expect_value(t, os.make_directory_all(cwd), os.Error.None) do return
+		if !testing.expect_value(t, os.make_directory_all(fmt.temp("{}/.plume", root)), os.Error.None) do return
+		if !testing.expect_value(t, os.write_entire_file(fmt.temp("{}/main.fm", cwd), transmute([]u8) "fixture\n"), os.Error.None) do return
+
+		// Probe the size until Trame sends the new dimensions. The attempt count and interval allow four seconds.
+		probe_attempts :: 200
+		probe_interval_seconds :: "0.02"
+		source := fmt.temp(
+			"check\n\tdir {}\n\tenv ENV=\n\tenv BASH_ENV=\n" +
+			"\ttest -t 0 && test -t 1 && test -f main.fm\n" +
+			"\t/bin/stty -echo\n\tprintf 'child ready\\n'\n\tIFS= read -r size\n" +
+			"\tattempts={}\n\tuntil [ \"$(/bin/stty size)\" = \"$size\" ]; do\n" +
+			"\ttest \"$attempts\" -gt 0\n\tattempts=$((attempts - 1))\n\t/bin/sleep {}\n\tdone\n" +
+			"\tprintf 'size set\\n'\n\tIFS= read -r answer\n" +
+			"\tprintf 'main.fm:1:1: error: reply %s\\n' \"$answer\"\n\texit {}\n",
+			DARWIN_TERMINAL_TEST_DIR, probe_attempts, probe_interval_seconds, DARWIN_TERMINAL_TEST_EXIT)
+		if !testing.expect_value(t, os.write_entire_file(fmt.temp("{}/.plume/recipes", root), transmute([]u8) source), os.Error.None) do return
+
+		// The cleanup registered by start closes the app before this assertion runs.
+		testing.cleanup(t, proc(data: rawptr) {
+				testing.expect_value((^testing.T)(data), terminal.live(), 0)
+			}, t)
+		s, app := start(t)
+		folder_set(app, root)
+		if !darwin_terminal_test_wait(t, s, app, proc(_: ^session.Session, app: ^App) -> bool {
+				return recipe_index(collections.to_slice(&app.shells.recipes), "check") >= 0
+			}, "the project recipe is ready") do return
+		recipe_run(app, "check")
+		if !testing.expect_value(t, app.shells.list.count, 1) do return
+		shell := app.shells.list.data[0]
+		if !darwin_terminal_test_wait(t, s, shell, proc(_: ^session.Session, shell: ^Shell) -> bool {
+				view := terminal.view(shell.t)
+				return view.fitted && shell.app.shells.group.focused == shell.t &&
+				strings.contains(terminal.text(shell.t), "child ready")
+			}, "the child opens a PTY in the recipe directory") do return
+		view := terminal.view(shell.t)
+		original_columns := view.cols
+		wide_window :: [2]int {1200, 720} // More columns than the fixture's 900-pixel-wide starting window.
+		session.resize(s, wide_window)
+		if !darwin_terminal_test_wait(t, s, original_columns, proc(s: ^session.Session, original_columns: int) -> bool {
+				app  := (^App)(s.user)
+				view := terminal.view(app.shells.list.data[0].t)
+				return view.fitted && view.cols > original_columns
+			}, "the grid fits the larger window") do return
+		view = terminal.view(shell.t)
+		session.type_text(s, fmt.temp("{} {}", view.rows, view.cols))
+		session.key(s, .Return)
+		if !darwin_terminal_test_wait(t, s, shell, proc(_: ^session.Session, shell: ^Shell) -> bool {
+				return strings.contains(terminal.text(shell.t), "size set")
+			}, "the PTY reports the new grid size") do return
+		session.type_text(s, "plume input")
+		session.key(s, .Return)
+		if !darwin_terminal_test_wait(t, s, app, proc(_: ^session.Session, app: ^App) -> bool {
+				return app.shells.places.count == 1 && terminal.state(app.shells.list.data[0].t) == .Exited
+			}, "the recipe output is processed") do return
+		place := app.shells.places.data[0]
+		testing.expect_value(t, place.path, fmt.temp("{}/{}/main.fm", root, DARWIN_TERMINAL_TEST_DIR))
+		testing.expect_value(t, place.kind, Place_Kind.Error)
+		testing.expect_value(t, place.message, "reply plume input")
+		testing.expect_value(t, terminal.state(shell.t), terminal.State.Exited)
+		testing.expect_value(t, terminal.exit_code(shell.t), DARWIN_TERMINAL_TEST_EXIT)
+
+		// Leave the rerun in read so app shutdown must close a live child.
+		recipe_rerun(app)
+		if !testing.expect_value(t, app.shells.list.count, 1) do return
+		shell = app.shells.list.data[0]
+		_ = darwin_terminal_test_wait(t, s, shell, proc(_: ^session.Session, shell: ^Shell) -> bool {
+				return terminal.state(shell.t) == .Running && strings.contains(terminal.text(shell.t), "child ready")
+			}, "the rerun is waiting for input")
+	}
+
+	@(test)
+	plume_darwin_terminal_reports_bad_working_directory :: proc(t: ^testing.T) {
+		root   := testkit.temp_folder(t, "plume-terminal")
+		s, app := start(t)
+		shell  := shell_open(app, "Missing folder", {"/bin/sh", "-c", "exit 0"}, fmt.temp("{}/absent", root), nil, false)
+		if !darwin_terminal_test_wait(t, s, "terminal_failure", proc(s: ^session.Session, id: string) -> bool {
+				return session.find(s, id) != nil
+			}, "the terminal panel shows a start error") do return
+		error_box := session.find(s, "terminal_failure")
+		testing.expect_value(t, terminal.state(shell.t), terminal.State.Failed)
+		testing.expect_value(t, terminal.pid(shell.t), 0)
+		testing.expect(t, error_box.text != "", "the start error stays in the panel")
+	}
+
+	@(test)
+	plume_darwin_terminal_uses_an_absolute_shell_path :: proc(t: ^testing.T) {
+		testing.expect_value(t, darwin_shell_path("/opt/homebrew/bin/fish"), "/opt/homebrew/bin/fish")
+		testing.expect_value(t, darwin_shell_path(""), DARWIN_DEFAULT_SHELL)
+		testing.expect_value(t, darwin_shell_path("bin/untrusted-shell"), DARWIN_DEFAULT_SHELL)
+	}
+
+	@(test)
+	plume_darwin_terminal_distinguishes_command_and_control :: proc(t: ^testing.T) {
+		for key in ([2]platform.Key { .C, .V }) {
+			command := platform.Event {kind = .Key_Press, .key, mods = {.Ctrl}, super = true}
+			testing.expect(t, darwin_terminal_key(&command), "Command invokes the terminal clipboard shortcut")
+			testing.expect_value(t, command.mods, platform.Modifiers {.Ctrl, .Shift})
+		}
+
+		control := platform.Event {kind = .Key_Press, key = .C, mods = {.Ctrl}, physical_ctrl = true}
+		testing.expect(t, darwin_terminal_key(&control), "Control reaches the terminal child")
+		testing.expect_value(t, control.mods, platform.Modifiers {.Ctrl})
+		find := platform.Event {kind = .Key_Press, key = .F, mods = {.Ctrl}, super = true}
+		testing.expect(t, !darwin_terminal_key(&find), "Command+F stays with Plume")
+	}
+}

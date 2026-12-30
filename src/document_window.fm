@@ -126,7 +126,7 @@ document_tab :: proc(user: rawptr, tab: ui.Dock_Tab) {
 
 @(private = "file")
 document_tab_icon :: proc(d: ^Doc, em: f32, active: bool) {
-	icon := d.path != "" ?ui.file_icon(filepath.base_name(d.path), false): lucide.FILE_TEXT
+	icon := d.path != "" ?ui.file_icon(filepath.base_name(d.path, syntax = .Native), false): lucide.FILE_TEXT
 	if d.results { icon = lucide.FILE_SEARCH }
 	glyph(icon, math.round(em * 1.35), ui.color(active ?"accent": "weak text"), math.round(em))
 }

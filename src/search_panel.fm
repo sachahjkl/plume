@@ -66,7 +66,7 @@ search_destroy :: proc(s: ^Search_Panel) {
 search_open :: proc(app: ^App) {
 	s := &app.search
 	if app.folder == "" {
-		if d := current_doc(app); d != nil && d.path != "" { folder_set(app, filepath.parent(d.path)) }
+		if d := current_doc(app); d != nil && d.path != "" { folder_set(app, filepath.parent(d.path, syntax = .Native)) }
 	}
 	s.open = true
 	if d := current_doc(app); d != nil && d.version != nil && !d.results {
@@ -198,7 +198,7 @@ batch_free :: proc(b: ^Search_Batch) {
 @(private = "file")
 batch_post :: proc(j: ^Search_Job, b: ^Search_Batch) {
 	if b.done { b.stop, j.stop = j.stop, nil }
-	if !ui.post(&j.app.main.state, search_batch_done, b) { batch_free(b) }
+	ui.task_link_post(j.app.post_link, search_batch_done, b, proc(data: rawptr) { batch_free((^Search_Batch)(data)) })
 }
 
 // A line of the results: its number, ':' after a matched one, the line itself (cut past SEARCH_LINE_MOST).
@@ -341,12 +341,10 @@ search_run :: proc(data: rawptr) {
 search_files :: proc(folder: string) -> collections.Array(string) {
 	heap := os.heap_allocator()
 	out  := collections.array_make(string, 0, heap)
-	if stdout, ok := git_run_cmd(folder, "ls-files", "-co", "--exclude-standard"); ok {
-		git_lines, _ := strings.split_lines(stdout, context.temp_allocator)
+	if stdout, ok := git_run_cmd(folder, "ls-files", "-z", "-co", "--exclude-standard"); ok {
+		names, _ := strings.split(stdout, "\x00", context.temp_allocator)
 
-		for line in git_lines {
-			// (git writes '/' on every system, and "\r\n" may end its lines on Windows: the path made the system's)
-			name := strings.trim_right(line, "\r")
+		for name in names {
 			if name == "" do continue
 			_ = collections.append(&out, path_join({folder, name}, heap))
 		}
@@ -563,10 +561,10 @@ search_status :: proc(app: ^App, em: f32, compact: bool) {
 	case app.folder == "": words, tone = tr("No folder"), "warn"
 	case s.busy && s.matches == 0: words = tr("Finding…")
 	case s.busy: words = fmt.temp(tr("{} found so far…"), s.matches)
-	case s.edited || s.serial == 0: words = filepath.base_name(app.folder)
+	case s.edited || s.serial == 0: words = filepath.base_name(app.folder, syntax = .Native)
 	case s.stopped: words = fmt.temp(tr("Stopped · {} found"), s.matches)
 	case s.error: words, tone = tr("Not a pattern"), "bad"
-	case ui.line_edit_string(&s.needle) == "": words = filepath.base_name(app.folder)
+	case ui.line_edit_string(&s.needle) == "": words = filepath.base_name(app.folder, syntax = .Native)
 	case s.matches == 0: words = tr("No results")
 	case: words = fmt.temp(tr("{} matches in {} files"), s.matches, s.files)
 	}

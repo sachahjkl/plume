@@ -110,6 +110,11 @@ build_page :: proc(app: ^App, em: f32) {
 	if app.lpf.show_timeline { lpf_timeline_build(app, em) }
 	d       := current_doc(app)
 	reading := d != nil && doc_is_markdown(d) && markdown_shown_mode(app, d) == .Preview
+	#if target.OS == .Darwin {
+		// The package test waits for the launch document to reach the editor, even if a session already exists.
+		platform.window_test_ready(app.main.win, d != nil && d.id == app.window_test_document &&
+			d.id == app.editor_doc && d.state == .Ready && !app.settings_open)
+	}
 	ui.hline(ui.fill())
 	// Keep the document's capture bounds fixed when the reading status hides the rule.
 	if reading { ui.parent_box().last.flags -= { .Draw_Background, .Groove } }

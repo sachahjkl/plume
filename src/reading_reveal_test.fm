@@ -3,6 +3,7 @@
 fmt :: #import "std:format"
 #import "std:os"
 #import "std:testing"
+trame_base :: #import "trame:base"
 #import "trame:platform"
 #import "trame:render"
 session :: #import "trame:testkit/session"
@@ -25,6 +26,26 @@ Follow the old embankment from the village to the observation hide.
 
 Check the tide times. Bring binoculars and a notebook.
 `
+
+@(test)
+markdown_reading_preparation_owns_its_shutdown_work :: proc(t: ^testing.T) {
+	app := test_app_open(t, {headless = true, pref_args = {"--pref", "appearance.animations=on"}})
+	if !testing.expect(t, app != nil, "open a headless app") do return
+	defer { testing.expect(t, app_close(app), "join the preparation during app shutdown") }
+	app_step(app)
+	if !testing.expect(t, app.main.state.anim_rate > 0, "the first frame enables motion") do return
+	stopped := false
+	if !run_fixture_worker(t, proc(data: rawptr) { (^bool)(data)^ = ui.chores_stop() }, &stopped) do return
+	if !testing.expect(t, stopped, "retire the interface chores before requesting preparation") do return
+
+	renderer        := &app.shared.r
+	software_vulkan := render.renderer_backend(renderer) == .Vulkan && render.adapter_info(renderer).software
+	before := trame_base.blocking_count_here()
+	// Exercise admission and cleanup without measuring the driver's shader compile time.
+	accepted := reading_prepare(app, reading_prepare_free)
+	testing.expect_value(t, accepted, software_vulkan)
+	testing.expect_value(t, trame_base.blocking_count_here(), before)
+}
 
 @(test)
 markdown_reading_reveal :: proc(t: ^testing.T) {

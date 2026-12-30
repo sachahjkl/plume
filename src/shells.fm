@@ -55,14 +55,18 @@ Found_Place :: struct {
 }
 
 Shells :: struct {
-	list:      collections.Array(^Shell),
-	retired:   collections.Array(^Shell), // A replaced recipe can still be in the frame about to draw.
-	group:     terminal.Group,
-	serial:    int,
-	last_id:   int,
-	active:    int,
-	focus:     bool,
-	close_due: ^Shell, // The frame still holds the grid's draw data.
+	login_shell: string, // macOS: SHELL from the startup environment (owned)
+	home_folder: string, // macOS: HOME from the startup environment (owned)
+	list:        collections.Array(^Shell),
+	retired:     collections.Array(^Shell), // A replaced recipe can still be in the frame about to draw.
+	group:       terminal.Group,
+	serial:      int,
+	last_id:     int,
+	active:      int,
+	focus:       bool,
+	header:      ui.Key,
+	deferred_keys: collections.Array(platform.Event),
+	close_due:     ^Shell, // The frame still holds the grid's draw data.
 	// the project's recipes, read by a worker when the folder is set (recipes_follow)
 	recipes:  collections.Array(Recipe),
 	problems: collections.Array(Recipe_Problem),
@@ -70,6 +74,7 @@ Shells :: struct {
 	read_for: string, // the folder they were read for (owned)
 	due:      bool, // the folder changed: read again once the first frame is drawn
 	reading:  int, // the ask in flight (answers of an older one are dropped)
+	loaded:   int, // serial of the recipe declarations ready to run
 	source:   ui.Palette_Source,
 	last:     string, // the last recipe run (owned; "": none)
 	last_run: int, // shell ID of the last recipe run
@@ -85,18 +90,19 @@ shells_register :: proc(app: ^App) {
 	heap := os.heap_allocator()
 	ui.view_register(&app.views, VIEW_TERMINAL, shells_view, ui.View_Options {title = "Terminal", icon = lucide.TERMINAL, home = .Panel,
 			panel = {place = {space = BODY_SPACE, edge = .Bottom}, extent_em = TERMINAL_EM, fold = .Never}})
-	s         := &app.shells
-	s.list     = collections.array_make(^Shell, 0, heap)
-	s.retired  = collections.array_make(^Shell, 0, heap)
-	s.recipes  = collections.array_make(Recipe, 0, heap)
-	s.problems = collections.array_make(Recipe_Problem, 0, heap)
-	s.places   = collections.array_make(Found_Place, 0, heap)
-	s.diagnostics  = collections.array_make(Found_Place, 0, heap)
-	s.finders      = collections.array_make(Finder, 0, heap)
-	s.arena        = memory.growing_arena_make(heap)
-	s.places_arena = memory.growing_arena_make(heap)
-	s.diag_arena   = memory.growing_arena_make(heap)
-	s.place_at     = -1
+	s        := &app.shells
+	s.list    = collections.array_make(^Shell, 0, heap)
+	s.retired = collections.array_make(^Shell, 0, heap)
+	s.deferred_keys = collections.array_make(platform.Event, 0, heap)
+	s.recipes       = collections.array_make(Recipe, 0, heap)
+	s.problems      = collections.array_make(Recipe_Problem, 0, heap)
+	s.places        = collections.array_make(Found_Place, 0, heap)
+	s.diagnostics   = collections.array_make(Found_Place, 0, heap)
+	s.finders       = collections.array_make(Finder, 0, heap)
+	s.arena         = memory.growing_arena_make(heap)
+	s.places_arena  = memory.growing_arena_make(heap)
+	s.diag_arena    = memory.growing_arena_make(heap)
+	s.place_at      = -1
 	s.source = {name = "recipe", title = i18n.later("Recipes"), prefix = .Commands, plain = true, listed = true, remember = true,
 		enter = i18n.later("Run"), read = recipes_read, act = recipes_act, user = app}
 	ui.palette_add(&app.palette, &s.source)
@@ -113,6 +119,7 @@ shells_destroy :: proc(app: ^App) {
 
 	collections.destroy(&s.list)
 	collections.destroy(&s.retired)
+	collections.destroy(&s.deferred_keys)
 	terminal.group_destroy(&s.group)
 	memory.growing_arena_destroy(&s.arena)
 	memory.growing_arena_destroy(&s.places_arena)
@@ -177,7 +184,13 @@ shells_follow :: proc(app: ^App) {
 shell_new :: proc(app: ^App) {
 	s        := &app.shells
 	s.serial += 1
-	shell_open(app, fmt.temp(i18n.tr("Terminal {}"), s.serial), nil, app.folder, nil, false)
+	command: []string
+	folder := app.folder
+	#if target.OS == .Darwin {
+		command = []string {darwin_shell_path(s.login_shell)}
+		if folder == "" && filepath.is_absolute(s.home_folder, syntax = .Native) { folder = s.home_folder }
+	}
+	shell_open(app, fmt.temp(i18n.tr("Terminal {}"), s.serial), command, folder, nil, false)
 }
 
 // Whether the panel is open. The list also holds terminals while the panel is hidden.
@@ -224,7 +237,10 @@ shell_open :: proc(app: ^App, title: string, command: []string, dir: string, env
 	sh.colours = shell_colours(palette_of(es.scheme, app.theme_shown.light))
 	sh.t = terminal.start(&app.main.state, {.command, .dir, .env, user = sh, colours = sh.colours,
 			on_exit = proc(user: rawptr, code: int) { shell_exited((^Shell)(user), code) },
-			on_fail = proc(user: rawptr, why: string) { say((^Shell)(user).app, "{}", why) } })
+			on_fail = proc(user: rawptr, why: string) {
+				app := (^Shell)(user).app
+				if !terminal_is_open(app) { say(app, "{}", why) }
+			}})
 	ui.zoom_zone_set(&terminal.view(sh.t).zone, ui.zoom_zone_value(&app.zone))
 	terminal.group_add(&s.group, sh.t)
 	_        = collections.append(&s.list, sh)
@@ -243,6 +259,7 @@ shells_view :: proc(_: ^ui.View, app: ^App) {
 
 	ui.next({width = ui.fill(), height = ui.px(ui.TAB_COMPACT_EM * ui.font_size())})
 	if ui.row(.Center, id = "###terminal_header") {
+		s.header = ui.parent_box().key
 		if ui.tabs_over(.Underline, compact = true) {
 			header := ui.parent_box()
 			header.custom, header.custom_user = ui.tab_line_draw, ui.tab_strip_look({})
@@ -256,9 +273,13 @@ shells_view :: proc(_: ^ui.View, app: ^App) {
 		shell_add_button(app)
 		shell_controls(app, s.list.data[s.active])
 	}
-	sh   := s.list.data[s.active]
-	es   := &app.settings.editor
-	pal  := palette_of(es.scheme, app.theme_shown.light)
+	sh  := s.list.data[s.active]
+	es  := &app.settings.editor
+	pal := palette_of(es.scheme, app.theme_shown.light)
+	if failure := terminal.failure(sh.t); failure != "" {
+		ui.next({width = ui.fill(), height = ui.text_size(ui.font_size()), fg = pal.removed})
+		ui.label_tip(fmt.temp("{}###terminal_failure", failure))
+	}
 	mono := app.editor_mono.face
 	size := es.font_size
 	style := term.Style {fonts = &app.shared.fonts, font = mono, font_bold = mono, font_size = size, pad = 6,
@@ -357,7 +378,7 @@ shell_controls :: proc(app: ^App, sh: ^Shell) {
 			sh.stop_asked = tasks.submit(&app.pool, shell_stop, sh, {urgent = true})
 			if !sh.stop_asked { sh.stop_in_flight.store(false, .Release) }
 		}
-	} else if state != .Starting && sh.recipe_generation == s.source.version && s.read_for == app.folder {
+	} else if state != .Starting && sh.recipe_generation == s.source.version && recipes_current(app) {
 		o.tip = tr("Run recipe again")
 		if ui.button("terminal_rerun", icon = lucide.ROTATE_CCW, o = o).clicked {
 			recipe_run(app, sh.title)
@@ -397,34 +418,69 @@ shell_colours :: proc(pal: Palette) -> (c: vt.Colours) {
 }
 
 // Before the main window's build and after it: a grid not built there has neither the keys nor the pointer.
-shells_build_begin :: proc(app: ^App) { terminal.group_begin(&app.shells.group, &app.main.state) }
+shells_build_begin :: proc(app: ^App) {
+	app.shells.header = 0
+	terminal.group_begin(&app.shells.group, &app.main.state)
+}
 
 shells_build_end :: proc(app: ^App) {
 	terminal.group_end(&app.shells.group, &app.main.state)
 	// The bottom panel builds before the center editor; if the editor took focus later in the same frame, drop terminal focus now.
 	if t := app.shells.group.focused; t != nil && app.main.state.focus_key != t.view.box {
-		app.shells.group.focused = nil
+		app.shells.group.focused       = nil
+		app.shells.group.grids.focused = nil
 	}
 }
 
 // A window's events: Ctrl and a press on a place opens it; plume's own keys skip the shell; the rest goes to the
 // terminals first.
 shells_input :: proc(app: ^App, st: ^ui.State, events: []platform.Event) -> []platform.Event {
-	s := &app.shells
-	if s.list.count == 0 do return events
-	for_shells := collections.array_make(platform.Event, len(events), context.temp_allocator)
-	for_plume  := collections.array_make(platform.Event, len(events), context.temp_allocator)
+	s     := &app.shells
+	input := events
+	if s.deferred_keys.count > 0 {
+		joined := collections.array_make(platform.Event, s.deferred_keys.count + len(events), context.temp_allocator)
+		_       = collections.append_slice(&joined, collections.to_slice(&s.deferred_keys))
+		_       = collections.append_slice(&joined, events)
+		collections.clear(&s.deferred_keys)
+		input = collections.to_slice(&joined)
+	}
+	if s.list.count == 0 do return input
+	for_shells  := collections.array_make(platform.Event, len(input), context.temp_allocator)
+	for_plume   := collections.array_make(platform.Event, len(input), context.temp_allocator)
+	header      := ui.box_of(st, s.header)
+	after_click := false
 
-	for e in events {
+	for original in input {
+		e := original
+		if e.kind == .Mouse_Release && e.button == .Left && !e.lost && ui.pointer_on_at(header, e.pos) {
+			// The click changes the terminal in this build. Route later keys with the new focus.
+			after_click = true
+		}
+		if after_click && (e.kind == .Key_Press || e.kind == .Key_Release || e.kind == .Text) {
+			_ = collections.append(&s.deferred_keys, e)
+			continue
+		}
 		if e.kind == .Mouse_Press && e.button == .Left && e.mods == { .Ctrl } {
 			if t := terminal.group_at(&s.group, st, e.pos); t != nil && place_click(app, t, e.pos) { continue }
 		}
-		if (e.kind == .Key_Press || e.kind == .Key_Release) && plume_key(app, e) { _ = collections.append(&for_plume, e); continue }
+		if e.kind == .Key_Press || e.kind == .Key_Release {
+			#if target.OS == .Darwin {
+				if s.group.focused != nil && !darwin_terminal_key(&e) {
+					_ = collections.append(&for_plume, e)
+					continue
+				}
+			}
+			if plume_key(app, e) {
+				_ = collections.append(&for_plume, e)
+				continue
+			}
+		}
 		_ = collections.append(&for_shells, e)
 	}
 
 	kept := terminal.group_events(&s.group, st, collections.to_slice(&for_shells))
 	_     = collections.append_slice(&for_plume, kept)
+	if s.deferred_keys.count > 0 { ui.wake_within(st, 1) }
 	return collections.to_slice(&for_plume)
 }
 
@@ -510,15 +566,22 @@ place_path :: proc(dir, p: string) -> string {
 ////////////////////////////////
 // The recipes
 
+@(private = "file")
+recipes_current :: proc(app: ^App) -> bool {
+	s := &app.shells
+	return app.folder == s.read_for && s.loaded == s.reading
+}
+
 // A recipe gets its own tab. A new run takes over the previous run's tab.
 recipe_run :: proc(app: ^App, name: string) {
+	if !recipes_current(app) do return
 	s := &app.shells
 	i := recipe_index(collections.to_slice(&s.recipes), name)
 	if i < 0 do return
 	r    := collections.to_slice(&s.recipes)[i]
 	heap := os.heap_allocator()
 	memory.free(s.last, heap)
-	s.last, _ = strings.clone(name, heap)
+	s.last, _ = strings.clone(r.name, heap)
 
 	for sh, k in collections.to_slice(&s.list) {
 		if !sh.recipe || sh.title != r.name do continue
@@ -529,7 +592,7 @@ recipe_run :: proc(app: ^App, name: string) {
 	}
 
 	dir := app.folder
-	if r.dir != "" { dir = path_join([]string { app.folder, r.dir }) }
+	if r.dir != "" { dir = path_clean(fsx.path_join(app.folder, r.dir)) }
 	command: []string
 	#if target.OS == .Windows {
 		joined_cmd := strings.join(r.commands, " && ", context.temp_allocator) or_else ""
@@ -547,13 +610,18 @@ recipe_run :: proc(app: ^App, name: string) {
 }
 
 recipe_rerun :: proc(app: ^App) {
-	if app.shells.last != "" { recipe_run(app, app.shells.last) } else { palette_open_on(app, .Commands) }
+	if recipes_current(app) && app.shells.last != "" { recipe_run(app, app.shells.last) }
+	else { palette_open_on(app, .Commands) }
 }
 
 @(private = "file", active, nonblocking)
 recipes_read :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palette_Question) {
 	app := (^App)(src.user)
 	a: ui.Palette_Answer
+	if !recipes_current(app) {
+		_ = ui.palette_answer_here(q, &a)
+		return
+	}
 	al     := ui.palette_answer_allocator(&a)
 	items  := collections.array_make(ui.Palette_Item, 0, al)
 	ORIGIN := [Recipe_Origin]string {.Plume = ".plume/recipes", .Just = "just", .Make = "make", .Package = "package.json"}
@@ -580,15 +648,21 @@ recipes_act :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, c: ui.Palet
 recipes_follow :: proc(app: ^App) {
 	s := &app.shells
 	if app.phases[.First_Frame] == 0 || app.folder == s.read_for do return
-	heap      := os.heap_allocator()
-	s.reading += 1
-	j, _      := memory.new(Recipes_Job, heap)
-	folder_copy, _ := strings.clone(app.folder, heap)
-	j^      = {.app, folder = folder_copy, serial = s.reading}
+	heap := os.heap_allocator()
+	memory.free(s.last, heap)
+	s.last  = ""
+	serial := s.reading + 1
+	j      := memory.new(Recipes_Job, heap) or { return }
+	folder_copy := strings.clone(app.folder, heap) or { memory.free(j, heap); return }
+	j^      = {.app, folder = folder_copy, .serial}
 	j.arena = memory.growing_arena_make(heap)
+	j.reply = ui.task_reply_reserve(app.post_link)
+	if j.reply == nil { recipes_job_free(j); return }
 	if tasks.submit(&app.pool, recipes_job_run, j) {
+		s.reading = serial
 		memory.free(s.read_for, heap)
-		s.read_for, _ = strings.clone(app.folder, heap)
+		s.read_for, _     = strings.clone(app.folder, heap)
+		s.source.version += 1
 	} else {
 		recipes_job_free(j)
 		ui.wake_within(&app.main.state, 4)
@@ -597,6 +671,7 @@ recipes_follow :: proc(app: ^App) {
 
 Recipes_Job :: struct {
 	app:      ^App,
+	reply:    ^ui.Task_Reply,
 	folder:   string,
 	serial:   int,
 	arena:    memory.Growing_Arena,
@@ -608,6 +683,7 @@ Recipes_Job :: struct {
 @(private = "file")
 recipes_job_free :: proc(j: ^Recipes_Job) {
 	heap := os.heap_allocator()
+	if j.reply != nil { ui.task_reply_release(j.reply) }
 	memory.growing_arena_destroy(&j.arena)
 	memory.free(j.folder, heap)
 	memory.free(j, heap)
@@ -621,6 +697,8 @@ recipes_job_run :: proc(data: rawptr) {
 	j.problems = collections.array_make(Recipe_Problem, 0, al)
 	j.finders  = collections.array_make(Finder, 0, al)
 	read :: proc(al: Allocator, folder: string, names: ..string) -> (content: string, ok: bool) {
+		if folder == "" do return
+
 		for n in names {
 			path := path_join([]string {folder, n})
 			data, read_ok := fsx.read_all(path, al)
@@ -650,7 +728,9 @@ recipes_job_run :: proc(data: rawptr) {
 		}
 		recipes_of_package(content, manager, &j.recipes, al)
 	}
-	if !ui.post(&j.app.main.state, recipes_job_done, j) { recipes_job_free(j) }
+	reply  := j.reply
+	j.reply = nil
+	_       = ui.task_reply_post(reply, recipes_job_done, j, proc(data: rawptr) { recipes_job_free((^Recipes_Job)(data)) })
 }
 
 @(private = "file")
@@ -670,9 +750,10 @@ recipes_job_done :: proc(data: rawptr, _: u64) {
 	collections.clear(&s.recipes)
 	collections.clear(&s.problems)
 	collections.clear(&s.finders)
-	_ = collections.append_slice(&s.recipes, collections.to_slice(&j.recipes))
-	_ = collections.append_slice(&s.problems, collections.to_slice(&j.problems))
-	_ = collections.append_slice(&s.finders, collections.to_slice(&j.finders))
+	_        = collections.append_slice(&s.recipes, collections.to_slice(&j.recipes))
+	_        = collections.append_slice(&s.problems, collections.to_slice(&j.problems))
+	_        = collections.append_slice(&s.finders, collections.to_slice(&j.finders))
+	s.loaded = j.serial
 	s.source.version += 1
 	recipes_job_free(j)
 }
@@ -685,12 +766,14 @@ recipes_job_done :: proc(data: rawptr, _: u64) {
 shell_exited :: proc(sh: ^Shell, code: int) {
 	app := sh.app
 	if !sh.recipe || sh.id != app.shells.last_run do return
-	heap         := os.heap_allocator()
-	j, _         := memory.new(Places_Job, heap)
+	heap  := os.heap_allocator()
+	j     := memory.new(Places_Job, heap) or { return }
+	reply := ui.task_reply_reserve(app.post_link)
+	if reply == nil { memory.free(j, heap); return }
 	text_copy, _ := strings.clone(terminal.text(sh.t), heap)
 	dir_copy, _  := strings.clone(sh.dir, heap)
 	name_copy, _ := strings.clone(sh.title, heap)
-	j^      = {.app, id = sh.id, text = text_copy, dir = dir_copy, .code, name = name_copy, stopped = sh.stop_asked}
+	j^      = {.app, .reply, id = sh.id, text = text_copy, dir = dir_copy, .code, name = name_copy, stopped = sh.stop_asked}
 	j.arena = memory.growing_arena_make(heap)
 	// (the finders' patterns, for the worker to compile: a regular expression is not shared between threads)
 	finders     := collections.to_slice(&app.shells.finders)
@@ -710,6 +793,7 @@ shell_exited :: proc(sh: ^Shell, code: int) {
 
 Places_Job :: struct {
 	app:     ^App,
+	reply:   ^ui.Task_Reply,
 	id:      int,
 	finders: []Finder, // (heap)
 	text:    string,
@@ -724,6 +808,7 @@ Places_Job :: struct {
 @(private = "file")
 places_job_free :: proc(j: ^Places_Job) {
 	heap := os.heap_allocator()
+	if j.reply != nil { ui.task_reply_release(j.reply) }
 	memory.free(j.text, heap)
 	memory.free(j.dir, heap)
 	memory.free(j.name, heap)
@@ -778,7 +863,9 @@ places_job_run :: proc(data: rawptr) {
 		memory.free_all(context.temp_allocator)
 	}
 
-	if !ui.post(&j.app.main.state, places_job_done, j) { places_job_free(j) }
+	reply  := j.reply
+	j.reply = nil
+	_       = ui.task_reply_post(reply, places_job_done, j, proc(data: rawptr) { places_job_free((^Places_Job)(data)) })
 }
 
 @(private = "file")

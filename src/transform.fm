@@ -126,7 +126,7 @@ transform_run :: proc(data: rawptr) {
 			}
 		}
 	}
-	if !ui.post(&j.app.main.state, transform_done, j) { transform_free(j) }
+	ui.task_link_post(j.app.post_link, transform_done, j, proc(data: rawptr) { transform_free((^Transform)(data)) })
 }
 
 @(private = "file")

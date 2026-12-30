@@ -727,8 +727,8 @@ lpf_post_diagnostics :: proc(m: ^Lpf_Diag_Post) {
 	app := m.app
 	if ui.post_queue_push(&app.lpf.diagnostics, lpf_on_diagnostics, m) {
 		_ = ui.post(&app.main.state, lpf_drain_diagnostics, &app.lpf)
-	} else if !ui.post(&app.main.state, lpf_on_diagnostics, m) {
-		lpf_diag_post_free(m)
+	} else {
+		ui.task_link_post(app.post_link, lpf_on_diagnostics, m, proc(data: rawptr) { lpf_diag_post_free((^Lpf_Diag_Post)(data)) })
 	}
 }
 
@@ -1332,11 +1332,13 @@ worker_post_telemetry :: proc(w: ^Lpf_Worker, push_rtt: bool = false, rtt_us: f3
 	}
 	if w.provider_bin != "" { m.stats.provider_path, _ = strings.clone(w.provider_bin, heap) }
 	if has_log && log_msg != "" { m.log_text, _ = strings.clone(log_msg, heap) }
-	if !ui.post(&w.client.app.main.state, lpf_on_telemetry, m) {
-		if m.stats.provider_path != "" { memory.free(m.stats.provider_path, heap) }
-		if m.log_text != "" { memory.free(m.log_text, heap) }
-		memory.free(m, heap)
-	}
+	ui.task_link_post(w.client.app.post_link, lpf_on_telemetry, m, proc(data: rawptr) {
+			m    := (^Lpf_Telemetry_Post)(data)
+			heap := os.heap_allocator()
+			if m.stats.provider_path != "" { memory.free(m.stats.provider_path, heap) }
+			if m.log_text != "" { memory.free(m.log_text, heap) }
+			memory.free(m, heap)
+		})
 }
 
 worker_find_doc_by_plume :: proc(w: ^Lpf_Worker, plume_id: u32) -> ^Lpf_Worker_Doc {
@@ -1569,7 +1571,7 @@ worker_drain_ring_b :: proc(w: ^Lpf_Worker) {
 					m.rendered, _ = memory.new(markdown.Doc, heap)
 					markdown.viewport_prepare(m.rendered, doc_c)
 				}
-				if !ui.post(&w.client.app.main.state, lpf_on_hover, m) { lpf_hover_post_free(m) }
+				ui.task_link_post(w.client.app.post_link, lpf_on_hover, m, proc(data: rawptr) { lpf_hover_post_free((^Lpf_Hover_Post)(data)) })
 				if hov.has_hover {
 					buf: [96]u8
 					s, _ := fmt.to_buffer(buf[:], "RX Hover {} ({} us)", hov.name, rtt)
@@ -1591,10 +1593,12 @@ worker_drain_ring_b :: proc(w: ^Lpf_Worker) {
 				m, _      := memory.new(Lpf_Def_Post, heap)
 				m^ = {app = w.client.app, generation = w.client.generation, doc_id = target_id, start = r.start, path = path_c,
 					source = w.def_source, offset = w.def_offset, revision = w.def_revision}
-				if !ui.post(&w.client.app.main.state, lpf_on_definition, m) {
-					if m.path != "" { memory.free(m.path, heap) }
-					memory.free(m, heap)
-				}
+				ui.task_link_post(w.client.app.post_link, lpf_on_definition, m, proc(data: rawptr) {
+						m    := (^Lpf_Def_Post)(data)
+						heap := os.heap_allocator()
+						if m.path != "" { memory.free(m.path, heap) }
+						memory.free(m, heap)
+					})
 				buf: [96]u8
 				s, _ := fmt.to_buffer(buf[:], "RX Definition -> byte {} ({} us)", r.start, rtt)
 				worker_post_telemetry(w, push_rtt = true, rtt_us = f32(rtt), has_log = true, log_msg = s)
@@ -1616,7 +1620,7 @@ worker_drain_ring_b :: proc(w: ^Lpf_Worker) {
 				}
 
 				m^ = {app = w.client.app, generation = w.client.generation, doc_id = req_doc_id, rev = req_rev, .items}
-				if !ui.post(&w.client.app.main.state, lpf_on_references, m) { lpf_refs_post_free(m) }
+				ui.task_link_post(w.client.app.post_link, lpf_on_references, m, proc(data: rawptr) { lpf_refs_post_free((^Lpf_Refs_Post)(data)) })
 				buf: [96]u8
 				s, _ := fmt.to_buffer(buf[:], "RX References ({} locs, {} us)", len(locs.records), rtt)
 				worker_post_telemetry(w, push_rtt = true, rtt_us = f32(rtt), has_log = true, log_msg = s)
@@ -1641,7 +1645,7 @@ worker_drain_ring_b :: proc(w: ^Lpf_Worker) {
 					label        = lbl_c,
 					doc = doc_c,
 				}
-				if !ui.post(&w.client.app.main.state, lpf_on_signature, m) { lpf_sig_post_free(m) }
+				ui.task_link_post(w.client.app.post_link, lpf_on_signature, m, proc(data: rawptr) { lpf_sig_post_free((^Lpf_Sig_Post)(data)) })
 				if sig.has_sig {
 					buf: [96]u8
 					s, _ := fmt.to_buffer(buf[:], "RX Signature param {}/{} ({} us)", sig.active_param + 1, sig.param_count, rtt)
@@ -1669,7 +1673,7 @@ worker_drain_ring_b :: proc(w: ^Lpf_Worker) {
 				}
 
 				m^ = {app = w.client.app, generation = w.client.generation, doc_id = d.plume_id, rev = hdr.rev, .items}
-				if !ui.post(&w.client.app.main.state, lpf_on_symbols, m) { lpf_symbols_post_free(m) }
+				ui.task_link_post(w.client.app.post_link, lpf_on_symbols, m, proc(data: rawptr) { lpf_symbols_post_free((^Lpf_Symbols_Post)(data)) })
 				buf: [96]u8
 				s, _ := fmt.to_buffer(buf[:], "RX Symbols ({} items, {} us)", len(syms.records), rtt)
 				worker_post_telemetry(w, push_rtt = true, rtt_us = f32(rtt), has_log = true, log_msg = s)
@@ -1703,7 +1707,7 @@ worker_drain_ring_b :: proc(w: ^Lpf_Worker) {
 					_ = collections.append(&m.items, Lpf_Comp_Item {kind = r.kind, score = r.score, label = lbl, detail = det, .plan})
 				}
 
-				if !ui.post(&w.client.app.main.state, lpf_on_completions, m) { lpf_comp_post_free(m) }
+				ui.task_link_post(w.client.app.post_link, lpf_on_completions, m, proc(data: rawptr) { lpf_comp_post_free((^Lpf_Comp_Post)(data)) })
 				buf: [96]u8
 				s, _ := fmt.to_buffer(buf[:], "RX Completion ({} items, {} us)", len(comps.records), rtt)
 				worker_post_telemetry(w, push_rtt = true, rtt_us = f32(rtt), has_log = true, log_msg = s)

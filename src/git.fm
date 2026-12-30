@@ -134,7 +134,7 @@ git_run :: proc(data: rawptr) {
 	j := (^Git_Job)(data)
 	if j.read_base { git_read_base(j) }
 	if j.tracked { git_compare(j) }
-	if !ui.post(&j.app.main.state, git_done, j) { git_job_free(j) }
+	ui.task_link_post(j.app.post_link, git_done, j, proc(data: rawptr) { git_job_free((^Git_Job)(data)) })
 }
 
 // Given to every git plume runs: a repository's own settings can name a program git starts to watch the files (an
@@ -155,7 +155,7 @@ git_run_cmd :: proc(dir: string, args: ..string, allocator: Allocator = context.
 
 // The repository's root (a folder that holds ".git", from the file's up) and the file's path in it.
 repo_of :: proc(path: string, allocator: Allocator = context.temp_allocator) -> (root, rel: string, ok: bool) {
-	dir := filepath.parent(path)
+	dir := filepath.parent(path, syntax = .Native)
 
 	for i := 0; i < 64; i += 1 {
 		if os.exists(path_join({ dir, ".git" }, context.temp_allocator)) {
@@ -164,7 +164,7 @@ repo_of :: proc(path: string, allocator: Allocator = context.temp_allocator) -> 
 			r_c, _ := strings.clone(r, allocator)
 			return d_c, r_c, true
 		}
-		up := filepath.parent(dir)
+		up := filepath.parent(dir, syntax = .Native)
 		if up == dir || up == "" do break
 		dir = up
 	}

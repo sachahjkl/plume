@@ -172,7 +172,7 @@ find_run :: proc(data: rawptr) {
 			_ = collections.resize(&j.ranges, kept)
 		}
 	}
-	if !ui.post(&j.app.main.state, find_done, j) { find_job_free(j) }
+	ui.task_link_post(j.app.post_link, find_done, j, proc(data: rawptr) { find_job_free((^Find_Job)(data)) })
 }
 
 @(private = "file")
@@ -342,7 +342,7 @@ replace_run :: proc(data: rawptr) {
 		j.result = text.replace_many(j.version, edits)
 		text.finder_destroy(&f)
 	}
-	if !ui.post(&j.app.main.state, replace_done, j) { replace_job_free(j) }
+	ui.task_link_post(j.app.post_link, replace_done, j, proc(data: rawptr) { replace_job_free((^Replace_Job)(data)) })
 }
 
 @(private = "file")

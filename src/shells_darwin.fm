@@ -1,0 +1,48 @@
+#+build darwin
+#module plume
+
+filepath :: #import "std:path"
+#import "std:os"
+time :: #import "std:temporal"
+#import "std:threads"
+#import "trame:platform"
+#import "trame:pty"
+#import "trame:terminal"
+
+DARWIN_DEFAULT_SHELL :: "/bin/zsh"
+
+// Finder does not need to start a shell to supply an environment to the editor.
+shells_prepare_darwin :: proc(shells: ^Shells) {
+	shells.login_shell, _ = os.lookup_env("SHELL", context.allocator)
+	shells.home_folder, _ = os.lookup_env("HOME", context.allocator)
+}
+
+@(private)
+darwin_shell_path :: proc(path: string) -> string {
+	return path if filepath.is_absolute(path, syntax = .Native) else DARWIN_DEFAULT_SHELL
+}
+
+// AppKit sends menu shortcuts as Command events too. Keep those distinct from shell Control keys.
+@(private)
+darwin_terminal_key :: proc(event: ^platform.Event) -> bool {
+	if !event.super || event.physical_ctrl do return true
+	if event.mods != { .Ctrl } || (event.key != .C && event.key != .V) do return false
+	event.mods += {.Shift}
+	return true
+}
+
+// The keeper still needs process time after the last window and its UI posts close.
+shells_wait_for_shutdown :: proc() -> bool {
+	poll_interval :: 10 * time.Millisecond // Limit the wake rate while the PTY workers finish.
+	// Give the reader and writer time to release the core after the keeper's PTY stop bound.
+	close_bound :: pty.STOP_BOUND + time.Second
+	started := time.monotonic_now()
+
+	for terminal.live() != 0 {
+		left := close_bound - time.monotonic_since(started)
+		if left <= 0 do return false
+		threads.sleep(min(left, poll_interval))
+	}
+
+	return true
+}

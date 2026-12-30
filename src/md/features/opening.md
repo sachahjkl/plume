@@ -15,6 +15,14 @@ to the first frame that drew the file's text, for a file of a usual length and a
 - **Nothing optional before the first frame.** The colours, git's comparison, the folder's tree, the session's other
   tabs, the update check: each starts after it, or runs on a worker whose answer comes later. The first frame draws the
   text plain; the colours fill in when their worker answers.
+- **Start the shared chores before opening the host.** If the pool is unavailable, the startup worker
+  fails before preparing DevTools or opening the app stores. This prevents UI initialization from retrying pool creation.
+  If the caller holds the instance claim, it releases the claim through the normal startup failure path.
+- **DevTools does not delay a frame.** The startup worker prepares the server after the shared chores start.
+  Once the main window opens, the interface submits startup once. The chore reads the environment and opens the listener.
+  The app owns any prepared server even if submission fails. A build without DevTools needs no server.
+- **Setup opens in a build.** A command-line request sets a flag after the window opens. The main build consumes it
+  because the Setup modal needs the current view registry.
 - **The file is read while the window opens.** `app_open` starts the workers and asks for the files before the window:
   the read runs beside the window's start. A worker waits for the window (`App.ready`) before it posts.
   An explicit folder is applied after the Files view and the folder watcher are ready.

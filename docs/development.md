@@ -58,20 +58,32 @@ Run these commands from the Plume checkout:
 mkdir -p build
 export MACOSX_DEPLOYMENT_TARGET=13.0
 formula build --target darwin --emit obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/plumetool -o build/plumetool.o
-clang -arch arm64 -mmacosx-version-min="$MACOSX_DEPLOYMENT_TARGET" build/plumetool.o -framework AppKit -framework QuartzCore -lobjc -o build/plumetool
+clang -arch arm64 -mmacosx-version-min="$MACOSX_DEPLOYMENT_TARGET" build/plumetool.o -framework AppKit -framework CoreFoundation \
+  -framework CoreGraphics -framework Network -framework QuartzCore -lobjc -o build/plumetool
 ./build/plumetool build
 ./build/plume --version
-./build/plumetool test
 ```
 
 The version command prints `plume x.y.z`. Trame builds the Darwin native archives in
 `build/native/darwin-arm64` with Cargo and Zig.
 
-CI opens two text files in the same debug bundle. It checks the active path, byte and line counts and edit status.
-Trame then builds the release executable and tests installation from `build/macos/Plume.dmg`.
+Native CI checks the signed arm64 executable and runs offscreen Metal tests on macOS 26.
+The tests cover drop offers, Finder delivery, launch arguments, document menus, LPF file edits, instance admission and shutdown.
+CI also runs the terminal tests in isolated `HOME` and `TMPDIR` directories with a temporary recipe.
+
+Finder opens two text files in the same debug bundle. CI checks the active path, byte and line counts, and edit status.
+`finder.png` shows the second file. Trame then builds the release and installs it from `build/macos/Plume.dmg`.
+It verifies the installed signature and runs `--version` in a clean environment.
+LaunchServices opens the installed release with one temporary document path.
+CI waits for the document to appear in the visible Metal window, saves `window.png`, and requires a normal exit with status zero.
+The runner uploads the disk image and both PNG files.
+
 To make the app bundle and disk image locally after the build, run:
 
 ```sh
+formula build --target darwin --emit obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor ext/trame/tools/trame -o build/trame.o
+clang -arch arm64 -mmacosx-version-min="$MACOSX_DEPLOYMENT_TARGET" build/trame.o -framework AppKit -framework CoreFoundation \
+  -framework CoreGraphics -framework Network -framework QuartzCore -lobjc -o build/trame
 ./build/trame macos ./build/plume -name:Plume -id:software.froment.plume \
   "-version:$(./build/plume --version | cut -d ' ' -f 2)" \
   -icon:assets/logo.png -documents:assets/documents.plist -out:build/macos
@@ -83,14 +95,27 @@ satisfy Gatekeeper for public distribution.
 
 To install a test build, open the DMG in Finder and drag `Plume.app` to
 Applications. Use Finder's **Open With** to open documents in the app bundle.
-Plume uses Finder for document delivery to a running app. A second command-line
-launch does not forward its paths to the running app.
+Finder sends documents to the running app. A second command-line launch also forwards its paths.
+It returns an error if the running app does not accept them.
 
 The Installation settings and the `--setup`, `--install`, `--uninstall`, `--status`,
 and `--quit` commands are unavailable.
 **Check for Updates** opens the release page; replace the app bundle from a new
-DMG. The integrated terminal and recipes that require it are unavailable because
-Trame has no macOS pseudo-terminal implementation.
+DMG.
+
+The integrated terminal uses the shell at the absolute path in `SHELL`, or `/bin/zsh`.
+Command+C and Command+V copy and paste. Control+C sends an interrupt to the running command.
+Recipes run with `/bin/sh -ec` in a pseudo-terminal. Finder can give Plume a different `PATH` than your login shell.
+If a recipe needs another tool, use an absolute path or set `PATH` in the recipe.
+To run the terminal tests locally, set `HOME` and `TMPDIR` to isolated empty folders for the test executable.
+First build the test executable and run the drop tests:
+
+```sh
+FORMULA_TEST_FILTER=drop_offer_ ./build/plumetool test drop_offer_
+```
+
+In the isolated environment, run `FORMULA_TEST_FILTER=plume_darwin_terminal_ ./build/test_some`.
+The four tests check input, resize, exit status, startup failures and shutdown.
 
 ## Measure editor scrolling
 

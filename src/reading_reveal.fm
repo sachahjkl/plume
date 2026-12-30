@@ -7,6 +7,7 @@
 #import "trame:host"
 #import "trame:platform"
 #import "trame:render"
+#import "trame:tasks"
 #import "trame:transition"
 #import "trame:ui"
 
@@ -85,17 +86,20 @@ Reading_Preparation :: struct {
 	half_float: bool,
 }
 
-reading_prepare :: proc(app: ^App) {
+reading_prepare :: proc(app: ^App, work: tasks.Work = reading_prepare_worker) -> bool {
 	view        := &app.reading_reveal
 	view.prepare = false
 	h := &app.main
 	r := &app.shared.r
-	if h.composite != nil || h.state.anim_rate == 0 || view.document != 0 do return
+	if h.composite != nil || h.state.anim_rate == 0 || view.document != 0 do return false
 	view.prepare_started = true
-	if render.renderer_backend(r) != .Vulkan || !render.adapter_info(r).software do return
-	job := memory.new(Reading_Preparation, os.heap_allocator()) or { return }
+	if render.renderer_backend(r) != .Vulkan || !render.adapter_info(r).software do return false
+	job := memory.new(Reading_Preparation, os.heap_allocator()) or { return false }
 	job^ = {space = r.space, half_float = render.frame_is_half(r)}
-	_    = ui.task(&h.state, reading_prepare_worker, nil, job, reading_prepare_free)
+	// A cold driver can compile for longer than the interface chores' shutdown bound.
+	if tasks.submit(&app.bg, work, job) do return true
+	reading_prepare_free(job)
+	return false
 }
 
 reading_prepare_worker :: proc(data: rawptr) {

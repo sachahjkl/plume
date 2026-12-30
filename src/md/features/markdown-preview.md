@@ -27,6 +27,9 @@ After a Markdown source reaches a software Vulkan window, ask Trame to prepare t
 A work item on the window queue still delays typing. Give the worker only the frame format and effect.
 Do not pass a document, a font atlas or a window handle. A key press can start the preview immediately,
 even while preparation runs. Create the window's shader only on demand.
+Run preparation in Plume's background pool. A cold software driver can spend several seconds compiling
+the transient renderer's pipelines. Plume joins this work during shutdown before it destroys the hosts.
+Trame's short chore drain stays available for interface work and does not own this compilation.
 The first fraction-zero frame prepares the window pipeline with a transparent tile over the
 outgoing capture. Record the tile in the same context as the effect. Keep its state with the
 window shader across preview switches so a later opening can reuse the pipeline.

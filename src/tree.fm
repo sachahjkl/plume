@@ -61,7 +61,8 @@ git_status_clear :: proc(g: ^Git_Status) {
 }
 
 // The folder of the tree and of find in files; its panel shown.
-folder_set :: proc(app: ^App, path: string, explicit: bool = false) {
+folder_set :: proc(app: ^App, requested: string, explicit: bool = false) {
+	path := path_clean(requested)
 	if app.folder != path { lpf_entry_clear(app) }
 	heap    := os.heap_allocator()
 	project := path if explicit else ""
@@ -75,9 +76,9 @@ folder_set :: proc(app: ^App, path: string, explicit: bool = false) {
 		ui.file_tree_set_open_file(&app.files, "")
 		memory.free(app.folder, heap)
 		app.folder, _ = strings.clone(path, heap)
+		folder_watch_paths_changed(app)
 	}
 	ui.file_tree_set_root(&app.files, app.folder)
-	workspace_watch_set(app, app.folder)
 	app.palette_state.sources.files_due = true
 	app.files.type_filters    = false
 	app.files.no_system_drops = true // (app_input owns system drops)
@@ -96,7 +97,7 @@ files_shown :: proc(app: ^App) -> bool { return ui.view_is_open(&app.views, VIEW
 files_toggle :: proc(app: ^App) {
 	if files_shown(app) { ui.view_close(&app.views, VIEW_FILES); return }
 	if app.folder == "" {
-		if d := current_doc(app); d != nil && d.path != "" { folder_set(app, filepath.parent(d.path)); return }
+		if d := current_doc(app); d != nil && d.path != "" { folder_set(app, filepath.parent(d.path, syntax = .Native)); return }
 		folder_dialog(app)
 		return
 	}
@@ -111,7 +112,7 @@ files_header :: proc(app: ^App) {
 	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.25))})
 	if ui.row(.Center, id = "###files_head") {
 		ui.space(ui.SPACE_3)
-		title := app.folder != "" ?filepath.base_name(app.folder): tr("Files")
+		title := app.folder != "" ?filepath.base_name(app.folder, syntax = .Native): tr("Files")
 		if title == "" { title = app.folder }
 		glyph(lucide.FOLDER, em * 1.15, ui.color("weak text"), em * 0.9)
 		ui.space(ui.SPACE_2)
@@ -144,7 +145,7 @@ files_header :: proc(app: ^App) {
 // The folder's files.
 @(active, nonblocking)
 files_view :: proc(v: ^ui.View, app: ^App) {
-	ui.view_title(v, app.folder != "" ?filepath.base_name(app.folder): tr("Files"))
+	ui.view_title(v, app.folder != "" ?filepath.base_name(app.folder, syntax = .Native): tr("Files"))
 	t := &app.files
 	ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
 	if ui.column(id = "###files") {
@@ -181,9 +182,13 @@ files_view :: proc(v: ^ui.View, app: ^App) {
 
 // Relative path from `base` to `target` with forward slashes (ok = false when target is not under base).
 path_rel :: proc(base, target: string, allocator: Allocator = context.temp_allocator) -> (rel: string, ok: bool) {
-	b, _ := strings.replace_all(base, "\\", "/", context.temp_allocator)
-	t, _ := strings.replace_all(target, "\\", "/", context.temp_allocator)
-	b     = strings.trim_right(b, "/")
+	#if os.Path_Separator == '\\' {
+		b, _ := strings.replace_all(base, "\\", "/", context.temp_allocator)
+		t, _ := strings.replace_all(target, "\\", "/", context.temp_allocator)
+	} else {
+		b, t := base, target
+	}
+	b = strings.trim_right(b, "/")
 	if !strings.has_prefix(t, b) do return "", false
 	if len(t) == len(b) do return "", true
 	if t[len(b)] != '/' do return "", false
@@ -276,7 +281,7 @@ git_status_run :: proc(data: rawptr) {
 			}
 		}
 	}
-	if !ui.post(&j.app.main.state, git_status_done, j) { git_status_job_free(j) }
+	ui.task_link_post(j.app.post_link, git_status_done, j, proc(data: rawptr) { git_status_job_free((^Git_Status_Job)(data)) })
 }
 
 @(private = "file")

@@ -6,11 +6,15 @@
   applications menu with its icons, `plume` on the PATH, and Plume in the text files' "Open with". With Nix:
   `nix profile add github:sachahjkl/plume`.
 - Windows: start `plume.exe`; it offers its install at its first start (also in the settings: Installation).
-- `plume --status` says what is installed; `plume --uninstall` takes it away (your settings stay); `plume --setup` opens
-  the install's dialog.
-- The installed copy updates itself (the settings' Updates page); a copy from Nix is left to Nix.
+- macOS: open the DMG and drag `Plume.app` to Applications. Use Finder's **Open With** to open documents.
+  To update, open the release page from **Check for Updates**, download the new DMG and replace the app bundle.
+- On Linux and Windows, `plume --status` shows installation status, `plume --uninstall` removes the app and
+  keeps your settings, and `plume --setup` opens the installation dialog.
+- On Linux and Windows, the installed copy updates from the Updates page. Nix manages its own copy.
 
 ## From a terminal
+
+On macOS, use `/Applications/Plume.app/Contents/MacOS/plume` in place of `plume` if you installed it in Applications.
 
 | Command | |
 |---|---|

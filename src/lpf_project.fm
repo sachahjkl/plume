@@ -276,7 +276,7 @@ lpf_project_publish :: proc(r: ^Lpf_Router, phase: Lpf_Project_Phase) {
 
 	for path, i in p.packs { view.packs[i], _ = strings.clone(path, a) }
 
-	if !ui.post(&c.app.main.state, lpf_project_view_ready, view) { lpf_project_view_free(view) }
+	ui.task_link_post(c.app.post_link, lpf_project_view_ready, view, proc(data: rawptr) { lpf_project_view_free((^Lpf_Project_View)(data)) })
 }
 
 lpf_project_configure :: proc(r: ^Lpf_Router, cmd: Lpf_Cmd) {

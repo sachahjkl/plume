@@ -139,10 +139,11 @@ editor_mono_prepare_run :: proc(data: rawptr) {
 	job        := (^Editor_Mono_Job)(data)
 	job.face    = editor_mono_grid(&job.app.shared.fonts, job.base, job.features, job.chosen)
 	job.cell_em = font.text_width(&job.app.shared.fonts, job.face, 1, "0")
-	if !ui.post(&job.app.main.state, editor_mono_prepared, job) {
-		memory.free(job.features, os.heap_allocator())
-		memory.free(job, os.heap_allocator())
-	}
+	ui.task_link_post(job.app.post_link, editor_mono_prepared, job, proc(data: rawptr) {
+			job := (^Editor_Mono_Job)(data)
+			memory.free(job.features, os.heap_allocator())
+			memory.free(job, os.heap_allocator())
+		})
 }
 
 @(private = "file")

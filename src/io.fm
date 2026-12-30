@@ -56,8 +56,10 @@ load_ask :: proc(app: ^App, d: ^Doc) {
 load_submit :: proc(app: ^App, d: ^Doc) {
 	d.load_pending = false
 	if lpf_action_transaction_defer_load(app, d) do return
-	heap         := os.heap_allocator()
-	d.state       = .Loading
+	heap   := os.heap_allocator()
+	d.state = .Loading
+	doc_watch_pause(d)
+	doc_watch_follow(app, d)
 	l, _         := memory.new(Load, heap)
 	path_c, _    := strings.clone(d.path, heap)
 	restore_c, _ := strings.clone(d.restore, heap)
@@ -94,7 +96,7 @@ load_free :: proc(l: ^Load) {
 load_run :: proc(data: rawptr) {
 	l    := (^Load)(data)
 	heap := os.heap_allocator()
-	l.language, l.has_language = syntax.language_of_file(filepath.base_name(l.path))
+	l.language, l.has_language = syntax.language_of_file(filepath.base_name(l.path, syntax = .Native))
 	if !l.has_language && is_markdown_path(l.path) { l.language, l.has_language = syntax.language("markdown") }
 	size, stamp, ok := fsx.stat(l.path)
 	l.stamp, l.size  = stamp, size
@@ -200,7 +202,8 @@ can_write :: proc(l: ^Load) -> bool { return l.app.writable != nil ?l.app.writab
 @(private = "file")
 post_load :: proc(l: ^Load) {
 	_ = trame_base.start_mark("plume: file read")
-	if !ready_wait(&l.app.ready) || !ui.post(&l.app.main.state, load_done, l) { load_free(l) }
+	if !ready_wait(&l.app.ready) { load_free(l); return }
+	ui.task_link_post(l.app.post_link, load_done, l, proc(data: rawptr) { load_free((^Load)(data)) })
 }
 
 // On the interface's thread: the text given to its document (a document closed since lets it go).
@@ -243,7 +246,7 @@ load_done :: proc(data: rawptr, _: u64) {
 		d.loaded_ms = ui.now_ms()
 		memory.free(d.restore, os.heap_allocator())
 		d.restore = ""
-		doc_watch_follow(app)
+		doc_watch_follow(app, d)
 		git_ask(app, d)
 		recent_add(app, d.path)
 		markdown_preview_dirty(app, d)
@@ -289,17 +292,20 @@ Save :: struct {
 
 // The document written to "path" by a worker. Its own file is checked first: a change another program made since it was
 // read is not written over unless "over" (the person said so).
-save_ask :: proc(app: ^App, d: ^Doc, path: string, quiet: bool = false, over: bool = false) {
-	heap := os.heap_allocator()
-	s, _ := memory.new(Save, heap)
-	mine := !over && paths_same(path_clean(path), d.path)
+save_ask :: proc(app: ^App, d: ^Doc, path: string, quiet: bool = false, over: bool = false, work: tasks.Work = save_run) {
+	heap  := os.heap_allocator()
+	s, _  := memory.new(Save, heap)
+	clean := path_clean(path, heap)
+	mine  := !over && paths_same(clean, d.path)
 	s^ = {
-		.app, id = d.id, path = path_clean(path, heap), version = text.retain(d.version), encoding = d.encoding, ending = d.ending,
+		.app, id = d.id, path = clean, version = text.retain(d.version), encoding = d.encoding, ending = d.ending,
 		trim = app.settings.trim_whitespace, final = app.settings.final_newline, expect = mine ?d.stamp: 0, absent = mine && d.stamp == 0, .quiet,
 	}
 	doc_break_group(d)
-	app.saving += 1
-	if !tasks.submit(&app.io, save_run, s, { urgent = true }) {
+	app.saving    += 1
+	d.watch_saves += 1
+	doc_watch_pause(d)
+	if !tasks.submit(&app.io, work, s, { urgent = true }) {
 		s.result = .Failed
 		save_done(s, 0)
 	}
@@ -314,7 +320,7 @@ save_free :: proc(s: ^Save) {
 	memory.free(s, heap)
 }
 
-@(private = "file")
+@(private)
 save_run :: proc(data: rawptr) {
 	s    := (^Save)(data)
 	heap := os.heap_allocator()
@@ -361,7 +367,7 @@ save_run :: proc(data: rawptr) {
 	case: s.result = .Failed
 	}
 	_, s.stamp, _ = fsx.stat(s.path)
-	if !ui.post(&s.app.main.state, save_done, s) { save_free(s) }
+	ui.task_link_post(s.app.post_link, save_done, s, proc(data: rawptr) { save_free((^Save)(data)) })
 }
 
 // The file written whole, never half (fsx.DOCUMENT): a temporary file beside it, on the disk, given what the file had
@@ -378,15 +384,17 @@ save_done :: proc(data: rawptr, _: u64) {
 	app.saving -= 1
 	d := doc_by_id(app, s.id)
 	if d == nil do return
+	d.watch_saves -= 1
+	defer doc_watch_ready(app, d)
 	switch s.result {
 	case .Written:
 	case .Failed:
-		say(app, tr("{} cannot be written: the file is as it was"), filepath.base_name(s.path))
+		say(app, tr("{} cannot be written: the file is as it was"), filepath.base_name(s.path, syntax = .Native))
 		app.after_save = .None
 		host.host_settle(&app.main)
 		return
 	case .Not_Held:
-		say(app, tr("{} holds characters {} cannot write: choose another encoding in the status bar"), filepath.base_name(s.path), text.ENCODING_NAMES[s.encoding])
+		say(app, tr("{} holds characters {} cannot write: choose another encoding in the status bar"), filepath.base_name(s.path, syntax = .Native), text.ENCODING_NAMES[s.encoding])
 		app.after_save = .None
 		host.host_settle(&app.main)
 		return
@@ -408,7 +416,7 @@ save_done :: proc(data: rawptr, _: u64) {
 		d.path, _ = strings.clone(s.path, heap)
 		lpf_action_file_opened(app, d.path)
 		doc_titles(app)
-		if lang, ok := syntax.language_of_file(filepath.base_name(d.path)); ok {
+		if lang, ok := syntax.language_of_file(filepath.base_name(d.path, syntax = .Native)); ok {
 			d.language, d.has_language = lang, true
 		} else if is_markdown_path(d.path) {
 			d.language, d.has_language = syntax.language("markdown")
@@ -432,10 +440,13 @@ save_done :: proc(data: rawptr, _: u64) {
 	d.read_only    = false
 	d.disk_changed = false
 	d.format_changed = false
-	doc_watch_follow(app)
+	if first_name {
+		d.watch_dirty = true
+		doc_watch_follow(app, d)
+	}
 	git_ask(app, d, base = true)
 	session_dirty(app)
-	if !s.quiet { say(app, tr("Saved {}"), filepath.base_name(s.path)) }
+	if !s.quiet { say(app, tr("Saved {}"), filepath.base_name(s.path, syntax = .Native)) }
 	if app.after_save != .None { after_save_continue(app) }
 	host.host_settle(&app.main)
 }
@@ -513,7 +524,7 @@ highlight_run :: proc(data: rawptr) {
 		out = collections.array_make(syntax.Span, 0, context.temp_allocator)
 	}
 
-	if !ui.post(&h.app.main.state, highlight_done, h) { highlight_free(h) }
+	ui.task_link_post(h.app.post_link, highlight_done, h, proc(data: rawptr) { highlight_free((^Highlight)(data)) })
 }
 
 @(private = "file")

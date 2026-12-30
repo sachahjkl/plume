@@ -46,44 +46,87 @@ jobs:
         with:
           program: plume
           debug: "true"
-      - name: Keep consecutive drops separate in one event poll
+      - name: Verify the native command line
         timeout-minutes: 10
         env:
-          FORMULA_TEST_FILTER: drop_offer_
-        run: |
-          set -euo pipefail
-          ./build/plumetool test drop_offer_ 2>&1 | tee "$RUNNER_TEMP/drop-offer.log"
-          grep -Fx 'PASS 4 FAIL 0 TOTAL 4' "$RUNNER_TEMP/drop-offer.log"
-      - name: Check command-line and document handling
-        timeout-minutes: 10
-        env:
-          FORMULA_TEST_FILTER: finder_
           EXPECTED_VERSION: ${{ steps.app.outputs.version }}
         run: |
           set -euo pipefail
-          # Simulate the two-part process serial number that LaunchServices can prepend.
+          # Simulate the process serial number that LaunchServices can prepend.
           process_serial_number='-psn_0_1'
           # The trailing --setup is a path, so it must not override --version.
           version="$(./build/plume "$process_serial_number" --version -- --setup)"
           test "$version" = "plume $EXPECTED_VERSION"
-          ./build/plumetool test finder_ 2>&1 | tee "$RUNNER_TEMP/finder.log"
-          grep -Fx 'PASS 3 FAIL 0 TOTAL 3' "$RUNNER_TEMP/finder.log"
-      - name: Check document menus and close protection
-        timeout-minutes: 10
-        env:
-          FORMULA_TEST_FILTER: mac_menu_
+          setup_status=0
+          usage_status=2
+          ./build/plume --setup 2>"$RUNNER_TEMP/setup.log" || setup_status=$?
+          test "$setup_status" -eq "$usage_status"
+          grep -F 'manage the app bundle with Finder' "$RUNNER_TEMP/setup.log"
+      - name: Check offscreen document delivery, menus, LPF, shutdown and the terminal
+        timeout-minutes: 25
         run: |
           set -euo pipefail
-          ./build/plumetool test mac_menu_ 2>&1 | tee "$RUNNER_TEMP/menu.log"
-          grep -Fx 'PASS 4 FAIL 0 TOTAL 4' "$RUNNER_TEMP/menu.log"
-      - name: Check publication, conflicts and undo on the Mac volume
-        timeout-minutes: 10
-        env:
-          FORMULA_TEST_FILTER: lpf_action_files_
+          run_tests() (
+            filter="$1"
+            count="$2"
+            shift 2
+            test -n "$filter"
+            test "$count" -gt 0
+
+            unset FORMULA_TEST_FILTER FORMULA_TEST_TRAP FORMULA_TEST_BIN
+            unset TRAME_DEVTOOLS TRAME_WINDOW_TEST TRAME_WINDOW_PNG TRAME_WINDOW_READY
+            unset ENV BASH_ENV
+            if [[ "$filter" == drop_offer_ ]]; then
+              # plumetool prepares the native archives before the first selection.
+              export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+              export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+            fi
+            umask 077
+            temporary="$(mktemp -d /tmp/plume.XXXXXXXX)"
+            trap 'rm -rf -- "$temporary"' EXIT
+            root="$(cd -- "$temporary" && pwd -P)"
+            mkdir "$root"/{home,tmp,config,data,cache,state,runtime}
+            export HOME="$root/home" CFFIXED_USER_HOME="$root/home" TMPDIR="$root/tmp"
+            export XDG_CONFIG_HOME="$root/config" XDG_DATA_HOME="$root/data"
+            export XDG_CACHE_HOME="$root/cache" XDG_STATE_HOME="$root/state" XDG_RUNTIME_DIR="$root/runtime"
+
+            log="$RUNNER_TEMP/$filter.log"
+            FORMULA_TEST_FILTER="$filter" "$@" | tee "$log"
+            # Use the final stdout line so output from a child cannot satisfy the count.
+            expected="PASS $count FAIL 0 TOTAL $count"
+            if [[ "$(tail -n 1 "$log")" != "$expected" ]]; then
+              printf '%s: expected final summary %s\n' "$filter" "$expected" >&2
+              exit 1
+            fi
+          )
+
+          # Keep the program test defines and native terminal archives from plumetool.
+          tests=./build/test_some
+          run_tests drop_offer_ 4 ./build/plumetool test drop_offer_
+          test "$(lipo -archs "$tests")" = arm64
+          codesign --verify --strict "$tests"
+
+          run_tests finder_ 4 "$tests"
+          run_tests places_are_read_from_the_command_line 1 "$tests"
+          run_tests a_second_start_opens_its_files_here 1 "$tests"
+          run_tests mac_menu_ 4 "$tests"
+          run_tests lpf_action_files_ 6 "$tests"
+          run_tests window_lifetime_ 7 "$tests"
+          run_tests document_watch_ 5 "$tests"
+          run_tests folder_open_from_instance_message 1 "$tests"
+          run_tests folder_open_restores_unsaved_tabs 1 "$tests"
+          run_tests session_close_keeps_undo_after_a_queued_write 1 "$tests"
+          run_tests the_session_keeps_ 2 "$tests"
+          run_tests a_file_changed_since_the_session_is_not_written_over 1 "$tests"
+          run_tests plume_darwin_terminal_ 4 "$tests"
+          run_tests terminal_tab_click_then_return_in_one_poll 1 "$tests"
+      - name: Prepare the installed-window document
+        id: document
         run: |
           set -euo pipefail
-          ./build/plumetool test lpf_action_files_ 2>&1 | tee "$RUNNER_TEMP/publication.log"
-          grep -Fx 'PASS 6 FAIL 0 TOTAL 6' "$RUNNER_TEMP/publication.log"
+          document="$RUNNER_TEMP/Installed Plume.txt"
+          printf 'Plume on Apple Silicon\n\nThis document opened from a launch argument.\n' > "$document"
+          printf 'path=%s\n' "$document" >> "$GITHUB_OUTPUT"
       - uses: ./ext/trame/.github/actions/package-darwin
         timeout-minutes: 20
         with:
@@ -93,10 +136,26 @@ jobs:
           version: ${{ steps.app.outputs.version }}
           icon: assets/logo.png
           documents: assets/documents.plist
+          # The debug bundle verifies cold and warm delivery. The installed release has its own capture.
           finder-test: build/plumetool
+          finder-screenshot: "true"
+          window-test: "true"
+          window-test-argument: ${{ steps.document.outputs.path }}
+          window-screenshot: "true"
           launch-test: --version
+      - name: Verify all package artifacts
+        run: |
+          set -euo pipefail
+          /usr/bin/hdiutil verify build/macos/Plume.dmg
+          for png in build/macos/finder.png build/macos/window.png; do
+            test -s "$png"
+            /usr/bin/sips -g format "$png" | grep -Eq '^[[:space:]]*format: png$'
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: plume-darwin-arm64
-          path: build/macos/Plume.dmg
+          path: |
+            build/macos/Plume.dmg
+            build/macos/finder.png
+            build/macos/window.png
           if-no-files-found: error

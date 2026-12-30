@@ -47,8 +47,8 @@ shape. The plan is [ROADMAP.md](../../ROADMAP.md); the developer's how-to is [do
   after the edits rest; one at a time, one more when the text changed during it.
 - The session: dirty → written after SESSION_REST_MS by a worker → clean; written at the end, waited for. Read at a start
   with no file, while the window opens; the shown tab is read first, the others after the first frame.
-- The start on Windows and Linux: a second start hands its files to the first (`trame:instance`) and ends.
-  The first reads files on workers while the window opens. On macOS, Finder routes its paths through the app bundle.
+- A second command-line start hands its files to the first (`trame:instance`) and ends after acknowledgment.
+  The first reads files on workers while the window opens. On macOS, Finder also routes paths through the app bundle.
 - The pointer in the text: none → text (a press), word (a double press), line (a triple press or the margin), column
   (Alt+Shift) → none at the release.
 
@@ -64,6 +64,7 @@ shape. The plan is [ROADMAP.md](../../ROADMAP.md); the developer's how-to is [do
   character outside ASCII is drawn alone at its cell, so a face's advance never moves the grid.
 - A path has one form (`path_clean`: the system's separators, no `.` nor `..`), taken where it comes in; on Windows
   the case does not count (`paths_same`). An 8.3 folder name is not resolved: that reads the disk.
+  Local file paths use native syntax. A backslash is part of a name on POSIX. Protocol names keep their own syntax.
 - Positions are bytes of a line. Find, wrap, folds and brackets read lines, never the whole text.
 - Each test writes its own files. Headless tests use software rendering by default.
   The release build's scroll probe measures hardware frames without opening a desktop window.
@@ -90,6 +91,7 @@ Manual builds run their own checks. The Linux package uses Debian for its glibc 
 - [features/session.md](features/session.md): the session, the unsaved text kept, the restore
 - [features/file-watch.md](features/file-watch.md): a file changed on the disk
 - [features/desktop.md](features/desktop.md): the install, the single instance, open at a line from a terminal
+- [features/window-lifetime.md](features/window-lifetime.md): launch admission, worker shutdown and the final session write
 - [features/markdown-preview.md](features/markdown-preview.md): Markdown preview and live side-by-side preview parsed on a worker
 - [features/lpf-actions.md](features/lpf-actions.md): project execution, action inputs, preview and atomic undo
 - [features/lpf.md](features/lpf.md): LPF crash-isolated language provider integration: live diagnostics, rich clickable hover cards, completions, go-to-definition, and the LPF debug panel

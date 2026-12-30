@@ -56,11 +56,11 @@ Launch :: struct {
 launch :: proc(app: ^App, kind: Launch_Kind, path: string, id: string = "", name: string = "") {
 	heap := os.heap_allocator() // (the task frees what it is given: the heap's, whoever calls)
 	if app.headless { _ = collections.append(&app.opened, fmt.to_string("{}:{}", launch_kind_name(kind), path, allocator = heap)) }
-	l, _        := memory.new(Launch, heap)
-	p_clone, _  := strings.clone(path, heap)
-	id_clone, _ := strings.clone(id, heap)
-	name_clone, _ := strings.clone(name, heap)
-	l^ = {.app, .kind, path = p_clone, id = id_clone, name = name_clone, headless = app.headless}
+	l     := memory.new(Launch, heap) or { return }
+	l^     = {.app, .kind, headless = app.headless}
+	l.path = strings.clone(path, heap) or { launch_free(l); return }
+	l.id   = strings.clone(id, heap) or { launch_free(l); return }
+	l.name = strings.clone(name, heap) or { launch_free(l); return }
 	if !tasks.submit(&app.pool, launch_run, l) { launch_free(l) }
 }
 
@@ -73,6 +73,7 @@ launch_run :: proc(data: rawptr) {
 		case .Url: ok = platform.open_url(l.path)
 		case .Folder: ok = platform.open_path(l.path)
 		case .Settings_Folder:
+			memory.free(l.path, os.heap_allocator())
 			l.path = platform.user_dir(.Config, APP_FOLDER, os.heap_allocator())
 			ok     = platform.open_path(l.path)
 		case .Open_With: ok = desktop.open_with(l.path, l.id)
@@ -81,7 +82,8 @@ launch_run :: proc(data: rawptr) {
 		case .Recent: platform.add_recent_file(l.path, "text/plain")
 		}
 	}
-	if ok || !ui.post(&l.app.main.state, launch_failed, l) { launch_free(l) }
+	if ok { launch_free(l); return }
+	ui.task_link_post(l.app.post_link, launch_failed, l, proc(data: rawptr) { launch_free((^Launch)(data)) })
 }
 
 // On the interface's thread: why nothing started.
@@ -94,7 +96,7 @@ launch_failed :: proc(data: rawptr, _: u64) {
 	case .Url: say(app, i18n.tr("No browser opens {}"), l.path)
 	case .Folder, .Settings_Folder: say(app, i18n.tr("No file manager opens {}"), l.path)
 	case .Open_With: say(app, i18n.tr("{} cannot start"), l.name)
-	case .Reveal: say(app, i18n.tr("{} cannot be shown in its folder"), filepath.base_name(l.path))
+	case .Reveal: say(app, i18n.tr("{} cannot be shown in its folder"), filepath.base_name(l.path, syntax = .Native))
 	case .New_Window: say(app, i18n.tr("No window could be started"))
 	case .Recent:
 	}

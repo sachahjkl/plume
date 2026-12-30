@@ -6,9 +6,11 @@
 fmt :: #import "std:format"
 #import "std:os"
 #import "std:strings"
+#import "std:sync"
 time :: #import "std:temporal"
 #import "std:testing"
 thread :: #import "std:threads"
+#import "trame:tasks"
 #import "trame:testkit"
 session :: #import "trame:testkit/session"
 text :: #import "text"
@@ -25,6 +27,60 @@ step_until :: proc(app: ^App, done: proc(app: ^App) -> bool) -> bool {
 	}
 
 	return true
+}
+
+@(test)
+session_close_keeps_undo_after_a_queued_write :: proc(t: ^testing.T) {
+	dir := testkit.temp_folder(t, "plume-session-undo")
+	draft :: "keep this"
+	{
+		app := test_app_open(t, {headless = true, session_dir = dir})
+		if !testing.expect(t, app != nil, "open a headless app") do return
+		closed := false
+		defer { if !closed { _ = app_close(app) } }
+		if !testing.expect(t, step_until(app, proc(app: ^App) -> bool { return !app.session.reading }), "finish the empty restore") do return
+		doc := doc_untitled(app)
+		insert_text(app, doc, draft, .Insert)
+		session_dirty(app)
+		app.session.due_ms = 0
+		session_follow(app)
+		if !testing.expect(t, app.session.writing, "queue the first write") do return
+		if !testing.expect(t, step_until(app, proc(app: ^App) -> bool { return !app.session.writing }), "acknowledge the first write") do return
+		if !testing.expect(t, !app.session.failed, "persist the first version") do return
+
+		// Occupy both I/O workers until shutdown starts their join, after capturing the final version.
+		for _ in 0..<app.io.o.threads {
+			if !testing.expect(t, tasks.submit(&app.io, proc(data: rawptr) {
+						pool := (^tasks.Pool)(data)
+						bound :: 5 * time.Second // Fail before the shutdown join reaches its own bound.
+						started := time.monotonic_now()
+
+						for time.monotonic_since(started) < bound {
+							sync.mutex_lock(&pool.lock)
+							stopping := pool.stopping
+							sync.mutex_unlock(&pool.lock)
+							if stopping do return
+							thread.yield()
+						}
+					}, &app.io), "hold an I/O worker until shutdown") do return
+		}
+
+		doc_break_group(doc)
+		insert_text(app, doc, " and undo this", .Insert)
+		session_dirty(app)
+		app.session.due_ms = 0
+		session_follow(app)
+		if !testing.expect(t, app.session.writing && doc_undo(doc), "queue a different version, then undo") do return
+		if !testing.expect_value(t, whole(doc), draft) do return
+		closed = true
+		if !testing.expect(t, app_close(app), "write the final version after the queued write") do return
+	}
+
+	app := test_app_open(t, {headless = true, session_dir = dir})
+	if !testing.expect(t, app != nil, "reopen the session") do return
+	defer app_close(app)
+	if !testing.expect(t, step_until(app, proc(app: ^App) -> bool { return doc_ready(nil, app) }), "load the restored draft") do return
+	testing.expect_value(t, whole(current_doc(app)), draft)
 }
 
 @(test)

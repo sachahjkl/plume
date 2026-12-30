@@ -49,6 +49,7 @@ Open_Batch :: struct {
 	applied:    int,
 	state:      Open_Batch_State,
 	raise_main: bool,
+	instance_admitted: bool, // Keeps its launch slot until the batch is applied or discarded.
 }
 
 app_open_batch :: proc(h: ^host.Host, batch: platform.Open_Batch) {
@@ -98,6 +99,7 @@ open_batch_free :: proc(batch: ^Open_Batch) {
 	memory.free(batch.message, heap)
 	platform.open_batch_destroy(&batch.finder)
 	platform.drop_batch_destroy(&batch.drop)
+	if batch.instance_admitted { batch.app.instance_pending.sub(1, .Release) }
 	memory.free(batch, heap)
 }
 

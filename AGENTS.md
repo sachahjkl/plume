@@ -1,7 +1,7 @@
 # plume
 
-A text editor for code and prose, in Formula, on the `ext/trame` submodule (collection `trame`), for Windows and Linux
-(Wayland and X11). Tabs and panes, colours of the toolkit's languages, several carets, find and replace with patterns,
+A text editor for code and prose, in Formula, on the `ext/trame` submodule (collection `trame`), for Windows, Linux
+(Wayland and X11) and Apple Silicon Macs. Tabs and panes, colours of the toolkit's languages, several carets, find and replace with patterns,
 find in a folder's files, the lines changed since the last commit, a session that keeps unsaved text. One version,
 everything in it.
 

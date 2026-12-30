@@ -16,6 +16,7 @@ filepath :: #import "std:path"
 #import "std:strings"
 #import "std:sync"
 time :: #import "std:temporal"
+#import "std:threads"
 trame_base :: #import "trame:base"
 config :: #import "trame:config"
 crash_bar :: #import "trame:crash_bar"
@@ -23,6 +24,7 @@ crash_bar :: #import "trame:crash_bar"
 #import "trame:font"
 host :: #import "trame:host"
 i18n :: #import "trame:i18n"
+instance :: #import "trame:instance"
 #import "trame:platform"
 prefs_page :: #import "trame:prefs_page"
 process :: #import "trame:process"
@@ -82,8 +84,9 @@ App :: struct {
 	bg:      tasks.Pool, // colours, git, finds
 	pool:    tasks.Pool, // what waits on the system: launches
 	install: prefs_page.Install,
-	opened:  collections.Array(string), // headless: what a launch would have started (owned)
-	ready:   Ready_Event, // the window is open: the first answers may be posted
+	setup_asked:   bool,
+	opened:        collections.Array(string), // headless: what a launch would have started (owned)
+	ready:         Ready_Event, // the window is open: the first answers may be posted
 	hold_optional: bool, // a test holds the colours, git and the tree back: the text shows without them
 	started:       time.Monotonic_Instant, // when this App began opening (per-App relative times in tests)
 	shown_first:   f64, // when the first text came (ui clock; 0: not yet)
@@ -128,14 +131,16 @@ App :: struct {
 	// the documents and the panels
 	docs:         collections.Array(^Doc),
 	open_batches: Open_Queue,
-	instance_link: ^ui.Task_Box,
-	closed:        collections.Array(Open_Request), // the files of the tabs closed, the last at the end (Ctrl+Shift+T; paths owned)
-	navigation:    Navigation,
-	docs_gone:     collections.Array(^Doc), // removed this frame, freed at the next step: the frame's draw still reads them
-	next_id:       u32,
-	current:       u32, // the document the keys and the find act on (0: none)
-	dock:    ui.Dock,
-	tab_out: ui.Tab_Out,
+	post_link:    ^ui.Task_Box,
+	server:       ^instance.Server,
+	instance_pending: Atomic(int),
+	closed:     collections.Array(Open_Request), // the files of the tabs closed, the last at the end (Ctrl+Shift+T; paths owned)
+	navigation: Navigation,
+	docs_gone:  collections.Array(^Doc), // removed this frame, freed at the next step: the frame's draw still reads them
+	next_id:    u32,
+	current:    u32, // the document the keys and the find act on (0: none)
+	dock:       ui.Dock,
+	tab_out:    ui.Tab_Out,
 	document_windows: collections.Array(^Document_Window),
 	folder:     string, // the folder of the tree and of find in files (owned; "": none)
 	files:      ui.File_Tree, // the folder's files
@@ -143,7 +148,6 @@ App :: struct {
 	search:     Search_Panel,
 	find:       Find_Bar,
 	doc_watch:  Doc_Watch,
-	workspace_watch:        Workspace_Watch,
 	workspace_watch_events: u64,
 	memory:      Memory,
 	session:     Session,
@@ -174,14 +178,15 @@ App :: struct {
 	lpf: Lpf_Client, // LPF language provider client, worker, hover/completion, telemetry
 	lpf_action_transaction:   ^Lpf_Action_Transaction,
 	lpf_action_disk_versions: Lpf_Action_Disk_Versions,
-	shells:         Shells, // the Terminal panel and the project's recipes
-	focus_editor:   bool, // the next build gives the current document's text the keyboard
-	autosave_at:    f64, // when the save by itself is due (ui clock; 0: none)
-	frames:         int, // the frames built
-	restart_asked:  bool, // the quit asked is a restart
-	text_built:     bool, // a frame built the current document's text (its draw follows in the same frame)
+	shells:        Shells, // the Terminal panel and the project's recipes
+	focus_editor:  bool, // the next build gives the current document's text the keyboard
+	autosave_at:   f64, // when the save by itself is due (ui clock; 0: none)
+	frames:        int, // the frames built
+	restart_asked: bool, // the quit asked is a restart
+	text_built:    bool, // a frame built the current document's text (its draw follows in the same frame)
+	window_test_document: u32, // The installed-window test must not pass on a restored document.
 	open_with:      ui.Open_With, // the applications that open the file, for the menus' "Open with"
-	watch_in_tests: bool, // a test follows the files on the disk (no test does by default: no thread of its own)
+	watch_in_tests: bool, // a headless test can opt in to native folder events
 	writable:       proc(path: string) -> bool, // a test gives whether a file can be written (nil: the system says, io.writable)
 }
 
@@ -237,6 +242,7 @@ Open_Request :: struct {
 App_Startup :: struct {
 	app:     ^App,
 	options: App_Options,
+	prepare_devtools: bool,
 }
 
 // The stores' writers borrow their addresses. Never copy them when handing the app to the host.
@@ -247,8 +253,13 @@ app_startup :: proc(data: rawptr) {
 	c.allocator = heap
 	context     = c
 	app        := memory.new(App, heap) or { return }
-	job.app     = app
-	o := job.options
+	// UI initialization must find the pool already running.
+	if ui.chores() == nil {
+		memory.free(app, heap)
+		return
+	}
+	job.app = app
+	o      := job.options
 	app.headless = o.headless
 	app.started  = time.monotonic_now()
 	app.exe, _   = strings.clone(process.executable_path(), heap)
@@ -260,21 +271,26 @@ app_startup :: proc(data: rawptr) {
 	settings_pages_init(app)
 	app.settings       = prefs_read(&app.prefs)
 	app.session.dir, _ = strings.clone(o.session_dir, heap)
+	#if target.OS == .Darwin { shells_prepare_darwin(&app.shells) }
 	if !o.headless {
 		if app.session.dir == "" { app.session.dir = state_path("session", heap) }
 		app.prefs_path = prefs_file(heap)
 	}
 	memory_open(app, o.headless ?o.zoom_path: state_path("zoom.txt"))
 	ui.views_init(&app.views, o.headless ? {}: {path = state_path("views.txt")}, heap)
+	if job.prepare_devtools {
+		app.devtools, _ = devtools.start_prepare(APP_NAME)
+	}
 }
 
-app_open :: proc(o: App_Options) -> ^App {
-	startup := App_Startup {options = o}
+app_open :: proc(o: App_Options, owner: ^instance.Owner = nil, failure_clean: ^bool = nil) -> ^App {
+	if failure_clean != nil { failure_clean^ = true }
+	startup := App_Startup {options = o, prepare_devtools = !o.headless}
 	if !tasks.run_startup(app_startup, &startup) do return nil
-	return app_open_host(startup)
+	return app_open_host(startup, owner, failure_clean)
 }
 
-app_open_host :: proc(startup: App_Startup) -> ^App {
+app_open_host :: proc(startup: App_Startup, owner: ^instance.Owner = nil, failure_clean: ^bool = nil) -> ^App {
 	app, o := startup.app, startup.options
 	if app == nil do return nil
 	heap := os.heap_allocator()
@@ -297,12 +313,10 @@ app_open_host :: proc(startup: App_Startup) -> ^App {
 		phase(app, .Settings)
 		ui.dock_init(&app.dock)
 		folder := open_batch_files(app, o.paths)
+		#if target.OS == .Darwin { app.window_test_document = app.current }
 		if app.docs.count == 0 && app.settings.restore && (!o.headless || o.session_dir != "") { session_read_ask(app) }
 
-		if !o.headless {
-			prefs_page.language_start(&app.prefs, PROGRAM_CATALOGUES)
-			config.user_writer_start(&app.prefs_writer, &app.prefs, app.prefs_path)
-		}
+		if !o.headless { prefs_page.language_start(&app.prefs, PROGRAM_CATALOGUES) }
 		prefs_page.themes_file_init(&app.themes_file, o.headless ?"": themes_file(), themes())
 		#if INTEGRATED_INSTALL { prefs_page.install_init(&app.install, &app.prefs, setup_options(), &app.announcer) }
 		if !o.headless { platform.set_app_id(APP_NAME) }
@@ -312,15 +326,26 @@ app_open_host :: proc(startup: App_Startup) -> ^App {
 				headless = o.headless, headless_gpu = o.headless_gpu,
 			}, view_build, app) {
 			ready_signal(&app.ready, false)
-			tasks.stop(&app.io)
-			tasks.stop(&app.bg)
-			tasks.stop(&app.pool)
-			lpf_destroy(app)
-			ui.views_destroy(&app.views)
-			app_free(app)
+			clean := app_close(app, persist = false)
+			if failure_clean != nil { failure_clean^ = clean }
 			return nil
 		}
 		h := &app.main
+		app.post_link = ui.task_link(&h.state)
+		if app.post_link == nil {
+			ready_signal(&app.ready, false)
+			log.error("plume: could not allocate the interface post link")
+			clean := app_close(app, persist = false)
+			if failure_clean != nil { failure_clean^ = clean }
+			return nil
+		}
+		if owner != nil && !app_server_start(app, owner) {
+			ready_signal(&app.ready, false)
+			log.error("plume: could not start the instance listener")
+			clean := app_close(app, persist = false)
+			if failure_clean != nil { failure_clean^ = clean }
+			return nil
+		}
 		ui.set_app_look(&app.shared.theme, PLUME_LOOK)
 		phase(app, .Window)
 		if r := config.ref_of(&app.prefs, prefs_page.SYSTEM_TITLE_PREF); r != config.NO_REF {
@@ -355,7 +380,6 @@ app_open_host :: proc(startup: App_Startup) -> ^App {
 		ui.set_logo(&h.state, {ICON_PNGS[0].png, ICON_PNGS[1].png, ICON_PNGS[2].png, ICON_PNGS[3].png, ICON_PNGS[4].png})
 		h.params = app_params
 		h.input  = app_input
-		app.instance_link = ui.task_link(&h.state)
 		#if target.OS == .Darwin {
 			h.open_batch = app_open_batch
 			if o.headless { app_title_follow(app) }
@@ -364,10 +388,13 @@ app_open_host :: proc(startup: App_Startup) -> ^App {
 		licence_init(app)
 		app.changelog.english = CHANGELOG
 		app_drop_target(h.win)
-		if !o.headless {
-			ui.file_dialog_memory(&h.state, state_path("file_dialogs.txt"))
-			app.devtools   = devtools.start_from_env(h.win, APP_NAME)
+		if startup.prepare_devtools {
+			_ = devtools.start_from_env_async(app.devtools, h.win)
 			h.before_input = proc(h: ^host.Host) { app := (^App)(h.user); devtools.service(app.devtools, &h.state, &app.shared.r) }
+		}
+		if !o.headless {
+			config.user_writer_start(&app.prefs_writer, &app.prefs, app.prefs_path)
+			ui.file_dialog_memory(&h.state, state_path("file_dialogs.txt"))
 			prefs_page.placement_restore(&app.placement, &app.prefs, h.win)
 			prefs_page.changelog_after_update(&app.changelog, &app.prefs, APP_VERSION, &app.announcer, proc(user: rawptr) {
 					settings_open_whats_new((^App)(user))
@@ -376,7 +403,6 @@ app_open_host :: proc(startup: App_Startup) -> ^App {
 		palette_init(app)
 		shells_register(app)
 		doc_watch_start(app)
-		workspace_watch_start(app)
 		debug_panel_register(app)
 		if folder != "" { folder_set(app, folder, explicit = true) }
 		#if target.OS == .Darwin {
@@ -406,6 +432,7 @@ app_after_first_frame :: proc(app: ^App) {
 
 // One turn of the program's loop after the wait.
 app_step :: proc(app: ^App) {
+	if app.quit do return
 	docs_gone_free(app)
 	load_retry(app)
 	editor_mono_prepare(app)
@@ -418,6 +445,7 @@ app_step :: proc(app: ^App) {
 	if !app.quit && !platform.is_closed(app.main.win) {
 		if app.reading_reveal.document != 0 { reading_reveal_follow(app) }
 		host.host_frame(&app.main)
+		if app.quit do return
 		#if target.OS == .Darwin {
 			// A new view can become Finder's target before its first app step.
 			for h := app.shared.hosts; h != nil; h = h.next {
@@ -480,58 +508,202 @@ docs_gone_free :: proc(app: ^App) {
 	collections.clear(&app.docs_gone)
 }
 
-app_close :: proc(app: ^App) {
-	heap := os.heap_allocator()
-	c    := context
-	c.allocator = heap
-	push_context c {
-		open_batches_cancel(app)
+app_close :: proc(app: ^App, persist: bool = true, program: ^host.Program_Start = nil) -> bool {
+	c := context
+	c.allocator = os.heap_allocator()
+	context     = c
+	app.quit    = true
+	devtools.stop_begin(app.devtools, &app.main.state)
+	doc_watch_stop(app)
+	instance.serve_closing_begin(app.server)
+	open_batches_cancel(app)
+	lpf_action_transaction_cancel(app)
+	ui.post_queue_close(&app.lpf.action_posts)
+	ui.post_queue_close(&app.lpf.diagnostics)
+
+	for h := app.shared.hosts; h != nil; h = h.next {
+		h.win.on_frame = nil
+		ui.post_close(&h.state)
+		#if target.OS == .Darwin { platform.darwin_close_panels(h.win) }
+	}
+
+	#if INTEGRATED_INSTALL { prefs_page.install_end_begin(&app.install) }
+
+	shutdown := App_Shutdown {.app, .program, logger = context.logger, saved = true}
+	if persist {
 		if !app.headless && app.main.win != nil { prefs_page.placement_keep(&app.placement, &app.prefs, app.main.win) }
-		session_write_now(app)
-		lpf_action_transaction_cancel(app)
-		ui.post_close(&app.main.state)
-		lpf_destroy(app)
-		workspace_watch_stop(app)
-		tasks.stop(&app.io)
-		doc_watch_stop(app)
-		lpf_action_transaction_close_restore(app)
-		tasks.stop(&app.bg)
-		lpf_action_transaction_close_finish(app)
-		tasks.stop(&app.pool)
-		prefs_page.updates_stop(&app.updates)
-		devtools.stop(app.devtools)
-		ui.chores_stop()
-		#if INTEGRATED_INSTALL {
-			prefs_page.install_end(&app.install)
-			setup.logo_destroy(&app.shared.r, &app.install.logo)
-		}
-		prefs_page.changelog_destroy(&app.changelog)
-		crash_bar.destroy(&app.crash_bar)
-		// (the terminals before the views and the window: a grid's box is the window's until its next build)
-		shells_destroy(app)
-		docs_gone_free(app)
+		shutdown.session, shutdown.saved = session_close_prepare(app)
+	}
+	if !app_shutdown_run(app_close_workers, &shutdown) || !shutdown.ready {
+		session_job_free(shutdown.session)
+		return false
+	}
 
-		for d in collections.to_slice(&app.docs) { document_window_destroy(app, d) }
+	for h := app.shared.hosts; h != nil; h = h.next { ui.file_pickers_destroy_begin(&h.state, &shutdown.storage) }
 
-		ui.tab_out_destroy(&app.tab_out)
-		ui.views_destroy(&app.views)
-		row_pictures_destroy(app)
-		reading_reveal_reset(app)
-		host.host_close(&app.main)
-		#if INTEGRATED_INSTALL { prefs_page.install_launch(&app.install) }
-		launch := app.launch_after
-		app.launch_after = ""
-		app_free(app)
-		if launch != "" {
-			if !setup.launch(launch, nil) { log.errorf("plume: {} does not start", launch) }
-			memory.free(launch, heap)
+	#if INTEGRATED_INSTALL { setup.logo_destroy(&app.shared.r, &app.install.logo) }
+	prefs_page.standard_unwatch(&app.standard)
+	prefs_page.changelog_destroy(&app.changelog)
+	crash_bar.destroy(&app.crash_bar)
+	// Terminal grids belong to the window. Their cores can finish after the grids are gone.
+	shells_destroy(app)
+	docs_gone_free(app)
+
+	for d in collections.to_slice(&app.docs) { document_window_destroy(app, d) }
+
+	ui.tab_out_destroy(&app.tab_out)
+	ui.views_destroy_begin(&app.views, &shutdown.storage)
+	ui.palette_destroy_begin(&app.palette, &shutdown.storage)
+	row_pictures_destroy(app)
+	reading_reveal_reset(app)
+	if app.main.win != nil { host.host_close(&app.main) }
+
+	shutdown.ready = false
+	if !app_shutdown_run(app_close_storage, &shutdown) || !shutdown.ready do return false
+	if program != nil {
+		c.logger = {}
+		context  = c
+	}
+	app_free(app)
+	return shutdown.saved
+}
+
+@(private = "file")
+App_Shutdown :: struct {
+	app:     ^App,
+	program: ^host.Program_Start,
+	logger:  Logger,
+	session: ^Session_Job,
+	storage: ui.Storage_Close,
+	saved:   bool,
+	ready:   bool,
+}
+
+// Pending saves can take longer than optional chores, but a disconnected volume must not hold shutdown open.
+@(private = "file") SHUTDOWN_WRITE_BOUND :: 10 * time.Second
+
+app_shutdown_run :: proc(work: tasks.Work, data: rawptr) -> bool {
+	#if target.OS == .Darwin {
+		// Allow all three pool joins, with time left for the instance, chores and final writes.
+		shutdown_bound :: 3 * SHUTDOWN_WRITE_BOUND + 15 * time.Second
+		if platform.run_shutdown(work, data, shutdown_bound) do return true
+	} else {
+		if worker := threads.create_and_start_with_data(data, work, context); worker != nil {
+			threads.join(worker)
+			threads.destroy(worker)
+			return true
 		}
 	}
+	_ = os.write_standard_error("plume: could not start the shutdown worker\n")
+	return false
+}
+
+@(private = "file")
+app_close_workers :: proc(data: rawptr) {
+	shutdown := (^App_Shutdown)(data)
+	app      := shutdown.app
+	c        := context
+	c.logger  = shutdown.logger
+	context   = c
+	devtools.stop_finish(app.devtools)
+	app.devtools = nil
+	lpf_destroy(app)
+	if !tasks.stop(&app.io, bound = SHUTDOWN_WRITE_BOUND) {
+		log.error("plume: file workers did not stop")
+		return
+	}
+	shutdown.saved   = session_close_write(shutdown.session) && shutdown.saved
+	shutdown.session = nil
+	if !shutdown.saved { log.error("plume: could not write the final session") }
+	lpf_action_transaction_close_restore(app)
+	if !tasks.stop(&app.bg, bound = SHUTDOWN_WRITE_BOUND) || !tasks.stop(&app.pool, bound = SHUTDOWN_WRITE_BOUND) {
+		log.error("plume: background workers did not stop")
+		return
+	}
+	lpf_action_transaction_close_finish(app)
+	prefs_page.updates_stop(&app.updates)
+	if !ui.chores_stop() {
+		log.error("plume: interface workers did not stop")
+		return
+	}
+	if !app_discard_posts(app) do return
+	#if INTEGRATED_INSTALL { prefs_page.install_end_finish(&app.install) }
+	shutdown.ready = true
+}
+
+@(private = "file")
+app_discard_posts :: proc(app: ^App) -> bool {
+	// Wait for the final instance callback as long as a normal instance handshake.
+	bound := instance.WAIT_MS_DEFAULT * time.Millisecond
+	poll_interval :: time.Millisecond
+	started := time.monotonic_now()
+
+	for !instance.serve_closing_done(app.server) {
+		left := bound - time.monotonic_since(started)
+		if left <= 0 {
+			log.error("plume: the instance listener did not stop accepting requests")
+			return false
+		}
+		threads.sleep(min(left, poll_interval))
+	}
+
+	for h := app.shared.hosts; h != nil; h = h.next {
+		if !ui.post_discard_closed(&h.state) {
+			log.error("plume: a window still accepts posts during shutdown")
+			return false
+		}
+	}
+
+	return true
+}
+
+@(private = "file")
+app_close_storage :: proc(data: rawptr) {
+	shutdown := (^App_Shutdown)(data)
+	app      := shutdown.app
+	c        := context
+	c.logger  = shutdown.logger
+	context   = c
+	palette_files_destroy(&app.palette_state.sources)
+	ui.storage_close_finish(&shutdown.storage)
+	memory_close(app)
+	if !app.headless && !config.user_writer_stop(&app.prefs_writer, &app.prefs) {
+		log.error("plume: could not write the final preferences")
+		shutdown.saved = false
+	}
+	// Closing the palette's file index can submit one last chore.
+	if !ui.chores_stop() {
+		log.error("plume: the palette file index did not close")
+		return
+	}
+	#if target.OS == .Darwin {
+		if !shells_wait_for_shutdown() {
+			log.error("plume: terminal shutdown timed out")
+			return
+		}
+	}
+	if shutdown.program != nil {
+		// Plume starts its replacement below. Flush the crash marker and log before a new owner can open them.
+		host.program_end(shutdown.program)
+		c.logger = {}
+		context  = c
+	}
+	instance.serve_stop(app.server)
+	app.server = nil
+	#if INTEGRATED_INSTALL { prefs_page.install_launch(&app.install) }
+	if app.launch_after != "" && !setup.launch(app.launch_after, nil) {
+		_ = os.write_standard_error(fmt.temp("plume: {} does not start\n", app.launch_after))
+	}
+	shutdown.ready = true
 }
 
 @(private = "file")
 app_free :: proc(app: ^App) {
 	heap := os.heap_allocator()
+	#if target.OS == .Darwin {
+		memory.free(app.shells.login_shell, heap)
+		memory.free(app.shells.home_folder, heap)
+	}
 	memory.free(app.editor_mono.features, heap)
 	// (the peek first: closing it reaches its document)
 	git_preview_close(app)
@@ -545,7 +717,7 @@ app_free :: proc(app: ^App) {
 	collections.destroy(&app.document_windows)
 
 	open_batches_destroy(&app.open_batches)
-	ui.task_link_release(app.instance_link)
+	ui.task_link_release(app.post_link)
 
 	for r in collections.to_slice(&app.closed) { memory.free(r.path, heap) }
 
@@ -560,15 +732,13 @@ app_free :: proc(app: ^App) {
 	memory.free(app.folder, heap)
 	memory.free(app.exe, heap)
 	memory.free(app.clipboard, heap)
+	memory.free(app.launch_after, heap)
 
 	for o in collections.to_slice(&app.opened) { memory.free(o, heap) }
 
 	collections.destroy(&app.opened)
-	memory_close(app)
 	ui.status_destroy(&app.status)
 	palette_sources_destroy(&app.palette_state.sources)
-	ui.palette_destroy(&app.palette)
-	palette_files_destroy(&app.palette_state.sources)
 	ui.shortcuts_sheet_destroy(&app.sheet)
 	prefs_page.destroy(&app.settings_page)
 	settings_pages_free(&app.settings_pages)
@@ -576,9 +746,7 @@ app_free :: proc(app: ^App) {
 	prefs_page.themes_file_destroy(&app.themes_file)
 	licence_destroy(app)
 	settings_free(&app.settings)
-	prefs_page.standard_unwatch(&app.standard)
 	ui.keymap_destroy(&app.keymap)
-	if !app.headless { config.user_writer_stop(&app.prefs_writer, &app.prefs) }
 	prefs_page.placement_keeper_destroy(&app.placement)
 	config.prefs_destroy(&app.prefs)
 	memory.free(app.prefs_path, heap)
@@ -635,65 +803,13 @@ doc_by_path :: proc(app: ^App, path: string) -> ^Doc {
 // command line, a second start, a drop, a dialog, the tree, find in files, the session) takes it: "C:\a/b.txt" and
 // "C:\a\b.txt" were two tabs of one file. A string step: no disk.
 path_clean :: proc(p: string, allocator: Allocator = context.temp_allocator) -> string {
-	if p == "" { empty, _ := strings.clone("", allocator); return empty }
+	if p == "" do return ""
+	clean := filepath.normalize(p, allocator, syntax = .Native)
 	#if target.OS == .Windows {
-		sep: u8 = '\\'
-	} else {
-		sep: u8 = '/'
+		// Trame's local file tree compares paths with backslash separators.
+		for &separator in transmute([]u8) clean { if separator == '/' { separator = '\\' } }
 	}
-	prefix := ""
-	rest   := p
-	rooted := false
-	#if target.OS == .Windows {
-		if len(rest) >= 2 && rest[1] == ':' {
-			prefix = rest[:2]
-			rest   = rest[2:]
-		} else if len(rest) >= 2 && (rest[0] == '\\' || rest[0] == '/') && (rest[1] == '\\' || rest[1] == '/') {
-			prefix = "\\\\"
-			rest   = rest[2:]
-			rooted = true
-		}
-	}
-	if len(rest) > 0 && (rest[0] == '/' || (target.OS == .Windows && rest[0] == '\\')) {
-		rooted = true
-
-		for len(rest) > 0 && (rest[0] == '/' || (target.OS == .Windows && rest[0] == '\\')) { rest = rest[1:] }
-	}
-	parts := collections.array_make(string, 0, context.temp_allocator)
-	i     := 0
-
-	for i < len(rest) {
-		j := i
-
-		for j < len(rest) && rest[j] != '/' && !(target.OS == .Windows && rest[j] == '\\') { j += 1 }
-
-		seg := rest[i:j]
-		if seg == "" || seg == "." {
-			// skip
-		} else if seg == ".." {
-			if parts.count > 0 && collections.to_slice(&parts)[parts.count - 1] != ".." {
-				_, _ = collections.pop(&parts)
-			} else if !rooted {
-				_ = collections.append(&parts, seg)
-			}
-		} else {
-			_ = collections.append(&parts, seg)
-		}
-		i = j + 1
-	}
-
-	b   := strings.builder_make(0, allocator)
-	_, _ = strings.builder_write_string(&b, prefix)
-	if rooted && prefix != "\\\\" { _ = strings.builder_write_byte(&b, sep) }
-	sl := collections.to_slice(&parts)
-
-	for seg, k in sl {
-		if k > 0 { _ = strings.builder_write_byte(&b, sep) }
-		_, _ = strings.builder_write_string(&b, seg)
-	}
-
-	if len(strings.to_string(&b)) == 0 { _ = strings.builder_write_byte(&b, '.') }
-	return strings.to_string(&b)
+	return clean
 }
 
 current_doc :: proc(app: ^App) -> ^Doc { return doc_by_id(app, app.current) }
@@ -787,13 +903,14 @@ doc_titles :: proc(app: ^App) {
 			}
 			continue
 		}
-		name   := filepath.base_name(d.path)
+		name   := filepath.base_name(d.path, syntax = .Native)
 		shared := false
 
-		for o in docs { if o != d && o.path != "" && filepath.base_name(o.path) == name { shared = true } }
+		for o in docs { if o != d && o.path != "" && filepath.base_name(o.path, syntax = .Native) == name { shared = true } }
 
 		if shared {
-			d.title = fmt.to_string("{} · {}", name, filepath.base_name(filepath.parent(d.path)), allocator = heap)
+			parent := filepath.parent(d.path, syntax = .Native)
+			d.title = fmt.to_string("{} · {}", name, filepath.base_name(parent, syntax = .Native), allocator = heap)
 		} else {
 			d.title, _ = strings.clone(name, heap)
 		}
@@ -825,6 +942,7 @@ doc_changed_local :: proc(app: ^App, d: ^Doc) {
 // Removes a document (its tab is closed): nothing is asked here (close_tab asks first).
 doc_remove :: proc(app: ^App, d: ^Doc) {
 	heap := os.heap_allocator()
+	doc_watch_remove(app, d)
 	lpf_action_transaction_doc_closed(app, d.id)
 	if app.git_preview.open && app.git_preview.doc == d.id { git_preview_close(app) }
 	lpf_doc_close(app, d)
@@ -855,7 +973,6 @@ doc_remove :: proc(app: ^App, d: ^Doc) {
 	}
 	_ = collections.append(&app.docs_gone, d)
 	doc_titles(app)
-	doc_watch_follow(app)
 	session_dirty(app)
 }
 
@@ -976,20 +1093,7 @@ app_restart :: proc(app: ^App) {
 	app.quit = true
 }
 
-// A path made of its parts with the system's separator (temporary memory unless told).
+// Join native file system paths and keep the application's canonical spelling.
 path_join :: proc(parts: []string, allocator: Allocator = context.temp_allocator) -> string {
-	b := strings.builder_make(0, context.temp_allocator)
-	#if target.OS == .Windows {
-		sep: u8 = '\\'
-	} else {
-		sep: u8 = '/'
-	}
-
-	for p in parts {
-		if p == "" do continue
-		if len(strings.to_string(&b)) > 0 { _ = strings.builder_write_byte(&b, sep) }
-		_, _ = strings.builder_write_string(&b, p)
-	}
-
-	return path_clean(strings.to_string(&b), allocator)
+	return path_clean(filepath.join(..parts, allocator = context.temp_allocator, syntax = .Native), allocator)
 }

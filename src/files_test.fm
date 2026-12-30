@@ -2,11 +2,16 @@
 
 // The folder: its tree, find in its files, the lines changed since the last commit in the margin.
 
+#import "base:target"
 fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
+filepath :: #import "std:path"
 #import "std:strings"
+#import "std:sync"
+time :: #import "std:temporal"
 #import "std:testing"
+#import "trame:fsx"
 #import "trame:testkit"
 session :: #import "trame:testkit/session"
 #import "trame:ui"
@@ -194,20 +199,270 @@ recent_files_track_order_and_forget :: proc(t: ^testing.T) {
 }
 
 @(test)
-workspace_watch_refreshes_on_external_file_creation :: proc(t: ^testing.T) {
-	dir    := testkit.temp_folder(t, "plume-watch")
-	_       = os.write_entire_file(fmt.temp("{}/initial.txt", dir), transmute([]u8) string("hello\n"))
+workspace_watch_follows_the_new_root_and_a_later_creation :: proc(t: ^testing.T) {
+	first  := testkit.temp_folder(t, "plume-watch-first")
+	second := testkit.temp_folder(t, "plume-watch-second")
 	s, app := start(t)
+	app.hold_optional  = true
 	app.watch_in_tests = true
-	workspace_watch_start(app)
-	folder_set(app, dir)
-	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-			return app.workspace_watch.armed_gen.load(.Acquire) > 0
-		}, "workspace watcher armed")
-
-	_ = os.write_entire_file(fmt.temp("{}/external_new.txt", dir), transmute([]u8) string("created\n"))
-	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+	doc_watch_start(app)
+	folder_set(app, first)
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
 			return app.workspace_watch_events > 0
-		}, "workspace watch noticed external file creation")
-	testing.expect(t, app.workspace_watch_events > 0, "workspace watch posted refresh event")
+		}, "the first root activates")
+
+	Watch_Count :: struct { app: ^App, before: u64 }
+	before_switch := app.workspace_watch_events
+	folder_set(app, second)
+	session.wait_until(s, Watch_Count { app, before_switch }, proc(_: ^session.Session, data: Watch_Count) -> bool {
+			return data.app.workspace_watch_events > data.before
+		}, "the new root activates")
+	activated := app.workspace_watch_events
+
+	watch_fixture_write(t, filepath.join(second, "external.txt"), "created\n")
+	session.wait_until(s, Watch_Count { app, activated }, proc(_: ^session.Session, data: Watch_Count) -> bool {
+			return data.app.workspace_watch_events > data.before
+		}, "the workspace reports a change after activation")
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+			for index in 0..<app.files.file_rows.count {
+				if strings.has_suffix(ui.file_tree_path(&app.files, index), "external.txt") do return true
+			}
+
+			return false
+		}, "the file tree shows the external file")
+}
+
+@(test)
+document_watch_reloads_clean_text_and_preserves_unsaved_edits :: proc(t: ^testing.T) {
+	path   := write_file(t, "watched.txt", transmute([]u8) string("before\n"))
+	s, app := start(t)
+	app.hold_optional  = true
+	app.watch_in_tests = true
+	doc_watch_start(app)
+	folder_set(app, filepath.parent(path))
+	open_request(app, {.path})
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+			doc := current_doc(app)
+			return app.workspace_watch_events > 0 && doc.state == .Ready && !doc.watch_dirty && doc.watch_check == nil
+		}, "the folder activates and the first check finishes")
+
+	watch_fixture_write(t, path, "reloaded\n")
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+			doc := current_doc(app)
+			return doc.state == .Ready && text.line(doc.version, 0) == "reloaded"
+		}, "an external write reloads the clean tab")
+
+	doc := current_doc(app)
+	doc_caret(doc, {0, 0})
+	insert_text(app, doc, "mine: ", .Insert)
+	doc_changed(app, doc)
+	watch_fixture_write(t, path, "external\n")
+	session.wait_until(s, doc, proc(_: ^session.Session, doc: ^Doc) -> bool {
+			return doc.disk_changed
+		}, "a later external write reports a conflict")
+	testing.expect_value(t, text.line(doc.version, 0), "mine: reloaded")
+	testing.expect(t, doc_edited(doc), "the edit remains unsaved")
+}
+
+#if target.OS == .Darwin || target.OS == .Linux {
+	@(test)
+	document_watch_finder_keeps_literal_backslashes :: proc(t: ^testing.T) {
+		root   := testkit.temp_folder(t, "plume-native-path")
+		heap   := os.heap_allocator()
+		owned  := memory.new([2]string, heap) or { testing.expect(t, false, "allocate the native paths"); return }
+		parent := filepath.join(root, "dir\\name", syntax = .Native, allocator = heap)
+		path   := filepath.join(parent, "\\mix\\notes.txt", syntax = .Native, allocator = heap)
+		testing.expect_value(t, path_join({parent, "\\mix\\notes.txt"}), path)
+		owned^ = {path, parent}
+		testing.cleanup(t, proc(data: rawptr) {
+				paths := (^[2]string)(data)
+
+				for path in paths^ { memory.free(path, os.heap_allocator()) }
+
+				memory.free(paths, os.heap_allocator())
+			}, owned)
+		if !testing.expect_value(t, os.make_directory_all(parent), os.Error.None) do return
+		if !testing.expect_value(t, os.write_entire_file(path, transmute([]u8) "before\n"), os.Error.None) do return
+		// The folder input also tests classification. Test storage remains valid during shutdown on either platform.
+		paths := test_finder_paths(t, {path, parent})
+		if paths == nil do return
+		s, app := start(t)
+		app.watch_in_tests = true
+		doc_watch_start(app)
+		app_open_batch(&app.main, test_finder_batch(t, app, paths))
+		session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+				return doc_ready(nil, app) && app.workspace_watch_events > 0
+			}, "the Finder file opens and its workspace activates")
+		doc := current_doc(app)
+		testing.expect_value(t, app.folder, parent)
+		testing.expect_value(t, doc.path, path)
+		testing.expect_value(t, doc.title, "\\mix\\notes.txt")
+		if !testing.expect(t, doc.watch_folder != nil, "the native file has a watch parent") do return
+		testing.expect_value(t, doc.watch_folder.path, parent)
+		relative, within := path_rel(parent, path)
+		testing.expect(t, within && relative == "\\mix\\notes.txt", "a workspace-relative path preserves backslashes")
+		testing.expect_value(t, text.line(doc.version, 0), "before")
+
+		// A second root ensures that only the document's parent watch can report the next write.
+		Watch_Count :: struct { app: ^App, before: u64 }
+		before := app.workspace_watch_events
+		folder_set(app, root)
+		session.wait_until(s, Watch_Count { app, before }, proc(_: ^session.Session, watch: Watch_Count) -> bool {
+				doc := current_doc(watch.app)
+				return watch.app.workspace_watch_events > watch.before && !doc.watch_dirty && doc.watch_check == nil
+			}, "the new workspace and the separate parent watch are active")
+		watch_fixture_write(t, path, "reloaded\n")
+		session.wait_until(s, doc, proc(_: ^session.Session, doc: ^Doc) -> bool {
+				return doc.state == .Ready && text.line(doc.version, 0) == "reloaded"
+			}, "the native parent reports a change")
+		insert_text(app, doc, "saved ", .Insert)
+		save_ask(app, doc, doc.path)
+		session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+				return app.saving == 0
+			}, "save the literal file name")
+		data, ok := test_read_file(t, path)
+		testing.expect(t, ok && string(data) == "saved reloaded\n", "write to the exact Finder file name")
+		act_reveal(app)
+		if testing.expect(t, app.opened.count > 0, "queue Reveal") {
+			testing.expect_value(t, app.opened.data[app.opened.count - 1], fmt.temp("Reveal:{}", path))
+		}
+	}
+}
+
+@(private = "file") watch_save_entered: Atomic(bool)
+@(private = "file") watch_save_release: sync.Sema
+
+@(test)
+document_watch_delivers_a_conflict_while_another_save_is_pending :: proc(t: ^testing.T) {
+	// Give the native watch time to deliver while the first save remains on its worker.
+	watch\ _bound :: 15 * time.Second
+	save\  _bound :: 3 * watch_bound
+	other  := write_file(t, "saving.txt", transmute([]u8) "save me\n")
+	path   := write_file(t, "watched.txt", transmute([]u8) "before\n")
+	s, app := start(t, {{path = other}, {.path}})
+	app.watch_in_tests = true
+	doc_watch_start(app)
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+			return app.docs.count == 2 && app.docs.data[0].state == .Ready && app.docs.data[1].state == .Ready
+		}, "load both files")
+	saving := doc_by_path(app, other)
+	doc    := doc_by_path(app, path)
+	watch_save_entered.store(false, .Release)
+	watch_save_release = {}
+	insert_text(app, saving, "saved: ", .Insert)
+	save_ask(app, saving, saving.path, work = proc(data: rawptr) {
+			watch_save_entered.store(true, .Release)
+			_ = sync.sema_wait_with_timeout(&watch_save_release, save_bound)
+			save_run(data)
+		})
+	released := false
+	defer if !released {
+		_ = run_fixture_worker(t, proc(_: rawptr) { sync.sema_post(&watch_save_release) }, nil)
+	}
+	session.wait_until(s, proc(_: ^session.Session) -> bool {
+			return watch_save_entered.load(.Acquire)
+		}, "the worker holds the first save", bound = watch_bound)
+	insert_text(app, doc, "mine: ", .Insert)
+	stamp := watch_fixture_write(t, path, "external\n")
+	session.wait_until(s, doc, proc(_: ^session.Session, doc: ^Doc) -> bool {
+			return doc.disk_changed
+		}, "report the external write while another tab's save is pending", bound = watch_bound)
+	testing.expect_value(t, app.saving, 1)
+	testing.expect_value(t, doc.disk_stamp, stamp)
+	testing.expect_value(t, text.line(doc.version, 0), "mine: before")
+	released = run_fixture_worker(t, proc(_: rawptr) { sync.sema_post(&watch_save_release) }, nil)
+	if !released do return
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+			return app.saving == 0
+		}, "complete the first save")
+	testing.expect(t, !doc_edited(saving) && doc.disk_changed, "the first save leaves the second tab's conflict visible")
+}
+
+@(test)
+document_watch_checks_the_activation_gap_and_discards_a_closed_tab_reply :: proc(t: ^testing.T) {
+	path   := write_file(t, "watched.txt", transmute([]u8) string("before activation\n"))
+	s, app := start(t, []Open_Request {{.path}})
+	app.hold_optional = true
+	session.wait_until(s, app, doc_ready, "the initial text is read with no watch")
+	doc := current_doc(app)
+	app.watch_in_tests = true
+	doc_watch_start(app)
+	doc_watch_follow(app, doc)
+	watch_fixture_write(t, path, "written before activation\n")
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+			doc := current_doc(app)
+			return doc.state == .Ready && text.line(doc.version, 0) == "written before activation"
+		}, "the watch checks a write made before activation")
+
+	watch_fixture_write(t, path, "written before close\n")
+	session.wait_until(s, doc, proc(_: ^session.Session, doc: ^Doc) -> bool {
+			return doc.watch_check != nil
+		}, "a document check is in flight")
+	id := doc.id
+	doc_remove(app, doc)
+	open_request(app, {.path})
+	session.wait_until(s, app, doc_ready, "the same path opens in a new tab")
+	reopened := current_doc(app)
+	testing.expect(t, reopened.id != id && !reopened.disk_changed, "the closed tab's check does not reach the new tab")
+	testing.expect_value(t, text.line(reopened.version, 0), "written before close")
+}
+
+@(private = "file") watch_load_entered: Atomic(bool)
+@(private = "file") watch_load_release: sync.Sema
+
+@(test)
+document_watch_checks_again_when_activation_overlaps_a_read :: proc(t: ^testing.T) {
+	// Give the native watch time to deliver while the first read still holds its old stamp.
+	activation_bound :: 15 * time.Second
+	read\     _bound :: 3 * activation_bound
+	path   := write_file(t, "watched.txt", transmute([]u8) string("old\n"))
+	s, app := start(t)
+	app.hold_optional = true
+	watch_load_entered.store(false, .Release)
+	watch_load_release = {}
+	app.writable = proc(_: string) -> bool {
+		// The load took its stamp before calling writable. Hold only that first read.
+		if !watch_load_entered.exchange(true, .Acq_Rel) {
+			return sync.sema_wait_with_timeout(&watch_load_release, read_bound)
+		}
+		return true
+	}
+
+	open_request(app, {.path})
+	session.wait_until(s, proc(_: ^session.Session) -> bool {
+			return watch_load_entered.load(.Acquire)
+		}, "the worker holds the old stamp", bound = activation_bound)
+	app.watch_in_tests = true
+	doc_watch_start(app)
+	doc_watch_follow(app, current_doc(app))
+	folder_set(app, filepath.parent(path))
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+			return app.workspace_watch_events > 0 && current_doc(app).state == .Loading
+		}, "native activation while the read holds the old stamp", bound = activation_bound)
+
+	activated := app.workspace_watch_events
+	stamp     := watch_fixture_write(t, path, "new\n")
+	Watch_Count :: struct { app: ^App, before: u64 }
+	session.wait_until(s, Watch_Count { app, activated }, proc(_: ^session.Session, data: Watch_Count) -> bool {
+			return data.app.workspace_watch_events > data.before && current_doc(data.app).state == .Loading
+		}, "the external write is reported before the load can complete", bound = activation_bound)
+	if !run_fixture_worker(t, proc(_: rawptr) { sync.sema_post(&watch_load_release) }, nil) do return
+
+	Watch_Stamp :: struct { stamp: i64, doc: ^Doc }
+	session.wait_until(s, Watch_Stamp { stamp, current_doc(app) }, proc(_: ^session.Session, data: Watch_Stamp) -> bool {
+			return data.doc.state == .Ready && data.doc.stamp == data.stamp
+		}, "the watch checks the stamp again after the first read")
+	testing.expect_value(t, text.line(current_doc(app).version, 0), "new")
+}
+
+@(private = "file")
+watch_fixture_write :: proc(t: ^testing.T, path, content: string) -> i64 {
+	Write :: struct { path, content: string, wrote: bool, stamp: i64 }
+	write := Write {.path, .content}
+	if !run_fixture_worker(t, proc(data: rawptr) {
+			job      := (^Write)(data)
+			job.wrote = os.write_entire_file(job.path, transmute([]u8) job.content) == .None
+			_, job.stamp, _ = fsx.stat(job.path)
+		}, &write) || !write.wrote || write.stamp == 0 {testing.fail_now(t, "write the watch fixture")}
+	return write.stamp
 }

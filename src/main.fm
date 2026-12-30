@@ -1,9 +1,9 @@
 // plume: write code and prose in a window that never waits. src/md/README.md says how it is built.
 #module plume
 
-#import "base:target"
 #import "std:collections"
 fmt :: #import "std:format"
+#import "std:log"
 #import "std:os"
 #import "std:strings"
 time :: #import "std:temporal"
@@ -16,6 +16,7 @@ instance :: #import "trame:instance"
 prefs_page :: #import "trame:prefs_page"
 #import "trame:process"
 setup :: #import "trame:setup"
+#import "trame:ui"
 
 APP_VERSION :: "0.20.0"
 APP_NAME :: "plume"
@@ -32,6 +33,7 @@ USAGE :: `plume: text editor
   plume [path ...]       files in tabs, the last folder in Files
   plume file:12          the file, the caret on line 12; file:12:5 on its column 5
   plume +12 file         the same, as other editors write it
+  A running Plume opens command-line paths in its window.
   plume --probe-start f  open f with no window of the system, print the times of the opening, end
   plume --probe-scroll f measure 4K scrolling in a long source file offscreen
   plume version          the version
@@ -40,7 +42,6 @@ USAGE :: `plume: text editor
 
 INSTALL_USAGE :: `
 Windows and Linux only:
-  A running Plume opens command-line paths in its window.
   plume --setup          open the Installation settings
   plume --install        install Plume and its launcher
   plume --uninstall      remove Plume and keep your settings
@@ -55,9 +56,10 @@ plume_usage :: proc() -> string {
 run :: proc(raw: []string) -> cli.Exit {
 	arguments, literal_paths := cli.launch_documents(raw)
 	cmd, args_arr := setup.command_of(arguments)
+	setup_asked   := false
 	#if INTEGRATED_INSTALL {
 		if setup.command_alone(cmd) { return setup.command_run(cmd, setup_options(), process.console_write) }
-		setup_asked := cmd == .Setup
+		setup_asked = cmd == .Setup
 	} else {
 		if cmd != .None {
 			_ = os.write_standard_error("plume: manage the app bundle with Finder. Download the DMG to install or update Plume.\n")
@@ -110,13 +112,19 @@ run :: proc(raw: []string) -> cli.Exit {
 	if probe == "--probe-start" { return probe_start(path_slice, pref_slice) }
 	if probe == "--probe-scroll" { return probe_scroll(path_slice, pref_slice) }
 
-	// Finder delivers its paths to the app bundle, without a second process.
-	owner: instance.Owner
-	#if target.OS != .Darwin {
-		message := app_message_make(platform.activation_token_from_env(context.temp_allocator), path_slice, setup_asked)
-		outcome: instance.Outcome
-		outcome, owner = instance.acquire({name = app_instance_name()}, transmute([]u8) message)
-		if outcome == .Forwarded do return .Done
+	// Finder still gives document paths to AppKit. A separate command-line process uses the checked instance service.
+	message := app_message_make(platform.activation_token_from_env(context.temp_allocator), path_slice, setup_asked)
+	if message == nil {
+		_ = os.write_standard_error("plume: could not encode the launch request\n")
+		return .Failed
+	}
+	outcome, owner := instance.acquire({name = app_instance_name()}, message)
+	switch outcome {
+	case .Forwarded: return .Done
+	case .First:
+	case .Other_Instance, .Unresponsive:
+		_ = os.write_standard_error("plume: the running instance did not accept the launch request\n")
+		return .Failed
 	}
 
 	// (host.program_start restricts DLL search and preloads the graphics device on a thread: src/md/features/opening.md)
@@ -124,30 +132,44 @@ run :: proc(raw: []string) -> cli.Exit {
 	ctx       := context
 	ctx.logger = p.logger
 	context    = ctx
-	defer host.program_end(&p)
-
-	app := app_open({paths = path_slice, pref_args = pref_slice, last_crash = p.last_crash})
+	failure_clean := false
+	app := app_open({paths = path_slice, pref_args = pref_slice, last_crash = p.last_crash}, &owner, &failure_clean)
 	if app == nil {
-		if owner.state == .Claimed { instance.owner_stop(&owner) }
 		_ = os.write_standard_error("plume: no window could be opened\n")
+		if failure_clean {
+			_ = app_finish_program(&p, &owner)
+		}
 		return .Failed
 	}
-	server: ^instance.Server
-	if owner.state == .Claimed { server = instance.serve_start(owner, app_message, app) }
 	platform.show_window(app.main.win)
 	#if INTEGRATED_INSTALL {
 		prefs_page.install_offer(&app.install, &app.main.state, offer = SETUP_AT_START && !setup_asked)
-		if setup_asked { prefs_page.install_open(&app.install) }
+		app.setup_asked = setup_asked
 	}
 
 	for !app.quit && !platform.is_closed(app.main.win) {
+		// Occluded hosts ignore ordinary frame demand until something wakes the window.
+		if app.instance_pending.load(.Acquire) > 0 && ui.posts_pending(&app.main.state) { platform.wake(app.main.win) }
 		host.hosts_wait({&app.main})
 		app_step(app)
 	}
 
-	instance.serve_stop(server)
-	app_close(app)
+	if !app_close(app, program = &p) do return .Failed
 	return .Done
+}
+
+@(private = "file")
+app_finish_program :: proc(program: ^host.Program_Start, owner: ^instance.Owner) -> bool {
+	Finish :: struct { program: ^host.Program_Start, owner: ^instance.Owner }
+	finish := Finish {.program, .owner}
+	return app_shutdown_run(proc(data: rawptr) {
+			f       := (^Finish)(data)
+			c       := context
+			c.logger = f.program.logger
+			context  = c
+			host.program_end(f.program)
+			if f.owner.state == .Claimed { instance.owner_stop(f.owner) }
+		}, &finish)
 }
 
 // Take an existing path whole before trying a caret suffix. Resolve the name here because the receiving instance
@@ -206,6 +228,8 @@ probe_start :: proc(paths: []Open_Request, prefs: []string) -> cli.Exit {
 	trame_base.start_print()
 	fmt.eprintln("  the first frame's build: {:.1f} ms, frames {}",
 		time.duration_milliseconds(app.first_build), app.frames)
-	app_close(app)
-	return .Done
+	// The probe has no program log. Keep shutdown errors visible to its caller.
+	shutdown_context       := context
+	shutdown_context.logger = log.console_logger(.Error)
+	push_context shutdown_context { return app_close(app) ? .Done: .Failed }
 }

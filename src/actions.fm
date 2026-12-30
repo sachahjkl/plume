@@ -341,7 +341,7 @@ TEXT_FILTERS := [1]platform.File_Filter {{name = "All files", patterns = ALL_PAT
 
 open_dialog :: proc(app: ^App) {
 	start := ""
-	if d := current_doc(app); d != nil && d.path != "" { start = filepath.parent(d.path) } else { start = app.folder }
+	if d := current_doc(app); d != nil && d.path != "" { start = filepath.parent(d.path, syntax = .Native) } else { start = app.folder }
 	ui.file_dialog(&app.main.state, .Open, {owner = app.main.win, title = i18n.tr("Open a file"), filters = TEXT_FILTERS[:], all_files = true, multiple = true, start_dir = start, remember_id = "open"}, open_chosen, app)
 }
 
@@ -378,8 +378,8 @@ save_doc :: proc(app: ^App, d: ^Doc, as: bool) {
 		return
 	}
 	if ui.file_dialog_shown(&app.main.state) do return
-	start        := d.path != "" ?filepath.parent(d.path): app.folder
-	name         := d.path != "" ?filepath.base_name(d.path): "untitled.txt"
+	start        := d.path != "" ?filepath.parent(d.path, syntax = .Native): app.folder
+	name         := d.path != "" ?filepath.base_name(d.path, syntax = .Native): "untitled.txt"
 	app.after_doc = d.id
 	ui.file_dialog(&app.main.state, .Save, {owner = app.main.win, title = i18n.tr("Save as"), filters = TEXT_FILTERS[:], start_dir = start, suggested_name = name, overwrite_prompt = true, remember_id = "save"}, save_chosen, app)
 }
@@ -552,6 +552,10 @@ actions_build :: proc(app: ^App) {
 	}
 	go_to_peek_follow(app)
 	confirms_follow(app, &app.confirms)
-	if ui.confirm_answer("quit") == .Confirmed { quit_now(app) }
+	switch ui.confirm_answer("quit") {
+	case .None:
+	case .Confirmed: quit_now(app)
+	case .Cancelled: _, _ = app.instance_pending.compare_exchange(APP_QUIT_CONFIRMING, 0, .Release, .Relaxed)
+	}
 	if ui.palette_is_open(&app.palette) { palette_give(app) }
 }

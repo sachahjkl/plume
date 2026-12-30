@@ -10,8 +10,10 @@
   earlier run not read yet keeps its own file, so no two tabs ever share one.
 - Written by a worker `SESSION_REST_MS` after a change rests, and at the end (waited for): the texts first, each on the
   disk (synced) before the list names it, then the list, then the texts no tab names any more, once the list that no
-  longer names them is on the disk. A text that did not change since it was written is not written again. A write that
-  fails is said once, and tried again at the next change.
+  longer names them is on the disk. A text that did not change since it was written is not written again.
+  If a write is still unacknowledged at shutdown, write every captured unsaved version after the I/O pool joins.
+  An earlier write can replace the same file even when undo has returned the tab to its last acknowledged version.
+  A write that fails is said once, and tried again at the next change.
 - The worker holds the versions it writes: no copy on the interface's thread.
 - Quitting never asks while the session is on: the edits come back at the next start. With it off, Quit asks.
 - Read at a start with no file, by a worker, while the window opens (whether the folder is still there, too). Its tabs are

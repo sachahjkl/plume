@@ -50,7 +50,7 @@ Markdown_Preview :: struct {
 
 is_markdown_path :: proc(path: string) -> bool {
 	if path == "" do return false
-	ext := (ascii.lower(filepath.extension(path), context.temp_allocator) or_else "")
+	ext := (ascii.lower(filepath.extension(path, syntax = .Native), context.temp_allocator) or_else "")
 	return ext == ".md" || ext == ".markdown" || ext == ".mdown" || ext == ".mkd"
 }
 
@@ -190,7 +190,7 @@ markdown_preview_run :: proc(data: rawptr) {
 	j.doc, _    = memory.new(markdown.Doc, heap)
 	j.doc.alloc = heap
 	markdown.viewport_prepare(j.doc, j.src)
-	if !ui.post(&j.app.main.state, markdown_preview_done, j) { markdown_job_free(j) }
+	ui.task_link_post(j.app.post_link, markdown_preview_done, j, proc(data: rawptr) { markdown_job_free((^Markdown_Job)(data)) })
 }
 
 @(private = "file")

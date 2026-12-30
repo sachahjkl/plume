@@ -23,6 +23,7 @@ Route it through the default terminal chord before the shell handles input. Resp
   Discovery reads declarations only. Asking a tool for help runs project code before the user chooses a command.
   Declare such commands in `.plume/recipes`. See [project execution](lpf-actions.md).
   The project's own recipes come first; a recipe of `.plume/recipes` hides one of the same name found elsewhere.
+  Until discovery answers for the current folder, reject requests to run old recipes in that folder.
 
 ## The file
 
@@ -98,17 +99,37 @@ are places for F8, never hints: they say nothing is wrong.
   terminal's copy and paste, `Ctrl+Shift+C` and `Ctrl+Shift+V`), the command palette (`Ctrl+Shift+P`), and function keys
   (`F1`–`F12`) reach plume; every other key is the shell's. Bare Ctrl with a letter stays the shell's history and line
   editing (`Ctrl+P`, `Ctrl+N`, `Ctrl+R`, `Ctrl+W`, `Ctrl+U`): taking it would break what a person types every day.
+  On macOS, send Command+C and Command+V to Trame's terminal clipboard actions. Send other Command shortcuts to Plume.
+  Physical Control+C still interrupts the terminal child.
 - **Panel visibility and terminal lifetime.** As in Tower, closing the view hides the panel while the terminals keep
   running. The terminal list owns the processes and retains the active tab while the panel is hidden.
   One docked view contains Trame's tab strip. Trame's dock stack close button would close the entire stack.
   The new terminal button stays outside the scrolling strip so hidden tabs cannot hide it.
+  Keyboard events after a click in the terminal header wait for its build to choose the next keyboard target.
   Each grid has a stable box key. After Trame discards a hidden box, the new box takes its scroll position from the emulator.
   Only an explicit tab close removes a terminal. Closing the last tab hides the panel and focuses the editor.
   If a process exits on its own, its tab stays open so the output remains available.
 - **Recipe runs.** Running a recipe again replaces its previous terminal, even while the panel is hidden.
+- **Shell choice on macOS.** Use an absolute `SHELL` from the process environment or the system `/bin/zsh`.
+  Take the environment from the startup worker. A project folder is the working directory, never a shell search path.
+  Without a project folder, use an absolute `HOME` when present. Recipes use the fixed non-login `/bin/sh` with
+  `-ec` and inherit Plume's environment. Discovery never starts a shell to import its configuration or find tools.
+  When Finder starts Plume, use an absolute tool path or set `PATH` in the recipe for tools outside that environment.
+- **Start errors.** Keep the tab open and show Trame's start error in the panel. A hidden panel uses the status bar.
+- **Normal quit on macOS.** Close the terminal views with the app. Once the interface is down, give Trame's terminal
+  workers a bounded time to stop the original child groups and close the pseudo-terminals. Trame does not guarantee
+  cleanup outside those groups or after an abrupt parent exit.
 - **A terminal, not a pipe** (trame's local-terminal.md): colours, output as it comes, `isatty` true, and a
   program that asks a question can be answered.
 - **Places read from the rows as the emulator has them**, after a row changed, on the interface's thread for the rows
   in view only, and on a worker for the whole scrollback when the list is asked.
 - **Refused: a task system with dependencies and inputs** (VS Code's tasks.json): a recipe that needs another calls it;
   plume runs commands, it is not a build system.
+
+## Native macOS checks
+
+Select `plume_darwin_terminal_` in a native Plume test executable built with `TRAME_VT` and
+`TRAME_DARWIN_DESKTOP_TEST`. Set `HOME` and `TMPDIR` to isolated empty folders before starting it.
+The anonymous headless profile reads no preferences or previous session. Tests use absolute system commands and
+temporary project files. They cover keyboard and shortcut routing, working directory, grid size, diagnostic output,
+exit, start failure and app shutdown without a desktop window or access to the system clipboard.

@@ -138,7 +138,7 @@ a_second_open_is_quick :: proc(t: ^testing.T) {
 	name := instance.key(fmt.temp("plume.test.{}", i64(time.instant_to_unix_nanoseconds(time.instant_now()))), testkit.temp_folder(t, "instance"))
 	outcome, owner := instance.acquire({.name}, nil)
 	testing.expect_value(t, outcome, instance.Outcome.First)
-	server := instance.serve_start(owner, app_message, app)
+	server := instance.serve_start_checked(owner, app_message, app)
 	defer instance.serve_stop(server)
 	t0        := time.monotonic_now()
 	second, _ := instance.acquire({.name}, transmute([]u8) app_message_make("", []Open_Request {{path = b}}, false))

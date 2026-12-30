@@ -1,0 +1,158 @@
+#module plume
+
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+time :: #import "std:temporal"
+#import "std:testing"
+trame_base :: #import "trame:base"
+#import "trame:devtools"
+#import "trame:instance"
+#import "trame:testkit"
+#import "trame:ui"
+
+@(test)
+window_lifetime_devtools_finishes_after_partial_open :: proc(t: ^testing.T) {
+	prepare_cases := [false, true]
+
+	for prepare_devtools in prepare_cases {
+		startup := App_Startup {options = {headless = true}, .prepare_devtools}
+		if !run_fixture_worker(t, app_startup, &startup) do return
+		if !testing.expect(t, startup.app != nil, "allocate the app on the startup worker") do return
+		testing.expect(t, ui.chore_submit(proc(_: rawptr) {}, nil), "accept a chore before opening the host")
+		if devtools.TRAME_DEVTOOLS && prepare_devtools {
+			testing.expect_value(t, devtools.start_status(startup.app.devtools), devtools.Start_Status.Pending)
+		} else {
+			testing.expect(t, startup.app.devtools == nil, "startup without DevTools has no server")
+		}
+
+		// An unclaimed instance fails after the offscreen host opens, before DevTools submits.
+		owner: instance.Owner
+		clean := false
+		app   := app_open_host(startup, &owner, &clean)
+		if !testing.expect(t, app == nil, "refuse the partial open") { _ = app_close(app, persist = false); return }
+		if !testing.expect(t, clean, "finish shutdown before submitting to DevTools") do return
+	}
+}
+
+@(test)
+window_lifetime_devtools_closes_after_submit :: proc(t: ^testing.T) {
+	// Use the runtime-disabled path so the test cannot open a listener.
+	port_set := false
+	if !run_fixture_worker(t, proc(data: rawptr) {
+			(^bool)(data)^ = os.get_env("TRAME_DEVTOOLS", context.temp_allocator) != ""
+		}, &port_set) || !testing.expect(t, !port_set, "unset TRAME_DEVTOOLS for the headless test") do return
+
+	// Close once without waiting for startup. Open again to verify that a fresh chore can complete startup.
+	await_start_cases := [false, true]
+
+	for await_start in await_start_cases {
+		startup := App_Startup {options = {headless = true}, prepare_devtools = true}
+		if !run_fixture_worker(t, app_startup, &startup) do return
+		if !testing.expect(t, startup.app != nil, "allocate the app on the startup worker") do return
+		server := startup.app.devtools
+		app    := app_open_host(startup)
+		if !testing.expect(t, app != nil, "open an offscreen host") do return
+		testing.expect(t, app.devtools == server, "submission does not replace the owned server")
+		#if devtools.TRAME_DEVTOOLS {
+			testing.expect(t, server != nil, "own a server even when the port is unset")
+			if await_start {
+				Probe :: struct { server: ^devtools.Server, disabled: bool }
+				probe := Probe {.server}
+				if run_fixture_worker(t, proc(data: rawptr) {
+						p := (^Probe)(data)
+						// Port resolution only reads the environment; leave time for chore scheduling.
+						bound :: 5 * time.Second
+						p.disabled = testkit.await(p, proc(probe: ^Probe) -> bool {
+								return devtools.start_status(probe.server) == .Disabled
+							}, bound)
+					}, &probe) {
+					testing.expect(t, probe.disabled, "submit the chore and resolve the unset port")
+				}
+			}
+		} else {
+			testing.expect(t, server == nil, "the disabled build has no server")
+		}
+		if testing.expect(t, app.main.before_input != nil, "install the frame hook") {
+			app.main.before_input(&app.main)
+			testing.expect(t, !app.main.state.a11y.capture, "a server that is not ready does not capture the state")
+		}
+		trame_base.interface_thread_mark()
+		blocking_before := trame_base.blocking_count_here()
+		if !testing.expect(t, app_close(app, persist = false), "finish shutdown without requiring readiness") do return
+		testing.expect_value(t, trame_base.blocking_count_here(), blocking_before)
+	}
+}
+
+@(test)
+window_lifetime_checked_launch_preserves_paths_and_order :: proc(t: ^testing.T) {
+	app := memory.new(App, os.heap_allocator()) or { testing.expect(t, false, "allocate the app"); return }
+	defer memory.free(app, os.heap_allocator())
+	defer open_batches_destroy(&app.open_batches)
+	state := &app.main.state
+	ui.post_configure(state)
+	defer ui.destroy(state)
+	app.post_link = ui.task_link(state)
+	defer ui.task_link_release(app.post_link)
+	if !testing.expect(t, app.post_link != nil, "allocate the post link") do return
+	// Use a third line and second column to distinguish both fields from the no-caret defaults.
+	first   := Open_Request {path = "/tmp/editor\tfile\nname", line = 3, col = 2}
+	folder  := Open_Request {path = "/tmp/workspace", directory = true}
+	last    := Open_Request {path = "/tmp/after"}
+	message := app_message_make("", {first, folder, last}, false)
+	if !testing.expect(t, app_message(app, message), "accept a launch with separators in a file name") do return
+	testing.expect_value(t, ui.drain_posts(state), 1)
+	batch := app.open_batches.head
+	if !testing.expect(t, batch != nil, "the admitted launch reaches the open queue") do return
+	requests := collections.to_slice(&batch.requests)
+	if !testing.expect_value(t, len(requests), 2) do return
+	testing.expect_value(t, requests[0], first)
+	testing.expect_value(t, requests[1], last)
+	testing.expect_value(t, batch.folder, folder.path)
+	testing.expect_value(t, app.instance_pending.load(.Acquire), 1)
+	testing.expect(t, !app_message(app, transmute([]u8) instance.MESSAGE_QUIT), "refuse Quit while a launch waits in the open queue")
+	open_batches_destroy(&app.open_batches)
+	testing.expect_value(t, app.instance_pending.load(.Acquire), 0)
+}
+
+@(test)
+window_lifetime_checked_launch_refuses_and_drops_once :: proc(t: ^testing.T) {
+	app := memory.new(App, os.heap_allocator()) or { testing.expect(t, false, "allocate the app"); return }
+	defer memory.free(app, os.heap_allocator())
+	state := &app.main.state
+	// Use Trame's minimum ring size to make overflow deterministic without a producer or a running frame.
+	post_slots :: 2
+	ui.post_configure(state, capacity = post_slots)
+	defer ui.destroy(state)
+	message := app_message_make("", {{path = "/tmp/accepted"}}, false)
+	testing.expect(t, !app_message(app, message), "reject a launch when the link is missing")
+	testing.expect_value(t, app.instance_pending.load(.Acquire), 0)
+	app.post_link = ui.task_link(state)
+	defer ui.task_link_release(app.post_link)
+	if !testing.expect(t, app.post_link != nil, "allocate the post link") do return
+	testing.expect(t, !app_message(app, nil), "reject a missing envelope")
+	testing.expect(t, !app_message(app, instance.launch_encode({args = {"0", "/tmp/truncated"}})), "reject an incomplete path")
+
+	for _ in 0..<APP_MESSAGES_PENDING_MAX {
+		if !testing.expect(t, app_message(app, message), "accept without waiting for a frame") do return
+	}
+
+	testing.expect(t, !app_message(app, message), "refuse a launch after the admission limit")
+	testing.expect_value(t, app.instance_pending.load(.Acquire), APP_MESSAGES_PENDING_MAX)
+	ui.post_close(state)
+	testing.expect(t, ui.post_discard_closed(state), "discard replies after closing admission")
+	testing.expect_value(t, app.instance_pending.load(.Acquire), 0)
+	testing.expect(t, !app_message(app, message), "refuse launch delivery after close")
+	testing.expect(t, !app_message(app, transmute([]u8) instance.MESSAGE_QUIT), "refuse Quit delivery after close")
+	testing.expect_value(t, app.instance_pending.load(.Acquire), 0)
+	testing.expect(t, app.open_batches.head == nil, "closing drops replies without delivering them")
+}
+
+@(test)
+window_lifetime_launch_rejects_an_oversized_envelope :: proc(t: ^testing.T) {
+	heap := os.heap_allocator()
+	// The token would fill the envelope on its own, leaving no room for framing or arguments.
+	token := memory.make_slice(byte, instance.ENVELOPE_MAX, heap) or { testing.expect(t, false, "allocate the token"); return }
+	defer memory.free(token, heap)
+	testing.expect(t, app_message_make(string(token), nil, false) == nil, "a launch encoder refusal stays a failure")
+}

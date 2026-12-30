@@ -85,9 +85,13 @@ Doc :: struct {
 	size:         i64, // its bytes as read
 	disk_changed: bool, // the file changed on the disk while the document holds edits: the person chooses
 	disk_stamp:   i64, // the file's time the change found (kept as the document's when the edits are kept)
-	language:     syntax.Language,
-	has_language: bool,
-	tab_width:    int, // 0: use app.settings.editor.tab_width
+	watch_folder: ^Doc_Watch_Folder,
+	watch_dirty, watch_queued: bool,
+	watch_check:   ^Doc_Watch_Check,
+	watch_saves:   int,
+	language:      syntax.Language,
+	has_language:  bool,
+	tab_width:     int, // 0: use app.settings.editor.tab_width
 	indent_spaces: Maybe(bool), // nil: detect or use app.settings.editor.insert_spaces
 	revision:      u64, // moves with each new version (the jobs and the caches key on it)
 	lpf_timing:    Lpf_Timing,

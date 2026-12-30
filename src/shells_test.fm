@@ -18,6 +18,61 @@ session :: #import "trame:testkit/session"
 #import "trame:ui"
 text :: #import "text"
 
+#if target.OS == .Darwin || target.OS == .Linux {
+	@(test)
+	terminal_tab_click_then_return_in_one_poll :: proc(t: ^testing.T) {
+		root   := testkit.temp_folder(t, "plume-terminal-switch")
+		s, app := start(t)
+		// Each PTY has one non-interactive command. It writes its marker only after Return.
+		command :: "printf 'child ready\\n'; IFS= read -r line; printf '%s\\n' \"$line\" > \"$1\""
+		first  := shell_open(app, "Selected terminal", {"/bin/sh", "-ec", command, "fixture", "selected.marker"}, root, {"ENV=", "BASH_ENV="}, true)
+		second := shell_open(app, "Former terminal", {"/bin/sh", "-ec", command, "fixture", "former.marker"}, root, {"ENV=", "BASH_ENV="}, true)
+		session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+				for sh in collections.to_slice(&app.shells.list) {
+					if terminal.state(sh.t) != .Running || !strings.contains(terminal.text(sh.t), "child ready") do return false
+				}
+
+				return app.shells.group.focused == app.shells.list.data[1].t
+			}, "both PTYs read input and the former terminal has focus")
+		terminal.write(first.t, "selected command")
+		terminal.write(second.t, "former command")
+
+		box := session.wait_text(s, first.title)
+		if box == nil do return
+		at := session.center(box)
+		session.move(s, at)
+		platform.inject_event(s.win, {kind = .Mouse_Press, button = .Left, pos = at, buttons = {.Left}})
+		platform.inject_event(s.win, {kind = .Mouse_Release, button = .Left, pos = at})
+		platform.inject_event(s.win, {kind = .Key_Press, key = .Return})
+		platform.inject_event(s.win, {kind = .Key_Release, key = .Return})
+		session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+				list := &app.shells.list
+				return app.shells.active == 0 &&
+				(terminal.state(list.data[0].t) == .Exited || terminal.state(list.data[1].t) == .Exited)
+			}, "the click selects a terminal and one child receives Return")
+		data, ok := test_read_file(t, fmt.temp("{}/selected.marker", root))
+		testing.expect(t, ok && string(data) == "selected command\n", "only the selected terminal receives Return")
+		_, wrong := test_read_file(t, fmt.temp("{}/former.marker", root))
+		testing.expect(t, !wrong && terminal.state(second.t) == .Running, "the former terminal still reads its pending line")
+	}
+}
+
+@(test)
+recipe_from_the_previous_folder_cannot_run_in_the_new_folder :: proc(t: ^testing.T) {
+	first  := testkit.temp_folder(t, "plume-recipe-first")
+	second := testkit.temp_folder(t, "plume-recipe-second")
+	if !testing.expect_value(t, os.make_directory_all(fmt.temp("{}/.plume", first)), os.Error.None) do return
+	if !testing.expect_value(t, os.write_entire_file(fmt.temp("{}/.plume/recipes", first), transmute([]u8) "check\n\texit 0\n"), os.Error.None) do return
+	s, app := start(t)
+	folder_set(app, first)
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+			return recipe_index(collections.to_slice(&app.shells.recipes), "check") >= 0
+		}, "the first folder's recipe")
+	folder_set(app, second)
+	recipe_run(app, "check")
+	testing.expect_value(t, app.shells.list.count, 0)
+}
+
 @(test)
 a_recipe_runs_and_its_error_opens :: proc(t: ^testing.T) {
 	dir    := testkit.temp_folder(t, "plume-recipes")

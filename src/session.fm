@@ -61,8 +61,21 @@ session_follow :: proc(app: ^App) {
 	if !s.dirty || s.writing || s.reading do return
 	now := ui.now_ms()
 	if now < s.due_ms { ui.wake_within(&app.main.state, int(s.due_ms - now + 1)); return }
+	reply := ui.task_reply_reserve(app.post_link)
+	if reply == nil {
+		s.dirty = false
+		say(app, tr("The session cannot be written: if plume stops now, the unsaved text is lost"))
+		return
+	}
+	j := session_job_make(app)
+	if j == nil {
+		ui.task_reply_release(reply)
+		s.dirty = false
+		say(app, tr("The session cannot be written: if plume stops now, the unsaved text is lost"))
+		return
+	}
+	j.reply   = reply
 	s.dirty   = false
-	j        := session_job_make(app)
 	s.writing = true
 	if !tasks.submit(&app.io, session_write_run, j) {
 		session_job_free(j)
@@ -72,13 +85,19 @@ session_follow :: proc(app: ^App) {
 	}
 }
 
-// At the end: written now, on the worker, waited for (tasks.stop waits for it).
-session_write_now :: proc(app: ^App) {
-	if app.headless && app.session.dir == "" do return
-	if app.session.reading do return
-	j     := session_job_make(app)
-	j.post = false
-	if !tasks.add(&app.io, session_write_run, j) { session_job_free(j) }
+// Capture the dock before its windows close. The final job runs after earlier writes in the I/O pool.
+session_close_prepare :: proc(app: ^App) -> (^Session_Job, bool) {
+	if app.headless && app.session.dir == "" || app.session.reading do return nil, true
+	// A pending writer can replace a file whose acknowledged version matches the captured version.
+	job := session_job_make(app, rewrite_unsaved = app.session.writing)
+	return job, job != nil
+}
+
+session_close_write :: proc(j: ^Session_Job) -> bool {
+	if j == nil do return true
+	defer session_job_free(j)
+	session_write_disk(j)
+	return !j.failed
 }
 
 Session_Tab :: struct {
@@ -97,12 +116,12 @@ Session_Tab :: struct {
 
 Session_Job :: struct {
 	app:    ^App,
+	reply:  ^ui.Task_Reply,
 	folder: string,
 	dock:   string,
 	active: u32,
 	dir:    string,
 	tabs:   collections.Array(Session_Tab),
-	post:   bool,
 	failed: bool, // (the answer) a file of the session could not be written
 }
 
@@ -113,38 +132,43 @@ unsaved_name :: proc(app: ^App, id: u32, allocator: Allocator) -> string {
 }
 
 @(private = "file")
-session_job_make :: proc(app: ^App) -> ^Session_Job {
-	heap        := os.heap_allocator()
-	j, _        := memory.new(Session_Job, heap)
-	folder_c, _ := strings.clone(app.folder, heap)
-	dir, _      := strings.clone(app.session.dir, heap)
-	j^ = {
-		.app, folder = folder_c, active = app.current,
-		.dir, tabs = collections.array_make(Session_Tab, app.docs.count, heap), post = true,
-	}
+session_job_make :: proc(app: ^App, rewrite_unsaved: bool = false) -> ^Session_Job {
+	heap     := os.heap_allocator()
+	j        := memory.new(Session_Job, heap) or { return nil }
+	complete := false
+	defer { if !complete { session_job_free(j) } }
+	j.app, j.active = app, app.current
+	j.folder        = strings.clone(app.folder, heap) or { return nil }
+	j.dir  = strings.clone(app.session.dir, heap) or { return nil }
+	j.tabs = collections.array_make(Session_Tab, app.docs.count, heap)
 	j.dock = ui.dock_format(&app.dock, session_panel_name, app, heap)
+	if j.dock == "" do return nil
 
 	for d in collections.to_slice(&app.docs) {
 		if d.results do continue // (a find's answer, not a text of the person's)
-		path_c, _ := strings.clone(d.path, heap)
-		t         := Session_Tab {id = d.id, path = path_c, encoding = d.encoding, ending = d.ending, stamp = d.stamp}
+		if collections.append(&j.tabs, Session_Tab { id = d.id, encoding = d.encoding, ending = d.ending, stamp = d.stamp }) != .None do return nil
+		t     := &j.tabs.data[j.tabs.count - 1]
+		t.path = strings.clone(d.path, heap) or { return nil }
 		if d.version != nil {
 			t.caret = doc_primary(d).head
 			if doc_edited(d) || d.path == "" {
 				t.unsaved = text.retain(d.version)
 				t.name    = unsaved_name(app, d.id, heap)
-				prev, _  := collections.get(&app.session.kept, d.id)
-				t.write   = prev != d.version
+				if t.name == "" do return nil
+				prev, _ := collections.get(&app.session.kept, d.id)
+				t.write  = rewrite_unsaved || prev != d.version
 			}
 		} else if d.sels.count > 0 {
 			t.caret = d.sels.data[0].head
 		}
 		t.scroll = d.scroll.y
 		// (a tab not read yet keeps the unsaved text it came with: its file, not written again)
-		if d.version == nil && d.restore != "" { t.name, _ = strings.clone(filepath.base_name(d.restore), heap) }
-		_ = collections.append(&j.tabs, t)
+		if d.version == nil && d.restore != "" {
+			t.name = strings.clone(filepath.base_name(d.restore, syntax = .Native), heap) or { return nil }
+		}
 	}
 
+	complete = true
 	return j
 }
 
@@ -153,8 +177,9 @@ session_panel_name :: proc(_: rawptr, panel: u32) -> string {
 	return fmt.temp("d{}", panel)
 }
 
-@(private = "file")
 session_job_free :: proc(j: ^Session_Job) {
+	if j == nil do return
+	if j.reply != nil { ui.task_reply_release(j.reply) }
 	heap := os.heap_allocator()
 
 	for t in collections.to_slice(&j.tabs) {
@@ -175,33 +200,47 @@ session_job_free :: proc(j: ^Session_Job) {
 @(private = "file")
 session_write_run :: proc(data: rawptr) {
 	j := (^Session_Job)(data)
+	session_write_disk(j)
+	reply  := j.reply
+	j.reply = nil
+	_       = ui.task_reply_post(reply, session_written, j, proc(data: rawptr) { session_job_free((^Session_Job)(data)) })
+}
+
+@(private = "file")
+session_write_disk :: proc(j: ^Session_Job) {
 	unsaved_dir := path_join({j.dir, "unsaved"}, context.temp_allocator)
-	if !fsx.make_dirs(unsaved_dir) { j.failed = true }
-	b    := strings.builder_make(0, context.temp_allocator)
-	_, _  = fmt.write(&b, "{}\nfolder\t{}\nactive\t{}\ndock\t{}\n", SESSION_VERSION, j.folder, j.active, j.dock)
+	if !fsx.make_dirs(unsaved_dir) { j.failed = true; return }
+	b := strings.builder_make(0, context.temp_allocator)
+	if _, err := fmt.write(&b, "{}\nfolder\t{}\nactive\t{}\ndock\t{}\n", SESSION_VERSION, j.folder, j.active, j.dock); err != .None {
+		j.failed = true
+		return
+	}
 	kept := collections.map_make(string, bool, j.tabs.count, context.temp_allocator)
 
 	for &t in collections.to_slice(&j.tabs) {
 		if t.unsaved != nil && t.write {
 			bytes    := text.whole_text(t.unsaved, "\n", context.temp_allocator)
-			t.written = fsx.write_atomic(path_join({unsaved_dir, t.name}, context.temp_allocator), bytes, {flush = true, private = true})
-			if !t.written { j.failed = true }
+			t.written = len(bytes) == t.unsaved.bytes &&
+			fsx.write_atomic(path_join({unsaved_dir, t.name}, context.temp_allocator), bytes, {flush = true, private = true})
+			if !t.written { j.failed = true; return }
 		}
-		if t.name != "" { _ = collections.set(&kept, t.name, true) }
-		_, _ = fmt.write(&b, "tab\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
-			t.id, t.path, t.caret.line, t.caret.col, int(t.scroll),
-			t.name, int(t.encoding), int(t.ending), t.stamp)
+		if t.name != "" && collections.set(&kept, t.name, true) != .None { j.failed = true; return }
+		if _, err := fmt.write(&b, "tab\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+			t.id, t.path, t.caret.line, t.caret.col, int(t.scroll), t.name, int(t.encoding), int(t.ending), t.stamp); err != .None {
+			j.failed = true
+			return
+		}
 	}
 
+	// Keep the previous index if any of the texts the new index names failed to reach disk.
 	if !fsx.write_atomic(path_join({ j.dir, "session.txt" }, context.temp_allocator), transmute([]u8) strings.to_string(&b), { flush = true, private = true }) {
 		j.failed = true
-	} else if !j.failed {
+	} else {
 		// (the texts of tabs gone or saved since: only once the list that no longer names them is on the disk)
 		for f in fsx.list_files(unsaved_dir) {
 			if _, ok := collections.get(&kept, f.name); !ok { fsx.delete_file(path_join({ unsaved_dir, f.name }, context.temp_allocator)) }
 		}
 	}
-	if !j.post || !ui.post(&j.app.main.state, session_written, j) { session_job_free(j) }
 }
 
 @(private = "file")
@@ -298,7 +337,8 @@ session_read_run :: proc(data: rawptr) {
 	if ok { session_parse(r, string(bytes)) }
 	r.folder_there = r.folder != "" && open_path_kind(r.folder) == .Directory
 	// (the window opens meanwhile: its posts wait for it)
-	if !ready_wait(&r.app.ready) || !ui.post(&r.app.main.state, session_read_done, r) { session_read_free(r) }
+	if !ready_wait(&r.app.ready) { session_read_free(r); return }
+	ui.task_link_post(r.app.post_link, session_read_done, r, proc(data: rawptr) { session_read_free((^Session_Read)(data)) })
 }
 
 // The session's lines read into "r" (a line it does not know is skipped).
@@ -330,7 +370,7 @@ session_parse :: proc(r: ^Session_Read, s: string) {
 			st, _     := strconv.parse_i64(parts[9])
 			e.stamp    = st
 			// (a name of the folder alone: the list cannot point a read elsewhere)
-			if parts[6] != "" && parts[6] == filepath.base_name(parts[6]) { e.unsaved = path_join({ r.dir, "unsaved", parts[6] }, heap) }
+			if filepath.is_component(parts[6], syntax = .Native) { e.unsaved = path_join({ r.dir, "unsaved", parts[6] }, heap) }
 			if parts[2] == "" && e.unsaved == "" do continue
 			e.path, _ = strings.clone(parts[2], heap)
 			_         = collections.append(&r.tabs, e)

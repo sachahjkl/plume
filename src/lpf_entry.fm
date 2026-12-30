@@ -86,7 +86,7 @@ lpf_entry_publish :: proc(r: ^Lpf_Router, rejected: bool = false) {
 	m, err := memory.new(Lpf_Entry_Post, os.heap_allocator())
 	if err != .None do return
 	m^ = {app = c.app, generation = c.generation, serial = r.entry.serial, id = r.entry.id, .rejected}
-	if !ui.post(&c.app.main.state, lpf_entry_ready, m) { memory.free(m, os.heap_allocator()) }
+	ui.task_link_post(c.app.post_link, lpf_entry_ready, m, proc(data: rawptr) { memory.free((^Lpf_Entry_Post)(data), os.heap_allocator()) })
 }
 
 lpf_entry_document :: proc(root, path: string) -> string {

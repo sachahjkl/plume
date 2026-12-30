@@ -76,6 +76,11 @@ Keep fractional transforms on the direct path so replay never changes the pixel 
 For atlas-sized text, the first draw can use temporary outlines while a worker prepares the glyphs.
 Trame marks those pictures stale on the next frame. Plume records the row again when replay reports it stale.
 
+The gutter draws directly. A Metal frame can show the title, line numbers and caret while every cached row is absent.
+Compare the cached and direct paths after an edit. Also check the Finder and installed screenshots independently.
+Inside the text area, count separate bands of glyph strokes. The two Finder lines and the longer launch document
+must both be visible. A highlight or a caret alone has too few horizontal edges.
+
 - An edit creates new blocks for the lines it touches. Before the old version is released, `view_carry_spans` copies
   the previous version's cached spans onto the new blocks (exact matches for untouched and swapped lines, clamped spans
   for modified lines) and marks them `spans_stale`. The editor draws with carried colours immediately and the worker

@@ -144,9 +144,9 @@ app_instance_name :: proc() -> string {
 	return instance.key(#config(DEBUG, false) ?"plume.dev": "plume", platform.user_dir(.Config, "", context.temp_allocator))
 }
 
-app_running :: proc() -> bool { return instance.running({ name = app_instance_name() }) }
+app_running :: proc(_: rawptr) -> bool { return instance.running({ name = app_instance_name() }) }
 
-app_quit :: proc() -> bool { return instance.quit({ name = app_instance_name() }) }
+app_quit :: proc(_: rawptr) -> bool { return instance.quit({ name = app_instance_name() }) }
 
 // Start listening before opening writable preferences or delivering a frame.
 app_server_start :: proc(app: ^App, owner: ^instance.Owner) -> bool {

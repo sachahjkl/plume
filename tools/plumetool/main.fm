@@ -68,12 +68,14 @@ commands :: proc() -> []toolbox.Command {
 	b    := toolbox.build_commands(build_options())
 	r    := release.commands({ project = p, dist = "build/dist", files = collections.to_slice(&files), check = proc() -> cli.Exit { return toolbox.ended(toolbox.program_check(build_options())) }, update = plume_update.PRODUCT })
 	l    := toolbox.licence_commands(LICENCE_TOOL)
-	list := collections.array_make(toolbox.Command, 16, context.temp_allocator)
+	list := collections.array_make(toolbox.Command, allocator = context.temp_allocator)
 	_ = collections.append_slice(&list, []toolbox.Command {
 			b[0], b[1], b[2],
 			toolbox.Command {name = "shots", usage = "[--out folder] [--size WxH]: the pictures of the README and the site, the program's own frames, headless", run = run_shots},
 			toolbox.Command {name = "startup", usage = "[file] [runs]: the opening's times of the release build (--probe-start), their median", run = run_startup},
 			toolbox.finder_command("Plume", prepare_finder, validate_finder),
+			toolbox.Command {name = "verify-editor-text", usage = "<finder.png> <window.png>: check the document text in both Mac captures",
+				checked = true, positionals = 2, run = verify_editor_text},
 			toolbox.Command {name = "scroll", usage = "[file]: measure 4K scrolling offscreen with the release build", run = run_scroll},
 			toolbox.logo_command(logo()),
 			r[0], r[1], r[2],

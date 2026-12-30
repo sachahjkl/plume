@@ -108,6 +108,7 @@ jobs:
 
           run_tests finder_ 4 "$tests"
           run_tests installed_window_requires_the_visible_launch_document 1 "$tests"
+          run_tests row_pictures_match_direct_text_after_edits 1 "$tests"
           run_tests places_are_read_from_the_command_line 1 "$tests"
           run_tests a_second_start_opens_its_files_here 1 "$tests"
           run_tests mac_menu_ 4 "$tests"
@@ -152,6 +153,7 @@ jobs:
             test -s "$png"
             /usr/bin/sips -g format "$png" | grep -Eq '^[[:space:]]*format: png$'
           done
+          ./build/plumetool verify-editor-text build/macos/finder.png build/macos/window.png
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: plume-darwin-arm64

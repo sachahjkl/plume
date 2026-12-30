@@ -1,0 +1,32 @@
+#module plumetool
+
+fmt :: #import "std:format"
+cdp :: #import "trame:cdp"
+cli :: #import "trame:cli"
+toolbox :: #import "trame:toolbox"
+
+@(private)
+verify_editor_text :: proc(args: []string) -> cli.Exit {
+	// Finder opens two lines. The installed sample shows several paragraphs.
+	FINDER\  _LINES :: 2
+	INSTALLED_LINES :: 8
+	// Exclude the gutter, tabs, minimap and status bar at either display scale.
+	LEFT :: 0.10
+	TOP :: 1.0 / 15
+	RIGHT :: 0.80
+	BOTTOM :: 0.75
+
+	for minimum, index in ([FINDER_LINES, INSTALLED_LINES]) {
+		path        := args[index]
+		picture, ok := cdp.png_read(path)
+		if !ok do return toolbox.done(fmt.temp("cannot decode the editor capture {:q}", path))
+		defer cdp.picture_destroy(&picture)
+		width, height := f64(picture.width), f64(picture.height)
+		lines         := cdp.text_bands(picture, {int(width * LEFT), int(height * TOP)}, {int(width * RIGHT), int(height * BOTTOM)})
+		if lines < minimum {
+			return toolbox.done(fmt.temp("editor capture {:q}: found {} text bands, expected at least {}", path, lines, minimum))
+		}
+	}
+
+	return .Done
+}

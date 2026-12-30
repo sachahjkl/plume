@@ -107,6 +107,7 @@ jobs:
           codesign --verify --strict "$tests"
 
           run_tests finder_ 4 "$tests"
+          run_tests installed_window_requires_the_visible_launch_document 1 "$tests"
           run_tests places_are_read_from_the_command_line 1 "$tests"
           run_tests a_second_start_opens_its_files_here 1 "$tests"
           run_tests mac_menu_ 4 "$tests"
@@ -125,7 +126,7 @@ jobs:
         run: |
           set -euo pipefail
           document="$RUNNER_TEMP/Installed Plume.txt"
-          printf 'Plume on Apple Silicon\n\nThis document opened from a launch argument.\n' > "$document"
+          cp .github/fixtures/plume-installed.txt "$document"
           printf 'path=%s\n' "$document" >> "$GITHUB_OUTPUT"
       - uses: ./ext/trame/.github/actions/package-darwin
         timeout-minutes: 20

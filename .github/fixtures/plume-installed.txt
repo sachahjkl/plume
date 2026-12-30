@@ -1,0 +1,22 @@
+Plume on Apple Silicon
+======================
+
+This document opened from a launch argument.
+
+Open a text file to start writing. Plume draws the text while it works
+on colours and checks for changes. You can keep editing while it reads.
+
+Tabs and panes
+--------------
+Open several files in tabs. Drag a tab to the side to split the editor.
+Drag it outside the window when you want to edit in a separate window.
+
+Find and replace
+----------------
+Search the current document or the files in a folder. Select a match
+to open its file and move the caret to the matching text.
+
+Sessions
+--------
+When you start Plume without a file, it restores your previous tabs.
+You can continue editing unsaved text from the previous session.

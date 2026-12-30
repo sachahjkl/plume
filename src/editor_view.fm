@@ -4,6 +4,7 @@
 // glide, its bar and the find's ticks on it), and the minimap. Only the rows in view are read and drawn: a frame's work
 // is the view's, whatever the file's length (src/md/features/editor.md).
 
+#import "base:target"
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:math"
@@ -15,6 +16,7 @@ utf8 :: #import "std:text/utf8"
 #import "trame:font"
 host :: #import "trame:host"
 lucide :: #import "trame:lucide"
+#import "trame:platform"
 syntax :: #import "trame:syntax"
 tasks :: #import "trame:tasks"
 #import "trame:ui"
@@ -689,6 +691,15 @@ content_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	// (a peek after the last line)
 	if v.peek_rows > 0 && v.peek_at >= n && vrow == v.peek_v && vrow <= last_v { peek_draw(dc, e, clip, origin, origin.y + e.pad + f32(vrow) * e.lh) }
 	e.hint_rows = rows[:count]
+
+	// Editor focus can outlive its frame. Only this draw can qualify for the package test.
+	app := e.app
+	if d.id == app.window_test_document && d.id == app.current && d.state == .Ready &&
+	d.window == nil && !app.settings_open && !app.about_open {
+		visible := draw.rect_intersect(draw.current_clip(dc), b.rect)
+		app.window_test_ready = visible.max.x > visible.min.x && visible.max.y > visible.min.y
+		#if target.OS == .Darwin { platform.window_test_ready(app.main.win, app.window_test_ready) }
+	}
 }
 
 @(private = "file")

@@ -1,0 +1,41 @@
+#module plume
+
+#import "std:testing"
+session :: #import "trame:testkit/session"
+
+@(test)
+installed_window_requires_the_visible_launch_document :: proc(t: ^testing.T) {
+	BODY :: #load("../.github/fixtures/plume-installed.txt", string)
+	path  := write_file(t, "Installed Plume.txt", transmute([]u8) BODY)
+	other := write_file(t, "Other.txt", transmute([]u8) string("Another document.\n"))
+	requests: [2]Open_Request
+	if !test_parse_places(t, { path, other }, requests) do return
+	launch_request, other_request := requests[0], requests[1]
+	s, app := start(t, {launch_request})
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+			return app.window_test_ready
+		}, "the launch document is drawn")
+	launch := current_doc(app)
+	testing.expect_value(t, launch.path, path_clean(path))
+	testing.expect_value(t, whole(launch), BODY)
+
+	launch.state = .Partial
+	session.frames(s, 1)
+	testing.expect(t, !app.window_test_ready, "a partial load cannot qualify")
+	launch.state = .Ready
+
+	app.about_open = true
+	session.wait_box(s, "about_close")
+	testing.expect(t, !app.window_test_ready, "an overlay cannot reuse the previous editor frame")
+	session.key(s, .Escape)
+
+	open_request(app, other_request)
+	session.wait_until(s, app, doc_ready, "the other document is loaded")
+	testing.expect(t, !app.window_test_ready, "the other document cannot stand in for the launch document")
+
+	open_request(app, launch_request)
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+			return app.window_test_ready
+		}, "the launch document is drawn again")
+	testing.expect_value(t, current_doc(app), launch)
+}

@@ -42,6 +42,9 @@
   In each phase, one debug snapshot must show the expected active path, a ready text and no unsaved changes.
   Watching the active document proves that Plume selected it; watching the open queue only proves delivery.
   Trame owns the runner guard, the application and the temporary files.
-- The installed release starts with a temporary text document. Wait for a frame with the command-line document in the editor
-  before capturing the decorated window. Require normal quit and a zero exit status.
+- The installed release starts with a temporary copy of the package test document. Use several lines across the editor
+  because Trame samples the visible window on a fixed grid. A short document can leave too few samples even when the frame matches.
+- Clear readiness at the start of each main-window build. Report readiness from the editor draw only when the original
+  command-line document is selected, fully loaded and visible. A restored tab or an earlier frame cannot qualify.
+  Require the WindowServer match, normal quit and a zero exit status.
   Keep the Finder capture separate: it belongs to the debug bundle and proves warm document delivery.

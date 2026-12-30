@@ -185,6 +185,7 @@ App :: struct {
 	restart_asked: bool, // the quit asked is a restart
 	text_built:    bool, // a frame built the current document's text (its draw follows in the same frame)
 	window_test_document: u32, // The installed-window test must not pass on a restored document.
+	window_test_ready:    bool,
 	open_with:      ui.Open_With, // the applications that open the file, for the menus' "Open with"
 	watch_in_tests: bool, // a headless test can opt in to native folder events
 	writable:       proc(path: string) -> bool, // a test gives whether a file can be written (nil: the system says, io.writable)
@@ -313,7 +314,7 @@ app_open_host :: proc(startup: App_Startup, owner: ^instance.Owner = nil, failur
 		phase(app, .Settings)
 		ui.dock_init(&app.dock)
 		folder := open_batch_files(app, o.paths)
-		#if target.OS == .Darwin { app.window_test_document = app.current }
+		app.window_test_document = app.current
 		if app.docs.count == 0 && app.settings.restore && (!o.headless || o.session_dir != "") { session_read_ask(app) }
 
 		if !o.headless { prefs_page.language_start(&app.prefs, PROGRAM_CATALOGUES) }

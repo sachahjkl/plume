@@ -7,6 +7,71 @@ fmt :: #import "std:format"
 session :: #import "trame:testkit/session"
 #import "trame:ui"
 
+#if #config(TRAME_DARWIN_DESKTOP_TEST, false) {
+	@(test)
+	mac_menu_input_and_commands_share_one_poll :: proc(t: ^testing.T) {
+		s, app := start(t, prefs = {"--pref", "appearance.animations=off"})
+		first  := doc_untitled(app)
+		focus_editor(app)
+		session.activate(s, true)
+		session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+				return app.editor_key != 0 && ui.focus_key_of(&app.main.state) == app.editor_key
+			}, "the first editor has focus")
+
+		// The first text event is the prefix. The second text event ends the poll.
+		AFTER_PREFIX :: 1
+		AFTER_TEXT :: 2
+		minimap := app.settings.editor.minimap
+		session.event(s, {kind = .Text, text = 'a'})
+		session.event(s, {kind = .Text, text = 'b'})
+		if !testing.expect(t, platform.inject_menu_command(s.win, "unknown", AFTER_PREFIX)) do return
+		if !testing.expect(t, platform.inject_menu_command(s.win, menu_token(first.id, ACTIONS[.Duplicate_Line].id), AFTER_PREFIX)) do return
+		if !testing.expect(t, platform.inject_menu_command(s.win, menu_token(first.id, ACTIONS[.Minimap].id), AFTER_TEXT)) do return
+		session.frame(s)
+		testing.expect_value(t, whole(first), "a\nab")
+		testing.expect(t, app.settings.editor.minimap != minimap, "a command at the end of the poll runs")
+
+		// The keystroke changes the active tab before the old token reaches the Host.
+		AFTER_KEY :: 2 // The press and release of Command-N.
+		session.event(s, {kind = .Key_Press, key = .N, mods = {.Ctrl}, super = true})
+		session.event(s, {kind = .Key_Release, key = .N, mods = {.Ctrl}, super = true})
+		if !testing.expect(t, platform.inject_menu_command(s.win, menu_token(first.id, ACTIONS[.Minimap].id), AFTER_KEY)) do return
+		session.frame(s)
+		second := current_doc(app)
+		if !testing.expect(t, second != nil && second != first, "the input opened another tab") do return
+		testing.expect(t, app.settings.editor.minimap != minimap, "the old tab's token did not affect the new tab")
+	}
+
+	@(test)
+	mac_menu_detached_close_retires_its_commands :: proc(t: ^testing.T) {
+		s, app     := start(t, prefs = {"--pref", "appearance.animations=off"})
+		document   := doc_untitled(app)
+		identifier := document.id
+		document_drop(app, {kind = .New_Window, tab = u64(identifier), from = {window = s.win, bar = u64(app.dock.main)}})
+		session.wait_until(s, document, proc(_: ^session.Session, document: ^Doc) -> bool {
+				return document.window != nil && document.window.win != nil
+			}, "the detached document has a Host")
+		child := session.view_window(s, &document.window.views, DOCUMENT_VIEW)
+		if !testing.expect(t, child != nil) do return
+		session.wait_box(child, "document_tab")
+		main := doc_untitled(app)
+		session.activate(s, false)
+		session.activate(child, true)
+
+		BEFORE_INPUT :: 0 // The two menu selections arrive with no input between them.
+		wrap := app.settings.editor.wrap
+		if !testing.expect(t, platform.inject_menu_command(child.win, menu_token(identifier, ACTIONS[.Close_Tab].id), BEFORE_INPUT)) do return
+		if !testing.expect(t, platform.inject_menu_command(child.win, menu_token(identifier, ACTIONS[.Wrap].id), BEFORE_INPUT)) do return
+		session.frame(s)
+		testing.expect(t, doc_by_id(app, identifier) == nil, "the close removed the detached document")
+		testing.expect(t, current_doc(app) == main && !app.quit, "the close kept the main window and its tab")
+		testing.expect_value(t, app.settings.editor.wrap, wrap)
+		session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+				return app.document_windows.count == 0
+			}, "the next application step frees the detached Host")
+	}
+}
+
 @(test)
 mac_menu_model_uses_document_state_and_active_bindings :: proc(t: ^testing.T) {
 	s, app := start(t)

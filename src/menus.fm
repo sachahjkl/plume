@@ -12,7 +12,7 @@ syntax :: #import "trame:syntax"
 #import "trame:ui"
 text :: #import "text"
 
-#if target.OS != .Darwin { Darwin_Menu :: struct {} }
+#if target.OS != .Darwin { Native_Menu :: struct {} }
 
 TEXT\      _MENU :: "plume_text_menu"
 OPEN_WITH\ _MENU :: "plume_open_with_menu"

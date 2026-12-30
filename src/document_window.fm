@@ -20,7 +20,7 @@ Document_Window :: struct {
 	doc:         ^Doc,
 	views:       ui.Views,
 	win:         ^platform.Window,
-	native_menu: Darwin_Menu,
+	native_menu: Native_Menu,
 	confirms:    Window_Confirms,
 	home:        ui.Dock_Target,
 	at:         Maybe([2]int),
@@ -305,7 +305,7 @@ document_windows_step :: proc(app: ^App) {
 			continue
 		}
 		#if target.OS == .Darwin {
-			darwin_menu_publish(app, &w.native_menu, st.window, st, d, detached = true)
+			menu_publish(app, &w.native_menu, st.window, st, d, detached = true)
 		}
 		if w.win != nil do continue
 		if st.window == nil do continue
@@ -313,6 +313,10 @@ document_windows_step :: proc(app: ^App) {
 		app_drop_target(w.win)
 		#if target.OS == .Darwin {
 			ui.keymap_use(st, &app.keymap)
+
+			for h := app.shared.hosts; h != nil; h = h.next {
+				if &h.state == st { h.menu_command = menu_command; break }
+			}
 		}
 		ui.set_logo(st, {ICON_PNGS[0].png, ICON_PNGS[1].png, ICON_PNGS[2].png})
 		if at, ok := w.at.?; ok { platform.move_window(w.win, at.x, at.y) }
@@ -334,31 +338,40 @@ document_windows_step :: proc(app: ^App) {
 	ui.tab_out_run(&app.tab_out)
 }
 
+// Both a build and a menu command must leave the main window's editor state in place.
+Document_Editor_State :: struct {
+	document: u32,
+	key:      ui.Key,
+	editor:   u32,
+	focus, follow: bool,
+}
+
+document_window_enter :: proc(w: ^Document_Window, shown: bool) -> Document_Editor_State {
+	app, d   := w.app, w.doc
+	previous := Document_Editor_State {app.current, app.editor_key, app.editor_doc, app.focus_editor, app.follow_caret}
+	app.current, app.editor_key, app.editor_doc = d.id, w.editor_key, d.id
+	app.focus_editor, app.follow_caret = w.focus && shown, w.follow
+	return previous
+}
+
+document_window_leave :: proc(w: ^Document_Window, previous: Document_Editor_State, shown: bool) {
+	app := w.app
+	w.editor_key, w.follow = app.editor_key, app.follow_caret
+	if shown { w.focus = app.focus_editor }
+	app.current, app.editor_key, app.editor_doc = previous.document, previous.key, previous.editor
+	app.focus_editor, app.follow_caret = previous.focus, previous.follow
+}
+
 @(active, nonblocking)
 document_window_build :: proc(v: ^ui.View, w: ^Document_Window) {
 	app, d := w.app, w.doc
-	if v.presentation != .External || (app.docs_gone.count > 0 && doc_by_id(app, d.id) == nil) {
-		#if target.OS == .Darwin {
-			if w.win != nil { darwin_menu_input(app, &w.native_menu, ui.current_state(), detached = true, usable = false) }
-		}
-		return
-	}
+	if v.presentation != .External || (app.docs_gone.count > 0 && doc_by_id(app, d.id) == nil) do return
 	title := document_label(d)
 	ui.view_title(v, title)
 	if w.win == nil do return
-	em := ui.font_size()
-
-	// Commands read the current document. Scope it and the keyboard state to this build, even during hidden layouts.
-	current, key, editor := app.current, app.editor_key, app.editor_doc
-	focus, follow        := app.focus_editor, app.follow_caret
-	app.current, app.editor_key, app.editor_doc = d.id, w.editor_key, d.id
-	app.focus_editor, app.follow_caret = w.focus && v.shown, w.follow
-	defer {
-		w.editor_key, w.follow = app.editor_key, app.follow_caret
-		if v.shown { w.focus = app.focus_editor }
-		app.current, app.editor_key, app.editor_doc = current, key, editor
-		app.focus_editor, app.follow_caret = focus, follow
-	}
+	em       := ui.font_size()
+	previous := document_window_enter(w, v.shown)
+	defer document_window_leave(w, previous, v.shown)
 	if ui.view_header_tools(v) {
 		document_bar(app, ui.parent_box().parent)
 		#if target.OS == .Darwin {
@@ -383,13 +396,7 @@ document_window_build :: proc(v: ^ui.View, w: ^Document_Window) {
 		confirms_follow(app, &w.confirms)
 	}
 	doc_build(app, d, em)
-	#if target.OS == .Darwin {
-		if !app.headless {
-			live := app.docs_gone.count == 0 || doc_by_id(app, d.id) == d
-			darwin_menu_input(app, &w.native_menu, ui.current_state(), detached = true, usable = v.shown && live)
-		}
-		menus_build(app, em)
-	}
+	#if target.OS == .Darwin { menus_build(app, em) }
 	ui.tab_out_card(&app.tab_out, w.win)
 }
 

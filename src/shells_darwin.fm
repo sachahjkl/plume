@@ -9,7 +9,7 @@ time :: #import "std:temporal"
 #import "trame:pty"
 #import "trame:terminal"
 
-DARWIN_DEFAULT_SHELL :: "/bin/zsh"
+DEFAULT_LOGIN_SHELL :: "/bin/zsh"
 
 // Finder does not need to start a shell to supply an environment to the editor.
 shells_prepare_darwin :: proc(shells: ^Shells) {
@@ -19,7 +19,7 @@ shells_prepare_darwin :: proc(shells: ^Shells) {
 
 @(private)
 darwin_shell_path :: proc(path: string) -> string {
-	return path if filepath.is_absolute(path, syntax = .Native) else DARWIN_DEFAULT_SHELL
+	return path if filepath.is_absolute(path, syntax = .Native) else DEFAULT_LOGIN_SHELL
 }
 
 // AppKit sends menu shortcuts as Command events too. Keep those distinct from shell Control keys.

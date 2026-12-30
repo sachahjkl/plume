@@ -126,8 +126,8 @@ time :: #import "std:temporal"
 	@(test)
 	plume_darwin_terminal_uses_an_absolute_shell_path :: proc(t: ^testing.T) {
 		testing.expect_value(t, darwin_shell_path("/opt/homebrew/bin/fish"), "/opt/homebrew/bin/fish")
-		testing.expect_value(t, darwin_shell_path(""), DARWIN_DEFAULT_SHELL)
-		testing.expect_value(t, darwin_shell_path("bin/untrusted-shell"), DARWIN_DEFAULT_SHELL)
+		testing.expect_value(t, darwin_shell_path(""), DEFAULT_LOGIN_SHELL)
+		testing.expect_value(t, darwin_shell_path("bin/untrusted-shell"), DEFAULT_LOGIN_SHELL)
 	}
 
 	@(test)

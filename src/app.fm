@@ -116,7 +116,7 @@ App :: struct {
 	about_open:     bool,
 
 	// the window's tools
-	native_menu:   Darwin_Menu,
+	native_menu:   Native_Menu,
 	keymap:        ui.Keymap,
 	views:         ui.Views,
 	palette:       ui.Command_Palette,
@@ -382,7 +382,8 @@ app_open_host :: proc(startup: App_Startup, owner: ^instance.Owner = nil, failur
 		h.params = app_params
 		h.input  = app_input
 		#if target.OS == .Darwin {
-			h.open_batch = app_open_batch
+			h.open_batch   = app_open_batch
+			h.menu_command = menu_command
 			if o.headless { app_title_follow(app) }
 		}
 		h.close_asked = proc(h: ^host.Host) { quit_asked((^App)(h.user)) }
@@ -407,7 +408,7 @@ app_open_host :: proc(startup: App_Startup, owner: ^instance.Owner = nil, failur
 		debug_panel_register(app)
 		if folder != "" { folder_set(app, folder, explicit = true) }
 		#if target.OS == .Darwin {
-			if !o.headless { darwin_menu_publish(app, &app.native_menu, h.win, &h.state, current_doc(app), detached = false) }
+			if !o.headless { menu_publish(app, &app.native_menu, h.win, &h.state, current_doc(app), detached = false) }
 		}
 		// the answers of the workers may come now: the window is there
 		ready_signal(&app.ready, true)
@@ -463,7 +464,7 @@ app_step :: proc(app: ^App) {
 		if app.reading_reveal.prepare && !platform.is_closed(app.main.win) { reading_prepare(app) }
 		document_windows_step(app)
 		#if target.OS == .Darwin {
-			if !app.headless { darwin_menu_publish(app, &app.native_menu, app.main.win, &app.main.state, current_doc(app), detached = false) }
+			if !app.headless { menu_publish(app, &app.native_menu, app.main.win, &app.main.state, current_doc(app), detached = false) }
 		}
 		if app.lpf.show_timeline { lpf_timing_finish(app) }
 	}

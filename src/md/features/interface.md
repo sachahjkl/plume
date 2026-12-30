@@ -29,8 +29,11 @@ Trame menu until its native menu model is accepted. Offscreen windows keep Trame
 
 The window menu is a view of the existing command table. AppKit owns the standard editing and
 window commands. Each document window supplies the commands it can use, even while inactive.
-A selection from a native menu belongs to the window and active tab that published it. Drop
-the selection if that context changed or a dialog now blocks the action.
+Trame dispatches each command between complete builds of its window, in order with input.
+The token carries the document that published it, since another poll can queue a selection
+before the window updates its menu. Recheck that document, the window and any blocking dialog.
+If a command removes a detached document, retire that window's queued commands at once.
+Free the document and its Host on the next application step, after delivery returns.
 
 ## Search and review
 

@@ -1,5 +1,10 @@
 #module plume
 
+fmt :: #import "std:format"
+#import "std:collections"
+#import "std:strings"
+#import "std:text/strconv"
+#import "trame:host"
 #import "trame:platform"
 #import "trame:ui"
 
@@ -7,7 +12,7 @@
 Darwin_Menu_Entry :: struct {
 	group:    platform.Menu_Group,
 	action:   Action,
-	detached: bool, // The action can also run in a detached document's build.
+	detached: bool, // The action can also run in a detached document's window.
 }
 
 // AppKit supplies About, Quit, the standard editing commands and the native window controls.
@@ -89,7 +94,7 @@ DARWIN_MENU := Darwin_Menu_Entry.[
 	{.Help, .Report, true},
 ]
 
-Darwin_Menu :: struct {
+Native_Menu :: struct {
 	installed: bool,
 	document:  u32,
 	items:     [len(DARWIN_MENU)]platform.Menu_Command,
@@ -125,23 +130,25 @@ darwin_menu_blocked :: proc(app: ^App, state: ^ui.State) -> bool {
 	return ui.views_hold_keys(ui.views()) || ui.dialog_open()
 }
 
-darwin_menu_publish :: proc(app: ^App, menu: ^Darwin_Menu, window: ^platform.Window, state: ^ui.State, document: ^Doc, detached: bool) {
+menu_publish :: proc(app: ^App, menu: ^Native_Menu, window: ^platform.Window, state: ^ui.State, document: ^Doc, detached: bool) {
 	if window == nil || platform.is_offscreen(window) || platform.is_closed(window) do return
 	identifier := document != nil ?document.id: 0
-	if identifier != menu.document {
-		// Another window's poll can deliver AppKit commands before this window takes its turn.
-		for platform.take_menu_command(window, context.temp_allocator) != "" {}
-	}
-	// Command ids, menu keys and catalogue labels have program lifetime.
 	items: [len(DARWIN_MENU)]platform.Menu_Command
 	count := darwin_menu_model(app, document, detached, darwin_menu_blocked(app, state), &items)
-	if !menu.installed || items != menu.items {
-		menu.installed = platform.set_menu_commands(window, items[:count])
+	if !menu.installed || identifier != menu.document || items != menu.items {
+		// Keep the published target with the command even if another poll replaces the model.
+		published := items
+
+		for &item in published[:count] { item.command = menu_token(identifier, item.command) }
+
+		menu.installed = platform.set_menu_commands(window, published[:count])
 		if !menu.installed do return
-		menu.items = items
+		menu.items, menu.document = items, identifier
 	}
-	menu.document = identifier
 }
+
+@(private)
+menu_token :: proc(document: u32, action: string) -> string { return fmt.temp("{}/{}", document, action) }
 
 @(private)
 darwin_menu_choose :: proc(app: ^App, id: string, document: u32, detached, blocked: bool) -> bool {
@@ -157,15 +164,39 @@ darwin_menu_choose :: proc(app: ^App, id: string, document: u32, detached, block
 	return false
 }
 
-// Builds follow the host's poll. The build scopes all document actions to this editor.
-darwin_menu_input :: proc(app: ^App, menu: ^Darwin_Menu, state: ^ui.State, detached: bool, usable: bool = true) {
-	window := state.window
-	if platform.is_offscreen(window) do return
-
-	for {
-		id := platform.take_menu_command(window, context.temp_allocator)
-		if id == "" do break
-		blocked := !usable || !menu.installed || !window.focused || darwin_menu_blocked(app, state)
-		_        = darwin_menu_choose(app, id, menu.document, detached, blocked)
+@(private)
+menu_command :: proc(h: ^host.Host, token: string) -> bool {
+	app := (^App)(h.user)
+	if app.quit || platform.is_closed(h.win) do return false
+	document, action, found := strings.cut_byte(token, '/')
+	identifier, valid       := strconv.parse_u64(document)
+	blocked := !h.win.focused || darwin_menu_blocked(app, &h.state)
+	if h == &app.main {
+		if found && valid && identifier == u64(app.current) {
+			_ = darwin_menu_choose(app, action, app.current, detached = false, blocked = blocked)
+		}
+		return !app.quit && !platform.is_closed(h.win)
 	}
+
+	for w in collections.to_slice(&app.document_windows) {
+		if w.win != h.win do continue
+		if !document_menu_live(w) do return false
+		if found && valid && identifier == u64(w.doc.id) && !blocked {
+			previous := document_window_enter(w, shown = true)
+			_         = darwin_menu_choose(app, action, w.doc.id, detached = true, blocked = false)
+			document_window_leave(w, previous, shown = true)
+		}
+		// doc_remove retires the document now. The next app step destroys its Host.
+		return !app.quit && !platform.is_closed(h.win) && document_menu_live(w)
+	}
+
+	return false
+}
+
+@(private = "file")
+document_menu_live :: proc(w: ^Document_Window) -> bool {
+	app, document := w.app, w.doc
+	if app.current == document.id || doc_by_id(app, document.id) != document do return false
+	info, open := ui.view_info(&w.views, DOCUMENT_VIEW)
+	return open && info.presentation == .External
 }

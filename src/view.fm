@@ -59,12 +59,9 @@ view_build :: proc(h: ^host.Host, _: host.Vec2) {
 		ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
 		page := ui.build_box({.Draw_Background}, "###page")
 		if ui.parent(page) { build_page(app, em) }
-		#if target.OS == .Darwin { darwin_menu_input(app, &app.native_menu, &h.state, detached = false) }
 		menus_build(app, em)
 		install_follow(app)
 		about_build(app)
-	} else {
-		#if target.OS == .Darwin { darwin_menu_input(app, &app.native_menu, &h.state, detached = false, usable = false) }
 	}
 	ui.tab_out_card(&app.tab_out, h.win)
 	if app.lpf.complete_after_build != 0 {

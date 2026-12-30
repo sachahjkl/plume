@@ -111,7 +111,7 @@ jobs:
           run_tests row_pictures_match_direct_text_after_edits 1 "$tests"
           run_tests places_are_read_from_the_command_line 1 "$tests"
           run_tests a_second_start_opens_its_files_here 1 "$tests"
-          run_tests mac_menu_ 4 "$tests"
+          run_tests mac_menu_ 6 "$tests"
           run_tests lpf_action_files_ 6 "$tests"
           run_tests window_lifetime_ 7 "$tests"
           run_tests document_watch_ 5 "$tests"

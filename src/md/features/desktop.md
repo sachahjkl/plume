@@ -47,4 +47,5 @@
 - Clear readiness at the start of each main-window build. Report readiness from the editor draw only when the original
   command-line document is selected, fully loaded and visible. A restored tab or an earlier frame cannot qualify.
   Require the WindowServer match, normal quit and a zero exit status.
+  Metal draws the editor text directly. Inspect the glyph strokes in both captures because a blank editor can still show its frame.
   Keep the Finder capture separate: it belongs to the debug bundle and proves warm document delivery.

@@ -602,7 +602,7 @@ a_file_changed_on_the_disk_is_read_again_or_asked :: proc(t: ^testing.T) {
 	disk_changed(app, path, d.stamp + 1)
 	testing.expect(t, d.disk_changed, "with edits, the person chooses")
 	session.wait_text(s, "Keep my edits")
-	session.click_text(s, "Read it again")
+	session.click_text(s, "Discard and reload")
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool { return doc_ready(s, app) && text.line(current_doc(app).version, 0) == "third" }, "the third text, read")
 }
 

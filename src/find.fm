@@ -351,7 +351,7 @@ replace_done :: proc(data: rawptr, _: u64) {
 	defer replace_job_free(j)
 	d := doc_by_id(j.app, j.id)
 	if d == nil || j.result == nil do return
-	if d.revision != j.revision { say(j.app, tr("The text changed meanwhile: nothing was replaced")); return }
+	if d.revision != j.revision { say(j.app, tr("Text changed. Nothing was replaced.")); return }
 	n := j.ranges.count
 	doc_take_version(d, j.result)
 	after_command(j.app, d)
@@ -406,7 +406,7 @@ find_navigation :: proc(app: ^App, d: ^Doc, em, button: f32, compact: bool) {
 	switch {
 	case ui.line_edit_string(&f.needle) == "": value = ""
 	case r.busy: value = tr("Finding…")
-	case f.error: value, tone = tr("Not a pattern"), "bad"
+	case f.error: value, tone = tr("Invalid pattern"), "bad"
 	case !ready: value = tr("No results")
 	case: value, tone = fmt.temp(tr("{} / {}{}"), r.current + 1, r.ranges.count, r.full ?"+": ""), "info"
 	}

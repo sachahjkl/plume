@@ -371,7 +371,7 @@ save_doc :: proc(app: ^App, d: ^Doc, as: bool) {
 			prompt := document_confirms(app, d)
 			if prompt.overwrite != 0 do return
 			prompt.overwrite = d.id
-			ui.confirm_open("overwrite", {title = i18n.tr("The file changed on the disk"), note = i18n.tr("Another program wrote it since it was opened. Saving writes over its changes."), act = i18n.tr("Write over it")})
+			ui.confirm_open("overwrite", {title = i18n.tr("Overwrite changes on disk?"), act = i18n.tr("Overwrite")})
 			return
 		}
 		save_ask(app, d, d.path)
@@ -398,7 +398,7 @@ reload_doc :: proc(app: ^App, d: ^Doc) {
 		prompt := document_confirms(app, d)
 		if prompt.reload != 0 do return
 		prompt.reload = d.id
-		ui.confirm_open("reload", {title = i18n.tr("Read the file again?"), note = i18n.tr("The edits made since the last save are lost."), act = i18n.tr("Read it again")})
+		ui.confirm_open("reload", {title = i18n.tr("Reload without saving?"), act = i18n.tr("Discard and reload")})
 		return
 	}
 	load_ask(app, d)
@@ -411,7 +411,7 @@ close_tab :: proc(app: ^App, d: ^Doc) {
 		prompt := document_confirms(app, d)
 		if prompt.close != 0 do return
 		prompt.close = d.id
-		ui.confirm_open("close", {title = i18n.tr("Save the changes?"), note = i18n.tr("The tab holds edits that are not saved. Leave them and they are lost."), act = i18n.tr("Leave them")})
+		ui.confirm_open("close", {title = i18n.tr("Close without saving?"), act = i18n.tr("Discard and close")})
 		return
 	}
 	doc_remove(app, d)
@@ -426,7 +426,7 @@ quit_asked :: proc(app: ^App, restart: bool = false) {
 	for d in collections.to_slice(&app.docs) { if doc_edited(d) { edited = true } }
 
 	if edited && !app.settings.restore {
-		ui.confirm_open("quit", {title = i18n.tr("Quit with unsaved changes?"), note = i18n.tr("Some tabs hold edits that are not saved. Leave them and they are lost."), act = i18n.tr("Leave them")})
+		ui.confirm_open("quit", {title = i18n.tr("Quit without saving?"), act = i18n.tr("Discard and quit")})
 		return
 	}
 	quit_now(app)

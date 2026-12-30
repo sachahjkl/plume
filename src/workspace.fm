@@ -90,9 +90,6 @@ welcome_ink :: proc(em: f32) {
 welcome_actions :: proc(app: ^App, em, width: f32) {
 	ui.next({width = ui.px(width), height = ui.children_sum()})
 	if ui.column(id = "###welcome_actions") {
-		ui.next({height = ui.px(em * 1.65), text_pad = 0})
-		ui.label(fmt.temp("{}###welcome_heading", tr("Start editing")))
-		ui.space(ui.LINE_GAP)
 		if ui.list_card("###welcome_action_list") {
 			for a in ([3]Action { .New, .Open, .Open_Folder }) {
 				c := ACTIONS[a]

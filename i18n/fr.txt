@@ -358,41 +358,32 @@ fr Ouvrir un fichier
 en Open a folder
 fr Ouvrir un dossier
 
-en The file changed on the disk
-fr Le fichier a changé sur le disque
+en Overwrite changes on disk?
+fr Écraser les modifications sur le disque ?
 
-en Another program wrote it since it was opened. Saving writes over its changes.
-fr Un autre programme l'a écrit depuis son ouverture. Enregistrer écrase ses modifications.
-
-en Write over it
-fr L'écraser
+en Overwrite
+fr Écraser
 
 en Save as
 fr Enregistrer sous
 
-en Read the file again?
-fr Relire le fichier ?
+en Reload without saving?
+fr Recharger sans enregistrer ?
 
-en The edits made since the last save are lost.
-fr Les modifications faites depuis le dernier enregistrement sont perdues.
+en Discard and reload
+fr Abandonner et recharger
 
-en Read it again
-fr Le relire
+en Close without saving?
+fr Fermer sans enregistrer ?
 
-en Save the changes?
-fr Enregistrer les modifications ?
+en Discard and close
+fr Abandonner et fermer
 
-en The tab holds edits that are not saved. Leave them and they are lost.
-fr L'onglet contient des modifications non enregistrées. Abandonnées, elles sont perdues.
+en Quit without saving?
+fr Quitter sans enregistrer ?
 
-en Leave them
-fr Abandonner
-
-en Quit with unsaved changes?
-fr Quitter avec des modifications non enregistrées ?
-
-en Some tabs hold edits that are not saved. Leave them and they are lost.
-fr Des onglets contiennent des modifications non enregistrées. Abandonnées, elles sont perdues.
+en Discard and quit
+fr Abandonner et quitter
 
 en The preferences cannot be written
 fr Les préférences ne peuvent pas être écrites
@@ -421,17 +412,20 @@ fr Forcer l’arrêt du fournisseur (SIGKILL)
 en … {} more lines
 fr … {} lignes de plus
 
-en {} changed on the disk and is read again
-fr {} a changé sur le disque et est relu
+en Reloading {} after a change on disk
+fr Rechargement de {} après une modification sur le disque
 
-en The file changed on the disk while this tab holds edits.
-fr Le fichier a changé sur le disque alors que cet onglet contient des modifications.
+en File changed on disk.
+fr Le fichier a changé sur le disque.
 
 en Keep my edits
 fr Garder mes modifications
 
-en The text changed meanwhile: nothing was replaced
-fr Le texte a changé entre-temps : rien n'a été remplacé
+en Saving overwrites the changes on disk.
+fr L’enregistrement écrase les modifications sur le disque.
+
+en Text changed. Nothing was replaced.
+fr Le texte a changé. Aucun remplacement n’a été effectué.
 
 en {} replaced
 fr {} remplacés
@@ -451,7 +445,7 @@ fr Dans la sélection
 en Finding…
 fr Recherche en cours…
 
-en Not a pattern
+en Invalid pattern
 fr Motif invalide
 
 en No results
@@ -1138,6 +1132,9 @@ fr Rechercher « {} » dans {} fichiers
 en {} matches in {} files
 fr {} correspondances dans {} fichiers
 
+en Find in files
+fr Recherche dans les fichiers
+
 en Show search results
 fr Afficher les résultats
 
@@ -1168,14 +1165,14 @@ fr Choisissez le programme associé à chaque extension. Plume détecte automati
 en Restore the last session
 fr Rétablir la dernière session
 
-en With no file given, Plume opens the tabs of the last session again, their unsaved text kept, the shown tab first.
-fr Sans fichier donné, Plume rouvre les onglets de la dernière session, leur texte non enregistré conservé, l'onglet affiché d'abord.
+en If no file is specified, reopen the last tabs and keep unsaved edits. The active tab opens first.
+fr Si aucun fichier n’est indiqué, rouvrir les derniers onglets et conserver les modifications non enregistrées. L’onglet actif s’ouvre en premier.
 
 en Text size
 fr Taille du texte
 
-en The size of the text in the editor. Ctrl+wheel and Ctrl+= zoom one window's editors on top of it.
-fr La taille du texte dans l'éditeur. Ctrl+molette et Ctrl+= zooment en plus les éditeurs d'une fenêtre.
+en Use Ctrl+wheel or Ctrl+= to zoom the editors in one window.
+fr Utilisez Ctrl+molette ou Ctrl+= pour zoomer dans les éditeurs d’une seule fenêtre.
 
 en Line height
 fr Hauteur de ligne
@@ -1195,14 +1192,11 @@ fr Tab met des espaces. Désactivé : un caractère de tabulation. Un fichier ou
 en Follow the file's indentation
 fr Suivre l'indentation du fichier
 
-en A file indented with tabs, or with a number of spaces, is indented that way.
-fr Un fichier indenté avec des tabulations, ou avec un nombre d'espaces, est indenté ainsi.
-
 en Show whitespace
 fr Montrer les blancs
 
-en Spaces as dots and tabs as arrows: never, in the selection, at the end of lines, or everywhere.
-fr Les espaces en points et les tabulations en flèches : jamais, dans la sélection, en fin de ligne, ou partout.
+en Show spaces as dots and tabs as arrows.
+fr Les espaces apparaissent sous forme de points, et les tabulations sous forme de flèches.
 
 en Indent guides
 fr Guides d'indentation
@@ -1234,11 +1228,8 @@ fr Numéros de ligne
 en Absolute, relative to the caret's line, or none.
 fr Absolus, relatifs à la ligne du curseur, ou aucun.
 
-en Light the caret's line
-fr Éclairer la ligne du curseur
-
-en The line the caret is on has a background of its own.
-fr La ligne du curseur a un fond à elle.
+en Highlight the current line
+fr Surligner la ligne active
 
 en Match brackets
 fr Apparier les crochets
@@ -1261,9 +1252,6 @@ fr Dans un dépôt git, les lignes ajoutées, modifiées et supprimées depuis l
 en Caret
 fr Curseur
 
-en A line, a block or an underline.
-fr Un trait, un bloc ou un soulignement.
-
 en Blinking caret
 fr Curseur clignotant
 
@@ -1285,8 +1273,8 @@ fr Dans les résultats d'une recherche dans les fichiers du dossier, les lignes 
 en Save by itself
 fr Enregistrer tout seul
 
-en Off; when the window loses the keyboard; or a moment after the last edit. Only files that have a name are saved.
-fr Désactivé ; quand la fenêtre perd le clavier ; ou un instant après la dernière modification. Seuls les fichiers qui ont un nom sont enregistrés.
+en Save named files when the window loses focus or after a delay from the last edit.
+fr Enregistre les fichiers nommés quand la fenêtre perd le focus ou après un délai depuis la dernière modification.
 
 en Save delay
 fr Délai d'enregistrement
@@ -1332,9 +1320,6 @@ fr Affichage du texte
 
 en Languages
 fr Langages
-
-en Find in files
-fr Recherche dans les fichiers
 
 en Session
 fr Session
@@ -1462,17 +1447,14 @@ fr {} (lecture seule)
 en {} cannot be opened
 fr {} ne peut pas être ouvert
 
-en The file cannot be read.
-fr Le fichier ne peut pas être lu.
+en This file contains binary data.
+fr Ce fichier contient des données binaires.
 
-en It is not text: it holds bytes no text has.
-fr Ce n'est pas du texte : il contient des octets qu'aucun texte n'a.
+en Invalid UTF-16. Plume cannot save this file without changing its bytes.
+fr UTF-16 invalide. Plume ne peut pas enregistrer ce fichier sans en modifier les octets.
 
-en Its bytes are not whole UTF-16: written back, they would change.
-fr Ses octets ne sont pas de l'UTF-16 complet : réécrits, ils changeraient.
-
-en It is not a file: a folder, a pipe or a device.
-fr Ce n'est pas un fichier : un dossier, un tube ou un périphérique.
+en Choose a regular file.
+fr Choisissez un fichier ordinaire.
 
 en Reading {}…
 fr Lecture de {}…
@@ -1521,6 +1503,3 @@ fr Tabulations : {}
 
 en Drop a folder or files here.
 fr Déposez un dossier ou des fichiers ici.
-
-en Start editing
-fr Commencer à écrire

@@ -320,7 +320,7 @@ doc_disk_changed :: proc(app: ^App, doc: ^Doc, stamp: i64) {
 		doc.disk_stamp   = stamp
 	} else {
 		load_ask(app, doc)
-		say(app, tr("{} changed on the disk and is read again"), filepath.base_name(doc.path, syntax = .Native))
+		say(app, tr("Reloading {} after a change on disk"), filepath.base_name(doc.path, syntax = .Native))
 	}
 	host.host_settle(&app.main)
 }
@@ -332,10 +332,10 @@ disk_bar_build :: proc(app: ^App, d: ^Doc) {
 	if ui.row(.Center, id = "###disk_bar") {
 		ui.space(ui.SPACE_2)
 		ui.next({width = ui.fill()})
-		if ui.tags("warn") { ui.label(tr("The file changed on the disk while this tab holds edits.")) }
-		if ui.button("disk_read", tr("Read it again")).clicked { d.disk_changed = false; load_ask(app, d) }
+		if ui.tags("warn") { ui.label(tr("File changed on disk.")) }
+		if ui.button("disk_read", tr("Discard and reload")).clicked { d.disk_changed = false; load_ask(app, d) }
 		// The accepted stamp is the next save's baseline.
-		if ui.button("disk_keep", tr("Keep my edits")).clicked {
+		if ui.button("disk_keep", tr("Keep my edits"), o = { tip = tr("Saving overwrites the changes on disk.") }).clicked {
 			doc_watch_pause(d)
 			d.disk_changed = false
 			d.stamp        = d.disk_stamp

@@ -389,7 +389,7 @@ search_batch_done :: proc(data: rawptr, _: u64) {
 		files := s.files + b.files
 		_      = strings.builder_write_byte(&b.body, '\n')
 		switch {
-		case b.error: _, _ = strings.builder_write_string(&b.body, i18n.tr("Not a pattern"))
+		case b.error: _, _ = strings.builder_write_string(&b.body, i18n.tr("Invalid pattern"))
 		case total == 0: _, _ = strings.builder_write_string(&b.body, i18n.tr("No results"))
 		case: _, _ = fmt.write(&b.body, i18n.tr("{} matches in {} files"), total, files)
 		}
@@ -500,7 +500,7 @@ search_bar_build :: proc(app: ^App, em: f32) {
 				res: ui.Edit_Result
 				if ui.tags("bare") {
 					res = ui.line_edit("###search_needle", &s.needle, {
-							placeholder = tr("Find in the folder's files"), placeholder_focused = true,
+							placeholder = tr("Find in files"), placeholder_focused = true,
 						})
 				}
 				if s.focus { ui.set_focus(res.box.key); s.focus = false }
@@ -563,7 +563,7 @@ search_status :: proc(app: ^App, em: f32, compact: bool) {
 	case s.busy: words = fmt.temp(tr("{} found so far…"), s.matches)
 	case s.edited || s.serial == 0: words = filepath.base_name(app.folder, syntax = .Native)
 	case s.stopped: words = fmt.temp(tr("Stopped · {} found"), s.matches)
-	case s.error: words, tone = tr("Not a pattern"), "bad"
+	case s.error: words, tone = tr("Invalid pattern"), "bad"
 	case ui.line_edit_string(&s.needle) == "": words = filepath.base_name(app.folder, syntax = .Native)
 	case s.matches == 0: words = tr("No results")
 	case: words = fmt.temp(tr("{} matches in {} files"), s.matches, s.files)

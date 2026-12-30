@@ -264,10 +264,10 @@ doc_build :: proc(app: ^App, d: ^Doc, em: f32) {
 failure_text :: proc(f: Failure) -> string {
 	switch f {
 	case .None: return ""
-	case .Unreadable: return tr("The file cannot be read.")
-	case .Binary: return tr("It is not text: it holds bytes no text has.")
-	case .Not_Exact: return tr("Its bytes are not whole UTF-16: written back, they would change.")
-	case .Not_File: return tr("It is not a file: a folder, a pipe or a device.")
+	case .Unreadable: return ""
+	case .Binary: return tr("This file contains binary data.")
+	case .Not_Exact: return tr("Invalid UTF-16. Plume cannot save this file without changing its bytes.")
+	case .Not_File: return tr("Choose a regular file.")
 	}
 	return ""
 }

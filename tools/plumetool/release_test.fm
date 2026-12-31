@@ -1,0 +1,21 @@
+#module plumetool
+
+#import "base:target"
+#import "std:testing"
+
+@(test)
+release_files_include_agility_licence_only_on_windows :: proc(t: ^testing.T) {
+	count := 0
+
+	for entry in release_options(project()).files {
+		if entry[1] != "LICENSE-Agility-SDK.txt" do continue
+		count += 1
+		testing.expect_value(t, entry[0], "build/D3D12/LICENSE-Agility-SDK.txt")
+	}
+
+	#if target.OS == .Windows {
+		testing.expect_value(t, count, 1)
+	} else {
+		testing.expect_value(t, count, 0)
+	}
+}

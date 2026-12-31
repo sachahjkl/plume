@@ -2,12 +2,18 @@
 
 ## Install
 
+The stable Linux and Windows archives include the README, changelog, licences and third-party notices.
+The Windows ZIP also includes `LICENSE-Agility-SDK.txt`.
+
 - Linux: unpack the archive and run `plume --install`: the program goes in a folder of your own, its launcher in the
   applications menu with its icons, `plume` on the PATH, and Plume in the text files' "Open with". With Nix:
   `nix profile add github:sachahjkl/plume`.
 - Windows: start `plume.exe`; it offers its install at its first start (also in the settings: Installation).
-- macOS: open the DMG and drag `Plume.app` to Applications. Use Finder's **Open With** to open documents.
-  To update, open the release page from **Check for Updates**, download the new DMG and replace the app bundle.
+- macOS on Apple Silicon (macOS 13 or later): get the DMG from an
+  [Apple Silicon development build](https://github.com/sachahjkl/plume/actions/workflows/darwin.yml).
+  Open the DMG and drag `Plume.app` to Applications. Use Finder's **Open With** to open documents.
+  To update Plume, replace the app with a newer development build. **View latest release** opens the stable release page,
+  which has no Mac download.
 - On Linux and Windows, `plume --status` shows installation status, `plume --uninstall` removes the app and
   keeps your settings, and `plume --setup` opens the installation dialog.
 - On Linux and Windows, the installed copy updates from the Updates page. Nix manages its own copy.

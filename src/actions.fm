@@ -118,7 +118,12 @@ ACTIONS := [Action]ui.Command {
 	.Minimize = {id = "app_minimize", label = i18n.later("Minimize window"), group = i18n.later("Window"), keys = {{.F9, {.Alt}}}, icon = lucide.ARROW_DOWN, tags = {"hide", "iconify", "taskbar"}, scope = .Window},
 	.Maximize = {id = "app_maximize", label = i18n.later("Maximize window"), group = i18n.later("Window"), keys = {{.F10, {.Alt}}}, icon = lucide.MONITOR, tags = {"restore", "whole screen", "zoom window"}, scope = .Window},
 	.Full_Screen = {id = "app_full_screen", label = i18n.later("Full screen"), group = i18n.later("Window"), keys = {{.F11, {}}}, icon = lucide.FILM, tags = {"fullscreen", "kiosk", "whole screen"}, scope = .Window},
-	.Check_Updates = {id = "app_update_check", label = i18n.later("Check for updates"), group = i18n.later("Plume"), keys = {{.U, {.Ctrl, .Alt}}}, icon = lucide.DOWNLOAD, tags = {"upgrade", "new version", "release"}, scope = .Window},
+	.Check_Updates = {
+		id = "app_update_check", group = i18n.later("Plume"), keys = {{.U, {.Ctrl, .Alt}}},
+		label = INTEGRATED_INSTALL ?i18n.later("Check for updates"): i18n.later("View latest release"),
+		icon  = INTEGRATED_INSTALL ?lucide.DOWNLOAD: lucide.EXTERNAL_LINK,
+		tags = {"upgrade", "new version", "release"}, scope = .Window,
+	},
 	.Update_Install = {id = "app_update_install", label = i18n.later("Install the update"), group = i18n.later("Plume"), keys = {{.U, {.Ctrl, .Shift, .Alt}}}, icon = lucide.HARD_DRIVE_DOWNLOAD, tags = {"upgrade", "download", "new version"}, scope = .Window},
 	.Update_Restart = {id = "app_update_restart", label = i18n.later("Restart to update"), group = i18n.later("Plume"), keys = {{.Q, {.Ctrl, .Shift, .Alt}}}, icon = lucide.FILE_DOWN, tags = {"relaunch", "upgrade", "new version"}, scope = .Window},
 	.About = {id = "app_about", label = i18n.later("About Plume"), group = i18n.later("Plume"), keys = {{.F1, {.Shift}}}, icon = lucide.LIGHTBULB, tags = {"version", "credits", "info"}, scope = .Window},

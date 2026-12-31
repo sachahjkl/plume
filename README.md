@@ -54,8 +54,12 @@ What comes next is in [ROADMAP.md](ROADMAP.md).
 
 ## Install
 
-- Windows 10 and 11, Linux: the archive of a [release](https://github.com/sachahjkl/plume/releases): one program,
-  nothing beside it. Unpack it and start it; `plume --install` installs it for you ([docs/desktop.md](docs/desktop.md)).
+- Windows 10 and 11, Linux: download a [stable release](https://github.com/sachahjkl/plume/releases/latest).
+  The archive contains the program, README, changelog, licences and third-party notices.
+  Unpack it and start Plume, or run `plume --install` to install it.
+- Apple Silicon with macOS 13 or later: get the DMG from an
+  [Apple Silicon development build](https://github.com/sachahjkl/plume/actions/workflows/darwin.yml).
+  Stable releases have no Mac download. See [desktop installation](docs/desktop.md#install).
 - Nix: `nix run github:sachahjkl/plume -- file.txt`, or `nix profile add github:sachahjkl/plume`.
 
 ## Documentation

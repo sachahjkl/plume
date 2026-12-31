@@ -145,6 +145,26 @@ mac_menu_dispatch_checks_the_active_tab_before_editing :: proc(t: ^testing.T) {
 }
 
 @(test)
+mac_menu_latest_release_opens_the_release_page :: proc(t: ^testing.T) {
+	_, app := start(t)
+	items: [len(DARWIN_MENU)]platform.Menu_Command
+	count := darwin_menu_model(app, nil, false, false, &items)
+	found := false
+
+	for item in items[:count] {
+		if item.command != "app_update_check" do continue
+		found = true
+		testing.expect_value(t, item.title, tr("View latest release"))
+	}
+
+	if !testing.expect(t, found, "the release command is in the menu") do return
+	if !testing.expect(t, darwin_menu_choose(app, "app_update_check", app.current, detached = false, blocked = false)) do return
+	if testing.expect_value(t, app.opened.count, 1) {
+		testing.expect_value(t, app.opened.data[0], "Url:https://github.com/sachahjkl/plume/releases/latest")
+	}
+}
+
+@(test)
 mac_menu_offscreen_keeps_trame_controls_on_metal :: proc(t: ^testing.T) {
 	// The three Trame buttons and fallback menu fit in this small editor window.
 	SMALL_DOCUMENT_WINDOW :: [2]int {320, 240}

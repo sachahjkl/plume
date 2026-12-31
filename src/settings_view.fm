@@ -139,7 +139,7 @@ settings_pages_init :: proc(app: ^App) {
 	for &page, index in pages.pages {
 		#if !INTEGRATED_INSTALL {
 			if page.category == "update" {
-				page.build = settings_update_download
+				page.build = settings_latest_release
 				continue
 			}
 		}
@@ -160,8 +160,9 @@ settings_pages_init :: proc(app: ^App) {
 }
 
 @(private = "file", active, nonblocking)
-settings_update_download :: proc(user: rawptr, _: f32) {
-	if ui.button("update_check", tr("Check for updates"), lucide.DOWNLOAD, { icon_font = ui.lucide_icons() }).clicked {
+settings_latest_release :: proc(user: rawptr, _: f32) {
+	action := ACTIONS[.Check_Updates]
+	if ui.button("update_check", tr(action.label), action.icon, { icon_font = ui.lucide_icons() }).clicked {
 		act_update_check((^App)(user))
 	}
 }

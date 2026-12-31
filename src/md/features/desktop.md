@@ -2,13 +2,17 @@
 
 - The install is the toolkit's (prefs_page.Install, trame:setup): the program in a folder of its own, its launcher in the
   menu, plume on the PATH, the text files' "Open with". `plume --install`, `--uninstall`, `--status`, `--setup`.
-  This applies to Windows and Linux. On macOS, the DMG supplies the app bundle and Finder reads its text associations.
-  Plume sends update requests to the release page so the user can replace the bundle from a new DMG.
+  This applies to Windows and Linux. On macOS, Finder reads the app bundle's text associations. The app bundle is
+  distributed as a development DMG for Apple Silicon on macOS 13 or later. Stable releases supply no Mac download.
+  On macOS, update controls open the latest stable release page without checking for updates. To update the app, replace
+  the bundle with one from a newer development build.
+- The Windows ZIP includes the Agility SDK licence as a separate file because the notices require it.
+  Trame validates the staged SDK and checks the contents of the archive.
 - The project tool uses the same Trame build and test commands on Apple Silicon as on Linux and Windows.
   Trame builds the Darwin native archives separately. The [terminal and recipes](recipes.md) use Trame's local
   pseudo-terminal on macOS 13 or later.
 - The shared CI actions read the bundle version from `plume --version` without starting the interface.
-  The disk image carries the Finder document types. Its ad hoc signature is for testing.
+  The development disk image carries the Finder document types. Its ad hoc signature is for testing.
   See the [development guide](../../../docs/development.md#apple-silicon) for the local build and package commands.
 - Trame removes one leading LaunchServices process serial number before Plume reads any options on macOS.
   After `--`, Plume reads literal paths without interpreting flags or caret positions.

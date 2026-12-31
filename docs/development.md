@@ -27,7 +27,7 @@ rm -f build/plumetool.o
 | Command | What it does |
 |---|---|
 | `build [release]` | the toolkit's native library (text) when its sources changed, then `build/plume` (debug; `release`: optimised) |
-| `test [names]` | the tests of `src` and `src/text`, headless |
+| `test [names]` | headless tests for `src`, `src/text` and the tool; with a filter, run matching tests from `src` |
 | `startup [file] [runs]` | the opening's times of the release build (`--probe-start`), their medians (src/md/features/opening.md) |
 | `shots [--out folder]` | the README's and the site's pictures, the program's own frames, headless |
 | `check` | the changelog and roadmap, scope checks, Formula checks of the app and tool, tests, and a release build. On Linux, also check the app for Windows and macOS. |
@@ -42,6 +42,9 @@ To use a read-only checkout, export `TRAME` with its absolute path. Compile plum
 `--collection trame=$TRAME/src --collection vendor=$TRAME/vendor`. Keep `TRAME` set when you run plumetool.
 The startup sample and the Lucide licence come from that checkout. Plume writes build outputs to its own
 `build/` folder. On Windows, CI caches `build/D3D12`, `build/d3d10warp.dll` and `build/LICENSE-WARP.txt`.
+The stable Linux and Windows archives include the README, changelog, licences and third-party notices.
+The Windows ZIP also includes the original `build/D3D12/LICENSE-Agility-SDK.txt` as `LICENSE-Agility-SDK.txt`.
+During packaging, Trame extracts the declared archive entries and checks their hashes against the source files.
 
 The flake's package does not read the submodule: `nix run github:sachahjkl/plume` fetches a tarball, which has no
 submodule. Nix sets `TRAME` to the pinned input's store path and reads it directly. A move of the
@@ -72,11 +75,12 @@ The tests cover drop offers, Finder delivery, launch arguments, document menus, 
 CI also runs the terminal tests in isolated `HOME` and `TMPDIR` directories with a temporary recipe.
 
 Finder opens two text files in the same debug bundle. CI checks the active path, byte and line counts, and edit status.
-`finder.png` shows the second file. Trame then builds the release and installs it from `build/macos/Plume.dmg`.
+`finder.png` shows the second file. Trame then installs the optimized build from `build/macos/Plume.dmg`.
 It verifies the installed signature and runs `--version` in a clean environment.
-LaunchServices opens the installed release with one temporary document path.
+LaunchServices opens the installed app with one temporary document path.
 CI waits for the document to appear in the visible Metal window, saves `window.png`, and requires a normal exit with status zero.
-The runner uploads the disk image and both PNG files.
+The runner uploads the disk image and both PNG files as development build artifacts.
+The stable release workflow publishes no Mac download.
 
 To make the app bundle and disk image locally after the build, run:
 
@@ -100,8 +104,9 @@ It returns an error if the running app does not accept them.
 
 The Installation settings and the `--setup`, `--install`, `--uninstall`, `--status`,
 and `--quit` commands are unavailable.
-**Check for Updates** opens the release page; replace the app bundle from a new
-DMG.
+`--setup` exits with status 2 and directs the user to Finder.
+**View latest release** opens the stable release page in the browser without checking for updates.
+To update Plume, replace the app with a newer development build.
 
 The integrated terminal uses the shell at the absolute path in `SHELL`, or `/bin/zsh`.
 Command+C and Command+V copy and paste. Control+C sends an interrupt to the running command.

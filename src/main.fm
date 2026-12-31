@@ -62,7 +62,7 @@ run :: proc(raw: []string) -> cli.Exit {
 		setup_asked = cmd == .Setup
 	} else {
 		if cmd != .None {
-			_ = os.write_standard_error("plume: manage the app bundle with Finder. Download the DMG to install or update Plume.\n")
+			_ = os.write_standard_error("plume: manage the app bundle with Finder. To update Plume, replace the app with a newer development build.\n")
 			return .Usage
 		}
 	}

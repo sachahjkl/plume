@@ -61,7 +61,11 @@ jobs:
           usage_status=2
           ./build/plume --setup 2>"$RUNNER_TEMP/setup.log" || setup_status=$?
           test "$setup_status" -eq "$usage_status"
-          grep -F 'manage the app bundle with Finder' "$RUNNER_TEMP/setup.log"
+          grep -F 'manage the app bundle with Finder.' "$RUNNER_TEMP/setup.log"
+          grep -F 'To update Plume, replace the app with a newer development build.' "$RUNNER_TEMP/setup.log"
+          if grep -F 'Download the DMG' "$RUNNER_TEMP/setup.log"; then
+            exit 1
+          fi
       - name: Check offscreen document delivery, menus, LPF, shutdown and the terminal
         timeout-minutes: 25
         run: |
@@ -116,7 +120,7 @@ jobs:
           run_tests row_pictures_match_direct_text_after_edits 1 "$tests"
           run_tests places_are_read_from_the_command_line 1 "$tests"
           run_tests a_second_start_opens_its_files_here 1 "$tests"
-          run_tests mac_menu_ 6 "$tests"
+          run_tests mac_menu_ 7 "$tests"
           run_tests lpf_action_files_ 6 "$tests"
           run_tests window_lifetime_ 7 "$tests"
           run_tests document_watch_ 5 "$tests"

@@ -91,10 +91,14 @@ App :: struct {
 	started:       time.Monotonic_Instant, // when this App began opening (per-App relative times in tests)
 	shown_first:   f64, // when the first text came (ui clock; 0: not yet)
 	first_text_frame: time.Duration, // from app_open to the first frame that drew a file's text (0: not yet)
-	first_build:      time.Duration, // the first frame's build alone (its draw is the renderer's)
+	first_build:      time.Duration, // the first build, even if it produced no picture
 	build_ms:         ui.Value_History(120), // each frame's build (the debug panel's plot)
 	last_build:       time.Duration, // the last frame's build alone (the debug panel, the opt-in tests of large files)
 	phases: [Phase]time.Duration, // when each step of this App's opening ended, from app_open
+
+	opening_document:       u32, // current document built in the main window (zero: none)
+	opening_document_state: Doc_State,
+	opening_work: Opening_Work,
 
 	// the settings and what follows them
 	prefs:         config.Prefs,
@@ -149,14 +153,13 @@ App :: struct {
 	find:       Find_Bar,
 	doc_watch:  Doc_Watch,
 	workspace_watch_events: u64,
-	memory:      Memory,
-	session:     Session,
-	editor_key:  ui.Key, // the text box of the document built last
-	editor_doc:  u32,
-	editor_mono: Editor_Mono,
-	after_empty_frame: bool,
-	row_pictures:      []Row_Picture,
-	reading_reveal:    Reading_Reveal,
+	memory:         Memory,
+	session:        Session,
+	editor_key:     ui.Key, // the text box of the document built last
+	editor_doc:     u32,
+	editor_mono:    Editor_Mono,
+	row_pictures:   []Row_Picture,
+	reading_reveal: Reading_Reveal,
 	status_lang\ _key: ui.Key, // status bar buttons that anchor the scoped document pickers
 	status_enc\  _key: ui.Key,
 	status_eol\  _key: ui.Key,
@@ -183,7 +186,6 @@ App :: struct {
 	autosave_at:   f64, // when the save by itself is due (ui clock; 0: none)
 	frames:        int, // the frames built
 	restart_asked: bool, // the quit asked is a restart
-	text_built:    bool, // a frame built the current document's text (its draw follows in the same frame)
 	window_test_document: u32, // The installed-window test must not pass on a restored document.
 	window_test_ready:    bool,
 	open_with:      ui.Open_With, // the applications that open the file, for the menus' "Open with"
@@ -193,6 +195,7 @@ App :: struct {
 
 // The steps of the opening, measured (src/md/features/opening.md).
 Phase :: enum u8 { Settings, Window, Watch, Ready, First_Frame }
+Opening_Work :: enum u8 { Waiting, Ready, Started }
 
 // Step names recorded into trame:base start_steps (constant strings; kept without copying).
 @(private = "file")
@@ -387,6 +390,7 @@ app_open_host :: proc(startup: App_Startup, owner: ^instance.Owner = nil, failur
 			if o.headless { app_title_follow(app) }
 		}
 		h.close_asked = proc(h: ^host.Host) { quit_asked((^App)(h.user)) }
+		h.after_frame = app_opening_picture
 		licence_init(app)
 		app.changelog.english = CHANGELOG
 		app_drop_target(h.win)
@@ -417,7 +421,26 @@ app_open_host :: proc(startup: App_Startup, owner: ^instance.Owner = nil, failur
 	}
 }
 
-// After the first frame: what can wait (the setup modal's logo, the updates, the other tabs of the session).
+// Trame calls this after a picture or a held build. Only a new main host picture can finish an opening step.
+@(private = "file")
+app_opening_picture :: proc(h: ^host.Host) {
+	app := (^App)(h.user)
+	if !h.picture_submitted || app.quit || platform.is_closed(h.win) do return
+	if app.phases[.First_Frame] == 0 { phase(app, .First_Frame) }
+	document_shown := app.opening_document != 0 && app.opening_document == app.current
+	if document_shown && app.opening_document_state != .Failed && app.first_text_frame == 0 {
+		app.first_text_frame = time.monotonic_since(app.started)
+		_ = trame_base.start_mark("plume: first text frame")
+	}
+	if app.opening_work == .Waiting && document_shown { app.opening_work = .Ready }
+}
+
+// Give an empty opening one turn for startup replies after the first submission.
+app_opening_empty_grace_due :: proc(app: ^App) -> bool {
+	return app.opening_work == .Waiting && app.phases[.First_Frame] != 0 && app.docs.count == 0 && !app.session.reading
+}
+
+// After the first picture: the setup modal's logo, updates and the language provider.
 app_after_first_frame :: proc(app: ^App) {
 	if app.headless do return
 	#if INTEGRATED_INSTALL {
@@ -445,6 +468,7 @@ app_step :: proc(app: ^App) {
 		if config.user_writer_failed(&app.prefs_writer) { say(app, tr("The preferences cannot be written")) }
 	}
 	if !app.quit && !platform.is_closed(app.main.win) {
+		empty_grace := app_opening_empty_grace_due(app)
 		if app.reading_reveal.document != 0 { reading_reveal_follow(app) }
 		host.host_frame(&app.main)
 		if app.quit do return
@@ -460,7 +484,11 @@ app_step :: proc(app: ^App) {
 				}
 			}
 		}
-		if !app.quit && !platform.is_closed(app.main.win) { open_batches_follow(app) }
+		if !app.quit && !platform.is_closed(app.main.win) {
+			open_batches_follow(app)
+			if empty_grace && app_opening_empty_grace_due(app) { app.opening_work = .Ready }
+			session_lazy_follow(app)
+		}
 		if app.reading_reveal.prepare && !platform.is_closed(app.main.win) { reading_prepare(app) }
 		document_windows_step(app)
 		#if target.OS == .Darwin {
@@ -468,7 +496,6 @@ app_step :: proc(app: ^App) {
 		}
 		if app.lpf.show_timeline { lpf_timing_finish(app) }
 	}
-	if app.phases[.First_Frame] == 0 { phase(app, .First_Frame) }
 	go_to_file_follow(app)
 	shells_follow(app)
 	doc_watch_submit(app)
@@ -476,14 +503,8 @@ app_step :: proc(app: ^App) {
 		app.lpf.start_requested = false
 		lpf_start(app)
 	}
-	if app.after_empty_frame {
-		app.after_empty_frame = false
-		app_after_first_frame(app)
-	}
-	// (the first frame that drew a file's text, drawn and shown: the opening's number)
-	if app.text_built && app.first_text_frame == 0 {
-		app.first_text_frame = time.monotonic_since(app.started)
-		_ = trame_base.start_mark("plume: first text frame")
+	if app.opening_work == .Ready && !app.quit && !platform.is_closed(app.main.win) {
+		app.opening_work = .Started
 		app_after_first_frame(app)
 	}
 }
@@ -950,7 +971,12 @@ doc_remove :: proc(app: ^App, d: ^Doc) {
 	lpf_doc_close(app, d)
 	ui.dock_close(&app.dock, d.id)
 
-	for x, i in collections.to_slice(&app.docs) { if x == d { collections.ordered_remove(&app.docs, i); break } }
+	for x, i in collections.to_slice(&app.docs) {
+		if x != d do continue
+		if app.session.lazy && i < app.session.lazy_next { app.session.lazy_next -= 1 }
+		collections.ordered_remove(&app.docs, i)
+		break
+	}
 
 	if app.current == d.id {
 		app.current = 0

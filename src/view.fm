@@ -26,6 +26,7 @@ STATUS\     _EM :: 1.9
 @(active, nonblocking)
 view_build :: proc(h: ^host.Host, _: host.Vec2) {
 	app := (^App)(h.user)
+	app.opening_document  = 0
 	app.window_test_ready = false
 	#if target.OS == .Darwin { platform.window_test_ready(h.win, false) }
 	lpf_action_collect_draw(&app.lpf, &h.state)
@@ -69,20 +70,6 @@ view_build :: proc(h: ^host.Host, _: host.Vec2) {
 		app.lpf.complete_after_build = 0
 	}
 	navigation_follow(app)
-	first_frames(app)
-}
-
-// The opening's numbers and what waits for the first frame (src/md/features/opening.md).
-@(private = "file")
-first_frames :: proc(app: ^App) {
-	if app.first_text_frame == 0 && !app.text_built {
-		for d in collections.to_slice(&app.docs) {
-			if (d.state == .Ready || d.state == .Partial) && d.version != nil && d.id == app.current { app.text_built = true }
-		}
-
-		if app.frames == 2 && app.docs.count == 0 { app.after_empty_frame = true }
-	}
-	session_lazy_follow(app)
 }
 
 @(private = "file")
@@ -236,10 +223,15 @@ doc_build :: proc(app: ^App, d: ^Doc, em: f32) {
 	if ui.column(id = fmt.temp("###doc{}", d.id)) {
 		if ui.hot_within(ui.parent_box().key) && ui.mouse_pressed() { app.current = d.id }
 		if app.current == 0 || doc_by_id(app, app.current) == nil { app.current = d.id }
-		if d.state == .Lazy { load_ask(app, d) }
+		if d.state == .Lazy && (!app.session.lazy || d.id == app.current) { load_ask(app, d) }
 		disk_bar_build(app, d)
 		if app.find.open && app.current == d.id { find_bar_build(app, d) }
+		opening_content := false
 		switch {
+		case d.state == .Failed:
+			ui.next({width = ui.fill(), height = ui.fill()})
+			if ui.empty_state(fmt.temp("###failed{}", d.id), { icon = lucide.FILE_X, title = fmt.temp(tr("{} cannot be opened"), d.title), note = failure_text(d.failure) }) == 0 {}
+			opening_content = true
 		case d.version != nil:
 			if lpf_actions_visible(app, d) && app.lpf.actions.phase == .Preview {
 				lpf_actions_diff_build(app, d, em)
@@ -252,11 +244,12 @@ doc_build :: proc(app: ^App, d: ^Doc, em: f32) {
 				app.focus_editor = false
 			}
 			if ui.focus_key() == focus_key && focus_key != 0 { app.current = d.id }
-		case d.state == .Failed:
-			ui.next({width = ui.fill(), height = ui.fill()})
-			if ui.empty_state(fmt.temp("###failed{}", d.id), { icon = lucide.FILE_X, title = fmt.temp(tr("{} cannot be opened"), d.title), note = failure_text(d.failure) }) == 0 {}
+			opening_content = d.state == .Ready || d.state == .Partial
 		case:
 			ui.spacer(ui.fill())
+		}
+		if app.first_text_frame == 0 && d.id == app.current && opening_content && ui.current_state() == &app.main.state {
+			app.opening_document, app.opening_document_state = d.id, d.state
 		}
 	}
 }

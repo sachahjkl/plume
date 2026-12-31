@@ -15,6 +15,18 @@ to the first frame that drew the file's text, for a file of a usual length and a
 - **Nothing optional before the first frame.** The colours, git's comparison, the folder's tree, the session's other
   tabs, the update check: each starts after it, or runs on a worker whose answer comes later. The first frame draws the
   text plain; the colours fill in when their worker answers.
+- **Mark submitted pictures from the main window.** Read `picture_submitted` in the main host's `after_frame`.
+  It reports an accepted window presentation or a final GPU submission offscreen. Timing samples can include skipped
+  frames. Mark the first text frame only when the submitted picture contains the current document.
+  Each build starts with no document recorded. Keep the time of the first build separate.
+- **Start deferred work once.** Wait for a picture that shows the current document's text or its opening error.
+  An error takes precedence over any partial text left by a failed read. It does not mark the first text frame.
+  Text from another pane does not count.
+  If the editor has no tabs and no session restore is pending, poll startup replies on the turn after the first
+  submission. Run that turn without waiting for input. A partial redraw can skip an unchanged picture.
+- **Resume restored tabs in order.** After the first text or error picture, examine one tab per turn.
+  A cursor follows the document list when a tab closes. No background read keeps a document pointer.
+  Process explicit openings first. Queue background reads at lower priority and request another turn while tabs remain.
 - **Start the shared chores before opening the host.** If the pool is unavailable, the startup worker
   fails before preparing DevTools or opening the app stores. This prevents UI initialization from retrying pool creation.
   If the caller holds the instance claim, it releases the claim through the normal startup failure path.
@@ -37,6 +49,9 @@ to the first frame that drew the file's text, for a file of a usual length and a
 - **No search for fonts.** The editor's face is the toolkit's compiled-in monospace one; a family the person chose is
   loaded on a chore and replaces it. The reading font also loads on a chore. The source does not wait for it.
 - **Settings read once**; the session read by a worker while the window opens, the shown tab first.
+- **Report only a measured opening.** The offscreen probe waits on host events within a deadline.
+  With a file, report the first text frame in the format that `plumetool startup` reads.
+  With no file, report the first frame. If the required measure is missing, report failure and close the app.
 
 ## The tests
 
@@ -48,10 +63,18 @@ to the first frame that drew the file's text, for a file of a usual length and a
 - `start_steps_record_the_toolkit_and_plume` (always): opening a file through `app_open` (`host.host_open`) marks both
   the toolkit's steps (the early device asked, window, interface font, renderer) and plume's own steps (settings, file
   read, window, watch, ready, first frame, first text frame) in `base.start_steps`.
+- `opening_error_releases_restored_tabs_after_a_picture` (always): a held build of the opening error does not release
+  the other pane. A picture of the error releases it and leaves the first text frame unmarked.
+- `opening_ignores_builds_without_a_picture` (always): a timing sample without a submission does not mark the first image.
+- `opening_without_tabs_waits_for_pictures` (always): the empty opening gets one turn for replies even if partial redraw
+  skips the next picture.
+- `session_restores_one_tab_per_turn_after_the_opening` (always): background reads keep document order across turns
+  and removals. An explicit open can load a later tab first.
+- `startup_probe_rejects_missing_measurement` (always): a deadline, an opening error and a closed app cannot yield a measure.
 - `plumetool startup [file] [runs]` runs the release build's `--probe-start` and prints the medians of the headline
   times and of every step in `base.start_steps`. `--probe-start` opens through `host.host_open` (which preloads the
-  graphics device early), reads `base.start_steps` from the process's start as the system knows it, prints the window
-  and first text frame times on stdout, and prints every toolkit and plume step plus the first frame's build on stderr.
+  graphics device early) and reads `base.start_steps` from process start. It prints the window and requested frame
+  times on stdout. It prints the toolkit and Plume steps plus the first build time on stderr.
 
 ## The numbers (2026-11-27, this machine, headless, software Vulkan, a load average of 6 from another build)
 

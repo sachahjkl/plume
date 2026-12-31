@@ -30,6 +30,47 @@ step_until :: proc(app: ^App, done: proc(app: ^App) -> bool) -> bool {
 }
 
 @(test)
+session_restores_one_tab_per_turn_after_the_opening :: proc(t: ^testing.T) {
+	names :: [5]string {"first.txt", "closed.txt", "next.txt", "explicit.txt", "last.txt"}
+	paths: [len(names)]string
+
+	for name, index in names { paths[index] = write_file(t, name, transmute([]u8) string("Restored text")) }
+
+	s, app := start(t)
+	restored: [len(names)]^Doc
+
+	for path, index in paths {
+		d      := doc_new(app, path)
+		d.state = .Lazy
+		restored[index] = d
+	}
+
+	first, closed, next, explicit, last := restored[0], restored[1], restored[2], restored[3], restored[4]
+	_ = doc_untitled(app)
+	app.session.lazy = true
+
+	session.frames(s, 1)
+	testing.expect_value(t, first.state, Doc_State.Loading)
+	testing.expect(t, closed.state == .Lazy && next.state == .Lazy && last.state == .Lazy, "only the first tab starts")
+
+	// Remove one visited and one unvisited tab before resuming the cursor.
+	doc_remove(app, first)
+	doc_remove(app, closed)
+	open_request(app, {path = explicit.path})
+	testing.expect_value(t, explicit.state, Doc_State.Loading)
+	testing.expect_value(t, next.state, Doc_State.Lazy)
+
+	session.frames(s, 1)
+	testing.expect_value(t, next.state, Doc_State.Loading)
+	testing.expect_value(t, last.state, Doc_State.Lazy)
+	session.frames(s, 1)
+	testing.expect_value(t, last.state, Doc_State.Lazy) // This turn checks the tab opened explicitly.
+	session.frames(s, 1)
+	testing.expect_value(t, last.state, Doc_State.Loading)
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool { return !app.session.lazy }, "the cursor reaches the end")
+}
+
+@(test)
 session_close_keeps_undo_after_a_queued_write :: proc(t: ^testing.T) {
 	dir := testkit.temp_folder(t, "plume-session-undo")
 	draft :: "keep this"

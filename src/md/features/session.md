@@ -16,9 +16,10 @@
   A write that fails is said once, and tried again at the next change.
 - The worker holds the versions it writes: no copy on the interface's thread.
 - Quitting never asks while the session is on: the edits come back at the next start. With it off, Quit asks.
-- Read at a start with no file, by a worker, while the window opens (whether the folder is still there, too). Its tabs are
-  made Lazy; the shown one is read first, the others after the first frame. A tab with unsaved text reads it instead of
-  its file. When the file's time is not the one kept, another program wrote it since: the bar asks, and a save does not
-  write over it unless the person says so (features/file-watch.md).
+- Read at a start with no file, by a worker, while the window opens. Read the current tab first.
+  The [opening picture](opening.md) releases the other tabs. Check one tab per turn, in saved order.
+  An explicit open takes priority. Closing a tab preserves the order of the remaining tabs.
+  A tab with unsaved text reads it instead of its file. If the file changed on disk, the bar asks before overwriting it
+  (features/file-watch.md).
 - A folder-only launch still restores the tabs. The explicit folder takes precedence over the saved folder.
   Instance messages and drops wait for an in-progress restore so they open alongside the restored tabs.

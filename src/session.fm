@@ -25,15 +25,16 @@ SESSION_VERSION :: "plume-session 2"
 SESSION_REST_MS :: 1500
 
 Session :: struct {
-	dirty:   bool,
-	due_ms:  f64,
-	writing: bool,
-	reading: bool,
-	lazy:    bool, // tabs of the session still to read after the first frame
-	dir:     string, // where it is written (heap; "": disabled)
-	run:     i64, // this run's mark in the names of the unsaved texts: a name of an earlier run is never taken again
-	kept:    collections.Map(u32, ^text.Version), // each tab's unsaved text as last written (held): the same text is not written again
-	failed:  bool, // the last write failed (said once)
+	dirty:     bool,
+	due_ms:    f64,
+	writing:   bool,
+	reading:   bool,
+	lazy:      bool, // restored tabs still to check
+	lazy_next: int, // next index in app.docs; doc_remove adjusts it
+	dir:       string, // where it is written (heap; "": disabled)
+	run:       i64, // this run's mark in the names of the unsaved texts: a name of an earlier run is never taken again
+	kept:      collections.Map(u32, ^text.Version), // each tab's unsaved text as last written (held): the same text is not written again
+	failed:    bool, // the last write failed (said once)
 }
 
 session_destroy :: proc(s: ^Session) {
@@ -424,15 +425,23 @@ session_read_done :: proc(data: rawptr, _: u64) {
 	ui.dock_activate(&app.dock, active.id)
 	app.current = active.id
 	load_ask(app, active)
-	app.session.lazy = true
+	app.session.lazy, app.session.lazy_next = true, 0
 	doc_titles(app)
 	host.host_settle(&app.main)
 }
 
-// After the first frame that drew the text: the session's other tabs read, one after the other.
+// Check one tab per turn, including tabs that an explicit request already loaded.
 session_lazy_follow :: proc(app: ^App) {
-	if !app.session.lazy || app.first_text_frame == 0 do return
-	app.session.lazy = false
-
-	for d in collections.to_slice(&app.docs) { if d.state == .Lazy { load_ask(app, d) } }
+	s := &app.session
+	if !s.lazy || app.opening_work == .Waiting do return
+	if s.lazy_next < app.docs.count {
+		d := app.docs.data[s.lazy_next]
+		if d.state != .Lazy || (!app.loads_pending && load_ask(app, d, urgent = false)) {
+			s.lazy_next += 1
+		}
+	}
+	s.lazy = s.lazy_next < app.docs.count
+	// Wake after about one refresh at 60 Hz, even if the compositor holds the last picture.
+	RESTORE_WAKE_MS :: 16
+	if s.lazy { ui.wake_within(&app.main.state, RESTORE_WAKE_MS) }
 }

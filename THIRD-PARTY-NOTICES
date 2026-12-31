@@ -11,7 +11,7 @@ licence, whose text follows. This file is written by the notices command of the 
 - The Nix snowflake (the setup's screen for a copy from the Nix store): CC-BY-4.0
 - Formula standard library: MIT
 - libghostty-vt (Ghostty's terminal emulation, trame:vt): MIT
-- the Rust crates of the native libraries (Trame's native/text, Trame's native/a11y, Trame's native/filesearch):
+- the Rust crates of the native libraries (Trame's native/text, Trame's native/filesearch, Trame's native/a11y):
   - accesskit 0.25.2: MIT OR Apache-2.0
   - accesskit_consumer 0.39.2: MIT OR Apache-2.0
   - accesskit_windows 0.35.2: MIT OR Apache-2.0
@@ -84,7 +84,6 @@ licence, whose text follows. This file is written by the notices command of the 
   - log 0.4.35: MIT OR Apache-2.0
   - matchers 0.2.0: MIT
   - memchr 2.8.3: Unlicense OR MIT
-  - memmap2 0.9.12: MIT OR Apache-2.0
   - memmap2 0.9.8: MIT OR Apache-2.0
   - mio 1.2.5: MIT
   - neo_frizbee 0.13.3: MIT
@@ -120,7 +119,6 @@ licence, whose text follows. This file is written by the notices command of the 
   - signal-hook-registry 1.4.8: MIT OR Apache-2.0
   - skrifa 0.49.0: MIT OR Apache-2.0
   - smallvec 1.16.4: MIT OR Apache-2.0
-  - smallvec 1.16.6: MIT OR Apache-2.0
   - stable_deref_trait 1.2.1: MIT OR Apache-2.0
   - static_assertions 1.1.0: MIT OR Apache-2.0
   - symlink 0.1.0: MIT/Apache-2.0
@@ -138,8 +136,6 @@ licence, whose text follows. This file is written by the notices command of the 
   - unicode-bidi 0.3.18: MIT OR Apache-2.0
   - url 2.5.9: MIT OR Apache-2.0
   - utf8_iter 1.0.4: Apache-2.0 OR MIT
-  - utf8_iter 1.1.0: Apache-2.0 OR MIT
-  - utf_types 1.0.0: Apache-2.0 OR MIT
   - uuid 1.29.0: Apache-2.0 OR MIT
   - walkdir 2.5.1: Unlicense/MIT
   - winapi 0.3.9: MIT/Apache-2.0
@@ -158,8 +154,6 @@ licence, whose text follows. This file is written by the notices command of the 
   - windows-targets 0.48.5: MIT OR Apache-2.0
   - windows-targets 0.53.5: MIT OR Apache-2.0
   - windows-threading 0.2.1: MIT OR Apache-2.0
-  - windows_x86_64_gnu 0.48.5: MIT OR Apache-2.0
-  - windows_x86_64_gnu 0.53.1: MIT OR Apache-2.0
   - windows_x86_64_msvc 0.48.5: MIT OR Apache-2.0
   - windows_x86_64_msvc 0.53.1: MIT OR Apache-2.0
   - writeable 0.6.4: Unicode-3.0
@@ -1026,7 +1020,7 @@ END OF TERMS AND CONDITIONS
 // OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-ahash 0.8.12, arrayvec 0.7.8, bitflags 2.13.2, bstr 1.14.0, cfg-if 1.0.5, crossbeam-channel 0.5.17, crossbeam-deque 0.8.8, crossbeam-epoch 0.9.21, crossbeam-queue 0.3.14, crossbeam-utils 0.8.23, either 1.19.0, errno 0.3.15, form_urlencoded 1.2.3, git2 0.21.0, hashbrown 0.17.1, idna 1.1.0, idna_adapter 1.2.2, lazy_static 1.5.1, libgit2-sys 0.18.8+1.9.7, libz-sys 1.1.33, lock_api 0.4.14, log 0.4.35, once_cell 1.21.4, page_size 0.6.0, parking_lot 0.12.5, parking_lot_core 0.9.12, percent-encoding 2.3.2, rayon 1.12.0, rayon-core 1.13.0, regex 1.13.2, regex-automata 0.4.19, regex-syntax 0.8.12, scopeguard 1.2.0, signal-hook-registry 1.4.8, smallvec 1.16.4, smallvec 1.16.6, stable_deref_trait 1.2.1, symlink 0.1.0, thread_local 1.1.10, unicode-bidi 0.3.18, url 2.5.9, uuid 1.29.0
+ahash 0.8.12, arrayvec 0.7.8, bitflags 2.13.2, bstr 1.14.0, cfg-if 1.0.5, crossbeam-channel 0.5.17, crossbeam-deque 0.8.8, crossbeam-epoch 0.9.21, crossbeam-queue 0.3.14, crossbeam-utils 0.8.23, either 1.19.0, errno 0.3.15, form_urlencoded 1.2.3, git2 0.21.0, hashbrown 0.17.1, idna 1.1.0, idna_adapter 1.2.2, lazy_static 1.5.1, libgit2-sys 0.18.8+1.9.7, libz-sys 1.1.33, lock_api 0.4.14, log 0.4.35, once_cell 1.21.4, page_size 0.6.0, parking_lot 0.12.5, parking_lot_core 0.9.12, percent-encoding 2.3.2, rayon 1.12.0, rayon-core 1.13.0, regex 1.13.2, regex-automata 0.4.19, regex-syntax 0.8.12, scopeguard 1.2.0, signal-hook-registry 1.4.8, smallvec 1.16.4, stable_deref_trait 1.2.1, symlink 0.1.0, thread_local 1.1.10, unicode-bidi 0.3.18, url 2.5.9, uuid 1.29.0
 ================================================================================
 
 Apache License
@@ -6732,7 +6726,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-memmap2 0.9.12, memmap2 0.9.8
+memmap2 0.9.8
 ================================================================================
 
 Apache License
@@ -6938,7 +6932,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ================================================================================
-memmap2 0.9.12, memmap2 0.9.8
+memmap2 0.9.8
 ================================================================================
 
 Copyright (c) 2020 Yevhenii Reizner
@@ -8494,7 +8488,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-smallvec 1.16.4, smallvec 1.16.6
+smallvec 1.16.4
 ================================================================================
 
 Copyright (c) 2018 The Servo Project Developers
@@ -8554,7 +8548,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-static_assertions 1.1.0, utf8_iter 1.0.4, utf8_iter 1.1.0, utf_types 1.0.0
+static_assertions 1.1.0, utf8_iter 1.0.4
 ================================================================================
 
 Apache License
@@ -9132,7 +9126,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-utf8_iter 1.0.4, utf8_iter 1.1.0, utf_types 1.0.0
+utf8_iter 1.0.4
 ================================================================================
 
 Copyright Mozilla Foundation
@@ -9217,7 +9211,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-windows 0.62.2, windows-collections 0.3.2, windows-core 0.62.2, windows-future 0.3.2, windows-link 0.2.1, windows-numerics 0.3.1, windows-result 0.4.1, windows-strings 0.5.1, windows-sys 0.48.0, windows-sys 0.60.2, windows-sys 0.61.2, windows-targets 0.48.5, windows-targets 0.53.5, windows-threading 0.2.1, windows_x86_64_gnu 0.48.5, windows_x86_64_gnu 0.53.1, windows_x86_64_msvc 0.48.5, windows_x86_64_msvc 0.53.1
+windows 0.62.2, windows-collections 0.3.2, windows-core 0.62.2, windows-future 0.3.2, windows-link 0.2.1, windows-numerics 0.3.1, windows-result 0.4.1, windows-strings 0.5.1, windows-sys 0.48.0, windows-sys 0.60.2, windows-sys 0.61.2, windows-targets 0.48.5, windows-targets 0.53.5, windows-threading 0.2.1, windows_x86_64_msvc 0.48.5, windows_x86_64_msvc 0.53.1
 ================================================================================
 
 Apache License
@@ -9423,7 +9417,7 @@ Apache License
    limitations under the License.
 
 ================================================================================
-windows 0.62.2, windows-collections 0.3.2, windows-core 0.62.2, windows-future 0.3.2, windows-link 0.2.1, windows-numerics 0.3.1, windows-result 0.4.1, windows-strings 0.5.1, windows-sys 0.48.0, windows-sys 0.60.2, windows-sys 0.61.2, windows-targets 0.48.5, windows-targets 0.53.5, windows-threading 0.2.1, windows_x86_64_gnu 0.48.5, windows_x86_64_gnu 0.53.1, windows_x86_64_msvc 0.48.5, windows_x86_64_msvc 0.53.1
+windows 0.62.2, windows-collections 0.3.2, windows-core 0.62.2, windows-future 0.3.2, windows-link 0.2.1, windows-numerics 0.3.1, windows-result 0.4.1, windows-strings 0.5.1, windows-sys 0.48.0, windows-sys 0.60.2, windows-sys 0.61.2, windows-targets 0.48.5, windows-targets 0.53.5, windows-threading 0.2.1, windows_x86_64_msvc 0.48.5, windows_x86_64_msvc 0.53.1
 ================================================================================
 
 MIT License

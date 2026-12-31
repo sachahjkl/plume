@@ -108,6 +108,11 @@ jobs:
 
           run_tests finder_ 4 "$tests"
           run_tests installed_window_requires_the_visible_launch_document 1 "$tests"
+          run_tests opening_ignores_builds_without_a_picture 1 "$tests"
+          run_tests opening_error_releases_restored_tabs_after_a_picture 1 "$tests"
+          run_tests opening_without_tabs_waits_for_pictures 1 "$tests"
+          run_tests session_restores_one_tab_per_turn_after_the_opening 1 "$tests"
+          run_tests startup_probe_rejects_missing_measurement 1 "$tests"
           run_tests row_pictures_match_direct_text_after_edits 1 "$tests"
           run_tests places_are_read_from_the_command_line 1 "$tests"
           run_tests a_second_start_opens_its_files_here 1 "$tests"

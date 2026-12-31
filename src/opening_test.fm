@@ -12,11 +12,164 @@ filepath :: #import "std:path"
 time :: #import "std:temporal"
 #import "std:testing"
 trame_base :: #import "trame:base"
+host :: #import "trame:host"
 instance :: #import "trame:instance"
-#import "trame:platform"
+#import "trame:render"
 #import "trame:testkit"
 session :: #import "trame:testkit/session"
+#import "trame:ui"
 text :: #import "text"
+
+@(test)
+opening_ignores_builds_without_a_picture :: proc(t: ^testing.T) {
+	lazy_path := write_file(t, "lazy.txt", transmute([]u8) string("Restored text"))
+	s, app    := start(t)
+	lazy      := doc_new(app, lazy_path)
+	lazy.state = .Lazy
+	app.session.lazy = true
+
+	first    := doc_untitled(app)
+	original := text.from_text("Text in the first tab")
+	doc_set_version(first, original, true)
+	text.release(original)
+	// Trame still builds the real main view with no_picture set, as it does before Metal has a drawable.
+	app.main.no_picture = true
+	// Keep a timing sample without submission, as the host can do for a skipped draw.
+	app.main.after_build = proc(h: ^host.Host) { host.frame_add(&h.frames, {}) }
+	session.frames(s, 1)
+	testing.expect_value(t, app.frames, 1)
+	testing.expect(t, app.first_build > 0, "the first build was measured")
+	testing.expect_value(t, app.main.frames.count, 1)
+	testing.expect_value(t, app.phases[.First_Frame], time.Duration(0))
+	testing.expect_value(t, app.first_text_frame, time.Duration(0))
+	testing.expect(t, app.opening_work == .Waiting, "the first build cannot release deferred work")
+	first_build := app.first_build
+
+	edit := text.from_text("Edited after the first build")
+	doc_set_version(first, edit, false)
+	text.release(edit)
+	session.frames(s, 1)
+	testing.expect_value(t, app.first_build, first_build)
+	testing.expect_value(t, app.first_text_frame, time.Duration(0))
+
+	// Draw the edited document beside the current tab, which has no text yet.
+	replacement         := doc_new(app, "")
+	replacement.state    = .Loading
+	app.main.no_picture  = false
+	app.main.after_build = nil
+	if !testing.expect(t, ui.dock_move(&app.dock, replacement.id, ui.dock_beside(&app.dock, first.id, .Right)), "the tabs are split") do return
+	timing_samples := app.main.frames.count
+	session.frames(s, 1)
+	testing.expect_value(t, app.main.frames.count, timing_samples + 1)
+	testing.expect_value(t, app.current, replacement.id)
+	testing.expect(t, app.phases[.First_Frame] > 0, "the first main picture sets the first-frame mark")
+	testing.expect_value(t, app.first_text_frame, time.Duration(0))
+	testing.expect(t, app.opening_work == .Waiting, "the loading tab cannot inherit the edited tab's text")
+	testing.expect_value(t, lazy.state, Doc_State.Lazy)
+
+	version := text.from_text("Text in the new tab")
+	doc_set_version(replacement, version, true)
+	text.release(version)
+	replacement.state = .Ready
+	session.frames(s, 1)
+	_ = session.capture(s)
+	testing.expect(t, app.first_text_frame >= app.phases[.First_Frame], "the submitted picture marks the new tab's text")
+	testing.expect(t, app.opening_work == .Started, "the submitted text releases deferred work")
+	testing.expect_value(t, lazy.state, Doc_State.Loading)
+	testing.expect_value(t, app.first_build, first_build)
+}
+
+@(test)
+opening_error_releases_restored_tabs_after_a_picture :: proc(t: ^testing.T) {
+	// Use UTF-16LE with an incomplete final unit. Short lines keep the partial view cheap to build.
+	LINE\     _BYTES :: 32
+	UTF16_UNIT_BYTES :: size_of(u16)
+	UTF16LE_BOM :: [2]u8 {0xff, 0xfe}
+	invalid, allocation_error := memory.make_slice(u8, PARTIAL_FROM + 1, context.temp_allocator)
+	if !testing.expect(t, allocation_error == .None, "allocate an invalid file with a readable start") do return
+
+	invalid[0], invalid[1] = UTF16LE_BOM[0], UTF16LE_BOM[1]
+
+	for index := len(UTF16LE_BOM); index < PARTIAL_FROM; index += UTF16_UNIT_BYTES {
+		invalid[index]     = index % LINE_BYTES == LINE_BYTES - UTF16_UNIT_BYTES ?'\n': 'x'
+		invalid[index + 1] = 0
+	}
+
+	invalid[PARTIAL_FROM] = 'x'
+	invalid\  _path      := write_file(t, "invalid.txt", invalid)
+	restored\ _path      := write_file(t, "neighbor.txt", transmute([]u8) string("Text in the other pane"))
+
+	s, app        := start(t)
+	neighbor      := doc_new(app, restored_path)
+	neighbor.state = .Lazy
+	app.session.lazy    = true
+	app.main.no_picture = true
+
+	open_request(app, {path = invalid_path})
+	failed := current_doc(app)
+	if !testing.expect(t, ui.dock_move(&app.dock, failed.id, ui.dock_beside(&app.dock, neighbor.id, .Right)), "the tabs are split") do return
+	session.wait_until(s, failed, proc(_: ^session.Session, d: ^Doc) -> bool { return d.state == .Failed }, "the invalid file reports an opening error")
+	testing.expect(t, failed.version != nil, "the failed read left a partial version")
+	// Give the view a build with the error even if the worker replied before the first turn.
+	session.frames(s, 1)
+	testing.expect_value(t, app.main.frames.count, 0)
+	testing.expect(t, app.opening_work == .Waiting, "a held error build does not release deferred work")
+	testing.expect_value(t, neighbor.state, Doc_State.Lazy)
+
+	app.main.no_picture = false
+	session.frames(s, 1)
+	_ = session.capture(s)
+	testing.expect_value(t, app.main.frames.count, 1)
+	testing.expect(t, app.phases[.First_Frame] > 0, "the rendered error marks the first picture")
+	testing.expect(t, app.opening_work == .Started, "the rendered error releases deferred work")
+	session.wait_until(s, neighbor, proc(_: ^session.Session, d: ^Doc) -> bool { return d.state == .Ready }, "the other pane loads")
+	testing.expect_value(t, app.current, failed.id)
+	testing.expect_value(t, app.first_text_frame, time.Duration(0))
+
+	open_request(app, {path = restored_path})
+	session.frames(s, 1)
+	testing.expect(t, app.first_text_frame > 0, "the other pane marks its text once it is current")
+}
+
+@(test)
+opening_without_tabs_waits_for_pictures :: proc(t: ^testing.T) {
+	s, app := start(t)
+	// Let the empty layout settle without allowing a single picture.
+	BUILDS_WITHOUT_PICTURE :: 3
+	app.main.no_picture     = true
+	app.main.partial_redraw = true
+	session.frames(s, BUILDS_WITHOUT_PICTURE)
+	testing.expect_value(t, app.frames, BUILDS_WITHOUT_PICTURE)
+	testing.expect_value(t, app.main.frames.count, 0)
+	testing.expect_value(t, app.phases[.First_Frame], time.Duration(0))
+	testing.expect(t, !app_opening_empty_grace_due(app), "a build cannot begin the grace period")
+
+	// Use a static view so changing startup chrome cannot damage the repeated picture.
+	app.main.build = proc(_: ^host.Host, _: host.Vec2) {
+		ui.next({width = ui.fill(), height = ui.fill(), bg = ui.color("background")})
+		ui.build_box({.Draw_Background}, "###empty_opening")
+	}
+	app.main.no_picture = false
+	session.frames(s, 1)
+	testing.expect_value(t, app.main.frames.count, 1)
+	testing.expect(t, app.phases[.First_Frame] > 0, "the empty main window produced a picture")
+	testing.expect(t, app.opening_work == .Waiting, "one picture leaves a turn for startup replies")
+	testing.expect(t, app_opening_empty_grace_due(app), "the loop polls startup replies without waiting for input")
+	submissions    := render.submitted_frames(&app.shared.r)
+	timing_samples := app.main.frames.count
+	// Metal offscreen redraws the whole target. Hold this draw to exercise the grace turn without a submission.
+	#if render.HAS_METAL { app.main.no_picture = true }
+	session.frames(s, 1)
+	damage := ui.damage_stats(&app.main.state)
+	testing.expectf(t, render.submitted_frames(&app.shared.r) == submissions, "the repeated picture submits nothing (damage: {}, changed spans: {})", damage.whole, damage.changed)
+	#if !render.HAS_METAL {
+		testing.expect(t, render.present_damage_last(&app.shared.r).skipped, "the renderer skips the unchanged region")
+		testing.expect_value(t, app.main.frames.count, timing_samples + 1)
+	}
+	_ = session.capture(s)
+	testing.expect(t, app.opening_work == .Started, "the grace turn releases work without a second submission")
+	testing.expect_value(t, app.first_text_frame, time.Duration(0))
+}
 
 // The day-one test of the budget: with the colours, git and the folder's tree held back (their workers never answer),
 // the file's text is drawn all the same.
@@ -67,6 +220,25 @@ a_large_file_shows_its_start_at_once :: proc(t: ^testing.T) {
 	testing.expect(t, d.view.cache.count < 128, fmt.temp("a few blocks in the cache, not {}", d.view.cache.count))
 }
 
+@(test)
+startup_probe_rejects_missing_measurement :: proc(t: ^testing.T) {
+	_, app := start(t)
+	// A document error or a quit request must stop the probe before it waits.
+	PROBE_LIMIT :: time.Second
+	// An expired deadline must return without building or waiting.
+	testing.expect_value(t, probe_start_wait(app, false, 0), "the requested frame did not arrive before the deadline")
+	testing.expect_value(t, app.frames, 0)
+
+	failed        := doc_new(app, "invalid.txt")
+	failed.state   = .Failed
+	failed.failure = .Binary
+	testing.expect_value(t, probe_start_wait(app, true, PROBE_LIMIT), fmt.temp("could not read {} before the first text frame", failed.path))
+	testing.expect_value(t, app.first_text_frame, time.Duration(0))
+
+	app.quit = true
+	testing.expect_value(t, probe_start_wait(app, true, PROBE_LIMIT), "the window closed before the requested frame")
+}
+
 // Opt-in (GUI_PERF=1): the first frame with the file's text, from the program's start, under the budget. A debug
 // build of the tests is slower than the release that ships: the budget here is twice the release's.
 @(test)
@@ -76,12 +248,10 @@ the_opening_is_within_its_budget :: proc(t: ^testing.T) {
 	path := write_file(t, "budget.odin", transmute([]u8) body)
 	app  := test_app_open(t, {paths = []Open_Request {{.path}}, headless = true, size = {1100, 800}})
 	defer app_close(app)
-	deadline := time.monotonic_now()
-
-	for app.first_text_frame == 0 && time.monotonic_since(deadline) < 5 * time.Second {
-		app_step(app)
-		if app.first_text_frame == 0 { platform.precise_sleep(time.Millisecond / 2) }
-	}
+	// Allow the software renderer to finish. The budget below measures Plume's work separately.
+	PICTURE_TIMEOUT :: 5 * time.Second
+	failure := probe_start_wait(app, true, PICTURE_TIMEOUT)
+	if !testing.expect(t, failure == "", failure) do return
 
 	ms     := time.duration_milliseconds(app.first_text_frame)
 	window := time.duration_milliseconds(app.phases[.Window] - app.phases[.Settings])

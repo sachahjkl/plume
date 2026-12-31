@@ -72,6 +72,10 @@ shape. The plan is [ROADMAP.md](../../ROADMAP.md); the developer's how-to is [do
 On a tag push, publication requires the master CI run for the same commit.
 Manual builds run their own checks. The Linux package uses Debian for its glibc baseline.
 
+The site takes its download version from the changelog. Packaging can still be in progress when master changes.
+Keep the current site until both public downloads and signed updates pass Trame's checks.
+After a release, rebuild from the current master so a delayed notification cannot restore an older page.
+
 ## File Index
 
 - [features/interface.md](features/interface.md): visual hierarchy, compact controls and keyboard access across the editor

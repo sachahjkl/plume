@@ -34,7 +34,7 @@ USAGE :: `plume: text editor
   plume file:12          the file, the caret on line 12; file:12:5 on its column 5
   plume +12 file         the same, as other editors write it
   A running Plume opens command-line paths in its window.
-  plume --probe-start f  open f with no window of the system, print the times of the opening, end
+  plume --probe-start [file]  measure the first frame offscreen, or the first text frame with a file
   plume --probe-scroll f measure 4K scrolling in a long source file offscreen
   plume version          the version
   --pref name=value      a preference for this run only
@@ -150,7 +150,7 @@ run :: proc(raw: []string) -> cli.Exit {
 	for !app.quit && !platform.is_closed(app.main.win) {
 		// Occluded hosts ignore ordinary frame demand until something wakes the window.
 		if app.instance_pending.load(.Acquire) > 0 && ui.posts_pending(&app.main.state) { platform.wake(app.main.win) }
-		host.hosts_wait({&app.main})
+		if !app_opening_empty_grace_due(app) { host.hosts_wait({ &app.main }) }
 		app_step(app)
 	}
 
@@ -205,31 +205,71 @@ parse_place :: proc(a: string, literal: bool = false) -> Open_Request {
 	return r
 }
 
-// --probe-start: opens the files given through host_open (no window of the system), waits for the first frame that drew
-// the text (or the first frame when no file is given), and prints the times from the process's start via base.start_steps
-// (both the toolkit's steps, including the early device, and plume's; src/md/features/opening.md).
 probe_start :: proc(paths: []Open_Request, prefs: []string) -> cli.Exit {
 	app := app_open({.paths, pref_args = prefs, headless = true, size = {1100, 800}})
 	if app == nil { _ = os.write_standard_error("plume: no window could be opened\n"); return .Failed }
 	want_text := app.docs.count > 0
-	deadline  := time.monotonic_now()
 
-	for (want_text ?app.first_text_frame == 0: app.phases[.First_Frame] == 0) && time.monotonic_since(deadline) < 10 * time.Second {
-		app_step(app)
-		if want_text ?app.first_text_frame == 0: app.phases[.First_Frame] == 0 { platform.precise_sleep(time.Millisecond / 2) }
-	}
+	// Allow a slow renderer to submit its first picture after the host opens.
+	PICTURE_TIMEOUT :: 10 * time.Second
+	failure := probe_start_wait(app, want_text, PICTURE_TIMEOUT)
+	if failure == "" { failure = probe_start_report(app, want_text) }
+	if failure != "" { fmt.eprintln("plume: startup probe: {}", failure) }
+	measured := failure == ""
 
-	steps_buf: [trame_base.START_STEPS_MAX]trame_base.Start_Step
-	steps := trame_base.start_steps(steps_buf)
-	window_ms, has_window := start_step_ms(steps, "host: renderer")
-	if !has_window { window_ms, _ = start_step_ms(steps, "plume: window") }
-	first_ms, _ := start_step_ms(steps, want_text ?"plume: first text frame": "plume: first frame")
-	fmt.println("window {:.1f} ms, first text frame {:.1f} ms", window_ms, first_ms)
-	trame_base.start_print()
-	fmt.eprintln("  the first frame's build: {:.1f} ms, frames {}",
-		time.duration_milliseconds(app.first_build), app.frames)
 	// The probe has no program log. Keep shutdown errors visible to its caller.
 	shutdown_context       := context
 	shutdown_context.logger = log.console_logger(.Error)
-	push_context shutdown_context { return app_close(app) ? .Done: .Failed }
+	push_context shutdown_context { if !app_close(app) do return .Failed }
+	return measured ? .Done: .Failed
+}
+
+// Wait only when the host has no frame due. A worker reply can end the wait early.
+probe_start_wait :: proc(app: ^App, want_text: bool, timeout: time.Duration) -> string {
+	deadline := time.monotonic_advance(time.monotonic_now(), timeout)
+	windows  := [1]^host.Host {&app.main}
+	// An offscreen window needs no system paint request to start the probe.
+	host.host_settle(&app.main)
+
+	for {
+		remaining := time.monotonic_diff(time.monotonic_now(), deadline)
+		if remaining <= 0 do break
+		if app.quit || platform.is_closed(app.main.win) { return "the window closed before the requested frame" }
+		if want_text {
+			if app.first_text_frame > 0 do return ""
+			d := current_doc(app)
+			if d == nil { return "the document closed before the first text frame" }
+			if d.state == .Failed { return fmt.temp("could not read {} before the first text frame", d.path) }
+		} else if app.phases[.First_Frame] > 0 do return ""
+
+		if due, wake_ms := host.hosts_due(windows); !due {
+			// Round up a fractional millisecond. A zero timeout means an unbounded wait.
+			wait_ms := int((remaining + time.Millisecond - 1) / time.Millisecond)
+			if wake_ms > 0 { wait_ms = min(wait_ms, wake_ms) }
+			platform.wait_event(app.main.win, wait_ms)
+			host.hosts_waited(windows)
+			if time.monotonic_diff(time.monotonic_now(), deadline) <= 0 do break
+		}
+		app_step(app)
+	}
+
+	return "the requested frame did not arrive before the deadline"
+}
+
+@(private = "file")
+probe_start_report :: proc(app: ^App, want_text: bool) -> string {
+	steps_buf: [trame_base.START_STEPS_MAX]trame_base.Start_Step
+	steps := trame_base.start_steps(steps_buf)
+	window_ms, has_window := start_step_ms(steps, "host: renderer")
+	if !has_window { window_ms, has_window = start_step_ms(steps, "plume: window") }
+	frame := want_text ?"first text frame": "first frame"
+	first_ms, has_frame := start_step_ms(steps, fmt.temp("plume: {}", frame))
+	if !has_window || !has_frame || window_ms <= 0 || first_ms <= 0 { return "a startup timing mark is missing" }
+
+	// plumetool startup reads the first text frame line.
+	fmt.println("window {:.1f} ms, {} {:.1f} ms", window_ms, frame, first_ms)
+	trame_base.start_print()
+	fmt.eprintln("  the first frame's build: {:.1f} ms, frames {}",
+		time.duration_milliseconds(app.first_build), app.frames)
+	return ""
 }

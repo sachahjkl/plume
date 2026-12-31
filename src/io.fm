@@ -46,30 +46,34 @@ Load :: struct {
 	has_language: bool,
 }
 
-// The document's file asked of a worker.
-load_ask :: proc(app: ^App, d: ^Doc) {
+// Background reads stay lazy if the queue is full. The session cursor will retry them.
+load_ask :: proc(app: ^App, d: ^Doc, urgent: bool = true) -> bool {
 	d.opened_ms = ui.now_ms()
-	load_submit(app, d)
+	return load_submit(app, d, urgent)
 }
 
 @(private = "file")
-load_submit :: proc(app: ^App, d: ^Doc) {
+load_submit :: proc(app: ^App, d: ^Doc, urgent: bool = true) -> bool {
 	d.load_pending = false
-	if lpf_action_transaction_defer_load(app, d) do return
-	heap   := os.heap_allocator()
-	d.state = .Loading
-	doc_watch_pause(d)
-	doc_watch_follow(app, d)
+	if lpf_action_transaction_defer_load(app, d) do return true
+	heap         := os.heap_allocator()
 	l, _         := memory.new(Load, heap)
 	path_c, _    := strings.clone(d.path, heap)
 	restore_c, _ := strings.clone(d.restore, heap)
 	l^ = {.app, id = d.id, path = path_c, restore = restore_c, encoding = d.encoding, ending = d.ending, kept_stamp = d.stamp}
-	if !tasks.submit(&app.io, load_run, l, { urgent = true }) {
+	if !tasks.submit(&app.io, load_run, l, { .urgent }) {
 		load_free(l)
+		if !urgent do return false
 		d.load_pending    = true
 		app.loads_pending = true
-		ui.wake_within(&app.main.state, 4)
+		// Give the worker pool a turn to accept more requests when its queue is full.
+		LOAD_RETRY_MS :: 4
+		ui.wake_within(&app.main.state, LOAD_RETRY_MS)
 	}
+	d.state = .Loading
+	doc_watch_pause(d)
+	doc_watch_follow(app, d)
+	return true
 }
 
 load_retry :: proc(app: ^App) {

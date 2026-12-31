@@ -3,6 +3,37 @@
 All notable changes to plume are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.21.0] - 2026-12-31 04:40
+
+### Added
+- **Integrated terminal on macOS.** Open a shell or run a project recipe in the terminal panel. Use Command+C and Command+V to copy and paste.
+- **Native macOS menus and title bars**: Document windows use the macOS menu bar and native window buttons. Each window keeps its own document commands and confirmation prompts.
+- **Open text files from Finder**: Plume on Apple Silicon opens files from Finder and opens dropped files and folders.
+Open several files at once and keep unsaved edits in existing tabs.
+Install and update from the development DMG on macOS 13 or later.
+**View latest release** opens the stable release page, which has no Mac download.
+
+### Changed
+- **Clearer editor prompts**: See what happens before discarding edits or overwriting a file. Find shorter messages in search, settings, and the welcome screen.
+- **Editor drawing on Apple Silicon.** Metal now draws text and selections directly as you type or scroll.
+- **Rysana Mono in the editor.** The editor uses Rysana Mono Variable by default and keeps syntax spans aligned to the grid.
+
+### Fixed
+- **Windows ZIP licence**: The Windows archive includes the original Agility SDK licence as a separate file.
+- **Restore tabs after the opening picture**: Plume waits for the current tab's text or opening error before it reads the other restored tabs in order.
+The startup probe reports the first frame without a file and fails when the requested timing is unavailable.
+- **Native menu order**: macOS menu commands run in order with typing and apply only to the window and tab that opened the menu.
+- **Document text on macOS.** Plume now shows cached lines of text when you open or edit a document on a Mac.
+- **Hide unsupported settings on macOS.** Settings and the command palette no longer offer application menu shortcuts or automatic startup at login.
+- **Check external changes after opening or saving a file.** Plume reloads a tab without edits and keeps its caret. If the tab has edits, you can keep them or reload the file.
+- **Open files in the running editor safely.** A second command-line launch reports an error if the running editor cannot accept its paths. The editor keeps ownership until it finishes saving the session.
+- **Close cleanly after opening Markdown.** Plume waits for reading-effect preparation when you close the editor after opening a Markdown file.
+- **File drops**: Open the files from the completed drop when another drag enters the window before Plume processes it.
+- **Opening many files**: Plume stays responsive while opening files from Finder, a drop or another launch.
+- **macOS launch arguments**: Plume starts when LaunchServices adds a process serial number before its arguments.
+Use `--` to open paths without interpreting flags or caret positions.
+- **Build Plume on Apple Silicon**: The Mac build now links the character conversion functions that Git uses for file names.
+
 ## [0.20.0] - 2026-12-18 14:39
 
 ### Changed
@@ -327,6 +358,7 @@ and the versions follow [semantic versioning](https://semver.org/).
 ### Added
 - **Plume, a text editor for code and prose.** A file opens with its text in the first frame, a large one shows its start while the rest is read. Tabs and panes, colour schemes dark and light, several carets and a column, find and replace with patterns and inside the selection, find in the folder's files, the folder's tree, the lines changed since the last commit with their preview, folding, wrap, minimap, rulers and guides. The session keeps the tabs and their unsaved text; a file changed on the disk is read again or you choose. Encodings and line endings are kept and switched from the status bar. plume file:12:5 opens a file at a line, in the running window, and a name with no file opens empty for the save to make it. A save never leaves a file half written, keeps its mode and its links, never writes over what another program wrote since, and never writes a character its encoding cannot hold.
 
+[0.21.0]: https://github.com/sachahjkl/plume/releases/tag/v0.21.0
 [0.20.0]: https://github.com/sachahjkl/plume/releases/tag/v0.20.0
 [0.19.2]: https://github.com/sachahjkl/plume/releases/tag/v0.19.2
 [0.19.1]: https://github.com/sachahjkl/plume/releases/tag/v0.19.1

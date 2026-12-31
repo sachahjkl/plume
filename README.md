@@ -57,9 +57,11 @@ What comes next is in [ROADMAP.md](ROADMAP.md).
 - Windows 10 and 11, Linux: download a [stable release](https://github.com/sachahjkl/plume/releases/latest).
   The archive contains the program, README, changelog, licences and third-party notices.
   Unpack it and start Plume, or run `plume --install` to install it.
-- Apple Silicon with macOS 13 or later: get the DMG from an
-  [Apple Silicon development build](https://github.com/sachahjkl/plume/actions/workflows/darwin.yml).
-  Stable releases have no Mac download. See [desktop installation](docs/desktop.md#install).
+- **Mac (Apple Silicon, macOS 13 or later):** Download the DMG and its `.sha256` file from the [latest release](https://github.com/sachahjkl/plume/releases/latest).
+  In Terminal, run `shasum -a 256` followed by the DMG path. Compare the result with the hash in the `.sha256` file.
+  If the checksum matches, open the DMG and drag Plume to Applications. To update, replace the existing app.
+  The app has an ad hoc signature. Apple has not notarized it. macOS can block the first launch.
+  See [desktop installation](docs/desktop.md#install).
 - Nix: `nix run github:sachahjkl/plume -- file.txt`, or `nix profile add github:sachahjkl/plume`.
 
 ## Documentation

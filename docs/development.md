@@ -79,8 +79,8 @@ Finder opens two text files in the same debug bundle. CI checks the active path,
 It verifies the installed signature and runs `--version` in a clean environment.
 LaunchServices opens the installed app with one temporary document path.
 CI waits for the document to appear in the visible Metal window, saves `window.png`, and requires a normal exit with status zero.
-The runner uploads the disk image and both PNG files as development build artifacts.
-The stable release workflow publishes no Mac download.
+The runner uploads the disk image and both PNG files as test artifacts.
+The [latest release](https://github.com/sachahjkl/plume/releases/latest) provides the versioned DMG and its SHA-256 checksum.
 
 To make the app bundle and disk image locally after the build, run:
 
@@ -106,7 +106,7 @@ The Installation settings and the `--setup`, `--install`, `--uninstall`, `--stat
 and `--quit` commands are unavailable.
 `--setup` exits with status 2 and directs the user to Finder.
 **View latest release** opens the stable release page in the browser without checking for updates.
-To update Plume, replace the app with a newer development build.
+See [desktop installation](desktop.md#install) for Mac updates.
 
 The integrated terminal uses the shell at the absolute path in `SHELL`, or `/bin/zsh`.
 Command+C and Command+V copy and paste. Control+C sends an interrupt to the running command.

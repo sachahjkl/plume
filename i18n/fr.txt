@@ -295,9 +295,6 @@ fr Plein écran
 en Check for updates
 fr Chercher les mises à jour
 
-en View latest release
-fr Voir la dernière version
-
 en Install the update
 fr Installer la mise à jour
 

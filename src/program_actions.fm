@@ -35,11 +35,7 @@ act_full_screen :: proc(app: ^App) { platform.set_fullscreen(app.main.win, !plat
 // Updates
 
 act_update_check :: proc(app: ^App) {
-	#if INTEGRATED_INSTALL {
-		if app.updates.updater != nil { _ = prefs_page.update_check(app.updates.updater) }
-	} else {
-		launch(app, .Url, REPOSITORY_URL + "/releases/latest")
-	}
+	if app.updates.updater != nil { _ = prefs_page.update_check(app.updates.updater) }
 }
 
 act_update_install :: proc(app: ^App) { if app.updates.updater != nil { _ = prefs_page.update_install(app.updates.updater) } }

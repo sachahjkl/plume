@@ -2,10 +2,13 @@
 
 - The install is the toolkit's (prefs_page.Install, trame:setup): the program in a folder of its own, its launcher in the
   menu, plume on the PATH, the text files' "Open with". `plume --install`, `--uninstall`, `--status`, `--setup`.
-  This applies to Windows and Linux. On macOS, Finder reads the app bundle's text associations. The app bundle is
-  distributed as a development DMG for Apple Silicon on macOS 13 or later. Stable releases supply no Mac download.
-  On macOS, update controls open the latest stable release page without checking for updates. To update the app, replace
-  the bundle with one from a newer development build.
+  This applies to Windows and Linux. On macOS, Finder reads the app bundle's text associations.
+  The stable disk image provides the first install for Apple Silicon on macOS 13 or later.
+- On macOS, the standard updater verifies the signed release manifest and installs the whole bundle on its worker.
+  The update badge and settings use the same restart request as the menu, so the session rules apply to edited tabs.
+  The restart opens the replacement bundle through Trame after the final session write and instance release.
+  Verify the Trame pin with its signed-DMG fixture, then restart an installed Plume with an unsaved tab on Apple Silicon.
+  The cross-build checks the Darwin installer and bundle launcher symbols; it cannot exercise LaunchServices.
 - The Windows ZIP includes the Agility SDK licence as a separate file because the notices require it.
   Trame validates the staged SDK and checks the contents of the archive.
 - The project tool uses the same Trame build and test commands on Apple Silicon as on Linux and Windows.

@@ -4,6 +4,11 @@
 #import "std:testing"
 
 @(test)
+ship_waits_for_branch_checks :: proc(t: ^testing.T) {
+	testing.expect_value(t, release_options(project()).prepare_only, true)
+}
+
+@(test)
 release_files_include_agility_licence_only_on_windows :: proc(t: ^testing.T) {
 	count := 0
 

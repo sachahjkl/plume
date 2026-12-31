@@ -120,8 +120,8 @@ ACTIONS := [Action]ui.Command {
 	.Full_Screen = {id = "app_full_screen", label = i18n.later("Full screen"), group = i18n.later("Window"), keys = {{.F11, {}}}, icon = lucide.FILM, tags = {"fullscreen", "kiosk", "whole screen"}, scope = .Window},
 	.Check_Updates = {
 		id = "app_update_check", group = i18n.later("Plume"), keys = {{.U, {.Ctrl, .Alt}}},
-		label = INTEGRATED_INSTALL ?i18n.later("Check for updates"): i18n.later("View latest release"),
-		icon  = INTEGRATED_INSTALL ?lucide.DOWNLOAD: lucide.EXTERNAL_LINK,
+		label = i18n.later("Check for updates"),
+		icon  = lucide.DOWNLOAD,
 		tags = {"upgrade", "new version", "release"}, scope = .Window,
 	},
 	.Update_Install = {id = "app_update_install", label = i18n.later("Install the update"), group = i18n.later("Plume"), keys = {{.U, {.Ctrl, .Shift, .Alt}}}, icon = lucide.HARD_DRIVE_DOWNLOAD, tags = {"upgrade", "download", "new version"}, scope = .Window},
@@ -186,7 +186,7 @@ document_action_enabled :: proc(app: ^App, a: Action, d: ^Doc) -> bool {
 	case .Recent: return len(recent_items(app)) > 0
 	case .Next_Place, .Previous_Place: return app.shells.places.count > 0
 	case .Reopen_Tab: return app.closed.count > 0
-	case .Check_Updates: return !INTEGRATED_INSTALL || has_updater(app)
+	case .Check_Updates: return has_updater(app)
 	case .Update_Install: return update_available(app)
 	case .Update_Restart: return update_installed(app)
 	}

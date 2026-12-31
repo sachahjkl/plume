@@ -11,9 +11,11 @@ The Windows ZIP also includes `LICENSE-Agility-SDK.txt`.
 - Windows: start `plume.exe`; it offers its install at its first start (also in the settings: Installation).
 - **Mac (Apple Silicon, macOS 13 or later):** Download the DMG and its `.sha256` file from the [latest release](https://github.com/sachahjkl/plume/releases/latest).
   In Terminal, run `shasum -a 256` followed by the DMG path. Compare the result with the hash in the `.sha256` file.
-  If the checksum matches, open the DMG and drag Plume to Applications. To update, replace the existing app.
+  If the checksum matches, open the DMG and drag Plume to Applications.
   The app has an ad hoc signature. Apple has not notarized it. macOS can block the first launch.
-  Use Finder's **Open With** to open documents. **View latest release** opens the download page.
+  Use Finder's **Open With** to open documents.
+  In **Settings > Updates**, check for a release and install it. Select **Restart now** when the update is ready.
+  Plume restores unsaved edits if **Restore the last session** is on.
 - On Linux and Windows, `plume --status` shows installation status, `plume --uninstall` removes the app and
   keeps your settings, and `plume --setup` opens the installation dialog.
 - On Linux and Windows, the installed copy updates from the Updates page. Nix manages its own copy.

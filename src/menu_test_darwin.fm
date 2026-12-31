@@ -145,8 +145,10 @@ mac_menu_dispatch_checks_the_active_tab_before_editing :: proc(t: ^testing.T) {
 }
 
 @(test)
-mac_menu_latest_release_opens_the_release_page :: proc(t: ^testing.T) {
-	_, app := start(t)
+mac_menu_exposes_the_running_updater :: proc(t: ^testing.T) {
+	_, app := start(t, prefs = {"--pref", "update.auto=false"})
+	updates_init(app)
+	if !testing.expect(t, has_updater(app), "the macOS updater starts") do return
 	items: [len(DARWIN_MENU)]platform.Menu_Command
 	count := darwin_menu_model(app, nil, false, false, &items)
 	found := false
@@ -154,14 +156,11 @@ mac_menu_latest_release_opens_the_release_page :: proc(t: ^testing.T) {
 	for item in items[:count] {
 		if item.command != "app_update_check" do continue
 		found = true
-		testing.expect_value(t, item.title, tr("View latest release"))
+		testing.expect_value(t, item.title, tr("Check for updates"))
+		testing.expect(t, !item.disabled, "the running updater enables the menu command")
 	}
 
-	if !testing.expect(t, found, "the release command is in the menu") do return
-	if !testing.expect(t, darwin_menu_choose(app, "app_update_check", app.current, detached = false, blocked = false)) do return
-	if testing.expect_value(t, app.opened.count, 1) {
-		testing.expect_value(t, app.opened.data[0], "Url:https://github.com/sachahjkl/plume/releases/latest")
-	}
+	testing.expect(t, found, "the updater command is in the menu")
 }
 
 @(test)

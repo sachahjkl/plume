@@ -54,3 +54,19 @@ mac_menu_close_confirmation_stays_with_its_window :: proc(t: ^testing.T) {
 	session.wait_gone(s, "confirm_cancel")
 	testing.expect(t, !app.quit && doc_by_id(app, detached_id) == detached && doc_edited(detached))
 }
+
+@(test)
+update_restart_from_settings_preserves_edits_when_cancelled :: proc(t: ^testing.T) {
+	s, app := start(t, prefs = {"--pref", RESTORE_PREF + "=false"})
+	doc    := doc_untitled(app)
+	insert_text(app, doc, "Keep this draft", .Insert)
+
+	ui.use(&app.main.state)
+	options := settings_options(app)
+	options.restart(options.user)
+	session.wait_box(s, "confirm_cancel")
+	session.click(s, "confirm_cancel")
+	session.wait_gone(s, "confirm_cancel")
+	testing.expect(t, !app.quit && app.launch_after == "" && doc_edited(doc))
+	testing.expect_value(t, whole(doc), "Keep this draft")
+}

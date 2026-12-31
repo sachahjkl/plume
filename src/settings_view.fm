@@ -8,7 +8,6 @@
 #import "std:collections"
 #import "std:os"
 #import "std:slice"
-config :: #import "trame:config"
 i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"
 prefs_page :: #import "trame:prefs_page"
@@ -116,7 +115,7 @@ settings_options :: proc(app: ^App) -> prefs_page.Page_Options {
 	return {
 		user = app, changed = settings_changed,
 		custom_names = CUSTOM_PREFS[:], custom = settings_control,
-		updater = app.updates.updater, restart = proc(user: rawptr) { app_restart((^App)(user)) },
+		updater = app.updates.updater, restart = proc(user: rawptr) { quit_asked((^App)(user), restart = true) },
 		pages = app.settings_pages.pages[:], icon_font = ui.lucide_icons(), search_icon = lucide.SEARCH, reset_icon = lucide.ROTATE_CCW,
 		page_lead = settings_page_lead, title_scale = 1.6, page_margin = 1.65, row_pad = 0.4, nav_height = 1.8,
 		file    = app.prefs_path,
@@ -128,21 +127,10 @@ settings_options :: proc(app: ^App) -> prefs_page.Page_Options {
 }
 
 settings_pages_init :: proc(app: ^App) {
-	#if !INTEGRATED_INSTALL {
-		if auto := config.ref_of(&app.prefs, prefs_page.UPDATE_AUTO_PREF); auto != config.NO_REF {
-			config.entry(&app.prefs, auto).def.hidden = true
-		}
-	}
 	pages      := &app.settings_pages
 	pages.pages = SETTINGS_PAGES
 
 	for &page, index in pages.pages {
-		#if !INTEGRATED_INSTALL {
-			if page.category == "update" {
-				page.build = settings_latest_release
-				continue
-			}
-		}
 		if page.names != nil do continue
 		editor     := page.category == "editor"
 		names      := &pages.names[index]
@@ -156,14 +144,6 @@ settings_pages_init :: proc(app: ^App) {
 
 		if editor { _ = collections.append(names, prefs_page.MONO_FONT_PREF) }
 		page.names = collections.to_slice(names)
-	}
-}
-
-@(private = "file", active, nonblocking)
-settings_latest_release :: proc(user: rawptr, _: f32) {
-	action := ACTIONS[.Check_Updates]
-	if ui.button("update_check", tr(action.label), action.icon, { icon_font = ui.lucide_icons() }).clicked {
-		act_update_check((^App)(user))
 	}
 }
 

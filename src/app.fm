@@ -450,8 +450,8 @@ app_after_first_frame :: proc(app: ^App) {
 				if app.install.dialog.open { setup.set_logo(&app.install.dialog, l) }
 			}
 		}
-		updates_init(app)
 	}
+	updates_init(app)
 	lpf_start(app)
 }
 
@@ -531,7 +531,7 @@ docs_gone_free :: proc(app: ^App) {
 	collections.clear(&app.docs_gone)
 }
 
-app_close :: proc(app: ^App, persist: bool = true, program: ^host.Program_Start = nil) -> bool {
+app_close :: proc(app: ^App, persist: bool = true, program: ^host.Program_Start = nil, launch: type_of(setup.launch) = setup.launch) -> bool {
 	c := context
 	c.allocator = os.heap_allocator()
 	context     = c
@@ -552,7 +552,7 @@ app_close :: proc(app: ^App, persist: bool = true, program: ^host.Program_Start 
 
 	#if INTEGRATED_INSTALL { prefs_page.install_end_begin(&app.install) }
 
-	shutdown := App_Shutdown {.app, .program, logger = context.logger, saved = true}
+	shutdown := App_Shutdown {.app, .program, .launch, logger = context.logger, saved = true}
 	if persist {
 		if !app.headless && app.main.win != nil { prefs_page.placement_keep(&app.placement, &app.prefs, app.main.win) }
 		shutdown.session, shutdown.saved = session_close_prepare(app)
@@ -595,6 +595,7 @@ app_close :: proc(app: ^App, persist: bool = true, program: ^host.Program_Start 
 App_Shutdown :: struct {
 	app:     ^App,
 	program: ^host.Program_Start,
+	launch:  type_of(setup.launch),
 	logger:  Logger,
 	session: ^Session_Job,
 	storage: ui.Storage_Close,
@@ -714,7 +715,7 @@ app_close_storage :: proc(data: rawptr) {
 	instance.serve_stop(app.server)
 	app.server = nil
 	#if INTEGRATED_INSTALL { prefs_page.install_launch(&app.install) }
-	if app.launch_after != "" && !setup.launch(app.launch_after, nil) {
+	if shutdown.saved && app.launch_after != "" && !shutdown.launch(app.launch_after, nil, "") {
 		_ = os.write_standard_error(fmt.temp("plume: {} does not start\n", app.launch_after))
 	}
 	shutdown.ready = true

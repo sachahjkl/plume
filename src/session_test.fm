@@ -4,6 +4,7 @@
 
 #import "std:collections"
 fmt :: #import "std:format"
+#import "std:memory"
 #import "std:os"
 #import "std:strings"
 #import "std:sync"
@@ -122,6 +123,56 @@ session_close_keeps_undo_after_a_queued_write :: proc(t: ^testing.T) {
 	defer app_close(app)
 	if !testing.expect(t, step_until(app, proc(app: ^App) -> bool { return doc_ready(nil, app) }), "load the restored draft") do return
 	testing.expect_value(t, whole(current_doc(app)), draft)
+}
+
+@(test)
+restart_after_final_session_failure :: proc(t: ^testing.T) {
+	// A regular file where the session needs a directory fails even with elevated permissions.
+	blocker := write_file(t, "not-a-session-directory", nil)
+	test_restart_after_final_session(t, blocker, saved = false)
+}
+
+@(test)
+restart_after_final_session_success :: proc(t: ^testing.T) {
+	folder := testkit.temp_folder(t, "plume-restart")
+	test_restart_after_final_session(t, folder, saved = true)
+}
+
+@(private = "file")
+test_restart_after_final_session :: proc(t: ^testing.T, folder: string, saved: bool) {
+	draft :: "keep this draft across restart"
+	waiting :: "replacement not started"
+	launched :: "replacement started"
+	marker  := write_file(t, "restart-marker", transmute([]u8) waiting)
+	options := App_Options {headless = true, session_dir = folder}
+	app     := test_app_open(t, options)
+	if !testing.expect(t, app != nil, "open a headless app") do return
+	closed := false
+	defer { if !closed { _ = app_close(app, persist = false) } }
+	if !testing.expect(t, step_until(app, proc(app: ^App) -> bool { return !app.session.reading }), "finish the initial restore") do return
+	doc := doc_untitled(app)
+	insert_text(app, doc, draft, .Insert)
+
+	// Record a launch on the shutdown worker without starting another process or opening a window.
+	heap := os.heap_allocator()
+	memory.free(app.exe, heap)
+	app.exe, _ = strings.clone(marker, heap)
+	app_restart(app)
+	closed = true
+	result := app_close(app, launch = proc(path: string, _: []string, _: string) -> bool {
+			return os.write_entire_file(path, transmute([]u8) launched) == .None
+		})
+	testing.expect_value(t, result, saved)
+	bytes, ok := test_read_file(t, marker)
+	if !testing.expect(t, ok, "read the replacement marker") do return
+	testing.expect_value(t, string(bytes), saved ?launched: waiting)
+	if !saved do return
+
+	reopened := test_app_open(t, options)
+	if !testing.expect(t, reopened != nil, "reopen the saved session") do return
+	defer app_close(reopened, persist = false)
+	if !testing.expect(t, step_until(reopened, proc(app: ^App) -> bool { return doc_ready(nil, app) }), "load the restored draft") do return
+	testing.expect_value(t, whole(current_doc(reopened)), draft)
 }
 
 @(test)

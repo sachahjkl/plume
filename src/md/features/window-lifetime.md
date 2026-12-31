@@ -12,7 +12,8 @@
   Keep the instance lock through the final writes so a new process cannot read an incomplete session.
 - Detach Setup on the interface thread after closing posts. Remove its preference watch and release its renderer resources
   while they are still valid. Finish the same Setup object on the worker, including uninstall cleanup. Start any
-  replacement only after releasing the instance lock. The macOS bundle does not use Setup.
+  replacement only after releasing the instance lock. Setup's explicit request to open the installed copy is a separate
+  handoff. The macOS bundle does not use Setup.
 - Detach DevTools with the main window's live state after the last build, including when startup fails before submission.
   Keep the server for the shutdown worker even if the chore refuses or never starts. The worker consumes it before
   stopping the chores or joining any application pool.
@@ -25,6 +26,8 @@
   Detach view, palette and file-picker persistence on the interface thread.
   Flush the detached storage, preferences, recent-file stores and log on a worker.
   Close the terminal views on the interface thread and wait for their cores on a worker after queued answers are discarded.
+  If the final session capture or write fails, or the final preferences write fails, report failure and suppress
+  Plume's restart on every platform. A replacement can restore only the last session that reached disk.
 - If a shutdown worker cannot start or a join reaches its bound, report failure and retain any state that background work can still use.
   Do not resume event delivery or release an instance lock while an earlier process can still write.
   The startup probe reports shutdown errors on standard error because it has no program log.

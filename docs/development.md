@@ -105,7 +105,7 @@ It returns an error if the running app does not accept them.
 The Installation settings and the `--setup`, `--install`, `--uninstall`, `--status`,
 and `--quit` commands are unavailable.
 `--setup` exits with status 2 and directs the user to Finder.
-**View latest release** opens the stable release page in the browser without checking for updates.
+The Mac updater verifies the signed manifest before it installs the whole app bundle.
 See [desktop installation](desktop.md#install) for Mac updates.
 
 The integrated terminal uses the shell at the absolute path in `SHELL`, or `/bin/zsh`.
@@ -184,6 +184,24 @@ A gap of zero means that Plume drew the edit and the diagnostic in the same fram
 `margin` compares that check with the time the worker decoded the reply. A negative margin means the reply was late.
 Both values are in milliseconds. A positive margin does not guarantee delivery: the worker still has to queue the reply.
 The test uses a debug build and a headless renderer. It does not measure monitor refresh.
+
+## A release
+
+From a clean checkout, run `./build/plumetool ship minor`. Use `patch`, `major` or an explicit version for a different increment.
+The tool updates the version and changelog, runs the checks and creates a local commit and annotated tag.
+Configure Git to sign annotated tags. Verify the signature with `git tag -v vX.Y.Z` before you push.
+
+Push the commit to `master` first. Wait for CI and Apple Silicon to pass on that exact commit.
+Then push only the verified tag with `git push origin refs/tags/vX.Y.Z`.
+A manual run builds unsigned test packages and never publishes.
+
+The [release workflow](../.github/workflows/release.yml) checks the signed tag and both push runs.
+It takes the tested DMG from its own artifact. The signing step uses the repository's `UPDATE_SIGNING_KEY`.
+The tool verifies the manifest against the product's public key and the disk image.
+The workflow rejects a changed tag, an existing release or a draft for that version.
+
+One GitHub release contains 14 files: three packages and their checksums, two standalone programs,
+and three signed manifests with their detached signatures. The Mac updater installs the entire app bundle.
 
 ## A change
 

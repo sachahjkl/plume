@@ -70,7 +70,7 @@ release_options :: proc(p: toolbox.Project) -> release.Release_Options {
 		_ = collections.append(&files, [2]string {"build/D3D12/LICENSE-Agility-SDK.txt", "LICENSE-Agility-SDK.txt"})
 	}
 	return {
-		project = p, dist = "build/dist", files = collections.to_slice(&files), update = plume_update.PRODUCT,
+		project = p, prepare_only = true, dist = "build/dist", files = collections.to_slice(&files), update = plume_update.PRODUCT,
 		check = proc() -> cli.Exit { return toolbox.ended(toolbox.program_check(build_options())) },
 	}
 }

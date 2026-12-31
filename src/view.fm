@@ -275,7 +275,7 @@ build_status :: proc(app: ^App, em: f32, reading: bool) {
 	if ui.row(.Center, { .Clip }, "###status_bar") {
 		ui.space(ui.SPACE_2)
 		ui.next({height = ui.px(h - 4)})
-		if b := prefs_page.update_badge(app.updates.updater, proc(user: rawptr) { app_restart((^App)(user)) }, app); b != nil {
+		if b := prefs_page.update_badge(app.updates.updater, proc(user: rawptr) { quit_asked((^App)(user), restart = true) }, app); b != nil {
 			ui.space(ui.CONTROL_GAP)
 		}
 		if ui.style({ font_size = em * 0.88 }) {

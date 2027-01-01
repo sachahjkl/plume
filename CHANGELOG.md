@@ -3,6 +3,19 @@
 All notable changes to plume are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.21.2] - 2027-01-01 04:27
+
+### Fixed
+- **Keep the last edit when leaving Settings.** The current edit is validated before Settings closes.
+An import stops at the last applied row.
+- **Hide all windows as soon as Plume quits**: The main window and detached windows leave the screen before Plume waits for final saves.
+This also applies after a native close request.
+The same shutdown deadline covers the waits and the native window destruction between them.
+Drafts from a pending restore survive alongside new edits. If some drafts cannot be saved, Plume saves the other drafts and skips restart.
+If the replacement fails to start, Plume reports the failure and keeps the saved drafts.
+- **Keep the window responsive during startup and shutdown**: Plume prepares the preferences writer and resolves the dialog history path on a worker. Linux and Windows process desktop completions while Plume saves the session and preferences. If a final save fails, Plume reports the failure and skips restart.
+Plume retries preferences that were not yet queued and reports write errors even when the window is idle.
+
 ## [0.21.1] - 2026-12-31 18:26
 
 ### Added
@@ -373,6 +386,7 @@ Use `--` to open paths without interpreting flags or caret positions.
 ### Added
 - **Plume, a text editor for code and prose.** A file opens with its text in the first frame, a large one shows its start while the rest is read. Tabs and panes, colour schemes dark and light, several carets and a column, find and replace with patterns and inside the selection, find in the folder's files, the folder's tree, the lines changed since the last commit with their preview, folding, wrap, minimap, rulers and guides. The session keeps the tabs and their unsaved text; a file changed on the disk is read again or you choose. Encodings and line endings are kept and switched from the status bar. plume file:12:5 opens a file at a line, in the running window, and a name with no file opens empty for the save to make it. A save never leaves a file half written, keeps its mode and its links, never writes over what another program wrote since, and never writes a character its encoding cannot hold.
 
+[0.21.2]: https://github.com/sachahjkl/plume/releases/tag/v0.21.2
 [0.21.1]: https://github.com/sachahjkl/plume/releases/tag/v0.21.1
 [0.21.0]: https://github.com/sachahjkl/plume/releases/tag/v0.21.0
 [0.20.0]: https://github.com/sachahjkl/plume/releases/tag/v0.20.0

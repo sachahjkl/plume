@@ -156,6 +156,7 @@ jobs:
           id: software.froment.plume
           version: ${{ steps.app.outputs.version }}
           icon: assets/logo.png
+          dmg-background: packaging/dmg-background.png
           documents: assets/documents.plist
           # The debug bundle verifies cold and warm delivery. The installed release has its own capture.
           finder-test: build/plumetool

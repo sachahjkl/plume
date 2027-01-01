@@ -101,19 +101,20 @@ App :: struct {
 	opening_work: Opening_Work,
 
 	// the settings and what follows them
-	prefs:         config.Prefs,
-	prefs_writer:  config.User_Writer,
-	prefs_path:    string, // owned
-	settings:      Settings,
-	standard:      prefs_page.Standard_Watch,
-	themes_file:   prefs_page.Themes_File,
-	theme_shown:   ui.Theme_Shown,
-	placement:     prefs_page.Placement_Keeper,
-	licence:       prefs_page.Licence,
-	updates:       prefs_page.Updates,
-	changelog:     prefs_page.Changelog,
-	settings_open: bool,
-	settings_page: prefs_page.Page,
+	prefs:        config.Prefs,
+	prefs_writer: config.User_Writer,
+	prefs_path:   string, // owned
+	settings:     Settings,
+	standard:     prefs_page.Standard_Watch,
+	themes_file:  prefs_page.Themes_File,
+	theme_shown:  ui.Theme_Shown,
+	placement:    prefs_page.Placement_Keeper,
+	licence:      prefs_page.Licence,
+	persistent_licence: bool,
+	updates:        prefs_page.Updates,
+	changelog:      prefs_page.Changelog,
+	settings_open:  bool,
+	settings_page:  prefs_page.Page,
 	settings_pages: Settings_Pages,
 	scheme_choice:  int, // The radio group uses a stable address across frames.
 	ruler_field:    Ruler_Field,
@@ -270,7 +271,8 @@ app_startup :: proc(data: rawptr) {
 	}
 	job.app = app
 	o      := job.options
-	app.headless   = o.headless
+	app.headless = o.headless
+	app.persistent_licence = !o.headless && !#config(TEST, false) && os.get_env("TRAME_WINDOW_TEST", context.temp_allocator) == ""
 	app.started    = time.monotonic_now()
 	app.exe, _     = strings.clone(process.executable_path(), heap)
 	app.prefs_path = o.headless ? (strings.clone(o.prefs_path, heap) or_else ""): prefs_file(heap)

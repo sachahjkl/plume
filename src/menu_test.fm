@@ -21,6 +21,7 @@ mac_menu_close_confirmation_stays_with_its_window :: proc(t: ^testing.T) {
 	main := doc_untitled(app)
 	insert_text(app, main, "Discard only this edit", .Insert)
 	main_id, detached_id := main.id, detached.id
+	app.licence.trial     = {ready = true, status = {state = .Expired}}
 	ui.use(&app.main.state)
 	close_tab(app, main)
 	ui.use(child.state)

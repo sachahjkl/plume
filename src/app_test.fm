@@ -73,6 +73,10 @@ test_read_file :: proc(t: ^testing.T, path: string, allocator: Allocator = conte
 a_file_opens_edits_saves_and_reopens :: proc(t: ^testing.T) {
 	path   := write_file(t, "notes.odin", transmute([]u8) string("package notes\n\nmain :: proc() {\n}\n"))
 	s, app := start(t, []Open_Request {{.path, line = 3, col = 17}})
+	testing.expect(t, app.licence.options.store.memory)
+	testing.expect_value(t, app.licence.options.trial.program, APP_FOLDER)
+	testing.expect_value(t, app.licence.options.trial.days, 7)
+	app.licence.trial = {ready = true, status = {state = .Expired}}
 	session.wait_until(s, app, doc_ready, "the file is read")
 	d := current_doc(app)
 	testing.expect_value(t, doc_primary(d).head, text.Pos {2, 16})

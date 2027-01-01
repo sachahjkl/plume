@@ -54,6 +54,9 @@ shape. The plan is [ROADMAP.md](../../ROADMAP.md); the developer's how-to is [do
 
 ## Subtleties
 
+The Licence page shows the seven-day trial. Expiry leaves saving, closing and cancelling a close unchanged.
+Tests, screenshots and temporary profiles keep the licence in memory so they cannot start the installed copy's trial.
+
 - Plume owns the build outputs. Trame can be a read-only Nix store path because the build writes to Plume's
   `build/`. The compiler, the startup sample and the Lucide licence must use the same Trame source.
   A GitHub source archive has no submodule, so the Nix package passes its pinned input as `TRAME`.

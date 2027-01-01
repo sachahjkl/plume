@@ -103,7 +103,7 @@ App :: struct {
 	// the settings and what follows them
 	prefs:         config.Prefs,
 	prefs_writer:  config.User_Writer,
-	prefs_path:    string,
+	prefs_path:    string, // owned
 	settings:      Settings,
 	standard:      prefs_page.Standard_Watch,
 	themes_file:   prefs_page.Themes_File,
@@ -118,6 +118,9 @@ App :: struct {
 	scheme_choice:  int, // The radio group uses a stable address across frames.
 	ruler_field:    Ruler_Field,
 	about_open:     bool,
+
+	file_dialog_path: string, // owned
+	palette\   _path: string, // owned
 
 	// the window's tools
 	native_menu:   Native_Menu,
@@ -234,6 +237,9 @@ App_Options :: struct {
 	zoom_path:    string,
 	session_dir:  string,
 	last_crash:   string,
+
+	prefs\     _path: string, // explicit test profile
+	file_dialog_path: string, // explicit test history
 }
 
 // An external path, with an optional caret position (line and column from 1; 0: none).
@@ -264,10 +270,11 @@ app_startup :: proc(data: rawptr) {
 	}
 	job.app = app
 	o      := job.options
-	app.headless = o.headless
-	app.started  = time.monotonic_now()
-	app.exe, _   = strings.clone(process.executable_path(), heap)
-	problems    := prefs_open(&app.prefs, o.pref_args, read_file = !o.headless)
+	app.headless   = o.headless
+	app.started    = time.monotonic_now()
+	app.exe, _     = strings.clone(process.executable_path(), heap)
+	app.prefs_path = o.headless ? (strings.clone(o.prefs_path, heap) or_else ""): prefs_file(heap)
+	problems      := prefs_open(&app.prefs, o.pref_args, app.prefs_path)
 
 	for p in collections.to_slice(&problems) { log.warnf("plume: {}", p) }
 
@@ -276,10 +283,16 @@ app_startup :: proc(data: rawptr) {
 	app.settings       = prefs_read(&app.prefs)
 	app.session.dir, _ = strings.clone(o.session_dir, heap)
 	#if target.OS == .Darwin { shells_prepare_darwin(&app.shells) }
+	app.file_dialog_path = o.headless ? (strings.clone(o.file_dialog_path, heap) or_else ""): state_path("file_dialogs.txt", heap)
 	if !o.headless {
 		if app.session.dir == "" { app.session.dir = state_path("session", heap) }
-		app.prefs_path = prefs_file(heap)
+		app.palette_path = state_path("palette_choices.txt", heap)
+		prefs_page.language_start(&app.prefs, PROGRAM_CATALOGUES)
 	}
+	prefs_page.themes_file_init(&app.themes_file, o.headless ?"": themes_file(), themes())
+	#if INTEGRATED_INSTALL { prefs_page.install_init(&app.install, &app.prefs, setup_options(), &app.announcer) }
+	// Mirror the full registry before a window can change it. The saver borrows the writer in the heap app.
+	config.user_writer_start(&app.prefs_writer, &app.prefs, app.prefs_path)
 	memory_open(app, o.headless ?o.zoom_path: state_path("zoom.txt"))
 	ui.views_init(&app.views, o.headless ? {}: {path = state_path("views.txt")}, heap)
 	if job.prepare_devtools {
@@ -287,14 +300,16 @@ app_startup :: proc(data: rawptr) {
 	}
 }
 
-app_open :: proc(o: App_Options, owner: ^instance.Owner = nil, failure_clean: ^bool = nil) -> ^App {
-	if failure_clean != nil { failure_clean^ = true }
+app_open :: proc(o: App_Options, owner: ^instance.Owner = nil, program: ^host.Program_Start = nil) -> ^App {
 	startup := App_Startup {options = o, prepare_devtools = !o.headless}
-	if !tasks.run_startup(app_startup, &startup) do return nil
-	return app_open_host(startup, owner, failure_clean)
+	if !tasks.run_startup(app_startup, &startup) || startup.app == nil {
+		if program != nil { app_finish_program(program, owner) }
+		return nil
+	}
+	return app_open_host(startup, owner, program = program)
 }
 
-app_open_host :: proc(startup: App_Startup, owner: ^instance.Owner = nil, failure_clean: ^bool = nil) -> ^App {
+app_open_host :: proc(startup: App_Startup, owner: ^instance.Owner = nil, failure_clean: ^bool = nil, program: ^host.Program_Start = nil) -> ^App {
 	app, o := startup.app, startup.options
 	if app == nil do return nil
 	heap := os.heap_allocator()
@@ -318,11 +333,8 @@ app_open_host :: proc(startup: App_Startup, owner: ^instance.Owner = nil, failur
 		ui.dock_init(&app.dock)
 		folder := open_batch_files(app, o.paths)
 		app.window_test_document = app.current
-		if app.docs.count == 0 && app.settings.restore && (!o.headless || o.session_dir != "") { session_read_ask(app) }
+		if app.docs.count == 0 && app.settings.restore && app.session.dir != "" { session_read_ask(app) }
 
-		if !o.headless { prefs_page.language_start(&app.prefs, PROGRAM_CATALOGUES) }
-		prefs_page.themes_file_init(&app.themes_file, o.headless ?"": themes_file(), themes())
-		#if INTEGRATED_INSTALL { prefs_page.install_init(&app.install, &app.prefs, setup_options(), &app.announcer) }
 		if !o.headless { platform.set_app_id(APP_NAME) }
 		size := o.size != {}?o.size: app.settings.size
 		if !host.host_open(&app.main, &app.shared, {
@@ -330,23 +342,24 @@ app_open_host :: proc(startup: App_Startup, owner: ^instance.Owner = nil, failur
 				headless = o.headless, headless_gpu = o.headless_gpu,
 			}, view_build, app) {
 			ready_signal(&app.ready, false)
-			clean := app_close(app, persist = false)
+			clean := app_close(app, persist = false, program = program, owner = owner)
 			if failure_clean != nil { failure_clean^ = clean }
 			return nil
 		}
 		h := &app.main
+		_  = prefs_page.user_writer_wake_on(&app.prefs_writer, h.win)
 		app.post_link = ui.task_link(&h.state)
 		if app.post_link == nil {
 			ready_signal(&app.ready, false)
 			log.error("plume: could not allocate the interface post link")
-			clean := app_close(app, persist = false)
+			clean := app_close(app, persist = false, program = program, owner = owner)
 			if failure_clean != nil { failure_clean^ = clean }
 			return nil
 		}
 		if owner != nil && !app_server_start(app, owner) {
 			ready_signal(&app.ready, false)
 			log.error("plume: could not start the instance listener")
-			clean := app_close(app, persist = false)
+			clean := app_close(app, persist = false, program = program, owner = owner)
 			if failure_clean != nil { failure_clean^ = clean }
 			return nil
 		}
@@ -361,6 +374,9 @@ app_open_host :: proc(startup: App_Startup, owner: ^instance.Owner = nil, failur
 		}
 		ui.set_views(&h.state, &app.views)
 		ui.views_set_windows(&app.views, host.view_windows(h.shared))
+		ui.views_set_window_end(&app.views, proc(user: rawptr, view: ^ui.View) {
+				if view.id == VIEW_SETTINGS { settings_finish_view_close((^App)(user)) }
+			}, app)
 		app.tab_out.renderer = &app.shared.r
 		app.tab_out.program = {
 			user = app, frame = document_drag_frame, ended = document_drop,
@@ -390,6 +406,7 @@ app_open_host :: proc(startup: App_Startup, owner: ^instance.Owner = nil, failur
 			if o.headless { app_title_follow(app) }
 		}
 		h.close_asked = proc(h: ^host.Host) { quit_asked((^App)(h.user)) }
+		h.after_build = proc(h: ^host.Host) { settings_finish_view_close((^App)(h.user)) }
 		h.after_frame = app_opening_picture
 		licence_init(app)
 		app.changelog.english = CHANGELOG
@@ -398,9 +415,8 @@ app_open_host :: proc(startup: App_Startup, owner: ^instance.Owner = nil, failur
 			_ = devtools.start_from_env_async(app.devtools, h.win)
 			h.before_input = proc(h: ^host.Host) { app := (^App)(h.user); devtools.service(app.devtools, &h.state, &app.shared.r) }
 		}
+		ui.file_dialog_memory(&h.state, app.file_dialog_path)
 		if !o.headless {
-			config.user_writer_start(&app.prefs_writer, &app.prefs, app.prefs_path)
-			ui.file_dialog_memory(&h.state, state_path("file_dialogs.txt"))
 			prefs_page.placement_restore(&app.placement, &app.prefs, h.win)
 			prefs_page.changelog_after_update(&app.changelog, &app.prefs, APP_VERSION, &app.announcer, proc(user: rawptr) {
 					settings_open_whats_new((^App)(user))
@@ -464,8 +480,6 @@ app_step :: proc(app: ^App) {
 	if app.updates.updater != nil { app_updates_follow(app) }
 	if !app.headless {
 		prefs_page.placement_track(&app.placement, &app.prefs, app.main.win, ui.now_ms())
-		config.user_writer_save(&app.prefs_writer, &app.prefs)
-		if config.user_writer_failed(&app.prefs_writer) { say(app, tr("The preferences cannot be written")) }
 	}
 	if !app.quit && !platform.is_closed(app.main.win) {
 		empty_grace := app_opening_empty_grace_due(app)
@@ -507,6 +521,9 @@ app_step :: proc(app: ^App) {
 		app.opening_work = .Started
 		app_after_first_frame(app)
 	}
+	// The main frame or a detached frame can consume the saver wake.
+	config.user_writer_save(&app.prefs_writer, &app.prefs)
+	if config.user_writer_failed(&app.prefs_writer) { say(app, tr("The preferences cannot be written")) }
 }
 
 // The tabs closed that Ctrl+Shift+T reopens, the oldest forgotten first.
@@ -531,11 +548,21 @@ docs_gone_free :: proc(app: ^App) {
 	collections.clear(&app.docs_gone)
 }
 
-app_close :: proc(app: ^App, persist: bool = true, program: ^host.Program_Start = nil, launch: type_of(setup.launch) = setup.launch) -> bool {
+app_close :: proc(app: ^App, persist: bool = true, program: ^host.Program_Start = nil,
+	launch: type_of(setup.launch) = setup.launch, owner: ^instance.Owner = nil,
+	started: time.Monotonic_Instant = time.monotonic_now(),
+) -> bool {
+	if !platform.shutdown_begin(time.monotonic_advance(started, SHUTDOWN_BOUND)) {
+		_ = os.write_standard_error("plume: could not start the shutdown watchdog\n")
+		return false
+	}
+	defer platform.shutdown_end()
+
 	c := context
 	c.allocator = os.heap_allocator()
 	context     = c
 	app.quit    = true
+	settings_leave(app)
 	devtools.stop_begin(app.devtools, &app.main.state)
 	doc_watch_stop(app)
 	instance.serve_closing_begin(app.server)
@@ -544,19 +571,14 @@ app_close :: proc(app: ^App, persist: bool = true, program: ^host.Program_Start 
 	ui.post_queue_close(&app.lpf.action_posts)
 	ui.post_queue_close(&app.lpf.diagnostics)
 
-	for h := app.shared.hosts; h != nil; h = h.next {
-		h.win.on_frame = nil
-		ui.post_close(&h.state)
-		#if target.OS == .Darwin { platform.darwin_close_panels(h.win) }
-	}
-
-	#if INTEGRATED_INSTALL { prefs_page.install_end_begin(&app.install) }
-
-	shutdown := App_Shutdown {.app, .program, .launch, logger = context.logger, saved = true}
+	shutdown := App_Shutdown {.app, .program, .launch, .owner, logger = context.logger, saved = true}
 	if persist {
 		if !app.headless && app.main.win != nil { prefs_page.placement_keep(&app.placement, &app.prefs, app.main.win) }
 		shutdown.session, shutdown.saved = session_close_prepare(app)
 	}
+	host.hosts_withdraw(&app.shared)
+	#if INTEGRATED_INSTALL { prefs_page.install_end_begin(&app.install) }
+
 	if !app_shutdown_run(app_close_workers, &shutdown) || !shutdown.ready {
 		session_job_free(shutdown.session)
 		return false
@@ -579,7 +601,14 @@ app_close :: proc(app: ^App, persist: bool = true, program: ^host.Program_Start 
 	ui.palette_destroy_begin(&app.palette, &shutdown.storage)
 	row_pictures_destroy(app)
 	reading_reveal_reset(app)
-	if app.main.win != nil { host.host_close(&app.main) }
+	if app.main.win != nil {
+		host.host_close_begin(&app.main)
+		// A borrower can outlive the application pools. Keep the native pump under the original deadline.
+		if !host.host_close_ready(&app.main) && !app_shutdown_run(proc(data: rawptr) {
+				host.host_close_wait((^host.Host)(data))
+			}, &app.main) do return false
+		host.host_close_finish(&app.main)
+	}
 
 	shutdown.ready = false
 	if !app_shutdown_run(app_close_storage, &shutdown) || !shutdown.ready do return false
@@ -595,6 +624,7 @@ app_close :: proc(app: ^App, persist: bool = true, program: ^host.Program_Start 
 App_Shutdown :: struct {
 	app:     ^App,
 	program: ^host.Program_Start,
+	owner:   ^instance.Owner,
 	launch:  type_of(setup.launch),
 	logger:  Logger,
 	session: ^Session_Job,
@@ -603,21 +633,13 @@ App_Shutdown :: struct {
 	ready:   bool,
 }
 
-// Pending saves can take longer than optional chores, but a disconnected volume must not hold shutdown open.
-@(private = "file") SHUTDOWN_WRITE_BOUND :: 10 * time.Second
+// Allow final drafts to reach disk after older writes drain, and terminal cores to stop after their views close.
+// One deadline also bounds native teardown if disk or process cleanup stalls.
+@(private) SHUTDOWN_BOUND :: 45 * time.Second
 
-app_shutdown_run :: proc(work: tasks.Work, data: rawptr) -> bool {
-	#if target.OS == .Darwin {
-		// Allow all three pool joins, with time left for the instance, chores and final writes.
-		shutdown_bound :: 3 * SHUTDOWN_WRITE_BOUND + 15 * time.Second
-		if platform.run_shutdown(work, data, shutdown_bound) do return true
-	} else {
-		if worker := threads.create_and_start_with_data(data, work, context); worker != nil {
-			threads.join(worker)
-			threads.destroy(worker)
-			return true
-		}
-	}
+// Use the close's deadline unless a standalone worker needs its own bound.
+app_shutdown_run :: proc(work: tasks.Work, data: rawptr, bound: time.Duration = 0) -> bool {
+	if platform.run_shutdown(work, data, bound) do return true
 	_ = os.write_standard_error("plume: could not start the shutdown worker\n")
 	return false
 }
@@ -632,24 +654,16 @@ app_close_workers :: proc(data: rawptr) {
 	devtools.stop_finish(app.devtools)
 	app.devtools = nil
 	lpf_destroy(app)
-	if !tasks.stop(&app.io, bound = SHUTDOWN_WRITE_BOUND) {
-		log.error("plume: file workers did not stop")
-		return
-	}
+	_ = tasks.stop(&app.io)
 	shutdown.saved   = session_close_write(shutdown.session) && shutdown.saved
 	shutdown.session = nil
 	if !shutdown.saved { log.error("plume: could not write the final session") }
 	lpf_action_transaction_close_restore(app)
-	if !tasks.stop(&app.bg, bound = SHUTDOWN_WRITE_BOUND) || !tasks.stop(&app.pool, bound = SHUTDOWN_WRITE_BOUND) {
-		log.error("plume: background workers did not stop")
-		return
-	}
+	_ = tasks.stop(&app.bg)
+	_ = tasks.stop(&app.pool)
 	lpf_action_transaction_close_finish(app)
 	prefs_page.updates_stop(&app.updates)
-	if !ui.chores_stop() {
-		log.error("plume: interface workers did not stop")
-		return
-	}
+	_ = ui.chores_stop(bound = 0)
 	if !app_discard_posts(app) do return
 	#if INTEGRATED_INSTALL { prefs_page.install_end_finish(&app.install) }
 	shutdown.ready = true
@@ -657,19 +671,10 @@ app_close_workers :: proc(data: rawptr) {
 
 @(private = "file")
 app_discard_posts :: proc(app: ^App) -> bool {
-	// Wait for the final instance callback as long as a normal instance handshake.
-	bound := instance.WAIT_MS_DEFAULT * time.Millisecond
+	// Yield between checks for the listener's completion flag. The shutdown watchdog bounds the drain.
 	poll_interval :: time.Millisecond
-	started := time.monotonic_now()
 
-	for !instance.serve_closing_done(app.server) {
-		left := bound - time.monotonic_since(started)
-		if left <= 0 {
-			log.error("plume: the instance listener did not stop accepting requests")
-			return false
-		}
-		threads.sleep(min(left, poll_interval))
-	}
+	for !instance.serve_closing_done(app.server) { threads.sleep(poll_interval) }
 
 	for h := app.shared.hosts; h != nil; h = h.next {
 		if !ui.post_discard_closed(&h.state) {
@@ -691,21 +696,14 @@ app_close_storage :: proc(data: rawptr) {
 	palette_files_destroy(&app.palette_state.sources)
 	ui.storage_close_finish(&shutdown.storage)
 	memory_close(app)
-	if !app.headless && !config.user_writer_stop(&app.prefs_writer, &app.prefs) {
+	prefs_unavailable := !app.headless && app.prefs_path == "" && app.prefs.user_version != app.prefs_writer.version
+	if !config.user_writer_stop(&app.prefs_writer, &app.prefs) || prefs_unavailable {
 		log.error("plume: could not write the final preferences")
 		shutdown.saved = false
 	}
 	// Closing the palette's file index can submit one last chore.
-	if !ui.chores_stop() {
-		log.error("plume: the palette file index did not close")
-		return
-	}
-	#if target.OS == .Darwin {
-		if !shells_wait_for_shutdown() {
-			log.error("plume: terminal shutdown timed out")
-			return
-		}
-	}
+	_ = ui.chores_stop(bound = 0)
+	shells_wait_for_shutdown()
 	if shutdown.program != nil {
 		// Plume starts its replacement below. Flush the crash marker and log before a new owner can open them.
 		host.program_end(shutdown.program)
@@ -714,9 +712,17 @@ app_close_storage :: proc(data: rawptr) {
 	}
 	instance.serve_stop(app.server)
 	app.server = nil
-	#if INTEGRATED_INSTALL { prefs_page.install_launch(&app.install) }
+	if shutdown.owner != nil && shutdown.owner.state == .Claimed { instance.owner_stop(shutdown.owner) }
+	#if INTEGRATED_INSTALL {
+		if shutdown.saved { prefs_page.install_launch(&app.install) }
+		else {
+			memory.free(app.install.launch, app.install.allocator)
+			app.install.launch = ""
+		}
+	}
 	if shutdown.saved && app.launch_after != "" && !shutdown.launch(app.launch_after, nil, "") {
 		_ = os.write_standard_error(fmt.temp("plume: {} does not start\n", app.launch_after))
+		shutdown.saved = false
 	}
 	shutdown.ready = true
 }
@@ -774,6 +780,8 @@ app_free :: proc(app: ^App) {
 	prefs_page.placement_keeper_destroy(&app.placement)
 	config.prefs_destroy(&app.prefs)
 	memory.free(app.prefs_path, heap)
+	memory.free(app.file_dialog_path, heap)
+	memory.free(app.palette_path, heap)
 	memory.free(app, heap)
 }
 

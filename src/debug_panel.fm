@@ -222,7 +222,7 @@ panel_git :: proc(app: ^App) {
 @(private = "file")
 panel_session :: proc(app: ^App) {
 	s := &app.session
-	watch_val("folder", s.dir != "" ?s.dir: state_path("session"))
+	watch_val("folder", s.dir)
 	watch_val("due", s.dirty)
 	watch_val("writing", s.writing)
 	watch_val("tabs still to read", s.lazy)

@@ -132,13 +132,9 @@ run :: proc(raw: []string) -> cli.Exit {
 	ctx       := context
 	ctx.logger = p.logger
 	context    = ctx
-	failure_clean := false
-	app := app_open({paths = path_slice, pref_args = pref_slice, last_crash = p.last_crash}, &owner, &failure_clean)
+	app       := app_open({paths = path_slice, pref_args = pref_slice, last_crash = p.last_crash}, &owner, &p)
 	if app == nil {
 		_ = os.write_standard_error("plume: no window could be opened\n")
-		if failure_clean {
-			_ = app_finish_program(&p, &owner)
-		}
 		return .Failed
 	}
 	platform.show_window(app.main.win)
@@ -158,7 +154,7 @@ run :: proc(raw: []string) -> cli.Exit {
 	return .Done
 }
 
-@(private = "file")
+@(private)
 app_finish_program :: proc(program: ^host.Program_Start, owner: ^instance.Owner) -> bool {
 	Finish :: struct { program: ^host.Program_Start, owner: ^instance.Owner }
 	finish := Finish {.program, .owner}
@@ -168,8 +164,8 @@ app_finish_program :: proc(program: ^host.Program_Start, owner: ^instance.Owner)
 			c.logger = f.program.logger
 			context  = c
 			host.program_end(f.program)
-			if f.owner.state == .Claimed { instance.owner_stop(f.owner) }
-		}, &finish)
+			if f.owner != nil && f.owner.state == .Claimed { instance.owner_stop(f.owner) }
+		}, &finish, bound = SHUTDOWN_BOUND)
 }
 
 // Take an existing path whole before trying a caret suffix. Resolve the name here because the receiving instance

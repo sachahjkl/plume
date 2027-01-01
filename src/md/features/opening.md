@@ -30,6 +30,10 @@ to the first frame that drew the file's text, for a file of a usual length and a
 - **Start the shared chores before opening the host.** If the pool is unavailable, the startup worker
   fails before preparing DevTools or opening the app stores. This prevents UI initialization from retrying pool creation.
   If the caller holds the instance claim, it releases the claim through the normal startup failure path.
+- **Prepare the profile before opening the host.** The startup worker loads preferences and starts their mirror at its
+  final address. The mirror uses the loaded registry and writes back to the same file. Its initial state needs no write.
+  Resolve the dialog history path on that worker. The host only attaches it and asks the chores to read it.
+  Offscreen starts use no profile unless a test supplies its own paths.
 - **DevTools does not delay a frame.** The startup worker prepares the server after the shared chores start.
   Once the main window opens, the interface submits startup once. The chore reads the environment and opens the listener.
   The app owns any prepared server even if submission fails. A build without DevTools needs no server.

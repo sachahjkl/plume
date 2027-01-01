@@ -104,13 +104,7 @@ load_run :: proc(data: rawptr) {
 	if !l.has_language && is_markdown_path(l.path) { l.language, l.has_language = syntax.language("markdown") }
 	size, stamp, ok := fsx.stat(l.path)
 	l.stamp, l.size  = stamp, size
-	// (a name that is there but is no regular file, a pipe or a device: never read, never written over)
 	there := ok || (l.path != "" && os.exists(l.path))
-	if there && !ok {
-		l.failure = .Not_File
-		post_load(l)
-		return
-	}
 	if l.restore != "" {
 		// (unsaved text the session kept, as the model's lines: the document as it was left, in the encoding and the ending
 		// the session kept; the file's time is compared with the one the session kept by load_done)
@@ -118,12 +112,20 @@ load_run :: proc(data: rawptr) {
 		if read_ok {
 			l.version = text.from_text(string(bytes))
 			guess(l, string(bytes[:min(len(bytes), GUESS_BYTES)]))
-			l.read_only = ok && !can_write(l)
+			l.read_only = there && (!ok || !can_write(l))
 			post_load(l)
 			return
 		}
-		memory.free(l.restore, heap)
-		l.restore = ""
+		// Keep the draft reference if the read failed. Falling back would hide the loss from the final save.
+		l.failure = .Unreadable
+		post_load(l)
+		return
+	}
+	// A non-file path must not prevent recovery of a separate draft or become an ordinary file read.
+	if there && !ok {
+		l.failure = .Not_File
+		post_load(l)
+		return
 	}
 	if !ok {
 		// (a name with no file: an empty text the save makes, as a terminal's "plume new.txt" asks)
@@ -248,7 +250,12 @@ load_done :: proc(data: rawptr, _: u64) {
 	if l.mixed { say(app, tr("{} ends its lines in two ways: saved, they all end in {}"), d.title, text.ENDING_NAMES[d.ending]) }
 	if !l.partial {
 		d.loaded_ms = ui.now_ms()
-		memory.free(d.restore, os.heap_allocator())
+		if restored {
+			memory.free(d.session_draft, os.heap_allocator())
+			d.session_draft = d.restore
+		} else {
+			memory.free(d.restore, os.heap_allocator())
+		}
 		d.restore = ""
 		doc_watch_follow(app, d)
 		git_ask(app, d)

@@ -1,15 +1,225 @@
 #module plume
 
 #import "std:collections"
+fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
+#import "std:strings"
+#import "std:sync"
 time :: #import "std:temporal"
 #import "std:testing"
 trame_base :: #import "trame:base"
+#import "trame:config"
 #import "trame:devtools"
+#import "trame:host"
 #import "trame:instance"
+#import "trame:platform"
+#import "trame:tasks"
 #import "trame:testkit"
 #import "trame:ui"
+
+@(test)
+window_lifetime_prefs_writer_wakes_idle_window :: proc(t: ^testing.T) {
+	path := fmt.temp("{}/prefs", testkit.temp_folder(t, "plume-writer-wake"))
+	if !testing.expect_value(t, os.make_directory(path), os.Error.None) do return
+	app := test_app_open(t, {headless = true, prefs_path = path})
+	if !testing.expect(t, app != nil) do return
+	defer {
+		_ = os.remove(app.prefs_path)
+		testing.expect(t, app_close(app, persist = false))
+	}
+	// Warm the offscreen renderer before measuring the wait for the local saver.
+	app_step(app)
+	key :: "test.writer_wake"
+	config.register(&app.prefs, []config.Def {{name = key, kind = .String}})
+	// Exceed Trame's 512-byte inline journal batch so the first offer requests a retry.
+	payload_bytes :: 4096
+	win        := app.main.win
+	writer     := &app.prefs_writer
+	payload, _ := strings.repeat("x", payload_bytes, context.temp_allocator)
+	if !testing.expect_value(t, config.set_string(&app.prefs, key, payload), config.Set_Error.None) do return
+	version := app.prefs.user_version
+	testing.expect(t, writer.wake_bound.load(.Acquire), "the opened main window is bound to the saver")
+	{
+		// Drain other events before the saver can make the refused batch ready.
+		sync.mutex_lock(&writer.file.saver.mutex)
+		defer sync.mutex_unlock(&writer.file.saver.mutex)
+		app_step(app)
+		_ = platform.poll_events(win, false)
+		_ = platform.take_paint_request(win)
+		_ = platform.take_wake(win)
+	}
+	if !testing.expect(t, writer.version != version, "the initial offer was refused") do return
+
+	warning := tr("The preferences cannot be written")
+	expired: bool
+	wake_bound_ms :: 10000 // Allow for saver work and offscreen frames on a busy runner.
+	platform.wait_deadline_set(wake_bound_ms, proc(user: rawptr) { (^bool)(user)^ = true }, &expired)
+	defer platform.wait_deadline_clear(&expired)
+
+	for !expired && (writer.version != version || app.status.text != warning) {
+		platform.wait_event(win)
+		if expired do break
+		_ = platform.poll_events(win, false)
+		_ = platform.take_paint_request(win)
+		_ = platform.take_wake(win)
+
+		retrying := writer.version != version
+		if retrying { sync.mutex_lock(&writer.file.saver.mutex) }
+		app_step(app)
+		if retrying { sync.mutex_unlock(&writer.file.saver.mutex) }
+	}
+
+	if !testing.expect(t, !expired, "ordinary wakes deliver the retry and failure before the deadline") do return
+	testing.expect_value(t, writer.version, version)
+	testing.expect_value(t, app.status.text, warning)
+	ui.status_destroy(&app.status)
+	app_step(app)
+	testing.expect_value(t, app.status.text, "")
+	// Model an error reported just before the frame consumes the native wake.
+	before_input := app.main.before_input
+	app.main.before_input = proc(h: ^host.Host) {
+		app := (^App)(h.user)
+		app.prefs_writer.failed.store(true, .Release)
+		platform.wake(h.win)
+	}
+	app_step(app)
+	app.main.before_input = before_input
+	testing.expect_value(t, app.status.text, warning)
+}
+
+@(test)
+window_lifetime_withdraws_hosts_before_worker_join :: proc(t: ^testing.T) {
+	dir := testkit.temp_folder(t, "plume-withdraw-hosts")
+	app := test_app_open(t, {headless = true, session_dir = dir})
+	if !testing.expect(t, app != nil, "open a headless app") do return
+	closed := false
+	defer { if !closed { _ = app_close(app, persist = false) } }
+
+	// Two detached windows distinguish hiding the full host list from hiding only one child.
+	detached_count :: 2
+
+	for _ in 0..<detached_count {
+		doc := doc_untitled(app)
+		document_drop(app, {kind = .New_Window, tab = u64(doc.id), from = {window = app.main.win, bar = u64(app.dock.main)}})
+	}
+
+	if !testing.expect(t, testkit.await(app, proc(app: ^App) -> bool {
+				app_step(app)
+
+				for w in collections.to_slice(&app.document_windows) { if w.win == nil do return false }
+
+				return app.document_windows.count == detached_count
+			}), "show both detached hosts offscreen") do return
+
+	visible := 0
+
+	for h := app.shared.hosts; h != nil; h = h.next { if host.host_visible(h) { visible += 1 } }
+
+	if !testing.expect_value(t, visible, 1 + detached_count) do return
+	// Model a native close request that leaves the main window visible.
+	app.main.win.closed = true
+
+	Probe :: struct { app: ^App, started: Atomic(bool), withdrawn: int, close_kept: bool }
+	heap  := os.heap_allocator()
+	probe := memory.new_clone(Probe { .app }, heap) or { testing.expect(t, false, "allocate the shutdown probe"); return }
+	if !testing.expect(t, tasks.submit(&app.io, proc(data: rawptr) {
+				probe := (^Probe)(data)
+				probe.started.store(true, .Release)
+				// The join publishes withdrawal while all hosts still belong to the app.
+				join_bound :: 5 * time.Second // Fail before the shutdown watchdog.
+				if !testkit.await(&probe.app.io, proc(pool: ^tasks.Pool) -> bool {
+						sync.mutex_lock(&pool.lock)
+						defer sync.mutex_unlock(&pool.lock)
+						return pool.stopping
+					}, join_bound) do return
+
+				for h := probe.app.shared.hosts; h != nil; h = h.next {
+					if h.close_phase == .Withdrawn && !host.host_visible(h) && h.win.on_frame == nil &&
+					!ui.post(&h.state, proc(_: rawptr, _: u64) {}) { probe.withdrawn += 1 }
+				}
+
+				probe.close_kept = probe.app.main.win.closed
+			}, probe), "hold an I/O worker until shutdown begins") {
+		memory.free(probe, heap)
+		return
+	}
+	testing.expect(t, testkit.await(&probe.started, proc(started: ^Atomic(bool)) -> bool {
+				return started.load(.Acquire)
+			}), "enter the I/O worker before quitting")
+	closed = true
+	if !testing.expect(t, app_close(app), "finish shutdown") do return
+	defer memory.free(probe, heap)
+	testing.expect_value(t, probe.withdrawn, 1 + detached_count)
+	testing.expect(t, probe.close_kept, "withdrawal preserves the close request")
+}
+
+@(test)
+window_lifetime_host_retirement_uses_shutdown_deadline :: proc(t: ^testing.T) {
+	child_argument :: "--plume-retirement-child"
+	child_variable :: "PLUME_RETIREMENT_CHILD"
+	child_enabled :: "1"
+	// Match the status of the native watchdog, including on Windows.
+	timeout_status :: 124
+	fixture_failed :: 1 // The child returned without the watchdog exit.
+	// Give the worker joins time to finish. A host that never becomes ready must spend only this remaining budget.
+	remaining :: 3 * time.Second
+	// Include child startup and allow the parent to kill a child that ignored its deadline.
+	child_limit :: 12 * time.Second
+	if len(os.args) == 2 && os.args[1] == child_argument && os.get_env(child_variable, context.temp_allocator) == child_enabled {
+		app := test_app_open(t, {headless = true})
+		if app == nil { os.exit(fixture_failed) }
+		// Model a borrower that never returns. Only the child process owns this state.
+		sync.wait_group_add(&app.main.state.font_jobs, 1)
+		started := time.monotonic_advance(time.monotonic_now(), remaining - SHUTDOWN_BOUND)
+		_        = app_close(app, persist = false, started = started)
+		os.exit(fixture_failed)
+	}
+
+	_ = run_fixture_worker(t, proc(data: rawptr) {
+			test := (^testing.T)(data)
+			executable, error := os.executable_path(context.temp_allocator)
+			if !testing.expect_value(test, error, os.Error.None) do return
+			child, start_error := os.process_start({command = {executable, child_argument},
+					env = {fmt.temp("{}={}", testing.TEST_FILTER_VARIABLE, test.name), child_variable + "=" + child_enabled}})
+			if !testing.expect_value(test, start_error, os.Error.None) do return
+			defer _ = os.process_close(&child)
+			result, wait_error := os.process_wait(&child, child_limit)
+			if wait_error == .Timeout {
+				_    = os.process_kill(&child)
+				_, _ = os.process_wait(&child, child_limit)
+			}
+			if testing.expect_value(test, wait_error, os.Error.None) {
+				testing.expect_value(test, result.exit_code, timeout_status)
+			}
+		}, t)
+}
+
+@(test)
+window_lifetime_profile_is_prepared_before_host_open :: proc(t: ^testing.T) {
+	profile :: config.USER_MAGIC + "\neditor.current_line\tfalse\n"
+	prefs\  _path := write_file(t, "prefs", transmute([]u8) profile)
+	dialog\ _path := write_file(t, "file_dialogs.txt", nil)
+	startup       := App_Startup {options = {headless = true, .prefs_path, file_dialog_path = dialog_path}}
+	if !run_fixture_worker(t, app_startup, &startup) do return
+	prepared := startup.app
+	if !testing.expect(t, prepared != nil, "allocate the app on the startup worker") do return
+
+	// The join returns before app_open_host. This fails if initialization moves past the handoff.
+	testing.expect(t, prepared.main.win == nil && prepared.prefs_writer.file.saver.thread != nil, "start the writer before creating the host")
+	testing.expect_value(t, prepared.prefs_writer.file.saver.user, rawptr(&prepared.prefs_writer))
+	testing.expect(t, !prepared.settings.editor.current_line, "read the profile before mirroring it")
+	testing.expect_value(t, prepared.file_dialog_path, dialog_path)
+	testing.expect(t, raw_data(prepared.file_dialog_path) != raw_data(dialog_path), "keep the history path past startup")
+
+	owner: instance.Owner
+	clean := false
+	app   := app_open_host(startup, &owner, &clean)
+	if !testing.expect(t, app == nil, "refuse the unclaimed instance") { _ = app_close(app, persist = false); return }
+	if !testing.expect(t, clean, "join the writer after a partial open") do return
+	bytes, ok := test_read_file(t, prefs_path)
+	testing.expect(t, ok && string(bytes) == profile, "a partial open leaves the profile intact")
+}
 
 @(test)
 window_lifetime_devtools_finishes_after_partial_open :: proc(t: ^testing.T) {
@@ -19,6 +229,7 @@ window_lifetime_devtools_finishes_after_partial_open :: proc(t: ^testing.T) {
 		startup := App_Startup {options = {headless = true}, .prepare_devtools}
 		if !run_fixture_worker(t, app_startup, &startup) do return
 		if !testing.expect(t, startup.app != nil, "allocate the app on the startup worker") do return
+		testing.expect(t, !startup.app.prefs_writer.open && startup.app.file_dialog_path == "", "anonymous tests do not open a profile")
 		testing.expect(t, ui.chore_submit(proc(_: rawptr) {}, nil), "accept a chore before opening the host")
 		if devtools.TRAME_DEVTOOLS && prepare_devtools {
 			testing.expect_value(t, devtools.start_status(startup.app.devtools), devtools.Start_Status.Pending)
@@ -85,6 +296,63 @@ window_lifetime_devtools_closes_after_submit :: proc(t: ^testing.T) {
 }
 
 @(test)
+window_lifetime_shutdown_pump_belongs_to_main_thread :: proc(t: ^testing.T) {
+	Probe :: struct { ran: bool, accepted: bool }
+	probe: Probe
+	if !run_fixture_worker(t, proc(data: rawptr) {
+			p         := (^Probe)(data)
+			p.accepted = app_shutdown_run(proc(data: rawptr) { (^Probe)(data).ran = true }, p, bound = SHUTDOWN_BOUND)
+		}, &probe) do return
+	testing.expect(t, !probe.accepted && !probe.ran, "refuse shutdown from a worker without taking its callback data")
+	checking_thread: bool
+	if testing.expect(t, app_shutdown_run(proc(data: rawptr) {
+				(^bool)(data)^ = !platform.is_main_thread()
+			}, &checking_thread, bound = SHUTDOWN_BOUND), "admit shutdown from the main thread") {
+		testing.expect(t, checking_thread, "publish the shutdown worker's result")
+	}
+	test_shutdown_scope_through_window_destruction(t)
+}
+
+@(private = "file")
+test_shutdown_scope_through_window_destruction :: proc(t: ^testing.T) {
+	// No frame installs a UI post hook on this offscreen window.
+	app := test_app_open(t, {headless = true})
+	if !testing.expect(t, app != nil, "open a headless app") do return
+	closed := false
+	defer { if !closed { _ = app_close(app, persist = false) } }
+	started  := time.monotonic_now()
+	deadline := time.monotonic_advance(started, SHUTDOWN_BOUND)
+	{
+		if !testing.expect(t, platform.shutdown_begin(deadline), "reserve the shutdown scope") do return
+		defer platform.shutdown_end()
+		if app_close(app, persist = false, started = started) {
+			closed = true
+			testing.expect(t, false, "refuse closing while another scope owns the deadline")
+			return
+		}
+		if !testing.expect(t, !app.quit && app.main.close_phase == .Open && app.main.win.on_frame != nil,
+			"leave the app untouched on refusal") do return
+	}
+
+	Probe :: struct { deadline: time.Monotonic_Instant, destroyed, admitted: bool }
+	heap  := os.heap_allocator()
+	probe := memory.new_clone(Probe { .deadline }, heap) or { testing.expect(t, false, "allocate the destruction probe"); return }
+	_, _ = platform.window_on_destroy(app.main.win, proc(_: ^platform.Window, data: rawptr) {
+			probe := (^Probe)(data)
+			probe.destroyed = true
+			probe.admitted  = platform.shutdown_begin(probe.deadline)
+			if probe.admitted { defer platform.shutdown_end() }
+		}, probe)
+	closed = true
+	if !testing.expect(t, app_close(app, persist = false, started = started), "retry with the same deadline") do return
+	defer memory.free(probe, heap)
+	testing.expect(t, probe.destroyed && !probe.admitted, "refuse a second watchdog during native destruction")
+	if testing.expect(t, platform.shutdown_begin(deadline), "release the scope after the final phase") {
+		defer platform.shutdown_end()
+	}
+}
+
+@(test)
 window_lifetime_checked_launch_preserves_paths_and_order :: proc(t: ^testing.T) {
 	app := memory.new(App, os.heap_allocator()) or { testing.expect(t, false, "allocate the app"); return }
 	defer memory.free(app, os.heap_allocator())
@@ -95,8 +363,10 @@ window_lifetime_checked_launch_preserves_paths_and_order :: proc(t: ^testing.T) 
 	app.post_link = ui.task_link(state)
 	defer ui.task_link_release(app.post_link)
 	if !testing.expect(t, app.post_link != nil, "allocate the post link") do return
-	// Use a third line and second column to distinguish both fields from the no-caret defaults.
-	first   := Open_Request {path = "/tmp/editor\tfile\nname", line = 3, col = 2}
+	// Use distinct nonzero coordinates to detect default values and swapped fields.
+	caret_line :: 3
+	caret_column :: 2
+	first   := Open_Request {path = "/tmp/editor\tfile\nname", line = caret_line, col = caret_column}
 	folder  := Open_Request {path = "/tmp/workspace", directory = true}
 	last    := Open_Request {path = "/tmp/after"}
 	message := app_message_make("", {first, folder, last}, false)

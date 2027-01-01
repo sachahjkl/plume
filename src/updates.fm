@@ -10,11 +10,12 @@ plume_update :: #import "update"
 updates_init :: proc(app: ^App) {
 	prefs_page.updates_start(&app.updates, {
 			product = plume_update.PRODUCT, repository = "sachahjkl/plume", version = APP_VERSION,
-			prefs = &app.prefs, install = INTEGRATED_INSTALL ? & app.install: nil, state = &app.main.state, window = app.main.win,
+			prefs = &app.prefs, install = INTEGRATED_INSTALL ? & app.install: nil, window = app.main.win,
 		})
 }
 
 // At each turn of the loop: what changed is said.
+@(nonblocking)
 app_updates_follow :: proc(app: ^App) {
 	changed, st := prefs_page.updates_follow(&app.updates)
 	if changed {

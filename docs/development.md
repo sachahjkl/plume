@@ -72,6 +72,8 @@ The version command prints `plume x.y.z`. Trame builds the Darwin native archive
 
 Native CI checks the signed arm64 executable and runs offscreen Metal tests on macOS 26.
 The tests cover drop offers, Finder delivery, launch arguments, document menus, LPF file edits, instance admission and shutdown.
+The `window_lifetime_` tests check that shutdown withdraws the main host and detached document hosts before joining
+the workers. They also check that shutdown can retry after refused admission.
 CI also runs the terminal tests in isolated `HOME` and `TMPDIR` directories with a temporary recipe.
 
 Finder opens two text files in the same debug bundle. CI checks the active path, byte and line counts, and edit status.

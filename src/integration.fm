@@ -148,7 +148,7 @@ app_running :: proc(_: rawptr) -> bool { return instance.running({ name = app_in
 
 app_quit :: proc(_: rawptr) -> bool { return instance.quit({ name = app_instance_name() }) }
 
-// Start listening before opening writable preferences or delivering a frame.
+// Start listening before any preference edit or frame can reach the app.
 app_server_start :: proc(app: ^App, owner: ^instance.Owner) -> bool {
 	Start :: struct { app: ^App, owner: ^instance.Owner }
 	start := Start {.app, .owner}

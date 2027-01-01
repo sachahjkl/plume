@@ -3,11 +3,7 @@
 
 filepath :: #import "std:path"
 #import "std:os"
-time :: #import "std:temporal"
-#import "std:threads"
 #import "trame:platform"
-#import "trame:pty"
-#import "trame:terminal"
 
 DEFAULT_LOGIN_SHELL :: "/bin/zsh"
 
@@ -28,21 +24,5 @@ darwin_terminal_key :: proc(event: ^platform.Event) -> bool {
 	if !event.super || event.physical_ctrl do return true
 	if event.mods != { .Ctrl } || (event.key != .C && event.key != .V) do return false
 	event.mods += {.Shift}
-	return true
-}
-
-// The keeper still needs process time after the last window and its UI posts close.
-shells_wait_for_shutdown :: proc() -> bool {
-	poll_interval :: 10 * time.Millisecond // Limit the wake rate while the PTY workers finish.
-	// Give the reader and writer time to release the core after the keeper's PTY stop bound.
-	close_bound :: pty.STOP_BOUND + time.Second
-	started := time.monotonic_now()
-
-	for terminal.live() != 0 {
-		left := close_bound - time.monotonic_since(started)
-		if left <= 0 do return false
-		threads.sleep(min(left, poll_interval))
-	}
-
 	return true
 }

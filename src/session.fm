@@ -8,6 +8,7 @@
 // first frame. Quitting with unsaved edits loses nothing: they come back at the next start.
 
 #import "std:collections"
+encoding :: #import "std:encoding/base"
 fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
@@ -29,28 +30,39 @@ Session :: struct {
 	due_ms:    f64,
 	writing:   bool,
 	reading:   bool,
+	pending:   ^Session_Read, // a late restore, adopted one tab per turn
 	lazy:      bool, // restored tabs still to check
 	lazy_next: int, // next index in app.docs; doc_remove adjusts it
 	dir:       string, // where it is written (heap; "": disabled)
 	run:       i64, // this run's mark in the names of the unsaved texts: a name of an earlier run is never taken again
-	kept:      collections.Map(u32, ^text.Version), // each tab's unsaved text as last written (held): the same text is not written again
+	kept:      collections.Map(u32, Session_Draft), // the version and draft named by the last published index
 	failed:    bool, // the last write failed (said once)
 }
 
 session_destroy :: proc(s: ^Session) {
-	heap := os.heap_allocator()
+	session_drafts_free(&s.kept)
+	session_read_free(s.pending)
+	memory.free(s.dir, os.heap_allocator())
+}
 
-	for e in s.kept.entries {
-		if e.state == .Occupied { text.release(e.value) }
+@(private = "file")
+Session_Draft :: struct { version: ^text.Version, name: string }
+
+@(private = "file")
+session_drafts_free :: proc(drafts: ^collections.Map(u32, Session_Draft)) {
+	for slot in drafts.entries {
+		if slot.state == .Occupied {
+			text.release(slot.value.version)
+			memory.free(slot.value.name, os.heap_allocator())
+		}
 	}
 
-	collections.destroy(&s.kept)
-	memory.free(s.dir, heap)
+	collections.destroy(drafts)
 }
 
 // A change the session keeps: written once the changes rest.
 session_dirty :: proc(app: ^App) {
-	if app.headless && app.session.dir == "" do return
+	if app.session.dir == "" do return
 	app.session.dirty  = true
 	app.session.due_ms = ui.now_ms() + SESSION_REST_MS
 	ui.wake_within(&app.main.state, SESSION_REST_MS + 1)
@@ -88,10 +100,25 @@ session_follow :: proc(app: ^App) {
 
 // Capture the dock before its windows close. The final job runs after earlier writes in the I/O pool.
 session_close_prepare :: proc(app: ^App) -> (^Session_Job, bool) {
-	if app.headless && app.session.dir == "" || app.session.reading do return nil, true
-	// A pending writer can replace a file whose acknowledged version matches the captured version.
-	job := session_job_make(app, rewrite_unsaved = app.session.writing)
-	return job, job != nil
+	if app.session.dir == "" {
+		if !app.headless {
+			for d in collections.to_slice(&app.docs) {
+				if !d.results && (doc_edited(d) || d.restore != "") do return nil, false
+			}
+		}
+		return nil, true
+	}
+	if app.session.reading && app.docs.count == 0 do return nil, true
+	job := session_job_make(app, final = true)
+	if job == nil do return nil, false
+	if app.session.reading && job.tabs.count == 0 {
+		session_job_free(job)
+		return nil, true
+	}
+	if app.session.reading {
+		job.previous_from = app.session.pending != nil ?app.session.pending.cursor: 0
+	}
+	return job, true
 }
 
 session_close_write :: proc(j: ^Session_Job) -> bool {
@@ -102,44 +129,45 @@ session_close_write :: proc(j: ^Session_Job) -> bool {
 }
 
 Session_Tab :: struct {
-	id:       u32,
-	path:     string, // (heap)
-	caret:    text.Pos,
-	scroll:   f32,
-	unsaved:  ^text.Version, // the text, when it holds edits (held)
-	write:    bool, // the text changed since it was last written
-	name:     string, // its file in unsaved/ ("": none; heap)
-	encoding: text.Encoding,
-	ending:   text.Ending,
-	stamp:    i64, // the file's time the edits were made on
-	written:  bool, // (the answer) the text is on the disk
+	id:      u32,
+	path:    string, // (heap)
+	caret:   text.Pos,
+	scroll:  f32,
+	unsaved: ^text.Version, // the text, when it holds edits (held)
+	write:   bool, // the text changed since it was last written
+	name:    string, // its file in unsaved/ ("": none; heap)
+	previous_name: string, // replaced by the current write (heap)
+	encoding:      text.Encoding,
+	ending:        text.Ending,
+	stamp:         i64, // the file's time the edits were made on
+	written:       bool, // (the answer) the text is on the disk
 }
 
 Session_Job :: struct {
-	app:    ^App,
-	reply:  ^ui.Task_Reply,
-	folder: string,
-	dock:   string,
-	active: u32,
-	dir:    string,
-	tabs:   collections.Array(Session_Tab),
-	failed: bool, // (the answer) a file of the session could not be written
+	app:     ^App,
+	reply:   ^ui.Task_Reply,
+	folder:  string,
+	dock:    string,
+	active:  u32,
+	dir:     string,
+	tabs:    collections.Array(Session_Tab),
+	run:     i64,
+	next_id: u32,
+	previous_from: Maybe(int), // earlier rows that the UI has not adopted
+	kept:      collections.Map(u32, Session_Draft),
+	published: bool,
+	failed:    bool, // (the answer) a file of the session could not be written
 }
 
-// The name of a tab's unsaved text: this run's mark and its id.
 @(private = "file")
-unsaved_name :: proc(app: ^App, id: u32, allocator: Allocator) -> string {
-	return fmt.to_string("{:x}-{}.txt", u64(app.session.run), id, allocator = allocator)
-}
-
-@(private = "file")
-session_job_make :: proc(app: ^App, rewrite_unsaved: bool = false) -> ^Session_Job {
+session_job_make :: proc(app: ^App, final: bool = false) -> ^Session_Job {
 	heap     := os.heap_allocator()
 	j        := memory.new(Session_Job, heap) or { return nil }
 	complete := false
 	defer { if !complete { session_job_free(j) } }
-	j.app, j.active = app, app.current
-	j.folder        = strings.clone(app.folder, heap) or { return nil }
+	j.app, j.active  = app, app.current
+	j.run, j.next_id = app.session.run, app.next_id
+	j.folder         = strings.clone(app.folder, heap) or { return nil }
 	j.dir  = strings.clone(app.session.dir, heap) or { return nil }
 	j.tabs = collections.array_make(Session_Tab, app.docs.count, heap)
 	j.dock = ui.dock_format(&app.dock, session_panel_name, app, heap)
@@ -154,10 +182,12 @@ session_job_make :: proc(app: ^App, rewrite_unsaved: bool = false) -> ^Session_J
 			t.caret = doc_primary(d).head
 			if doc_edited(d) || d.path == "" {
 				t.unsaved = text.retain(d.version)
-				t.name    = unsaved_name(app, d.id, heap)
-				if t.name == "" do return nil
-				prev, _ := collections.get(&app.session.kept, d.id)
-				t.write  = rewrite_unsaved || prev != d.version
+				prev     := collections.get(&app.session.kept, d.id) or_else {}
+				name     := prev.name
+				if name == "" { name = filepath.base_name(d.session_draft, syntax = .Native) }
+				t.name = strings.clone(name, heap) or { return nil }
+				// A pending write can replace this draft, and an acknowledged file can disappear.
+				t.write = final || prev.version != d.version
 			}
 		} else if d.sels.count > 0 {
 			t.caret = d.sels.data[0].head
@@ -186,10 +216,12 @@ session_job_free :: proc(j: ^Session_Job) {
 	for t in collections.to_slice(&j.tabs) {
 		memory.free(t.path, heap)
 		memory.free(t.name, heap)
+		memory.free(t.previous_name, heap)
 		text.release(t.unsaved)
 	}
 
 	collections.destroy(&j.tabs)
+	session_drafts_free(&j.kept)
 	memory.free(j.folder, heap)
 	memory.free(j.dock, heap)
 	memory.free(j.dir, heap)
@@ -210,37 +242,133 @@ session_write_run :: proc(data: rawptr) {
 @(private = "file")
 session_write_disk :: proc(j: ^Session_Job) {
 	unsaved_dir := path_join({j.dir, "unsaved"}, context.temp_allocator)
-	if !fsx.make_dirs(unsaved_dir) { j.failed = true; return }
-	b := strings.builder_make(0, context.temp_allocator)
-	if _, err := fmt.write(&b, "{}\nfolder\t{}\nactive\t{}\ndock\t{}\n", SESSION_VERSION, j.folder, j.active, j.dock); err != .None {
+	index       := path_join({j.dir, "session.txt"}, context.temp_allocator)
+	previous    := Session_Read {dir = j.dir}
+	defer session_read_entries_free(&previous)
+	if !session_read_index(&previous, index) {
 		j.failed = true
 		return
 	}
-	kept := collections.map_make(string, bool, j.tabs.count, context.temp_allocator)
+	folder_path := j.folder
+	if folder_path == "" && j.previous_from != nil { folder_path = previous.folder }
+	folder, suffix, encoded := session_path_columns(folder_path)
+	if !encoded || !fsx.make_dirs(unsaved_dir) { j.failed = true; return }
+	b := strings.builder_make(0, context.temp_allocator)
+	if _, err := fmt.write(&b, "{}\nfolder\t{}{}\nactive\t{}\ndock\t{}\n", SESSION_VERSION, folder, suffix, j.active, j.dock); err != .None {
+		j.failed = true
+		return
+	}
+	names := collections.map_make(string, bool, j.tabs.count, context.temp_allocator)
+	heap  := os.heap_allocator()
+	j.kept = collections.map_make(u32, Session_Draft, j.tabs.count, heap)
 
-	for &t in collections.to_slice(&j.tabs) {
-		if t.unsaved != nil && t.write {
-			bytes    := text.whole_text(t.unsaved, "\n", context.temp_allocator)
-			t.written = len(bytes) == t.unsaved.bytes &&
-			fsx.write_atomic(path_join({unsaved_dir, t.name}, context.temp_allocator), bytes, {flush = true, private = true})
-			if !t.written { j.failed = true; return }
+	for &tab in collections.to_slice(&j.tabs) {
+		if tab.write {
+			name, written := session_write_draft(j, &tab, unsaved_dir)
+			if written {
+				tab.previous_name, tab.name = tab.name, name
+				tab.written = true
+			} else {
+				j.failed = true
+				if tab.name == "" do continue
+			}
 		}
-		if t.name != "" && collections.set(&kept, t.name, true) != .None { j.failed = true; return }
-		if _, err := fmt.write(&b, "tab\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
-			t.id, t.path, t.caret.line, t.caret.col, int(t.scroll), t.name, int(t.encoding), int(t.ending), t.stamp); err != .None {
+		if tab.name != "" && !tab.written && !session_draft_available(path_join({ unsaved_dir, tab.name })) {
+			j.failed = true
+			continue
+		}
+		if !session_write_row(&b, tab) ||
+		(tab.name != "" && collections.set(&names, tab.name, true) != .None) ||
+		(tab.previous_name != "" && !collections.has(&names, tab.previous_name) && collections.set(&names, tab.previous_name, false) != .None) {
 			j.failed = true
 			return
 		}
+		if tab.unsaved != nil && (!tab.write || tab.written) {
+			if name, error := strings.clone(tab.name, heap); error == .None {
+				if collections.set(&j.kept, tab.id, { text.retain(tab.unsaved), name }) != .None {
+					text.release(tab.unsaved)
+					memory.free(name, heap)
+				}
+			}
+		}
 	}
 
-	// Keep the previous index if any of the texts the new index names failed to reach disk.
-	if !fsx.write_atomic(path_join({ j.dir, "session.txt" }, context.temp_allocator), transmute([]u8) strings.to_string(&b), { flush = true, private = true }) {
-		j.failed = true
-	} else {
-		// (the texts of tabs gone or saved since: only once the list that no longer names them is on the disk)
-		for f in fsx.list_files(unsaved_dir) {
-			if _, ok := collections.get(&kept, f.name); !ok { fsx.delete_file(path_join({ unsaved_dir, f.name }, context.temp_allocator)) }
+	for entry, position in collections.to_slice(&previous.tabs) {
+		carry := j.previous_from != nil && position >= j.previous_from.?
+		if !carry && (!j.failed || entry.unsaved == "") do continue
+		name := filepath.base_name(entry.unsaved, syntax = .Native)
+		if name != "" {
+			if collections.has(&names, name) do continue
+			if !session_draft_available(entry.unsaved) { j.failed = true; continue }
+			if collections.set(&names, name, true) != .None { j.failed = true; return }
 		}
+		tab := Session_Tab {id = j.next_id, path = entry.path, caret = entry.caret, scroll = entry.scroll,
+			.name, encoding = entry.encoding, ending = entry.ending, stamp = entry.stamp}
+		if j.next_id == max(u32) || !session_write_row(&b, tab) { j.failed = true; return }
+		j.next_id += 1
+	}
+
+	if !fsx.write_atomic(index, transmute([]u8) strings.to_string(&b), { flush = true, private = true }) {
+		j.failed = true
+		return
+	}
+	j.published = true
+	if j.failed do return // An older draft can still be useful after a partial save.
+
+	for entry in collections.to_slice(&previous.tabs) {
+		if entry.unsaved == "" do continue
+		name := filepath.base_name(entry.unsaved, syntax = .Native)
+		if !(collections.get(&names, name) or_else false) { fsx.delete_file(entry.unsaved) }
+	}
+}
+
+@(private = "file")
+session_path_columns :: proc(path: string) -> (plain, suffix: string, ok: bool) {
+	// Older readers ignore trailing columns and can still recover an associated draft.
+	field_separators :: "\t\r\n"
+	if !strings.contains_any(path, field_separators) do return path, "", true
+	encoded := encoding.base64_encode(transmute([]u8) path, allocator = context.temp_allocator) or { return "", "", false }
+	suffix   = strings.concatenate([]string { "\t", encoded }, context.temp_allocator) or { return "", "", false }
+	return "", suffix, true
+}
+
+@(private = "file")
+session_write_row :: proc(builder: ^strings.Builder, tab: Session_Tab) -> bool {
+	path, suffix := session_path_columns(tab.path) or_return
+	_, error := fmt.write(builder, "tab\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}{}\n",
+		tab.id, path, tab.caret.line, tab.caret.col, int(tab.scroll), tab.name, int(tab.encoding), int(tab.ending), tab.stamp, suffix)
+	return error == .None
+}
+
+@(private = "file")
+session_draft_available :: proc(path: string) -> bool {
+	kind, _ := fsx.stat_follow(path)
+	if kind != .File do return false
+	file, error := os.open(path, {.Read})
+	if error != .None do return false
+	_ = os.close(file)
+	return true
+}
+
+@(private = "file")
+session_write_draft :: proc(job: ^Session_Job, tab: ^Session_Tab, folder: string) -> (string, bool) {
+	heap  := os.heap_allocator()
+	bytes := text.whole_text(tab.unsaved, "\n", heap)
+	defer memory.free(bytes, heap)
+	if len(bytes) != tab.unsaved.bytes do return "", false
+
+	for {
+		name := fmt.temp("{:x}-{}.txt", u64(job.run), tab.id)
+		if name == "" do return "", false
+		path := path_join({folder, name})
+		if path == "" do return "", false
+		_, error := os.lstat(path, context.temp_allocator)
+		if error == .None { job.run += 1; continue }
+		if error != .Not_Found do return "", false
+		owned := strings.clone(name, heap) or { return "", false }
+		if fsx.write_atomic(path, bytes, { flush = true, private = true }) do return owned, true
+		memory.free(owned, heap)
+		return "", false
 	}
 }
 
@@ -251,30 +379,8 @@ session_written :: proc(data: rawptr, _: u64) {
 	app      := j.app
 	s        := &app.session
 	s.writing = false
-	// (what is on the disk now: the same text is not written again)
-	gone := collections.array_make(u32, s.kept.count, context.temp_allocator)
-
-	for e in s.kept.entries {
-		if e.state == .Occupied { _ = collections.append(&gone, e.key) }
-	}
-
-	tabs := collections.to_slice(&j.tabs)
-
-	for id in collections.to_slice(&gone) {
-		still := false
-
-		for t in tabs { if t.id == id && t.unsaved != nil { still = true } }
-
-		if !still {
-			if prev, ok := collections.get(&s.kept, id); ok { text.release(prev) }
-			collections.remove(&s.kept, id)
-		}
-	}
-
-	for t in tabs {
-		if !t.written do continue
-		if prev, ok := collections.get(&s.kept, t.id); ok { text.release(prev) }
-		_ = collections.set(&s.kept, t.id, text.retain(t.unsaved))
+	if j.published {
+		s.kept, j.kept = j.kept, s.kept
 	}
 
 	if j.failed && !s.failed { say(app, tr("The session cannot be written: if plume stops now, the unsaved text is lost")) }
@@ -293,6 +399,7 @@ Session_Read :: struct {
 	dock:         string,
 	active:       u32,
 	tabs:         collections.Array(Session_Entry),
+	cursor:       int,
 }
 
 Session_Entry :: struct {
@@ -307,16 +414,25 @@ Session_Entry :: struct {
 }
 
 session_read_ask :: proc(app: ^App) {
-	heap   := os.heap_allocator()
-	r, _   := memory.new(Session_Read, heap)
-	dir, _ := strings.clone(app.session.dir, heap)
-	r^      = {.app, .dir, tabs = collections.array_make(Session_Entry, 0, heap)}
+	heap := os.heap_allocator()
+	r    := memory.new(Session_Read, heap) or { return }
+	dir  := strings.clone(app.session.dir, heap) or { memory.free(r, heap); return }
+	r^    = {.app, .dir, tabs = collections.array_make(Session_Entry, 0, heap)}
 	app.session.reading = tasks.add(&app.io, session_read_run, r, {urgent = true})
 	if !app.session.reading { session_read_free(r) }
 }
 
 @(private = "file")
 session_read_free :: proc(r: ^Session_Read) {
+	if r == nil do return
+	heap := os.heap_allocator()
+	session_read_entries_free(r)
+	memory.free(r.dir, heap)
+	memory.free(r, heap)
+}
+
+@(private = "file")
+session_read_entries_free :: proc(r: ^Session_Read) {
 	heap := os.heap_allocator()
 
 	for t in collections.to_slice(&r.tabs) {
@@ -325,21 +441,29 @@ session_read_free :: proc(r: ^Session_Read) {
 	}
 
 	collections.destroy(&r.tabs)
-	memory.free(r.dir, heap)
 	memory.free(r.folder, heap)
 	memory.free(r.dock, heap)
-	memory.free(r, heap)
 }
 
 @(private = "file")
 session_read_run :: proc(data: rawptr) {
-	r         := (^Session_Read)(data)
-	bytes, ok := fsx.read_all(path_join({r.dir, "session.txt"}, context.temp_allocator), context.temp_allocator)
-	if ok { session_parse(r, string(bytes)) }
+	r := (^Session_Read)(data)
+	_  = session_read_index(r, path_join({r.dir, "session.txt"}))
 	r.folder_there = r.folder != "" && open_path_kind(r.folder) == .Directory
 	// (the window opens meanwhile: its posts wait for it)
 	if !ready_wait(&r.app.ready) { session_read_free(r); return }
 	ui.task_link_post(r.app.post_link, session_read_done, r, proc(data: rawptr) { session_read_free((^Session_Read)(data)) })
+}
+
+@(private = "file")
+session_read_index :: proc(r: ^Session_Read, path: string) -> bool {
+	if path == "" do return false
+	_, error := os.lstat(path, context.temp_allocator)
+	if error == .Not_Found do return true
+	if error != .None do return false
+	bytes := fsx.read_all(path, context.temp_allocator) or_return
+	session_parse(r, string(bytes))
+	return true
 }
 
 // The session's lines read into "r" (a line it does not know is skipped).
@@ -352,7 +476,11 @@ session_parse :: proc(r: ^Session_Read, s: string) {
 		parts, _ := strings.split(line, "\t", context.temp_allocator)
 		if len(parts) == 0 do continue
 		switch parts[0] {
-		case "folder": if len(parts) > 1 { r.folder, _ = strings.clone(parts[1], heap) }
+		case "folder":
+			if len(parts) > 1 {
+				memory.free(r.folder, heap)
+				r.folder = session_read_path(parts[1:], 1, heap)
+			}
 		case "dock": if len(parts) > 1 { r.dock, _ = strings.clone(parts[1], heap) }
 		case "active": if len(parts) > 1 { n, _ := strconv.parse_int(parts[1]); r.active = u32(n) }
 		case "tab":
@@ -372,37 +500,56 @@ session_parse :: proc(r: ^Session_Read, s: string) {
 			e.stamp    = st
 			// (a name of the folder alone: the list cannot point a read elsewhere)
 			if filepath.is_component(parts[6], syntax = .Native) { e.unsaved = path_join({ r.dir, "unsaved", parts[6] }, heap) }
-			if parts[2] == "" && e.unsaved == "" do continue
-			e.path, _ = strings.clone(parts[2], heap)
-			_         = collections.append(&r.tabs, e)
+			e.path = session_read_path(parts[2:], 8, heap)
+			if e.path == "" && e.unsaved == "" do continue
+			if collections.append(&r.tabs, e) != .None {
+				memory.free(e.path, heap)
+				memory.free(e.unsaved, heap)
+			}
 		}
 	}
+}
+
+@(private = "file")
+session_read_path :: proc(fields: []string, escaped_column: int, allocator: Allocator) -> string {
+	if fields[0] == "" && len(fields) > escaped_column {
+		decoded := encoding.base64_decode(fields[escaped_column], allocator = allocator) or { return "" }
+		return string(decoded)
+	}
+	return strings.clone(fields[0], allocator) or_else ""
+}
+
+@(private = "file")
+session_adopt_tab :: proc(app: ^App, entry: ^Session_Entry) -> ^Doc {
+	doc      := doc_new(app, entry.path)
+	doc.state = .Lazy
+	doc.restore, entry.unsaved = entry.unsaved, ""
+	doc.encoding, doc.ending, doc.stamp = entry.encoding, entry.ending, entry.stamp
+	_         = collections.append(&doc.sels, Sel {anchor = entry.caret, head = entry.caret, cells = -1})
+	doc.go_to = entry.caret
+	doc.scroll.y = entry.scroll
+	return doc
 }
 
 // On the interface's thread: the tabs made (not read), the dock as it was, the shown tab read first.
 @(private = "file")
 session_read_done :: proc(data: rawptr, _: u64) {
-	r := (^Session_Read)(data)
-	defer session_read_free(r)
+	r   := (^Session_Read)(data)
 	app := r.app
-	defer app.session.reading = false
-	heap := os.heap_allocator()
-	if app.docs.count > 0 do return // (a file opened meanwhile: the session waits for another start)
 	if app.folder == "" && r.folder_there { folder_set(app, r.folder) }
+	if app.docs.count > 0 && r.tabs.count > 0 {
+		app.session.pending = r
+		return
+	}
+	defer session_read_free(r)
+	defer app.session.reading = false
 	if r.tabs.count == 0 do return
 	ids := collections.map_make(u32, u32, r.tabs.count, context.temp_allocator) // the session's ids to the new ones
 	active: ^Doc
 
-	for e in collections.to_slice(&r.tabs) {
-		d      := doc_new(app, e.path)
-		d.state = .Lazy
-		memory.free(d.restore, heap)
-		d.restore, _ = strings.clone(e.unsaved, heap)
-		// (the format and the file's time the unsaved text was kept with: load_run takes them)
-		d.encoding, d.ending, d.stamp = e.encoding, e.ending, e.stamp
-		_       = collections.append(&d.sels, Sel {anchor = e.caret, head = e.caret, cells = -1})
-		d.go_to = e.caret
-		_       = collections.set(&ids, e.id, d.id)
+	for &e in collections.to_slice(&r.tabs) {
+		d := session_adopt_tab(app, &e)
+		_  = collections.set(&ids, e.id, d.id)
 		if e.id == r.active { active = d }
 	}
 
@@ -433,6 +580,30 @@ session_read_done :: proc(data: rawptr, _: u64) {
 // Check one tab per turn, including tabs that an explicit request already loaded.
 session_lazy_follow :: proc(app: ^App) {
 	s := &app.session
+	if restore := s.pending; restore != nil {
+		current := app.current
+		entry   := &restore.tabs.data[restore.cursor]
+		doc     := session_adopt_tab(app, entry)
+		memory.free(entry.path, os.heap_allocator())
+		entry.path = ""
+		if current != 0 {
+			app.current = current
+			ui.dock_activate(&app.dock, current)
+		} else {
+			load_ask(app, doc)
+		}
+		restore.cursor += 1
+		s.lazy = true
+		if restore.cursor == restore.tabs.count {
+			s.pending, s.reading = nil, false
+			collections.clear(&restore.tabs)
+			session_read_free(restore)
+			session_dirty(app)
+		}
+		// A posted restore can arrive after the current turn already drew the live tab.
+		host.host_settle(&app.main)
+		return
+	}
 	if !s.lazy || app.opening_work == .Waiting do return
 	if s.lazy_next < app.docs.count {
 		d := app.docs.data[s.lazy_next]

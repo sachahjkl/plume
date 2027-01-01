@@ -45,7 +45,7 @@ view_build :: proc(h: ^host.Host, _: host.Vec2) {
 	if app.reading_reveal.document != 0 && !app.reading_reveal.playing { ui.wake_within(&h.state, 8) }
 	session_follow(app)
 	autosave_follow(app)
-	app.settings_open = ui.view_is_open(&app.views, VIEW_SETTINGS)
+	settings_finish_view_close(app)
 	shells_build_begin(app)
 	defer shells_build_end(app)
 	if ui.views_frame(&app.views) {

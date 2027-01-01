@@ -430,7 +430,7 @@ quit_asked :: proc(app: ^App, restart: bool = false) {
 
 	for d in collections.to_slice(&app.docs) { if doc_edited(d) { edited = true } }
 
-	if edited && !app.settings.restore {
+	if edited && (!app.settings.restore || (!app.headless && app.session.dir == "")) {
 		ui.confirm_open("quit", {title = i18n.tr("Quit without saving?"), act = i18n.tr("Discard and quit")})
 		return
 	}
@@ -517,7 +517,7 @@ Palette_Key :: struct {
 }
 
 palette_init :: proc(app: ^App) {
-	if !app.headless { ui.palette_memory_open(&app.palette, &app.main.state, state_path("palette_choices.txt")) }
+	if app.palette_path != "" { ui.palette_memory_open(&app.palette, &app.main.state, app.palette_path) }
 	open :: proc(user: rawptr) { settings_open((^App)(user)) }
 
 	options :: proc(user: rawptr) -> prefs_page.Page_Options { return settings_options((^App)(user)) }

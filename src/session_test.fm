@@ -11,6 +11,8 @@ fmt :: #import "std:format"
 time :: #import "std:temporal"
 #import "std:testing"
 thread :: #import "std:threads"
+#import "trame:config"
+#import "trame:instance"
 #import "trame:tasks"
 #import "trame:testkit"
 session :: #import "trame:testkit/session"
@@ -135,16 +137,89 @@ restart_after_final_session_failure :: proc(t: ^testing.T) {
 @(test)
 restart_after_final_session_success :: proc(t: ^testing.T) {
 	folder := testkit.temp_folder(t, "plume-restart")
-	test_restart_after_final_session(t, folder, saved = true)
+	test_restart_after_final_session(t, folder, saved = true, prepare = proc(app: ^App, _: ^Doc) {
+			app.session.reading = true // Model a restore whose reply is still pending when the person quits.
+		})
+}
+
+@(test)
+restart_after_final_session_path_separators :: proc(t: ^testing.T) {
+	folder := testkit.temp_folder(t, "plume-restart-serialization")
+	path :: "name\twith%separator\n.txt"
+	test_restart_after_final_session(t, folder, saved = true, expected_path = path, prepare = proc(_: ^App, doc: ^Doc) {
+			doc.path, _ = strings.clone(path, os.heap_allocator())
+		})
+}
+
+@(test)
+restart_after_final_session_missing_draft :: proc(t: ^testing.T) {
+	folder := testkit.temp_folder(t, "plume-restart-missing-draft")
+	test_restart_after_final_session(t, folder, saved = false, recover = true, prepare = proc(app: ^App, _: ^Doc) {
+			// No version is in memory when the draft of a lazy tab has disappeared.
+			doc        := doc_new(app, "")
+			doc.state   = .Lazy
+			doc.restore = fmt.to_string("{}/unsaved/missing.txt", app.session.dir, allocator = os.heap_allocator())
+		})
+}
+
+@(test)
+restart_after_final_launch_failure :: proc(t: ^testing.T) {
+	folder := testkit.temp_folder(t, "plume-restart-launch-failure")
+	test_restart_after_final_session(t, folder, saved = true, launch_fails = true)
+}
+
+@(test)
+restart_after_final_missing_config :: proc(t: ^testing.T) {
+	folder := testkit.temp_folder(t, "plume-restart-no-config")
+	test_restart_after_final_session(t, folder, saved = false, recover = true, prepare = proc(app: ^App, _: ^Doc) {
+			// Require production persistence without opening a native window.
+			app.headless = false
+			_ = config.set_bool(&app.prefs, "editor.current_line", false)
+		})
+}
+
+@(test)
+restart_after_final_missing_state :: proc(t: ^testing.T) {
+	testing.expect_value(t, profile_path("", "session"), "")
+	testing.expect_value(t, profile_path("relative", "session"), "")
+	prefs := write_file(t, "prefs", transmute([]u8)(config.USER_MAGIC + "\n"))
+	app   := test_app_open(t, {headless = true, prefs_path = prefs})
+	if !testing.expect(t, app != nil, "open a profile with preferences but no session directory") do return
+	// Require production persistence without opening a native window.
+	app.headless = false
+	insert_text(app, doc_untitled(app), "draft without a state directory", .Insert)
+	app_restart(app)
+	closed := app_close(app, launch = proc(_: string, _: []string, _: string) -> bool { return true })
+	testing.expect(t, !closed, "refuse restart without a state directory")
+}
+
+@(test)
+restart_after_final_preferences_failure :: proc(t: ^testing.T) {
+	folder  := testkit.temp_folder(t, "plume-restart-prefs")
+	blocker := write_file(t, "not-a-preferences-directory", nil)
+	test_restart_after_final_session(t, folder, saved = false, prefs_path = fmt.temp("{}/prefs", blocker))
+}
+
+@(test)
+restart_after_final_preferences_success :: proc(t: ^testing.T) {
+	folder     := testkit.temp_folder(t, "plume-restart-prefs")
+	prefs_path := write_file(t, "prefs", transmute([]u8)(config.USER_MAGIC + "\n"))
+	test_restart_after_final_session(t, folder, saved = true, prefs_path = prefs_path)
 }
 
 @(private = "file")
-test_restart_after_final_session :: proc(t: ^testing.T, folder: string, saved: bool) {
+test_restart_after_final_session :: proc(t: ^testing.T, folder: string, saved: bool, prefs_path: string = "",
+	prepare: proc(app: ^App, draft: ^Doc) = nil,
+	recover: bool = false, expected_path: string = "", launch_fails: bool = false,
+) {
 	draft :: "keep this draft across restart"
 	waiting :: "replacement not started"
 	launched :: "replacement started"
-	marker  := write_file(t, "restart-marker", transmute([]u8) waiting)
-	options := App_Options {headless = true, session_dir = folder}
+	marker := write_file(t, "restart-marker", transmute([]u8) waiting)
+	heap   := os.heap_allocator()
+	owned_prefs_path, _ := strings.clone(prefs_path, heap)
+	defer memory.free(owned_prefs_path, heap)
+	options := App_Options {headless = true, session_dir = folder, prefs_path = owned_prefs_path}
 	app     := test_app_open(t, options)
 	if !testing.expect(t, app != nil, "open a headless app") do return
 	closed := false
@@ -152,27 +227,128 @@ test_restart_after_final_session :: proc(t: ^testing.T, folder: string, saved: b
 	if !testing.expect(t, step_until(app, proc(app: ^App) -> bool { return !app.session.reading }), "finish the initial restore") do return
 	doc := doc_untitled(app)
 	insert_text(app, doc, draft, .Insert)
+	if prepare != nil { prepare(app, doc) }
+	if owned_prefs_path != "" {
+		if !testing.expect_value(t, config.set_bool(&app.prefs, "editor.current_line", false), config.Set_Error.None) do return
+		if !saved {
+			config.user_writer_save(&app.prefs_writer, &app.prefs)
+			if !testing.expect_value(t, app.prefs_writer.version, app.prefs.user_version) do return
+			if !testing.expect(t, testkit.await(&app.prefs_writer, config.user_writer_failed), "consume the background write notification before closing") do return
+		}
+	}
+
+	// Hold a private name through shutdown. The replacement must be able to claim the same name.
+	Claim :: struct { app: ^App, marker: string }
+	claim := Claim {.app, .marker}
+	if !run_fixture_worker(t, proc(data: rawptr) {
+			claim := (^Claim)(data)
+			c     := context
+			c.allocator = os.heap_allocator()
+			push_context c {
+				name := instance.key("plume.restart.test", claim.marker, context.temp_allocator)
+				outcome, owner := instance.acquire({.name}, nil)
+				if outcome == .First { claim.app.server = instance.serve_start_checked(owner, app_message, claim.app) }
+			}
+		}, &claim) || !testing.expect(t, app.server != nil, "claim the test instance") do return
 
 	// Record a launch on the shutdown worker without starting another process or opening a window.
-	heap := os.heap_allocator()
 	memory.free(app.exe, heap)
 	app.exe, _ = strings.clone(marker, heap)
 	app_restart(app)
 	closed = true
-	result := app_close(app, launch = proc(path: string, _: []string, _: string) -> bool {
-			return os.write_entire_file(path, transmute([]u8) launched) == .None
-		})
-	testing.expect_value(t, result, saved)
+	launch := proc(path: string, _: []string, _: string) -> bool {
+		// A single attempt detects a lock still held by the closing app.
+		name := instance.key("plume.restart.test", path, context.temp_allocator)
+		outcome, owner := instance.acquire({.name, wait_ms = -1}, nil)
+		if outcome != .First do return false
+		defer instance.owner_stop(&owner)
+		return os.write_entire_file(path, transmute([]u8) launched) == .None
+	}
+	if launch_fails { launch = proc(_: string, _: []string, _: string) -> bool { return false } }
+	result := app_close(app, launch = launch)
+	testing.expect_value(t, result, saved && !launch_fails)
 	bytes, ok := test_read_file(t, marker)
 	if !testing.expect(t, ok, "read the replacement marker") do return
-	testing.expect_value(t, string(bytes), saved ?launched: waiting)
-	if !saved do return
+	testing.expect_value(t, string(bytes), saved && !launch_fails ?launched: waiting)
+	if !saved && !recover && owned_prefs_path == "" do return
 
 	reopened := test_app_open(t, options)
 	if !testing.expect(t, reopened != nil, "reopen the saved session") do return
 	defer app_close(reopened, persist = false)
-	if !testing.expect(t, step_until(reopened, proc(app: ^App) -> bool { return doc_ready(nil, app) }), "load the restored draft") do return
-	testing.expect_value(t, whole(current_doc(reopened)), draft)
+	if saved && owned_prefs_path != "" {
+		testing.expect(t, !reopened.settings.editor.current_line, "read the final preferences in the replacement")
+	}
+	if !testing.expect(t, step_until(reopened, proc(app: ^App) -> bool {
+				for doc in collections.to_slice(&app.docs) { if doc.state == .Ready && doc_edited(doc) do return true }
+
+				return false
+			}), "load the restored draft") do return
+
+	for restored in collections.to_slice(&reopened.docs) {
+		if restored.state == .Ready && doc_edited(restored) {
+			testing.expect_value(t, whole(restored), draft)
+			testing.expect_value(t, restored.path, expected_path)
+			break
+		}
+	}
+}
+
+@(test)
+the_session_keeps_both_drafts_during_restore :: proc(t: ^testing.T) {
+	old_draft :: "previous draft"
+	new_draft :: "new draft"
+
+	for reply_arrives in [false, true] {
+		root    := testkit.temp_folder(t, "plume-restore-in-flight")
+		options := App_Options {headless = true, session_dir = root}
+		seed    := test_app_open(t, options)
+		if !testing.expect(t, seed != nil, "open a profile for the older draft") do return
+		previous_run := seed.session.run
+		previous     := doc_untitled(seed)
+		insert_text(seed, previous, old_draft, .Insert)
+		heap := os.heap_allocator()
+		previous_path := fmt.to_string("{}/unsaved/{:x}-{}.txt", root, u64(previous_run), previous.id, allocator = heap)
+		defer memory.free(previous_path, heap)
+		if !testing.expect(t, app_close(seed), "save the older draft") do return
+
+		app := test_app_open(t, options)
+		if !testing.expect(t, app != nil, "open the same profile") do return
+		if !testing.expect(t, app.session.reading, "hold the restore reply until the interface runs a frame") {
+			_ = app_close(app, persist = false)
+			return
+		}
+		doc := doc_untitled(app)
+		app.session.run = previous_run // Force the new tab's first draft name to collide with the old one.
+		insert_text(app, doc, new_draft, .Insert)
+		version := doc.version
+		if reply_arrives {
+			testing.expect(t, step_until(app, proc(app: ^App) -> bool { return !app.session.reading }), "apply the late restore")
+			testing.expect_value(t, app.docs.count, 2)
+			testing.expect(t, current_doc(app) == doc && doc.version == version, "leave the current draft and its focus intact")
+			if app.docs.count == 2 {
+				testing.expect(t, step_until(app, proc(app: ^App) -> bool { return app.docs.data[1].state == .Ready }), "load the earlier draft")
+			}
+			missing        := doc_new(app, "")
+			missing.state   = .Lazy
+			missing.restore = fmt.to_string("{}/unsaved/missing.txt", root, allocator = heap)
+		}
+		if !testing.expect_value(t, app_close(app), !reply_arrives) do return
+		bytes, present := test_read_file(t, previous_path)
+		testing.expect(t, present && string(bytes) == old_draft, "preserve the prior draft file")
+
+		restored := test_app_open(t, options)
+		if !testing.expect(t, restored != nil, "reopen both drafts") do return
+		defer app_close(restored, persist = false)
+		if !testing.expect(t, step_until(restored, proc(app: ^App) -> bool { return !app.session.reading }), "restore the final index") do return
+		if !testing.expect_value(t, restored.docs.count, 2) do continue
+		if !testing.expect(t, step_until(restored, proc(app: ^App) -> bool {
+					return app.docs.data[0].state == .Ready && app.docs.data[1].state == .Ready
+				}), "load both restored drafts") do return
+		first, second := restored.docs.data[0], restored.docs.data[1]
+		testing.expect(t, first.id != second.id, "allocate a different ID for each draft")
+		testing.expect_value(t, whole(first), new_draft)
+		testing.expect_value(t, whole(second), old_draft)
+	}
 }
 
 @(test)

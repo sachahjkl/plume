@@ -3,6 +3,7 @@
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:strings"
+time :: #import "std:temporal"
 #import "std:testing"
 config :: #import "trame:config"
 #import "trame:draw"
@@ -24,7 +25,7 @@ every_preference_is_documented :: proc(t: ^testing.T) {
 @(test)
 every_visible_preference_has_one_settings_page :: proc(t: ^testing.T) {
 	app: App
-	problems := prefs_open(&app.prefs, nil, read_file = false)
+	problems := prefs_open(&app.prefs, nil)
 	defer collections.destroy(&problems)
 	defer config.prefs_destroy(&app.prefs)
 	settings_pages_init(&app)
@@ -99,6 +100,56 @@ actions_shortcuts_do_not_collide :: proc(t: ^testing.T) {
 
 	testing.expect_value(t, len(ACTIONS[.Density].keys), 1)
 	testing.expect_value(t, ACTIONS[.Density].keys[0], ui.Chord {.R, {.Ctrl, .Shift, .Alt}})
+}
+
+@(test)
+settings_exit_commits_edit_and_cancels_import :: proc(t: ^testing.T) {
+	// Trame applies at most 16 names per frame. Leave a continuation pending when Settings closes.
+	import_rows :: 256
+	profile := strings.builder_make(0, context.temp_allocator)
+	_        = fmt.write(&profile, "{}\nfixture.import.first\tvalue\n", config.USER_MAGIC)
+
+	for row in 0..<import_rows { _ = fmt.write(&profile, "fixture.import.row{}\tvalue\n", row) }
+
+	_     = fmt.write(&profile, "fixture.import.last\tvalue\n")
+	path := write_file(t, "import.txt", profile.buffer[:profile.length])
+	// Leave room for the Settings dialog to lay out the free text field.
+	window_size :: [2]int {1200, 760}
+	s, app := start(t, nil, window_size)
+	session.key(s, .Comma, {.Ctrl})
+
+	// Allow for offscreen frames and the worker that reads the import on a busy runner.
+	settings_wait_bound :: 10 * time.Second
+	name :: prefs_page.EMOJI_FONT_PREF
+	prefs_page.show(&app.settings_page, &app.prefs, settings_options(app), name)
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+			return collections.has(&app.settings_page.fields, prefs_page.EMOJI_FONT_PREF)
+		}, "the free preference field builds", settings_wait_bound)
+	prefs_page.import_from(&app.settings_page, path)
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+			return collections.has(&app.prefs.pending, "fixture.import.first")
+		}, "the first import batch applies", settings_wait_bound)
+	if !testing.expect(t, app.settings_page.import_ticket != nil && !collections.has(&app.prefs.pending, "fixture.import.last"),
+		"the import has rows left") do return
+
+	field := collections.get(&app.settings_page.fields, name) or_else nil
+	if !testing.expect(t, field != nil) do return
+	value :: "fixture-emoji.ttf"
+	ui.line_edit_set(&field.text, value)
+	field.dirty = true
+	testing.expect_value(t, config.string_of(&app.prefs, name), "")
+	close_at := session.center(session.get(s, "dialog_close"))
+	session.press(s, close_at)
+	if !testing.expect(t, ui.view_is_open(&app.views, VIEW_SETTINGS), "the dialog stays open until release") do return
+	s.buttons -= {.Left}
+	session.event(s, {kind = .Mouse_Release, button = .Left, pos = close_at})
+	session.frame(s)
+	testing.expect(t, !ui.view_is_open(&app.views, VIEW_SETTINGS), "the dialog's own button closes the view")
+	testing.expect(t, !app.settings_open, "the settings page is hidden")
+	testing.expect(t, app.settings_page.import_ticket == nil, "leaving settings cancels the import")
+	testing.expect_value(t, config.string_of(&app.prefs, name), value)
+	session.frame(s)
+	testing.expect(t, !collections.has(&app.prefs.pending, "fixture.import.last"), "the queued continuation applies no rows")
 }
 
 // Settings opens as a resizable modal dialog so the editor stays built and visible live behind it.

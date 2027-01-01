@@ -110,12 +110,13 @@ Doc :: struct {
 	go_to:      Maybe(text.Pos), // a place to bring into view at the next build (an open at line:col, a find)
 	center:     bool, // go_to comes to the view's middle
 	definition_byte: Maybe(u32),
-	folds:     collections.Array(Fold),
-	marks:     Git_Marks, // the lines changed since the last commit
-	find:      Find_Result, // the matches of the find bar
-	restore:   string, // the session's copy of unsaved text, read instead of the file (owned; "": none)
-	opened_ms: f64, // when the open was asked, and when its text came: the debug panel's opening time
-	loaded_ms: f64,
+	folds:   collections.Array(Fold),
+	marks:   Git_Marks, // the lines changed since the last commit
+	find:    Find_Result, // the matches of the find bar
+	restore: string, // the session's copy of unsaved text, read instead of the file (owned; "": none)
+	session_draft:  string, // the loaded draft's path, used to identify the previous version (owned)
+	opened_ms:      f64, // when the open was asked, and when its text came: the debug panel's opening time
+	loaded_ms:      f64,
 	format_changed: bool, // its encoding or its line ending was changed since the last save
 	view:    Doc_View, // where its lines stand in its editor
 	preview: Markdown_Preview, // Markdown rendered preview and side-by-side live preview
@@ -141,6 +142,7 @@ doc_destroy :: proc(d: ^Doc) {
 	memory.free(d.path, heap)
 	memory.free(d.title, heap)
 	memory.free(d.restore, heap)
+	memory.free(d.session_draft, heap)
 	git_marks_clear(&d.marks)
 	find_result_clear(&d.find)
 	markdown_preview_destroy(&d.preview)

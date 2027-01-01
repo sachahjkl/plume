@@ -28,7 +28,7 @@ settings_open :: proc(app: ^App) {
 		ui.view_open(&app.views, VIEW_SETTINGS, app)
 		prefs_page.focus_search(&app.settings_page)
 	}
-	app.settings_open = true
+	app.settings_open = ui.view_is_open(&app.views, VIEW_SETTINGS)
 }
 
 // Opens Settings directly on the built-in What's new page.
@@ -37,11 +37,22 @@ settings_open_whats_new :: proc(app: ^App) {
 	prefs_page.show(&app.settings_page, &app.prefs, settings_options(app), prefs_page.CHANGELOG_PAGE)
 }
 
-settings_close :: proc(app: ^App) {
-	if ui.view_is_open(&app.views, VIEW_SETTINGS) {
-		ui.view_close(&app.views, VIEW_SETTINGS)
-	}
+settings_leave :: proc(app: ^App) {
+	if !app.settings_open do return
+	prefs_page.leave(&app.settings_page)
 	app.settings_open = false
+}
+
+settings_close :: proc(app: ^App) {
+	settings_leave(app)
+	ui.view_close(&app.views, VIEW_SETTINGS)
+}
+
+// A toolkit close can end the view without running its body. Take the answer before the frame draws.
+settings_finish_view_close :: proc(app: ^App) {
+	if !app.settings_open || ui.view_is_open(&app.views, VIEW_SETTINGS) do return
+	settings_leave(app)
+	_, _ = ui.view_ended(&app.views, VIEW_SETTINGS)
 }
 
 settings_toggle :: proc(app: ^App) {
@@ -55,8 +66,8 @@ settings_toggle :: proc(app: ^App) {
 @(private = "file", active, nonblocking)
 settings_dialog_view :: proc(v: ^ui.View, app: ^App) {
 	if ui.command_pressed(ACTIONS[.Settings]) {
+		settings_leave(app)
 		ui.view_end(v, 0)
-		app.settings_open = false
 		return
 	}
 	if !ruler_cancel(&app.ruler_field) && !lpf_draft_cancel(&app.lpf.controls) && prefs_page.escape_leaves(&app.settings_page) {

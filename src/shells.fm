@@ -11,6 +11,8 @@ fmt :: #import "std:format"
 #import "std:os"
 filepath :: #import "std:path"
 #import "std:strings"
+time :: #import "std:temporal"
+#import "std:threads"
 utf8 :: #import "std:text/utf8"
 fsx :: #import "trame:fsx"
 host :: #import "trame:host"
@@ -131,6 +133,14 @@ shells_destroy :: proc(app: ^App) {
 	collections.destroy(&s.finders)
 	memory.free(s.read_for, heap)
 	memory.free(s.last, heap)
+}
+
+// The cores can outlive their grids. The shutdown watchdog bounds the wait.
+shells_wait_for_shutdown :: proc() {
+	// Terminal cores have no completion event here. Poll under the shutdown watchdog.
+	poll_interval :: 10 * time.Millisecond
+
+	for terminal.live() != 0 { threads.sleep(poll_interval) }
 }
 
 @(private = "file")

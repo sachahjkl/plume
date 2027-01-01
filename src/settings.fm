@@ -8,6 +8,7 @@
 
 #import "std:collections"
 #import "std:memory"
+filepath :: #import "std:path"
 #import "std:strings"
 #import "std:text/strconv"
 config :: #import "trame:config"
@@ -119,27 +120,31 @@ Settings :: struct {
 }
 
 prefs_file :: proc(allocator: Allocator = context.temp_allocator) -> string {
-	return strings.concatenate([]string {platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "/prefs"}, allocator) or_else ""
+	return profile_path(platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "prefs", allocator)
 }
 
 // The user's own themes, beside the preferences (prefs_page.Themes_File).
 themes_file :: proc(allocator: Allocator = context.temp_allocator) -> string {
-	return strings.concatenate([]string {platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "/themes.txt"}, allocator) or_else ""
+	return profile_path(platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "themes.txt", allocator)
 }
 
 state_path :: proc(name: string, allocator: Allocator = context.temp_allocator) -> string {
-	return strings.concatenate([]string {platform.user_dir(.State, APP_FOLDER, context.temp_allocator), "/", name}, allocator) or_else ""
+	return profile_path(platform.user_dir(.State, APP_FOLDER, context.temp_allocator), name, allocator)
 }
 
-// The registry, the user's file read in unless "read_file" is false (the tests), then the arguments' --pref. Returns
-// what was wrong.
-prefs_open :: proc(p: ^config.Prefs, args: []string, read_file: bool = true, descriptions: Allocator = context.allocator) -> (problems: collections.Array(string)) {
+profile_path :: proc(folder, name: string, allocator: Allocator = context.temp_allocator) -> string {
+	if !filepath.is_absolute(folder, syntax = .Native) do return ""
+	return path_join({folder, name}, allocator)
+}
+
+// Read the user's file when a path is supplied, then apply the arguments' --pref.
+prefs_open :: proc(p: ^config.Prefs, args: []string, path: string = "", descriptions: Allocator = context.allocator) -> (problems: collections.Array(string)) {
 	p^ = config.prefs_make()
 	prefs_page.standard_register(p, prefs_page.STANDARD_ALL, standard_defaults(), descriptions)
 	config.register(p, PREF_DEFS)
 	prefs_page.changelog_register(p) // (the version last started: What's new after an update)
 	file_problems: collections.Array(string)
-	if read_file { _, file_problems = config.load_file(p, prefs_file(), .User) }
+	if path != "" { _, file_problems = config.load_file(p, path, .User) }
 	_, problems = config.apply_args(p, args, context.temp_allocator)
 	_ = collections.append_slice(&problems, collections.to_slice(&file_problems))
 	return

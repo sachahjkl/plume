@@ -18,7 +18,7 @@ prefs_page :: #import "trame:prefs_page"
 setup :: #import "trame:setup"
 #import "trame:ui"
 
-APP_VERSION :: "0.21.2"
+APP_VERSION :: "0.21.3"
 APP_NAME :: "plume"
 APP_TITLE :: "Plume"
 APP_FOLDER :: "FromentSoftware" + platform.USER_DIR_SEPARATOR + APP_TITLE

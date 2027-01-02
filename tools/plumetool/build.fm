@@ -3,14 +3,45 @@
 // build, test, check: the toolkit's (toolbox.build_commands), the same steps on a laptop and in the CI.
 
 changelog :: #import "trame:changelog"
+cli :: #import "trame:cli"
 toolbox :: #import "trame:toolbox"
 
 // The packages that have tests. One thread for the program's: its tests share one interface.
 TESTS := toolbox.Test_Package.[{path = "src", one_thread = true}, {path = "src/text"}, {path = "tools/plumetool"}]
 
-build_options :: proc() -> toolbox.Build_Options {
+@(private = "file")
+RELEASE_DEFINES := ["TRAME_DEBUG_WINDOW=false", "TRAME_DEVTOOLS=false", "DEBUG=false"]
+
+build_options :: proc(release: bool = false) -> toolbox.Build_Options {
 	p := project()
+	if release { p.defines = RELEASE_DEFINES[:] }
 	// (THIRD-PARTY-NOTICES is regenerated with `plumetool notices` when bumping trame;
 	// check omits it so CI, release and nix develop need no Cargo toolchain.)
 	return {project = p, changelog_command = changelog.command(p), tests = TESTS[:], catalogues = I18N}
+}
+
+build_commands :: proc() -> [3]toolbox.Command {
+	commands := toolbox.build_commands(build_options())
+	commands[0].run_with = proc(args: []string, _: rawptr) -> cli.Exit {
+		release := len(args) > 0 && args[0] == "release"
+		command := toolbox.build_commands(build_options(release))[0]
+		return command.run_with(args, command.user)
+	}
+	commands[2].run_with = proc(_: []string, _: rawptr) -> cli.Exit { return run_check() }
+	return commands
+}
+
+// The app suite tests the debug panels and needs the development defaults.
+@(private = "file")
+APP_CHECKS := [1]toolbox.Build_Check { proc(_: toolbox.Project) -> bool {
+		options      := build_options()
+		options.tests = TESTS[:1]
+		return toolbox.program_test(options)
+	}}
+
+run_check :: proc() -> cli.Exit {
+	options       := build_options(release = true)
+	options.checks = APP_CHECKS[:]
+	options.tests  = TESTS[1:]
+	return toolbox.ended(toolbox.program_check(options))
 }

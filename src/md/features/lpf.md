@@ -117,6 +117,8 @@ A pointer hover belongs to one visit to a word. Leaving it resets the dwell time
 - **Debug panel (`LPF`):** `PANEL_LPF` in the debug window (`Ctrl+Alt+Shift+D`, or clicking the status bar LPF badge) shows live provider state, PID, restarts, `memfd` size, `Ring_A`/`Ring_B` cursor bars, microsecond latency plots, wire log, and a **Kill provider (SIGKILL)** button for live resilience testing.
   Tool requests can run the same panel outside a frame. Keep the counters available to tools.
   Build the meters and event rows only through `debug.widget`. A current window can belong to another panel.
+  Release builds for Linux, Windows and macOS disable the debug window, the DevTools endpoint and debug mode.
+  The debug window works independently of the endpoint. Keep the development and test defaults.
 
 ## Crash isolation and recovery
 

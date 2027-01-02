@@ -34,9 +34,7 @@ project :: proc() -> toolbox.Project {
 		systems       = {.Windows, .Linux, .Darwin},
 		title = "Plume", description = "Text editor",
 		publisher = "Froment Software", copyright = "Copyright (c) 2026 sachahjkl",
-		// (only the icons plume names are compiled in; screen readers on Windows through AccessKit. No .Devtools: the
-		// DevTools endpoint stays out of a release; the debug window, Ctrl+Alt+Shift+D, is in every build from the
-		// toolkit's v0.368.0 on, TOOLKIT_DEBUG_WINDOW)
+		// Keep the icons Plume names. Use AccessKit for screen readers on Windows.
 		features = {.Lucide_Subset, .Accessibility, .Filesearch, .Vt},
 		// (plume.com, the console launcher: files, or none, open a window and give the prompt back; the install's
 		// commands, the probe and the help wait and give their output and exit code through)
@@ -71,13 +69,13 @@ release_options :: proc(p: toolbox.Project) -> release.Release_Options {
 	}
 	return {
 		project = p, prepare_only = true, dist = "build/dist", files = collections.to_slice(&files), update = plume_update.PRODUCT,
-		check = proc() -> cli.Exit { return toolbox.ended(toolbox.program_check(build_options())) },
+		check = run_check,
 	}
 }
 
 commands :: proc() -> []toolbox.Command {
 	p    := project()
-	b    := toolbox.build_commands(build_options())
+	b    := build_commands()
 	r    := release.commands(release_options(p))
 	l    := toolbox.licence_commands(LICENCE_TOOL)
 	list := collections.array_make(toolbox.Command, allocator = context.temp_allocator)
